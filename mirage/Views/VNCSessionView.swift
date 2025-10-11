@@ -183,7 +183,7 @@ struct VNCSessionView_Previews: PreviewProvider {
     @MainActor static var previews: some View {
         NavigationStack {
             VNCSessionView(viewModel: .init(
-                profile: .init(name: "测试", host: "192.168.1.2", port: 5900, requiresPassword: false)
+                profile: .init(name: "测试", host: "192.168.5.82", port: 5900, requiresPassword: false)
             ))
         }
     }

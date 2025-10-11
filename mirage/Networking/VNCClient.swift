@@ -146,19 +146,36 @@ actor VNCClient {
     // MARK: - Private
 
     private func startConnection(_ connection: NWConnection) async throws {
-        try await withCheckedThrowingContinuation { continuation in
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            var didResume = false
+
+            func resumeSuccess() {
+                guard !didResume else { return }
+                didResume = true
+                connection.stateUpdateHandler = nil
+                continuation.resume(returning: ())
+            }
+
+            func resumeFailure(_ error: Error) {
+                guard !didResume else { return }
+                didResume = true
+                connection.stateUpdateHandler = nil
+                continuation.resume(throwing: error)
+            }
+
             connection.stateUpdateHandler = { state in
                 switch state {
                 case .ready:
-                    continuation.resume()
+                    resumeSuccess()
                 case .failed(let error):
-                    continuation.resume(throwing: VNCClientError.connectionFailed(error))
+                    resumeFailure(VNCClientError.connectionFailed(error))
                 case .cancelled:
-                    continuation.resume(throwing: VNCClientError.connectionClosed)
+                    resumeFailure(VNCClientError.connectionClosed)
                 default:
                     break
                 }
             }
+
             connection.start(queue: queue)
         }
     }

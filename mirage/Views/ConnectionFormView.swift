@@ -68,7 +68,7 @@ struct ConnectionFormView_Previews: PreviewProvider {
         NavigationStack {
             ConnectionFormView(
                 profile: .constant(
-                    .init(name: "我的服务器", host: "192.168.1.10", port: 5900, requiresPassword: true, password: "secret")
+                    .init(name: "我的服务器", host: "192.168.5.82", port: 5900, requiresPassword: true, password: "secret")
                 )
             ) { _ in }
         }

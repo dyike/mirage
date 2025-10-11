@@ -8,6 +8,7 @@
 
 /* Begin PBXFileReference section */
 		A6390CE12E9A95C800367FD4 /* mirage.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = mirage.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A6390D312E9A96DC00367FD4 /* mirage.xcodeproj */ = {isa = PBXFileReference; lastKnownFileType = "wrapper.pb-project"; path = mirage.xcodeproj; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -41,6 +42,13 @@
 			isa = PBXGroup;
 			children = (
 				A6390CE12E9A95C800367FD4 /* mirage.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		A6390D322E9A96DC00367FD4 /* Products */ = {
+			isa = PBXGroup;
+			children = (
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -97,6 +105,12 @@
 			preferredProjectObjectVersion = 77;
 			productRefGroup = A6390CE22E9A95C800367FD4 /* Products */;
 			projectDirPath = "";
+			projectReferences = (
+				{
+					ProductGroup = A6390D322E9A96DC00367FD4 /* Products */;
+					ProjectRef = A6390D312E9A96DC00367FD4 /* mirage.xcodeproj */;
+				},
+			);
 			projectRoot = "";
 			targets = (
 				A6390CE02E9A95C800367FD4 /* mirage */,

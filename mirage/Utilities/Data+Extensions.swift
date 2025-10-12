@@ -22,6 +22,12 @@ extension Data {
         return bytes.withUnsafeBytes { $0.load(as: UInt32.self).bigEndian }
     }
 
+    mutating func consumeInt16() -> Int16? {
+        guard let bytes = consume(count: 2) else { return nil }
+        let raw = bytes.withUnsafeBytes { $0.load(as: UInt16.self).bigEndian }
+        return Int16(bitPattern: raw)
+    }
+
     mutating func consumeInt32() -> Int32? {
         guard let bytes = consume(count: 4) else { return nil }
         return bytes.withUnsafeBytes { Int32(bitPattern: $0.load(as: UInt32.self).bigEndian) }

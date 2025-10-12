@@ -10,7 +10,7 @@ struct VNCSessionView: View {
                 Color.black
                     .ignoresSafeArea()
 
-                if let image = viewModel.currentFrame,
+                if let image = viewModel.visibleFrame,
                    let metrics = viewModel.displayMetrics(for: geometry.size) {
                     RemoteDesktopImage(image: image, frame: metrics.displayFrame)
                 } else {
@@ -21,7 +21,8 @@ struct VNCSessionView: View {
                     state: viewModel.state,
                     profile: viewModel.profile,
                     serverInfo: viewModel.serverInfo,
-                    lastUpdated: viewModel.lastUpdated
+                    lastUpdated: viewModel.lastUpdated,
+                    displayDescription: viewModel.selectedDisplayDescription()
                 )
             }
             .contentShape(Rectangle())
@@ -53,6 +54,38 @@ struct VNCSessionView: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
+        ToolbarItem(placement: .navigationBarLeading) {
+            if viewModel.availableDisplays.count > 1 {
+                Menu {
+                    Button {
+                        viewModel.selectEntireDesktop()
+                    } label: {
+                        HStack {
+                            Text("整桌面")
+                            if viewModel.selectedDisplayID == nil {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                    Divider()
+                    ForEach(viewModel.availableDisplays) { display in
+                        Button {
+                            viewModel.selectDisplay(id: display.id)
+                        } label: {
+                            HStack {
+                                Text("显示器 \(viewModel.availableDisplays.firstIndex(of: display).map { $0 + 1 } ?? 1) · \(display.width)x\(display.height)")
+                                if viewModel.selectedDisplayID == display.id {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    Label("显示器", systemImage: "display.2")
+                }
+            }
+        }
+
         ToolbarItemGroup(placement: .navigationBarTrailing) {
             if case .error = viewModel.state {
                 Button("重试") {
@@ -115,6 +148,7 @@ private struct StatusOverlay: View {
     let profile: VNCConnectionProfile
     let serverInfo: VNCServerInit?
     let lastUpdated: Date?
+    let displayDescription: String
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -133,6 +167,10 @@ private struct StatusOverlay: View {
             }
 
             Text("目标: \(profile.host):\(profile.port)")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+
+            Text(displayDescription)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
 

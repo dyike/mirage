@@ -22,6 +22,7 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
         let origin: CGPoint
         let imageSize: CGSize
         let remoteSize: CGSize
+        let remoteOrigin: CGPoint
 
         func convertToRemote(location: CGPoint) -> CGPoint? {
             let relative = CGPoint(
@@ -33,7 +34,7 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
                   relative.y < remoteSize.height else {
                 return nil
             }
-            return relative
+            return CGPoint(x: remoteOrigin.x + relative.x, y: remoteOrigin.y + relative.y)
         }
 
         var displayFrame: CGRect {
@@ -46,14 +47,19 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
 
     @Published private(set) var state: ViewState = .idle
     @Published private(set) var currentFrame: CGImage?
+    @Published private(set) var visibleFrame: CGImage?
     @Published private(set) var serverInfo: VNCServerInit?
     @Published private(set) var lastUpdated: Date?
     @Published var alertMessage: AlertMessage?
+    @Published private(set) var availableDisplays: [VNCDisplay] = []
+    @Published private(set) var selectedDisplayID: UInt32?
 
     private let client = VNCClient()
     private var connectionTask: Task<Void, Never>?
     private var frameTask: Task<Void, Never>?
+    private var displayTask: Task<Void, Never>?
     private var pointerState = PointerState()
+    private var hasUserSelectedDisplay = false
 
     private struct PointerState {
         var lastRemotePoint: CGPoint?
@@ -68,6 +74,7 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
         print("[VNCSession] deinit for \(profile.host):\(profile.port)")
         frameTask?.cancel()
         connectionTask?.cancel()
+        displayTask?.cancel()
         let currentClient = client
         Task { await currentClient.disconnect() }
     }
@@ -77,6 +84,31 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
         print("[VNCSession] connect requested for \(profile.host):\(profile.port)")
         state = .connecting
         alertMessage = nil
+        hasUserSelectedDisplay = false
+
+        displayTask = Task { [weak self] in
+            guard let self else { return }
+            let displayStream = await self.client.makeDisplayStream()
+            for await displays in displayStream {
+                await MainActor.run {
+                    let previousSelection = self.selectedDisplayID
+                    self.availableDisplays = displays
+                    if !self.hasUserSelectedDisplay {
+                        self.selectedDisplayID = self.preferredDisplayID(from: displays)
+                    } else if let selected = self.selectedDisplayID,
+                              displays.contains(where: { $0.id == selected }) == false {
+                        self.selectedDisplayID = self.preferredDisplayID(from: displays)
+                    }
+                    if previousSelection != self.selectedDisplayID {
+                        self.pointerState = PointerState()
+                    }
+                    self.refreshVisibleFrame()
+                }
+            }
+            await MainActor.run {
+                self.displayTask = nil
+            }
+        }
 
         frameTask = Task { [weak self] in
             guard let self else { return }
@@ -87,6 +119,7 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
                     await MainActor.run {
                         self.currentFrame = frame.image
                         self.lastUpdated = frame.timestamp
+                        self.refreshVisibleFrame()
                     }
                     print("[VNCSession] received frame at \(frame.timestamp)")
                 }
@@ -106,6 +139,7 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
                 await MainActor.run {
                     self.serverInfo = info
                     self.state = .connected
+                    self.refreshVisibleFrame()
                 }
                 print("[VNCSession] connected with framebuffer \(info.framebufferWidth)x\(info.framebufferHeight)")
             } catch {
@@ -124,10 +158,17 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
         connectionTask = nil
         frameTask?.cancel()
         frameTask = nil
+        displayTask?.cancel()
+        displayTask = nil
         pointerState = PointerState()
 
         Task { await client.disconnect() }
         state = .idle
+        currentFrame = nil
+        visibleFrame = nil
+        availableDisplays = []
+        selectedDisplayID = nil
+        hasUserSelectedDisplay = false
     }
 
     func handlePointer(location: CGPoint, in viewSize: CGSize, phase: DragPhase) {
@@ -160,11 +201,9 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
     }
 
     func displayMetrics(for viewSize: CGSize) -> RemoteDisplayMetrics? {
-        guard let serverInfo else { return nil }
-        let remoteSize = CGSize(
-            width: CGFloat(serverInfo.framebufferWidth),
-            height: CGFloat(serverInfo.framebufferHeight)
-        )
+        let rect = currentDisplayRect()
+        guard rect.width > 0, rect.height > 0 else { return nil }
+        let remoteSize = CGSize(width: rect.width, height: rect.height)
         guard remoteSize.width > 0, remoteSize.height > 0 else { return nil }
         let scale = min(viewSize.width / remoteSize.width, viewSize.height / remoteSize.height)
         let imageSize = CGSize(width: remoteSize.width * scale, height: remoteSize.height * scale)
@@ -172,7 +211,13 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
             x: (viewSize.width - imageSize.width) / 2,
             y: (viewSize.height - imageSize.height) / 2
         )
-        return RemoteDisplayMetrics(scale: scale, origin: origin, imageSize: imageSize, remoteSize: remoteSize)
+        return RemoteDisplayMetrics(
+            scale: scale,
+            origin: origin,
+            imageSize: imageSize,
+            remoteSize: remoteSize,
+            remoteOrigin: CGPoint(x: rect.origin.x, y: rect.origin.y)
+        )
     }
 
     private func handle(error: Error) async {
@@ -188,8 +233,132 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
             self.alertMessage = AlertMessage(title: "连接错误", message: message)
             self.state = .error(message)
             self.currentFrame = nil
+            self.visibleFrame = nil
+            self.availableDisplays = []
+            self.selectedDisplayID = nil
+            self.hasUserSelectedDisplay = false
             self.connectionTask = nil
             self.frameTask = nil
+            self.displayTask = nil
+        }
+    }
+
+    func selectDisplay(id: UInt32) {
+        selectedDisplayID = id
+        pointerState = PointerState()
+        hasUserSelectedDisplay = true
+        refreshVisibleFrame()
+        if let display = availableDisplays.first(where: { $0.id == id }) {
+            Task { [weak self] in
+                guard let self else { return }
+                let originX = max(0, display.x)
+                let originY = max(0, display.y)
+                let width = max(1, display.width)
+                let height = max(1, display.height)
+                let clampedX = UInt16(clamping: originX)
+                let clampedY = UInt16(clamping: originY)
+                let clampedWidth = UInt16(clamping: width)
+                let clampedHeight = UInt16(clamping: height)
+                try? await self.client.sendFramebufferUpdateRequest(
+                    incremental: false,
+                    x: clampedX,
+                    y: clampedY,
+                    width: clampedWidth,
+                    height: clampedHeight
+                )
+            }
+        }
+    }
+
+    func selectEntireDesktop() {
+        selectedDisplayID = nil
+        pointerState = PointerState()
+        hasUserSelectedDisplay = true
+        refreshVisibleFrame()
+        Task { [weak self] in
+            guard let self else { return }
+            let info = await self.client.serverInformation()
+            guard let info else { return }
+            try? await self.client.sendFramebufferUpdateRequest(
+                incremental: false,
+                x: 0,
+                y: 0,
+                width: info.framebufferWidth,
+                height: info.framebufferHeight
+            )
+        }
+    }
+
+    func selectedDisplayDescription() -> String {
+        guard let id = selectedDisplayID,
+              let display = availableDisplays.first(where: { $0.id == id }) else {
+            if let serverInfo {
+                return "整桌面 · \(serverInfo.framebufferWidth)x\(serverInfo.framebufferHeight)"
+            }
+            return "整桌面"
+        }
+        return "显示器 \(availableDisplays.firstIndex(of: display).map { $0 + 1 } ?? 1) · \(display.width)x\(display.height)"
+    }
+
+    private func currentDisplayRect() -> CGRect {
+        if let id = selectedDisplayID,
+           let display = availableDisplays.first(where: { $0.id == id }) {
+            return display.frame
+        }
+
+        if let serverInfo {
+            return CGRect(
+                x: 0,
+                y: 0,
+                width: Int(serverInfo.framebufferWidth),
+                height: Int(serverInfo.framebufferHeight)
+            )
+        }
+
+        return .zero
+    }
+
+    private func preferredDisplayID(from displays: [VNCDisplay]) -> UInt32? {
+        if let primary = displays.first(where: { $0.isPrimary }) {
+            return primary.id
+        }
+        return displays.first?.id
+    }
+
+    private func refreshVisibleFrame() {
+        guard let currentFrame else {
+            visibleFrame = nil
+            return
+        }
+        let rect = currentDisplayRect()
+        guard rect.width > 0, rect.height > 0 else {
+            visibleFrame = currentFrame
+            return
+        }
+        if rect.size == CGSize(width: currentFrame.width, height: currentFrame.height) {
+            visibleFrame = currentFrame
+            return
+        }
+        let originX = max(0, min(Int(rect.origin.x.rounded(.down)), currentFrame.width - 1))
+        let originY = max(0, min(Int(rect.origin.y.rounded(.down)), currentFrame.height - 1))
+        let maxWidth = currentFrame.width - originX
+        let maxHeight = currentFrame.height - originY
+        let targetWidth = max(0, min(Int(rect.width.rounded(.up)), maxWidth))
+        let targetHeight = max(0, min(Int(rect.height.rounded(.up)), maxHeight))
+        guard targetWidth > 0, targetHeight > 0 else {
+            visibleFrame = currentFrame
+            return
+        }
+        let cropRect = CGRect(
+            x: originX,
+            y: originY,
+            width: targetWidth,
+            height: targetHeight
+        )
+        if let cropped = currentFrame.cropping(to: cropRect) {
+            visibleFrame = cropped
+        } else {
+            visibleFrame = currentFrame
         }
     }
 

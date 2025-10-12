@@ -19,6 +19,8 @@ actor VNCClient {
     private var framebuffer: VNCFramebuffer?
     private var connectionState: ConnectionState = .idle
     private var framesContinuation: AsyncThrowingStream<VNCFrame, Error>.Continuation?
+    private var displays: [VNCDisplay] = []
+    private var displayContinuation: AsyncStream<[VNCDisplay]>.Continuation?
     private var receiveTask: Task<Void, Never>?
     private var profile: VNCConnectionProfile?
     private var serverInfo: VNCServerInit?
@@ -39,6 +41,13 @@ actor VNCClient {
     func makeFrameStream() -> AsyncThrowingStream<VNCFrame, Error> {
         AsyncThrowingStream { continuation in
             framesContinuation = continuation
+        }
+    }
+
+    func makeDisplayStream() -> AsyncStream<[VNCDisplay]> {
+        AsyncStream { continuation in
+            displayContinuation = continuation
+            continuation.yield(displays)
         }
     }
 
@@ -98,6 +107,19 @@ actor VNCClient {
         try await sendFramebufferUpdateRequest(incremental: false)
         log("Requested initial framebuffer update")
 
+        if displays.isEmpty {
+            let initialDisplay = VNCDisplay(
+                id: 0,
+                x: 0,
+                y: 0,
+                width: Int(serverInit.framebufferWidth),
+                height: Int(serverInit.framebufferHeight),
+                flags: 0
+            )
+            displays = [initialDisplay]
+            displayContinuation?.yield(displays)
+        }
+
         return serverInit
     }
 
@@ -111,6 +133,9 @@ actor VNCClient {
         connection = nil
         framesContinuation?.finish()
         framesContinuation = nil
+        displays = []
+        displayContinuation?.finish()
+        displayContinuation = nil
         framebuffer = nil
         serverInfo = nil
         profile = nil
@@ -148,6 +173,26 @@ actor VNCClient {
         appendBigEndian(requestHeight, to: &payload)
         try await send(payload)
     }
+
+    func sendSetDesktopSize(width: UInt16, height: UInt16, screens: [VNCDisplay]) async throws {
+        log("Sending SetDesktopSize request width=\(width) height=\(height) screens=\(screens.count)")
+        var payload = Data()
+        payload.append(251) // pseudo-encoding SetDesktopSize
+        payload.append(0)
+        appendBigEndian(width, to: &payload)
+        appendBigEndian(height, to: &payload)
+        appendBigEndian(UInt16(screens.count), to: &payload)
+        for screen in screens {
+            appendBigEndian(UInt32(screen.id), to: &payload)
+            appendBigEndian(Int16(truncatingIfNeeded: screen.x), to: &payload)
+            appendBigEndian(Int16(truncatingIfNeeded: screen.y), to: &payload)
+            appendBigEndian(UInt16(truncatingIfNeeded: screen.width), to: &payload)
+            appendBigEndian(UInt16(truncatingIfNeeded: screen.height), to: &payload)
+            appendBigEndian(UInt32(screen.flags), to: &payload)
+        }
+        try await send(payload)
+    }
+
     private func appendBigEndian<T: FixedWidthInteger>(_ value: T, to data: inout Data) {
         withUnsafeBytes(of: value.bigEndian) { buffer in
             data.append(contentsOf: buffer)
@@ -341,6 +386,9 @@ actor VNCClient {
         guard let nameLength = mutable.consumeUInt32() else {
             throw VNCClientError.protocolViolation("无法解析桌面名称长度")
         }
+        guard nameLength < 1_048_576 else {
+            throw VNCClientError.protocolViolation("桌面名称长度异常: \(nameLength)")
+        }
         log("Desktop name length=\(nameLength)")
         let nameData = try await receiveExactly(Int(nameLength))
         log("Desktop name data length=\(nameData.count)")
@@ -408,6 +456,8 @@ actor VNCClient {
             case 0: // Raw
                 log("Handling raw rect x=\(rect.x) y=\(rect.y) w=\(rect.width) h=\(rect.height)")
                 try await handleRawEncoding(rect: rect)
+            case Int32(bitPattern: 0xFFFFFEFF), Int32(bitPattern: 0xFFFFFEFE):
+                try await handleDesktopSize(rect: rect)
             default:
                 throw VNCClientError.protocolViolation("暂不支持的编码: \(rect.encoding)")
             }
@@ -430,6 +480,87 @@ actor VNCClient {
         let bytesToRead = Int(rect.width) * Int(rect.height) * bytesPerPixel
         let payload = try await receiveExactly(bytesToRead)
         framebuffer.update(rect: rect, payload: payload)
+    }
+
+    private func handleDesktopSize(rect: VNCFramebufferUpdateRect) async throws {
+        log("Handling desktop size update")
+        let header = try await receiveExactly(4)
+        log("Desktop size raw header bytes: \(header.map { String(format: "%02X", $0) }.joined(separator: " "))")
+        var headerCopy = header
+        guard let screenCount = headerCopy.consumeUInt16() else {
+            throw VNCClientError.protocolViolation("无法解析显示器数量")
+        }
+        _ = headerCopy.consumeUInt16() // padding
+        log("Desktop size reports \(screenCount) displays")
+
+        var newDisplays: [VNCDisplay] = []
+        for index in 0..<screenCount {
+            let entry = try await receiveExactly(16)
+            var entryCopy = entry
+            guard let identifier = entryCopy.consumeUInt32(),
+                  let xRaw = entryCopy.consumeInt16(),
+                  let yRaw = entryCopy.consumeInt16(),
+                  let width = entryCopy.consumeUInt16(),
+                  let height = entryCopy.consumeUInt16(),
+                  let flags = entryCopy.consumeUInt32() else {
+                continue
+            }
+
+            let display = VNCDisplay(
+                id: identifier,
+                x: Int(xRaw),
+                y: Int(yRaw),
+                width: Int(width),
+                height: Int(height),
+                flags: flags
+            )
+            newDisplays.append(display)
+            log("Display #\(index + 1): id=\(identifier) origin=(\(xRaw),\(yRaw)) size=\(width)x\(height) flags=0x\(String(flags, radix: 16))")
+        }
+
+        if newDisplays.count > 1 {
+            newDisplays.sort { lhs, rhs in
+                if lhs.y == rhs.y {
+                    return lhs.x < rhs.x
+                }
+                return lhs.y < rhs.y
+            }
+        }
+
+        if newDisplays.isEmpty {
+            let fallback = VNCDisplay(
+                id: 0,
+                x: Int(rect.x),
+                y: Int(rect.y),
+                width: Int(rect.width),
+                height: Int(rect.height),
+                flags: 0
+            )
+            newDisplays = [fallback]
+        }
+
+        displays = newDisplays
+        displayContinuation?.yield(newDisplays)
+
+        if let existingInfo = serverInfo {
+            let updatedInfo = VNCServerInit(
+                framebufferWidth: rect.width,
+                framebufferHeight: rect.height,
+                pixelFormat: existingInfo.pixelFormat,
+                desktopName: existingInfo.desktopName
+            )
+            serverInfo = updatedInfo
+        }
+
+        if framebuffer == nil || framebuffer?.width != Int(rect.width) || framebuffer?.height != Int(rect.height) {
+            let pixelFormat = framebuffer?.pixelFormat ?? VNCPixelFormat.clientPreferred
+            framebuffer = VNCFramebuffer(
+                width: Int(rect.width),
+                height: Int(rect.height),
+                pixelFormat: pixelFormat
+            )
+            latestFrame = nil
+        }
     }
 
     private func decodePixelFormat(from data: Data) throws -> VNCPixelFormat {
@@ -475,7 +606,18 @@ actor VNCClient {
 
     private func sendSetEncodings() async throws {
         let configuredEncodings = profile?.preferredEncodings ?? []
-        let encodings = configuredEncodings.isEmpty ? [Int32(0)] : configuredEncodings
+        var encodings = configuredEncodings
+        if encodings.isEmpty {
+            encodings = [Int32(0)]
+        }
+
+        let pseudoEncodings: [Int32] = [
+            Int32(bitPattern: 0xFFFFFEFF), // DesktopSize
+            Int32(bitPattern: 0xFFFFFEFE)  // ExtendedDesktopSize
+        ]
+        for pseudo in pseudoEncodings where !encodings.contains(pseudo) {
+            encodings.append(pseudo)
+        }
         var payload = Data()
         payload.append(2)
         payload.append(0)
@@ -536,11 +678,33 @@ actor VNCClient {
     private func finishWithError(_ error: Error) async {
         framesContinuation?.finish(throwing: error)
         framesContinuation = nil
+        displayContinuation?.finish()
+        displayContinuation = nil
         connection?.cancel()
         connection = nil
         framebuffer = nil
         connectionState = .disconnected
         latestFrame = nil
+        displays = []
         log("Finished with error: \(error)")
+    }
+
+    private func requestExtendedDesktopInfo() async throws {
+        guard let info = serverInfo else { return }
+        log("Requesting extended desktop info via SetDesktopSize")
+        do {
+            let fallbackDisplay = VNCDisplay(
+                id: 0,
+                x: 0,
+                y: 0,
+                width: Int(info.framebufferWidth),
+                height: Int(info.framebufferHeight),
+                flags: 1
+            )
+            let descriptors = displays.isEmpty ? [fallbackDisplay] : displays
+            try await sendSetDesktopSize(width: info.framebufferWidth, height: info.framebufferHeight, screens: descriptors)
+        } catch {
+            log("SetDesktopSize request failed: \(error)")
+        }
     }
 }

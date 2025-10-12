@@ -95,6 +95,23 @@ struct VNCFrame: Sendable {
     let timestamp: Date
 }
 
+struct VNCDisplay: Sendable, Identifiable, Equatable {
+    let id: UInt32
+    let x: Int
+    let y: Int
+    let width: Int
+    let height: Int
+    let flags: UInt32
+
+    var size: CGSize { CGSize(width: width, height: height) }
+
+    var frame: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+
+    var isPrimary: Bool {
+        (flags & 0x1) != 0
+    }
+}
+
 struct VNCFramebufferUpdateRect: Sendable {
     let x: UInt16
     let y: UInt16

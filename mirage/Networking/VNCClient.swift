@@ -25,10 +25,18 @@ actor VNCClient {
     private var profile: VNCConnectionProfile?
     private var serverInfo: VNCServerInit?
     private var isCancelled = false
+    private var updateRegion: FrameUpdateRegion?
 
     private let queue = DispatchQueue(label: "com.mirage.vnc.connection", qos: .userInitiated)
 
     private(set) var latestFrame: VNCFrame?
+
+    private struct FrameUpdateRegion {
+        let x: UInt16
+        let y: UInt16
+        let width: UInt16
+        let height: UInt16
+    }
 
     nonisolated private func log(_ message: String) {
         print("[VNCClient] \(message)")
@@ -140,6 +148,7 @@ actor VNCClient {
         serverInfo = nil
         profile = nil
         latestFrame = nil
+        updateRegion = nil
         connectionState = .disconnected
     }
 
@@ -162,15 +171,47 @@ actor VNCClient {
 
     func sendFramebufferUpdateRequest(incremental: Bool, x: UInt16 = 0, y: UInt16 = 0, width: UInt16? = nil, height: UInt16? = nil) async throws {
         guard let serverInfo else { return }
-        let requestWidth = width ?? serverInfo.framebufferWidth
-        let requestHeight = height ?? serverInfo.framebufferHeight
+
+        var regionX = x
+        var regionY = y
+        var regionWidth = width ?? serverInfo.framebufferWidth
+        var regionHeight = height ?? serverInfo.framebufferHeight
+
+        if incremental,
+           width == nil,
+           height == nil,
+           x == 0,
+           y == 0,
+           let storedRegion = updateRegion {
+            regionX = storedRegion.x
+            regionY = storedRegion.y
+            regionWidth = storedRegion.width
+            regionHeight = storedRegion.height
+        }
+
+        if !incremental {
+            if regionX == 0,
+               regionY == 0,
+               regionWidth == serverInfo.framebufferWidth,
+               regionHeight == serverInfo.framebufferHeight {
+                updateRegion = nil
+            } else {
+                updateRegion = FrameUpdateRegion(
+                    x: regionX,
+                    y: regionY,
+                    width: regionWidth,
+                    height: regionHeight
+                )
+            }
+        }
+
         var payload = Data()
         payload.append(3)
         payload.append(incremental ? 1 : 0)
-        appendBigEndian(x, to: &payload)
-        appendBigEndian(y, to: &payload)
-        appendBigEndian(requestWidth, to: &payload)
-        appendBigEndian(requestHeight, to: &payload)
+        appendBigEndian(regionX, to: &payload)
+        appendBigEndian(regionY, to: &payload)
+        appendBigEndian(regionWidth, to: &payload)
+        appendBigEndian(regionHeight, to: &payload)
         try await send(payload)
     }
 
@@ -686,6 +727,7 @@ actor VNCClient {
         connectionState = .disconnected
         latestFrame = nil
         displays = []
+        updateRegion = nil
         log("Finished with error: \(error)")
     }
 

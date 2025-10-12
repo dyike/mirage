@@ -103,6 +103,9 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
                     }
                     if previousSelection != self.selectedDisplayID {
                         self.pointerState = PointerState()
+                        if self.state == .connected {
+                            self.requestFramebufferForCurrentSelection()
+                        }
                     }
                     self.refreshVisibleFrame()
                 }
@@ -142,6 +145,7 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
                     self.serverInfo = info
                     self.state = .connected
                     self.refreshVisibleFrame()
+                    self.requestFramebufferForCurrentSelection()
                 }
                 print("[VNCSession] connected with framebuffer \(info.framebufferWidth)x\(info.framebufferHeight)")
             } catch {
@@ -274,26 +278,7 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
         zoomScale = 1.0
         panOffset = .zero
         refreshVisibleFrame()
-        if let display = availableDisplays.first(where: { $0.id == id }) {
-            Task { [weak self] in
-                guard let self else { return }
-                let originX = max(0, display.x)
-                let originY = max(0, display.y)
-                let width = max(1, display.width)
-                let height = max(1, display.height)
-                let clampedX = UInt16(clamping: originX)
-                let clampedY = UInt16(clamping: originY)
-                let clampedWidth = UInt16(clamping: width)
-                let clampedHeight = UInt16(clamping: height)
-                try? await self.client.sendFramebufferUpdateRequest(
-                    incremental: false,
-                    x: clampedX,
-                    y: clampedY,
-                    width: clampedWidth,
-                    height: clampedHeight
-                )
-            }
-        }
+        requestFramebufferForCurrentSelection()
     }
 
     func selectEntireDesktop() {
@@ -303,18 +288,7 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
         zoomScale = 1.0
         panOffset = .zero
         refreshVisibleFrame()
-        Task { [weak self] in
-            guard let self else { return }
-            let info = await self.client.serverInformation()
-            guard let info else { return }
-            try? await self.client.sendFramebufferUpdateRequest(
-                incremental: false,
-                x: 0,
-                y: 0,
-                width: info.framebufferWidth,
-                height: info.framebufferHeight
-            )
-        }
+        requestFramebufferForCurrentSelection()
     }
 
     func setZoom(scale: CGFloat) {
@@ -459,5 +433,44 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
         let rect = currentDisplayRect()
         guard rect.width > 0, rect.height > 0 else { return nil }
         return CGSize(width: rect.width, height: rect.height)
+    }
+
+    private func requestFramebufferForCurrentSelection() {
+        guard state == .connected else { return }
+
+        if let id = selectedDisplayID,
+           let display = availableDisplays.first(where: { $0.id == id }) {
+            let originX = max(0, display.x)
+            let originY = max(0, display.y)
+            let width = max(1, display.width)
+            let height = max(1, display.height)
+            Task { [weak self] in
+                guard let self else { return }
+                let clampedX = UInt16(clamping: originX)
+                let clampedY = UInt16(clamping: originY)
+                let clampedWidth = UInt16(clamping: width)
+                let clampedHeight = UInt16(clamping: height)
+                try? await self.client.sendFramebufferUpdateRequest(
+                    incremental: false,
+                    x: clampedX,
+                    y: clampedY,
+                    width: clampedWidth,
+                    height: clampedHeight
+                )
+            }
+        } else {
+            Task { [weak self] in
+                guard let self else { return }
+                let info = await self.client.serverInformation()
+                guard let info else { return }
+                try? await self.client.sendFramebufferUpdateRequest(
+                    incremental: false,
+                    x: 0,
+                    y: 0,
+                    width: info.framebufferWidth,
+                    height: info.framebufferHeight
+                )
+            }
+        }
     }
 }

@@ -148,7 +148,7 @@ struct VNCSessionView: View {
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
         ToolbarItem(placement: .navigationBarLeading) {
-            if viewModel.availableDisplays.count > 1 {
+            if viewModel.state == .connected {
                 Menu {
                     Button {
                         viewModel.selectEntireDesktop()
@@ -161,14 +161,19 @@ struct VNCSessionView: View {
                         }
                     }
                     Divider()
-                    ForEach(viewModel.availableDisplays) { display in
-                        Button {
-                            viewModel.selectDisplay(id: display.id)
-                        } label: {
-                            HStack {
-                                Text("显示器 \(viewModel.availableDisplays.firstIndex(of: display).map { $0 + 1 } ?? 1) · \(display.width)x\(display.height)")
-                                if viewModel.selectedDisplayID == display.id {
-                                    Image(systemName: "checkmark")
+                    if viewModel.availableDisplays.isEmpty {
+                        Text("暂无其他显示器")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(viewModel.availableDisplays) { display in
+                            Button {
+                                viewModel.selectDisplay(id: display.id)
+                            } label: {
+                                HStack {
+                                    Text("显示器 \(viewModel.availableDisplays.firstIndex(of: display).map { $0 + 1 } ?? 1) · \(display.width)x\(display.height)")
+                                    if viewModel.selectedDisplayID == display.id {
+                                        Image(systemName: "checkmark")
+                                    }
                                 }
                             }
                         }

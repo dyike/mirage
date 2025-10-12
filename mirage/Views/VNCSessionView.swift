@@ -4,6 +4,7 @@ struct VNCSessionView: View {
     @ObservedObject var viewModel: VNCSessionViewModel
     @State private var isDragging = false
     @State private var baseZoomScale: CGFloat = 1.0
+    @State private var isTextInputActive = false
 
     var body: some View {
         GeometryReader { geometry in
@@ -27,8 +28,17 @@ struct VNCSessionView: View {
                 )
 
                 KeyboardCaptureView(
+                    isEnabled: !isTextInputActive,
                     onKeyDown: { viewModel.sendKeyEvent(key: $0, isDown: true) },
                     onKeyUp: { viewModel.sendKeyEvent(key: $0, isDown: false) }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .allowsHitTesting(false)
+
+                TextInputCaptureView(
+                    isFirstResponder: $isTextInputActive,
+                    onInsertText: { viewModel.sendText($0) },
+                    onDeleteBackward: { viewModel.sendBackspace() }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .allowsHitTesting(false)
@@ -50,6 +60,9 @@ struct VNCSessionView: View {
         }
         .onChange(of: viewModel.zoomScale) { newValue in
             baseZoomScale = newValue
+        }
+        .onChange(of: viewModel.id) { _ in
+            isTextInputActive = false
         }
     }
 
@@ -115,6 +128,11 @@ struct VNCSessionView: View {
         }
 
         ToolbarItemGroup(placement: .navigationBarTrailing) {
+            Button {
+                isTextInputActive.toggle()
+            } label: {
+                Image(systemName: "keyboard")
+            }
             if case .error = viewModel.state {
                 Button("重试") {
                     viewModel.connect()

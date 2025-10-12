@@ -202,6 +202,27 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
         }
     }
 
+    func sendText(_ text: String) {
+        guard !text.isEmpty else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            for scalar in text.unicodeScalars {
+                let value = UInt32(scalar.value)
+                try? await self.client.sendKeyEvent(key: value, down: true)
+                try? await self.client.sendKeyEvent(key: value, down: false)
+            }
+        }
+    }
+
+    func sendBackspace() {
+        Task { [weak self] in
+            guard let self else { return }
+            let backspace: UInt32 = 0xFF08
+            try? await self.client.sendKeyEvent(key: backspace, down: true)
+            try? await self.client.sendKeyEvent(key: backspace, down: false)
+        }
+    }
+
     func displayMetrics(for viewSize: CGSize) -> RemoteDisplayMetrics? {
         let rect = currentDisplayRect()
         guard rect.width > 0, rect.height > 0 else { return nil }

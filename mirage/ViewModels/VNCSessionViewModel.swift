@@ -324,6 +324,45 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
         panOffset = .zero
     }
 
+    func panLimits(for viewSize: CGSize) -> CGPoint {
+        guard viewSize.width > 0, viewSize.height > 0,
+              let remoteSize = remoteDisplaySize(),
+              remoteSize.width > 0, remoteSize.height > 0 else {
+            return .zero
+        }
+
+        let baseScale = min(viewSize.width / remoteSize.width, viewSize.height / remoteSize.height)
+        let appliedScale = baseScale * zoomScale
+        let imageWidth = remoteSize.width * appliedScale
+        let imageHeight = remoteSize.height * appliedScale
+
+        let limitX = max(0, (imageWidth - viewSize.width) / 2)
+        let limitY = max(0, (imageHeight - viewSize.height) / 2)
+        return CGPoint(x: limitX, y: limitY)
+    }
+
+    func canPan(in viewSize: CGSize) -> Bool {
+        let limits = panLimits(for: viewSize)
+        return limits.x > 0 || limits.y > 0
+    }
+
+    func updatePan(initialOffset: CGPoint, translation: CGSize, in viewSize: CGSize) {
+        let limits = panLimits(for: viewSize)
+        guard limits.x > 0 || limits.y > 0 else {
+            panOffset = .zero
+            return
+        }
+
+        let proposed = CGPoint(
+            x: initialOffset.x + translation.width,
+            y: initialOffset.y + translation.height
+        )
+
+        let clampedX = min(max(proposed.x, -limits.x), limits.x)
+        let clampedY = min(max(proposed.y, -limits.y), limits.y)
+        panOffset = CGPoint(x: clampedX, y: clampedY)
+    }
+
     func selectedDisplayDescription() -> String {
         guard let id = selectedDisplayID,
               let display = availableDisplays.first(where: { $0.id == id }) else {
@@ -357,6 +396,19 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
         if let primary = displays.first(where: { $0.isPrimary }) {
             return primary.id
         }
+
+        if let originDisplay = displays.first(where: { $0.frame.contains(CGPoint.zero) }) {
+            return originDisplay.id
+        }
+
+        if let largestDisplay = displays.max(by: { lhs, rhs in
+            let lhsArea = lhs.width * lhs.height
+            let rhsArea = rhs.width * rhs.height
+            return lhsArea < rhsArea
+        }) {
+            return largestDisplay.id
+        }
+
         return displays.first?.id
     }
 
@@ -401,5 +453,11 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
         case began
         case changed
         case ended
+    }
+
+    private func remoteDisplaySize() -> CGSize? {
+        let rect = currentDisplayRect()
+        guard rect.width > 0, rect.height > 0 else { return nil }
+        return CGSize(width: rect.width, height: rect.height)
     }
 }

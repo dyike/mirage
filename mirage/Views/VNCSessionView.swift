@@ -5,9 +5,13 @@ struct VNCSessionView: View {
     @State private var isDragging = false
     @State private var baseZoomScale: CGFloat = 1.0
     @State private var isTextInputActive = false
+    @State private var panGestureInitialOffset: CGPoint = .zero
+    @State private var isPanGestureActive = false
+    @State private var isPanModeEnabled = false
 
     var body: some View {
         GeometryReader { geometry in
+            let canPan = viewModel.canPan(in: geometry.size)
             ZStack(alignment: .topLeading) {
                 Color.black
                     .ignoresSafeArea()
@@ -42,12 +46,44 @@ struct VNCSessionView: View {
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .allowsHitTesting(false)
+
+                if viewModel.state == .connected {
+                    VStack {
+                        Spacer()
+                        HStack {
+                            Spacer()
+                            ZoomControl(
+                                zoomScale: viewModel.zoomScale,
+                                setZoom: { scale in
+                                    viewModel.setZoom(scale: scale)
+                                    if !viewModel.canPan(in: geometry.size) {
+                                        isPanModeEnabled = false
+                                    }
+                                },
+                                isPanModeEnabled: $isPanModeEnabled,
+                                canPan: canPan
+                            )
+                        }
+                        .padding()
+                    }
+                }
             }
             .contentShape(Rectangle())
             .gesture(
-                dragGesture(in: geometry.size)
+                dragGesture(in: geometry.size, canPan: canPan)
                     .simultaneously(with: magnificationGesture())
             )
+            .onChange(of: canPan) { newValue in
+                if !newValue {
+                    isPanModeEnabled = false
+                    isPanGestureActive = false
+                }
+            }
+            .onChange(of: isPanModeEnabled) { newValue in
+                if !newValue {
+                    isPanGestureActive = false
+                }
+            }
         }
         .navigationTitle(viewModel.profile.name)
         .navigationBarTitleDisplayMode(.inline)
@@ -66,19 +102,35 @@ struct VNCSessionView: View {
         }
     }
 
-    private func dragGesture(in viewSize: CGSize) -> some Gesture {
+    private func dragGesture(in viewSize: CGSize, canPan: Bool) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
-                if !isDragging {
-                    isDragging = true
-                    viewModel.handlePointer(location: value.location, in: viewSize, phase: .began)
+                if isPanModeEnabled, canPan {
+                    if !isPanGestureActive {
+                        isPanGestureActive = true
+                        panGestureInitialOffset = viewModel.panOffset
+                    }
+                    viewModel.updatePan(
+                        initialOffset: panGestureInitialOffset,
+                        translation: value.translation,
+                        in: viewSize
+                    )
                 } else {
-                    viewModel.handlePointer(location: value.location, in: viewSize, phase: .changed)
+                    if !isDragging {
+                        isDragging = true
+                        viewModel.handlePointer(location: value.location, in: viewSize, phase: .began)
+                    } else {
+                        viewModel.handlePointer(location: value.location, in: viewSize, phase: .changed)
+                    }
                 }
             }
             .onEnded { value in
-                viewModel.handlePointer(location: value.location, in: viewSize, phase: .ended)
-                isDragging = false
+                if isPanModeEnabled, canPan {
+                    isPanGestureActive = false
+                } else {
+                    viewModel.handlePointer(location: value.location, in: viewSize, phase: .ended)
+                    isDragging = false
+                }
             }
     }
 
@@ -158,6 +210,63 @@ private struct RemoteDesktopImage: View {
             .position(x: frame.midX, y: frame.midY)
             .shadow(radius: 4, y: 2)
             .transition(.opacity.combined(with: .scale))
+    }
+}
+
+private struct ZoomControl: View {
+    let zoomScale: CGFloat
+    let setZoom: (CGFloat) -> Void
+    @Binding var isPanModeEnabled: Bool
+    let canPan: Bool
+
+    private var sliderBinding: Binding<CGFloat> {
+        Binding(
+            get: { zoomScale },
+            set: { value in setZoom(value) }
+        )
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button {
+                let newValue = max(1.0, zoomScale - 0.25)
+                setZoom(newValue)
+            } label: {
+                Image(systemName: "minus.magnifyingglass")
+            }
+
+            Slider(value: sliderBinding, in: 1.0...4.0, step: 0.05)
+                .frame(width: 160)
+
+            Button {
+                let newValue = min(4.0, zoomScale + 0.25)
+                setZoom(newValue)
+            } label: {
+                Image(systemName: "plus.magnifyingglass")
+            }
+
+            Button {
+                if canPan {
+                    isPanModeEnabled.toggle()
+                }
+            } label: {
+                Image(systemName: isPanModeEnabled ? "hand.draw.fill" : "hand.draw")
+            }
+            .buttonStyle(.borderless)
+            .padding(.leading, 4)
+            .contentShape(Rectangle())
+            .accessibilityLabel("拖动视图")
+            .accessibilityValue(isPanModeEnabled ? "已开启" : "未开启")
+            .accessibilityHint("开启后可拖动浏览放大后的画面")
+            .opacity(canPan ? 1.0 : 0.4)
+            .disabled(!canPan)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(.ultraThinMaterial, in: Capsule())
+        .shadow(radius: 8, y: 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("缩放控制")
     }
 }
 

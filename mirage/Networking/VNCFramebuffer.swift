@@ -16,15 +16,37 @@ final class VNCFramebuffer {
 
     func update(rect: VNCFramebufferUpdateRect, payload: Data) {
         let bytesPerPixel = pixelFormat.bytesPerPixel
+        guard bytesPerPixel > 0 else { return }
+
+        let rectWidth = Int(rect.width)
+        let rectHeight = Int(rect.height)
+        let originX = Int(rect.x)
+        let originY = Int(rect.y)
+
+        guard rectWidth > 0, rectHeight > 0 else { return }
+
+        let expectedBytes = rectWidth * rectHeight * bytesPerPixel
+        guard payload.count >= expectedBytes else { return }
+
+        let maxCopyWidth = min(rectWidth, max(0, width - originX))
+        let maxCopyHeight = min(rectHeight, max(0, height - originY))
+        guard maxCopyWidth > 0, maxCopyHeight > 0 else { return }
+
         let totalWidth = width
+
         payload.withUnsafeBytes { srcPtr in
             storage.withUnsafeMutableBytes { dstPtr in
                 guard let srcBase = srcPtr.baseAddress, let dstBase = dstPtr.baseAddress else { return }
-                for row in 0..<Int(rect.height) {
-                    let destinationRow = Int(rect.y) + row
-                    let destinationOffset = (destinationRow * totalWidth + Int(rect.x)) * bytesPerPixel
-                    let sourceOffset = row * Int(rect.width) * bytesPerPixel
-                    memcpy(dstBase.advanced(by: destinationOffset), srcBase.advanced(by: sourceOffset), Int(rect.width) * bytesPerPixel)
+
+                for row in 0..<maxCopyHeight {
+                    let destinationRow = originY + row
+                    let destinationOffset = (destinationRow * totalWidth + originX) * bytesPerPixel
+                    let sourceOffset = row * rectWidth * bytesPerPixel
+                    memcpy(
+                        dstBase.advanced(by: destinationOffset),
+                        srcBase.advanced(by: sourceOffset),
+                        maxCopyWidth * bytesPerPixel
+                    )
                 }
             }
         }

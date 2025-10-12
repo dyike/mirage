@@ -211,9 +211,9 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
         Task { [weak self] in
             guard let self else { return }
             for scalar in text.unicodeScalars {
-                let value = UInt32(scalar.value)
-                try? await self.client.sendKeyEvent(key: value, down: true)
-                try? await self.client.sendKeyEvent(key: value, down: false)
+                guard let keysym = self.keysym(forTextScalar: scalar) else { continue }
+                try? await self.client.sendKeyEvent(key: keysym, down: true)
+                try? await self.client.sendKeyEvent(key: keysym, down: false)
             }
         }
     }
@@ -471,6 +471,23 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
                     height: info.framebufferHeight
                 )
             }
+        }
+    }
+
+    private func keysym(forTextScalar scalar: UnicodeScalar) -> UInt32? {
+        switch scalar.value {
+        case 0x0008:
+            return 0xFF08
+        case 0x0009:
+            return 0xFF09
+        case 0x000A, 0x000D:
+            return 0xFF0D
+        case 0x001B:
+            return 0xFF1B
+        case 0x007F:
+            return 0xFFFF
+        default:
+            return UInt32(scalar.value)
         }
     }
 }

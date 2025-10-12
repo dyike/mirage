@@ -53,6 +53,8 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
     @Published var alertMessage: AlertMessage?
     @Published private(set) var availableDisplays: [VNCDisplay] = []
     @Published private(set) var selectedDisplayID: UInt32?
+    @Published private(set) var zoomScale: CGFloat = 1.0
+    @Published private(set) var panOffset: CGPoint = .zero
 
     private let client = VNCClient()
     private var connectionTask: Task<Void, Never>?
@@ -205,14 +207,15 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
         guard rect.width > 0, rect.height > 0 else { return nil }
         let remoteSize = CGSize(width: rect.width, height: rect.height)
         guard remoteSize.width > 0, remoteSize.height > 0 else { return nil }
-        let scale = min(viewSize.width / remoteSize.width, viewSize.height / remoteSize.height)
-        let imageSize = CGSize(width: remoteSize.width * scale, height: remoteSize.height * scale)
+        let baseScale = min(viewSize.width / remoteSize.width, viewSize.height / remoteSize.height)
+        let appliedScale = baseScale * zoomScale
+        let imageSize = CGSize(width: remoteSize.width * appliedScale, height: remoteSize.height * appliedScale)
         let origin = CGPoint(
-            x: (viewSize.width - imageSize.width) / 2,
-            y: (viewSize.height - imageSize.height) / 2
+            x: (viewSize.width - imageSize.width) / 2 + panOffset.x,
+            y: (viewSize.height - imageSize.height) / 2 + panOffset.y
         )
         return RemoteDisplayMetrics(
-            scale: scale,
+            scale: appliedScale,
             origin: origin,
             imageSize: imageSize,
             remoteSize: remoteSize,
@@ -247,6 +250,8 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
         selectedDisplayID = id
         pointerState = PointerState()
         hasUserSelectedDisplay = true
+        zoomScale = 1.0
+        panOffset = .zero
         refreshVisibleFrame()
         if let display = availableDisplays.first(where: { $0.id == id }) {
             Task { [weak self] in
@@ -274,6 +279,8 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
         selectedDisplayID = nil
         pointerState = PointerState()
         hasUserSelectedDisplay = true
+        zoomScale = 1.0
+        panOffset = .zero
         refreshVisibleFrame()
         Task { [weak self] in
             guard let self else { return }
@@ -287,6 +294,13 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
                 height: info.framebufferHeight
             )
         }
+    }
+
+    func setZoom(scale: CGFloat) {
+        let clamped = max(1.0, min(4.0, scale))
+        guard abs(clamped - zoomScale) > 0.001 else { return }
+        zoomScale = clamped
+        panOffset = .zero
     }
 
     func selectedDisplayDescription() -> String {

@@ -3,6 +3,7 @@ import SwiftUI
 struct VNCSessionView: View {
     @ObservedObject var viewModel: VNCSessionViewModel
     @State private var isDragging = false
+    @State private var baseZoomScale: CGFloat = 1.0
 
     var body: some View {
         GeometryReader { geometry in
@@ -24,15 +25,31 @@ struct VNCSessionView: View {
                     lastUpdated: viewModel.lastUpdated,
                     displayDescription: viewModel.selectedDisplayDescription()
                 )
+
+                KeyboardCaptureView(
+                    onKeyDown: { viewModel.sendKeyEvent(key: $0, isDown: true) },
+                    onKeyUp: { viewModel.sendKeyEvent(key: $0, isDown: false) }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .allowsHitTesting(false)
             }
             .contentShape(Rectangle())
-            .gesture(dragGesture(in: geometry.size))
+            .gesture(
+                dragGesture(in: geometry.size)
+                    .simultaneously(with: magnificationGesture())
+            )
         }
         .navigationTitle(viewModel.profile.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbarContent }
         .alert(item: $viewModel.alertMessage) { alert in
             Alert(title: Text(alert.title), message: Text(alert.message), dismissButton: .default(Text("好的")))
+        }
+        .onAppear {
+            baseZoomScale = viewModel.zoomScale
+        }
+        .onChange(of: viewModel.zoomScale) { newValue in
+            baseZoomScale = newValue
         }
     }
 
@@ -49,6 +66,17 @@ struct VNCSessionView: View {
             .onEnded { value in
                 viewModel.handlePointer(location: value.location, in: viewSize, phase: .ended)
                 isDragging = false
+            }
+    }
+
+    private func magnificationGesture() -> some Gesture {
+        MagnificationGesture()
+            .onChanged { value in
+                let newScale = baseZoomScale * value
+                viewModel.setZoom(scale: newScale)
+            }
+            .onEnded { _ in
+                baseZoomScale = viewModel.zoomScale
             }
     }
 

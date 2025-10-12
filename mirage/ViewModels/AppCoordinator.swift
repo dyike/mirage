@@ -30,7 +30,13 @@ final class AppCoordinator: ObservableObject {
 
     private func loadInitialData() {
         connections = [
-            VNCConnectionProfile(name: "示例服务器", host: "192.168.5.82", port: 5900, requiresPassword: false)
+            VNCConnectionProfile(
+                name: "示例服务器",
+                host: "192.168.5.82",
+                port: 5900,
+                requiresPassword: true,
+                password: "1122yf"
+            )
         ]
     }
 }

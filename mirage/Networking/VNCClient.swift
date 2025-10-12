@@ -28,6 +28,10 @@ actor VNCClient {
 
     private(set) var latestFrame: VNCFrame?
 
+    nonisolated private func log(_ message: String) {
+        print("[VNCClient] \(message)")
+    }
+
     func currentState() -> ConnectionState {
         connectionState
     }
@@ -47,6 +51,7 @@ actor VNCClient {
     }
 
     func connect(with profile: VNCConnectionProfile) async throws -> VNCServerInit {
+        log("Begin connect to \(profile.host):\(profile.port) requiresPassword=\(profile.requiresPassword)")
         switch connectionState {
         case .idle, .disconnected:
             break
@@ -57,6 +62,7 @@ actor VNCClient {
         isCancelled = false
         connectionState = .connecting
         self.profile = profile
+        log("Creating NWConnection")
 
         let nwConnection = NWConnection(
             host: NWEndpoint.Host(profile.host),
@@ -66,7 +72,9 @@ actor VNCClient {
         connection = nwConnection
 
         try await startConnection(nwConnection)
+        log("TCP connection ready, performing handshake")
         let serverInit = try await performHandshake()
+        log("Handshake complete: framebuffer=\(serverInit.framebufferWidth)x\(serverInit.framebufferHeight) name=\(serverInit.desktopName)")
 
         connectionState = .connected(serverInit)
         serverInfo = serverInit
@@ -79,18 +87,22 @@ actor VNCClient {
         receiveTask = Task { [weak self] in
             guard let self else { return }
             do {
+                await self.log("Start message loop")
                 try await self.messageLoop()
             } catch {
+                await self.log("Message loop error: \(error)")
                 await self.finishWithError(error)
             }
         }
 
         try await sendFramebufferUpdateRequest(incremental: false)
+        log("Requested initial framebuffer update")
 
         return serverInit
     }
 
     func disconnect() async {
+        log("Disconnect requested")
         isCancelled = true
         connectionState = .disconnecting
         receiveTask?.cancel()
@@ -153,6 +165,7 @@ actor VNCClient {
                 guard !didResume else { return }
                 didResume = true
                 connection.stateUpdateHandler = nil
+                log("NWConnection state ready")
                 continuation.resume(returning: ())
             }
 
@@ -160,10 +173,11 @@ actor VNCClient {
                 guard !didResume else { return }
                 didResume = true
                 connection.stateUpdateHandler = nil
+                log("NWConnection state failed: \(error)")
                 continuation.resume(throwing: error)
             }
 
-            connection.stateUpdateHandler = { state in
+            connection.stateUpdateHandler = { [self] state in
                 switch state {
                 case .ready:
                     resumeSuccess()
@@ -172,11 +186,13 @@ actor VNCClient {
                 case .cancelled:
                     resumeFailure(VNCClientError.connectionClosed)
                 default:
+                    log("NWConnection state transition: \(state)")
                     break
                 }
             }
 
             connection.start(queue: queue)
+            log("NWConnection started")
         }
     }
 
@@ -191,7 +207,10 @@ actor VNCClient {
             throw VNCClientError.handshakeFailed("服务器返回的版本号无效")
         }
 
+        log("Server protocol version: \(serverVersion)")
+
         try await send(Data(Constants.protocolVersion.utf8))
+        log("Sent client protocol version: \(Constants.protocolVersion.trimmingCharacters(in: .whitespacesAndNewlines))")
 
         let versionComponents = serverVersion.split(separator: " ")
         let versionString = versionComponents.last ?? "003.003"
@@ -200,9 +219,10 @@ actor VNCClient {
         let minor = versionNumbers.dropFirst().first ?? 3
 
         let securityType = try await negotiateSecurity(major: major, minor: minor)
-        if securityType == 2 {
+        if securityType != 1 && securityType != 2 {
             throw VNCClientError.unsupportedSecurityType
         }
+        log("Negotiated security type: \(securityType)")
 
         if minor >= 7 {
             try await expectSecurityResult()
@@ -225,25 +245,68 @@ actor VNCClient {
                 let message = String(data: messageData, encoding: .utf8) ?? "未知原因"
                 throw VNCClientError.handshakeFailed(message)
             }
-            guard securityTypeRaw == 1 else {
+            log("Legacy security type: \(securityTypeRaw)")
+            switch securityTypeRaw {
+            case 1:
+                return 1
+            case 2:
+                log("Server requested VNC authentication")
+                try await performVNCAuthentication()
+                return 2
+            default:
                 throw VNCClientError.unsupportedSecurityType
             }
-            return 1
         default:
             let numberTypesData = try await receiveExactly(1)
             guard let numberOfTypes = numberTypesData.first, numberOfTypes > 0 else {
                 throw VNCClientError.handshakeFailed("服务器未提供可用的安全类型")
             }
             let typesData = try await receiveExactly(Int(numberOfTypes))
+            log("Server security types: \(typesData.map { String($0) }.joined(separator: ","))")
+            let requiresPassword = profile?.requiresPassword ?? false
+            let hasPassword = (profile?.password?.isEmpty == false)
+
+            if (requiresPassword || hasPassword), typesData.contains(2) {
+                log("Selecting security type 2 with password")
+                try await send(Data([2]))
+                try await performVNCAuthentication()
+                return 2
+            }
+
             if typesData.contains(1) {
+                log("Selecting security type 1 (none)")
                 try await send(Data([1]))
                 return 1
-            } else if typesData.contains(2) {
-                throw VNCClientError.authenticationRequired
-            } else {
-                throw VNCClientError.unsupportedSecurityType
             }
+
+            if typesData.contains(2) {
+                guard hasPassword else {
+                    throw VNCClientError.authenticationRequired
+                }
+                log("Fallback to security type 2 with provided password")
+                try await send(Data([2]))
+                try await performVNCAuthentication()
+                return 2
+            }
+
+            throw VNCClientError.unsupportedSecurityType
         }
+    }
+
+    private func performVNCAuthentication() async throws {
+        guard let password = profile?.password, !password.isEmpty else {
+            throw VNCClientError.authenticationRequired
+        }
+        log("Waiting for authentication challenge")
+        let challenge = try await receiveExactly(16)
+        let response: Data
+        do {
+            response = try VNCAuthentication.makeResponse(password: password, challenge: challenge)
+        } catch {
+            throw VNCClientError.protocolViolation("认证数据解析失败")
+        }
+        log("Sending authentication response")
+        try await send(response)
     }
 
     private func expectSecurityResult() async throws {
@@ -256,25 +319,33 @@ actor VNCClient {
             let message = String(data: messageData, encoding: .utf8) ?? "服务器拒绝连接"
             throw VNCClientError.handshakeFailed(message)
         }
+        log("Security result accepted")
     }
 
     private func receiveServerInit() async throws -> VNCServerInit {
+        log("Waiting for ServerInit header")
         let headerData = try await receiveExactly(24)
+        log("ServerInit header length=\(headerData.count) bytes: \(headerData.map { String(format: "%02X", $0) }.joined(separator: " "))")
         var mutable = headerData
         guard let width = mutable.consumeUInt16(),
               let height = mutable.consumeUInt16() else {
             throw VNCClientError.protocolViolation("无法解析帧缓冲尺寸")
         }
+        log("Server framebuffer size \(width)x\(height)")
 
         guard let pixelBytes = mutable.consume(count: 16) else {
             throw VNCClientError.protocolViolation("无法解析像素格式")
         }
         _ = try decodePixelFormat(from: pixelBytes) // 记录服务器提供的格式，后续使用客户端偏好格式
 
-        let nameLengthData = try await receiveExactly(4)
-        let nameLength = nameLengthData.withUnsafeBytes { $0.load(as: UInt32.self).bigEndian }
+        guard let nameLength = mutable.consumeUInt32() else {
+            throw VNCClientError.protocolViolation("无法解析桌面名称长度")
+        }
+        log("Desktop name length=\(nameLength)")
         let nameData = try await receiveExactly(Int(nameLength))
+        log("Desktop name data length=\(nameData.count)")
         let name = String(data: nameData, encoding: .utf8) ?? "Unnamed"
+        log("Server desktop name: \(name)")
 
         try await sendSetPixelFormat()
         try await sendSetEncodings()
@@ -319,6 +390,8 @@ actor VNCClient {
             return
         }
 
+        log("Framebuffer update contains \(numberRects) rects")
+
         for _ in 0..<numberRects {
             let rectHeader = try await receiveExactly(12)
             var dataCopy = rectHeader
@@ -333,6 +406,7 @@ actor VNCClient {
             let rect = VNCFramebufferUpdateRect(x: x, y: y, width: width, height: height, encoding: encoding)
             switch rect.encoding {
             case 0: // Raw
+                log("Handling raw rect x=\(rect.x) y=\(rect.y) w=\(rect.width) h=\(rect.height)")
                 try await handleRawEncoding(rect: rect)
             default:
                 throw VNCClientError.protocolViolation("暂不支持的编码: \(rect.encoding)")
@@ -343,9 +417,11 @@ actor VNCClient {
             let frame = VNCFrame(image: image, timestamp: Date())
             latestFrame = frame
             framesContinuation?.yield(frame)
+            log("Delivered frame at \(frame.timestamp)")
         }
 
         try await sendFramebufferUpdateRequest(incremental: true)
+        log("Requested incremental framebuffer update")
     }
 
     private func handleRawEncoding(rect: VNCFramebufferUpdateRect) async throws {
@@ -415,6 +491,7 @@ actor VNCClient {
         buffer.reserveCapacity(length)
         while buffer.count < length {
             let chunk = try await receive(max: length - buffer.count)
+            log("receiveExactly chunk size=\(chunk.count) target=\(length)")
             if chunk.isEmpty {
                 throw VNCClientError.connectionClosed
             }
@@ -427,6 +504,11 @@ actor VNCClient {
         guard let connection else { throw VNCClientError.connectionClosed }
         return try await withCheckedThrowingContinuation { continuation in
             connection.receive(minimumIncompleteLength: 1, maximumLength: length) { data, _, isComplete, error in
+                if let data, !data.isEmpty {
+                    self.log("NWConnection receive delivered \(data.count) bytes (isComplete=\(isComplete))")
+                } else {
+                    self.log("NWConnection receive delivered no data (isComplete=\(isComplete))")
+                }
                 if let error {
                     continuation.resume(throwing: error)
                 } else if let data, !data.isEmpty {
@@ -459,5 +541,6 @@ actor VNCClient {
         framebuffer = nil
         connectionState = .disconnected
         latestFrame = nil
+        log("Finished with error: \(error)")
     }
 }

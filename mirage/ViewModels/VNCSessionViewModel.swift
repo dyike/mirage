@@ -65,6 +65,7 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
     }
 
     deinit {
+        print("[VNCSession] deinit for \(profile.host):\(profile.port)")
         frameTask?.cancel()
         connectionTask?.cancel()
         let currentClient = client
@@ -73,11 +74,13 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
 
     func connect() {
         guard connectionTask == nil else { return }
+        print("[VNCSession] connect requested for \(profile.host):\(profile.port)")
         state = .connecting
         alertMessage = nil
 
         frameTask = Task { [weak self] in
             guard let self else { return }
+            print("[VNCSession] frame stream started")
             let frameStream = await self.client.makeFrameStream()
             do {
                 for try await frame in frameStream {
@@ -85,6 +88,7 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
                         self.currentFrame = frame.image
                         self.lastUpdated = frame.timestamp
                     }
+                    print("[VNCSession] received frame at \(frame.timestamp)")
                 }
             } catch {
                 await self.handle(error: error)
@@ -92,6 +96,7 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
             await MainActor.run {
                 self.frameTask = nil
             }
+            print("[VNCSession] frame stream ended")
         }
 
         connectionTask = Task { [weak self] in
@@ -102,16 +107,19 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
                     self.serverInfo = info
                     self.state = .connected
                 }
+                print("[VNCSession] connected with framebuffer \(info.framebufferWidth)x\(info.framebufferHeight)")
             } catch {
                 await self.handle(error: error)
             }
             await MainActor.run {
                 self.connectionTask = nil
             }
+            print("[VNCSession] connection task completed")
         }
     }
 
     func disconnect() {
+        print("[VNCSession] disconnect requested")
         connectionTask?.cancel()
         connectionTask = nil
         frameTask?.cancel()
@@ -169,6 +177,7 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
 
     private func handle(error: Error) async {
         await client.disconnect()
+        print("[VNCSession] error: \(error)")
         await MainActor.run {
             let message: String
             if let vncError = error as? VNCClientError {

@@ -2,10 +2,8 @@ import UIKit
 
 enum VNCKeyMapping {
     static func keysym(for key: UIKey) -> UInt32? {
-        let characters = key.charactersIgnoringModifiers ?? ""
-        if let scalar = characters.unicodeScalars.first,
-           scalar.value != 0 {
-            return UInt32(scalar.value)
+        if key.modifierFlags.contains(.command) {
+            return nil
         }
 
         switch key.keyCode {
@@ -66,8 +64,28 @@ enum VNCKeyMapping {
         case .keyboardF12:
             return 0xFFC9
         default:
-            return nil
+            break
         }
-    }
 
+        let characters = key.charactersIgnoringModifiers ?? ""
+        if let scalar = characters.unicodeScalars.first,
+           scalar.value != 0 {
+            switch scalar.value {
+            case 0x0008:
+                return 0xFF08
+            case 0x0009:
+                return 0xFF09
+            case 0x000D:
+                return 0xFF0D
+            case 0x001B:
+                return 0xFF1B
+            case 0x007F:
+                return 0xFFFF
+            default:
+                return UInt32(scalar.value)
+            }
+        }
+
+        return nil
+    }
 }

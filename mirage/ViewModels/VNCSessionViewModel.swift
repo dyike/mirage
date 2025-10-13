@@ -37,6 +37,22 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
             return CGPoint(x: remoteOrigin.x + relative.x, y: remoteOrigin.y + relative.y)
         }
 
+        func convertToView(remotePoint: CGPoint) -> CGPoint? {
+            let relative = CGPoint(
+                x: remotePoint.x - remoteOrigin.x,
+                y: remotePoint.y - remoteOrigin.y
+            )
+            guard relative.x >= 0, relative.y >= 0,
+                  relative.x <= remoteSize.width,
+                  relative.y <= remoteSize.height else {
+                return nil
+            }
+            return CGPoint(
+                x: origin.x + relative.x * scale,
+                y: origin.y + relative.y * scale
+            )
+        }
+
         var displayFrame: CGRect {
             CGRect(origin: origin, size: imageSize)
         }
@@ -55,6 +71,8 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
     @Published private(set) var selectedDisplayID: UInt32?
     @Published private(set) var zoomScale: CGFloat = 1.0
     @Published private(set) var panOffset: CGPoint = .zero
+    @Published private(set) var pointerLocation: CGPoint?
+    @Published private(set) var pointerIsPressed = false
 
     private let client = VNCClient()
     private var connectionTask: Task<Void, Never>?
@@ -87,6 +105,9 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
         state = .connecting
         alertMessage = nil
         hasUserSelectedDisplay = false
+        pointerState = PointerState()
+        pointerLocation = nil
+        pointerIsPressed = false
 
         displayTask = Task { [weak self] in
             guard let self else { return }
@@ -103,6 +124,8 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
                     }
                     if previousSelection != self.selectedDisplayID {
                         self.pointerState = PointerState()
+                        self.pointerLocation = nil
+                        self.pointerIsPressed = false
                         if self.state == .connected {
                             self.requestFramebufferForCurrentSelection()
                         }
@@ -167,6 +190,8 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
         displayTask?.cancel()
         displayTask = nil
         pointerState = PointerState()
+        pointerLocation = nil
+        pointerIsPressed = false
 
         Task { await client.disconnect() }
         state = .idle
@@ -186,6 +211,8 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
         guard let targetPoint else { return }
 
         pointerState.lastRemotePoint = targetPoint
+        pointerLocation = targetPoint
+        pointerIsPressed = phase != .ended
         let xValue = max(0, min(targetPoint.x, CGFloat(UInt16.max)))
         let yValue = max(0, min(targetPoint.y, CGFloat(UInt16.max)))
         let clampedX = UInt16(xValue.rounded())
@@ -248,6 +275,88 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
         )
     }
 
+    func pointerPosition(in viewSize: CGSize) -> CGPoint? {
+        guard let pointerLocation,
+              let metrics = displayMetrics(for: viewSize),
+              let viewPoint = metrics.convertToView(remotePoint: pointerLocation) else {
+            return nil
+        }
+        return viewPoint
+    }
+
+    func initializePointerIfNeeded() {
+        _ = ensurePointerLocation()
+    }
+
+    func movePointer(by viewTranslation: CGSize, in viewSize: CGSize, isPressed: Bool) {
+        guard state == .connected else { return }
+        guard viewTranslation.width != 0 || viewTranslation.height != 0 else {
+            pointerIsPressed = isPressed
+            return
+        }
+        guard let metrics = displayMetrics(for: viewSize), metrics.scale != 0 else { return }
+        guard var location = ensurePointerLocation() else { return }
+
+        let deltaX = viewTranslation.width / metrics.scale
+        let deltaY = viewTranslation.height / metrics.scale
+        location.x += deltaX
+        location.y += deltaY
+
+        let rect = currentDisplayRect()
+        guard rect.width > 0, rect.height > 0 else { return }
+        let minX = rect.minX
+        let maxX = rect.maxX - 1
+        let minY = rect.minY
+        let maxY = rect.maxY - 1
+        location.x = min(max(location.x, minX), maxX)
+        location.y = min(max(location.y, minY), maxY)
+
+        pointerLocation = location
+        pointerState.lastRemotePoint = location
+        pointerIsPressed = isPressed
+
+        let clampedX = UInt16(clamping: Int(location.x.rounded()))
+        let clampedY = UInt16(clamping: Int(location.y.rounded()))
+        let mask: UInt8 = isPressed ? 1 : 0
+
+        Task { [weak self] in
+            guard let self else { return }
+            try? await self.client.sendPointerEvent(x: clampedX, y: clampedY, buttonMask: mask)
+        }
+    }
+
+    func setPointerPressed(_ pressed: Bool) {
+        guard state == .connected else { return }
+        guard let location = ensurePointerLocation() else { return }
+        pointerIsPressed = pressed
+        pointerState.lastRemotePoint = location
+        let clampedX = UInt16(clamping: Int(location.x.rounded()))
+        let clampedY = UInt16(clamping: Int(location.y.rounded()))
+        let mask: UInt8 = pressed ? 1 : 0
+        Task { [weak self] in
+            guard let self else { return }
+            try? await self.client.sendPointerEvent(x: clampedX, y: clampedY, buttonMask: mask)
+        }
+    }
+
+    func performClick(clickCount: Int = 1) {
+        guard state == .connected else { return }
+        guard let location = ensurePointerLocation() else { return }
+        let clampedX = UInt16(clamping: Int(location.x.rounded()))
+        let clampedY = UInt16(clamping: Int(location.y.rounded()))
+
+        Task { [weak self] in
+            guard let self else { return }
+            let iterations = max(1, clickCount)
+            for _ in 0..<iterations {
+                await MainActor.run { self.pointerIsPressed = true }
+                try? await self.client.sendPointerEvent(x: clampedX, y: clampedY, buttonMask: 1)
+                try? await self.client.sendPointerEvent(x: clampedX, y: clampedY, buttonMask: 0)
+            }
+            await MainActor.run { self.pointerIsPressed = false }
+        }
+    }
+
     private func handle(error: Error) async {
         await client.disconnect()
         print("[VNCSession] error: \(error)")
@@ -265,6 +374,9 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
             self.availableDisplays = []
             self.selectedDisplayID = nil
             self.hasUserSelectedDisplay = false
+            self.pointerState = PointerState()
+            self.pointerLocation = nil
+            self.pointerIsPressed = false
             self.connectionTask = nil
             self.frameTask = nil
             self.displayTask = nil
@@ -274,6 +386,8 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
     func selectDisplay(id: UInt32) {
         selectedDisplayID = id
         pointerState = PointerState()
+        pointerLocation = nil
+        pointerIsPressed = false
         hasUserSelectedDisplay = true
         zoomScale = 1.0
         panOffset = .zero
@@ -284,6 +398,8 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
     func selectEntireDesktop() {
         selectedDisplayID = nil
         pointerState = PointerState()
+        pointerLocation = nil
+        pointerIsPressed = false
         hasUserSelectedDisplay = true
         zoomScale = 1.0
         panOffset = .zero
@@ -472,6 +588,18 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
                 )
             }
         }
+    }
+
+    private func ensurePointerLocation() -> CGPoint? {
+        if let pointerLocation {
+            return pointerLocation
+        }
+        let rect = currentDisplayRect()
+        guard rect.width > 0, rect.height > 0 else { return nil }
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        pointerLocation = center
+        pointerState.lastRemotePoint = center
+        return center
     }
 
     private func keysym(forTextScalar scalar: UnicodeScalar) -> UInt32? {

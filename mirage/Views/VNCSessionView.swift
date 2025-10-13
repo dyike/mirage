@@ -8,6 +8,9 @@ struct VNCSessionView: View {
     @State private var panGestureInitialOffset: CGPoint = .zero
     @State private var isPanGestureActive = false
     @State private var isPanModeEnabled = false
+    @State private var isTrackpadModeEnabled = false
+    @State private var isPointerHoldEnabled = false
+    @State private var trackpadLastTranslation: CGSize = .zero
 
     var body: some View {
         GeometryReader { geometry in
@@ -30,6 +33,13 @@ struct VNCSessionView: View {
                     lastUpdated: viewModel.lastUpdated,
                     displayDescription: viewModel.selectedDisplayDescription()
                 )
+
+                if let pointerPosition = viewModel.pointerPosition(in: geometry.size) {
+                    PointerIndicator(isPressed: viewModel.pointerIsPressed)
+                        .offset(x: pointerPosition.x, y: pointerPosition.y)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
 
                 KeyboardCaptureView(
                     isEnabled: !isTextInputActive,
@@ -57,11 +67,17 @@ struct VNCSessionView: View {
                                 setZoom: { scale in
                                     viewModel.setZoom(scale: scale)
                                     if !viewModel.canPan(in: geometry.size) {
-                                        isPanModeEnabled = false
+                                        setPanMode(false)
+                                        isPanGestureActive = false
                                     }
                                 },
-                                isPanModeEnabled: $isPanModeEnabled,
-                                canPan: canPan
+                                isPanModeEnabled: isPanModeEnabled,
+                                togglePanMode: { togglePanMode(canPan: canPan) },
+                                canPan: canPan,
+                                isTrackpadModeEnabled: isTrackpadModeEnabled,
+                                toggleTrackpadMode: { toggleTrackpadMode() },
+                                isPointerHoldEnabled: isPointerHoldEnabled,
+                                togglePointerHold: { togglePointerHold() }
                             )
                         }
                         .padding()
@@ -73,15 +89,33 @@ struct VNCSessionView: View {
                 dragGesture(in: geometry.size, canPan: canPan)
                     .simultaneously(with: magnificationGesture())
             )
+            .simultaneousGesture(
+                SpatialTapGesture()
+                    .onEnded { value in
+                        guard isTrackpadModeEnabled, !isPointerHoldEnabled else { return }
+                        let tapPoint = value.location
+                        if let metrics = viewModel.displayMetrics(for: geometry.size),
+                           metrics.displayFrame.contains(tapPoint) {
+                            viewModel.initializePointerIfNeeded()
+                            viewModel.performClick()
+                        }
+                    }
+            )
             .onChange(of: canPan) { newValue in
                 if !newValue {
-                    isPanModeEnabled = false
+                    setPanMode(false)
                     isPanGestureActive = false
                 }
             }
             .onChange(of: isPanModeEnabled) { newValue in
                 if !newValue {
                     isPanGestureActive = false
+                }
+            }
+            .onChange(of: viewModel.state) { newState in
+                if newState != .connected {
+                    setPanMode(false)
+                    setTrackpadMode(false)
                 }
             }
         }
@@ -99,13 +133,27 @@ struct VNCSessionView: View {
         }
         .onChange(of: viewModel.id) { _ in
             isTextInputActive = false
+            setPanMode(false)
+            setTrackpadMode(false)
         }
     }
 
     private func dragGesture(in viewSize: CGSize, canPan: Bool) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
-                if isPanModeEnabled, canPan {
+                if isTrackpadModeEnabled {
+                    viewModel.initializePointerIfNeeded()
+                    let delta = CGSize(
+                        width: value.translation.width - trackpadLastTranslation.width,
+                        height: value.translation.height - trackpadLastTranslation.height
+                    )
+                    trackpadLastTranslation = value.translation
+                    isPanGestureActive = false
+                    isDragging = false
+                    if delta.width != 0 || delta.height != 0 {
+                        viewModel.movePointer(by: delta, in: viewSize, isPressed: isPointerHoldEnabled)
+                    }
+                } else if isPanModeEnabled, canPan {
                     if !isPanGestureActive {
                         isPanGestureActive = true
                         panGestureInitialOffset = viewModel.panOffset
@@ -125,7 +173,12 @@ struct VNCSessionView: View {
                 }
             }
             .onEnded { value in
-                if isPanModeEnabled, canPan {
+                if isTrackpadModeEnabled {
+                    trackpadLastTranslation = .zero
+                    if !isPointerHoldEnabled {
+                        viewModel.setPointerPressed(false)
+                    }
+                } else if isPanModeEnabled, canPan {
                     isPanGestureActive = false
                 } else {
                     viewModel.handlePointer(location: value.location, in: viewSize, phase: .ended)
@@ -143,6 +196,63 @@ struct VNCSessionView: View {
             .onEnded { _ in
                 baseZoomScale = viewModel.zoomScale
             }
+    }
+
+    private func togglePanMode(canPan: Bool) {
+        guard canPan else { return }
+        setPanMode(!isPanModeEnabled)
+    }
+
+    private func setPanMode(_ enabled: Bool) {
+        if isPanModeEnabled == enabled { return }
+        isPanModeEnabled = enabled
+        if enabled {
+            setTrackpadMode(false)
+        } else {
+            isPanGestureActive = false
+        }
+    }
+
+    private func toggleTrackpadMode() {
+        setTrackpadMode(!isTrackpadModeEnabled)
+    }
+
+    private func setTrackpadMode(_ enabled: Bool) {
+        if isTrackpadModeEnabled == enabled { return }
+
+        if enabled {
+            setPanMode(false)
+            trackpadLastTranslation = .zero
+            isPanGestureActive = false
+            isDragging = false
+            isTrackpadModeEnabled = true
+            viewModel.initializePointerIfNeeded()
+        } else {
+            trackpadLastTranslation = .zero
+            isPanGestureActive = false
+            isDragging = false
+            if isPointerHoldEnabled {
+                setPointerHold(false)
+            } else {
+                viewModel.setPointerPressed(false)
+            }
+            isTrackpadModeEnabled = false
+        }
+    }
+
+    private func togglePointerHold() {
+        setPointerHold(!isPointerHoldEnabled)
+    }
+
+    private func setPointerHold(_ enabled: Bool) {
+        if isPointerHoldEnabled == enabled { return }
+        if enabled && !isTrackpadModeEnabled { return }
+
+        isPointerHoldEnabled = enabled
+        if enabled {
+            viewModel.initializePointerIfNeeded()
+        }
+        viewModel.setPointerPressed(enabled)
     }
 
     @ToolbarContentBuilder
@@ -218,18 +328,50 @@ private struct RemoteDesktopImage: View {
     }
 }
 
+private struct PointerIndicator: View {
+    let isPressed: Bool
+
+    private let pointerSize = CGSize(width: 18, height: 26)
+
+    var body: some View {
+        PointerShape()
+            .fill(isPressed ? Color.accentColor : .white)
+            .overlay(
+                PointerShape()
+                    .stroke(Color.black.opacity(0.6), lineWidth: 1)
+            )
+            .frame(width: pointerSize.width, height: pointerSize.height, alignment: .topLeading)
+            .shadow(color: .black.opacity(0.35), radius: 2, x: 1, y: 1)
+            .accessibilityLabel("鼠标指针")
+            .accessibilityValue(isPressed ? "按下" : "未按下")
+    }
+}
+
+private struct PointerShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: .zero)
+        path.addLine(to: CGPoint(x: 0, y: rect.height))
+        path.addLine(to: CGPoint(x: rect.width * 0.38, y: rect.height * 0.76))
+        path.addLine(to: CGPoint(x: rect.width * 0.52, y: rect.height))
+        path.addLine(to: CGPoint(x: rect.width * 0.68, y: rect.height * 0.88))
+        path.addLine(to: CGPoint(x: rect.width * 0.48, y: rect.height * 0.56))
+        path.addLine(to: CGPoint(x: rect.width, y: rect.height * 0.56))
+        path.closeSubpath()
+        return path
+    }
+}
+
 private struct ZoomControl: View {
     let zoomScale: CGFloat
     let setZoom: (CGFloat) -> Void
-    @Binding var isPanModeEnabled: Bool
+    let isPanModeEnabled: Bool
+    let togglePanMode: () -> Void
     let canPan: Bool
-
-    private var sliderBinding: Binding<CGFloat> {
-        Binding(
-            get: { zoomScale },
-            set: { value in setZoom(value) }
-        )
-    }
+    let isTrackpadModeEnabled: Bool
+    let toggleTrackpadMode: () -> Void
+    let isPointerHoldEnabled: Bool
+    let togglePointerHold: () -> Void
 
     var body: some View {
         HStack(spacing: 12) {
@@ -240,8 +382,15 @@ private struct ZoomControl: View {
                 Image(systemName: "minus.magnifyingglass")
             }
 
-            Slider(value: sliderBinding, in: 1.0...4.0, step: 0.05)
-                .frame(width: 160)
+            Slider(
+                value: Binding(
+                    get: { zoomScale },
+                    set: { value in setZoom(value) }
+                ),
+                in: 1.0...4.0,
+                step: 0.05
+            )
+            .frame(width: 160)
 
             Button {
                 let newValue = min(4.0, zoomScale + 0.25)
@@ -250,11 +399,7 @@ private struct ZoomControl: View {
                 Image(systemName: "plus.magnifyingglass")
             }
 
-            Button {
-                if canPan {
-                    isPanModeEnabled.toggle()
-                }
-            } label: {
+            Button(action: togglePanMode) {
                 Image(systemName: isPanModeEnabled ? "hand.draw.fill" : "hand.draw")
             }
             .buttonStyle(.borderless)
@@ -265,13 +410,33 @@ private struct ZoomControl: View {
             .accessibilityHint("开启后可拖动浏览放大后的画面")
             .opacity(canPan ? 1.0 : 0.4)
             .disabled(!canPan)
+
+            Button(action: toggleTrackpadMode) {
+                Image(systemName: isTrackpadModeEnabled ? "rectangle.and.hand.point.up.left.fill" : "rectangle.and.hand.point.up.left")
+            }
+            .buttonStyle(.borderless)
+            .contentShape(Rectangle())
+            .accessibilityLabel("触控板模式")
+            .accessibilityValue(isTrackpadModeEnabled ? "已开启" : "未开启")
+            .accessibilityHint("开启后可用拖拽与点按控制远程鼠标")
+
+            Button(action: togglePointerHold) {
+                Image(systemName: isPointerHoldEnabled ? "hand.tap.fill" : "hand.tap")
+            }
+            .buttonStyle(.borderless)
+            .contentShape(Rectangle())
+            .accessibilityLabel("鼠标按键锁定")
+            .accessibilityValue(isPointerHoldEnabled ? "已按下" : "未按下")
+            .accessibilityHint("开启后持续按住远程鼠标左键")
+            .opacity(isTrackpadModeEnabled ? 1.0 : 0.4)
+            .disabled(!isTrackpadModeEnabled)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .background(.ultraThinMaterial, in: Capsule())
         .shadow(radius: 8, y: 4)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("缩放控制")
+        .accessibilityLabel("缩放与输入控制")
     }
 }
 

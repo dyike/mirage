@@ -26,6 +26,7 @@ actor VNCClient {
     private var serverInfo: VNCServerInit?
     private var isCancelled = false
     private var updateRegion: FrameUpdateRegion?
+    private var tightDecoder = VNCTightDecoder()
 
     private let queue = DispatchQueue(label: "com.mirage.vnc.connection", qos: .userInitiated)
 
@@ -148,6 +149,7 @@ actor VNCClient {
         serverInfo = nil
         profile = nil
         latestFrame = nil
+        tightDecoder = VNCTightDecoder()
         updateRegion = nil
         connectionState = .disconnected
     }
@@ -497,6 +499,9 @@ actor VNCClient {
             case 0: // Raw
                 log("Handling raw rect x=\(rect.x) y=\(rect.y) w=\(rect.width) h=\(rect.height)")
                 try await handleRawEncoding(rect: rect)
+            case 7: // Tight
+                log("Handling tight rect x=\(rect.x) y=\(rect.y) w=\(rect.width) h=\(rect.height)")
+                try await handleTightEncoding(rect: rect)
             case Int32(bitPattern: 0xFFFFFEFF), Int32(bitPattern: 0xFFFFFEFE):
                 try await handleDesktopSize(rect: rect)
             default:
@@ -521,6 +526,42 @@ actor VNCClient {
         let bytesToRead = Int(rect.width) * Int(rect.height) * bytesPerPixel
         let payload = try await receiveExactly(bytesToRead)
         framebuffer.update(rect: rect, payload: payload)
+    }
+
+    private func handleTightEncoding(rect: VNCFramebufferUpdateRect) async throws {
+        guard let framebuffer else { throw VNCClientError.protocolViolation("尚未初始化帧缓冲") }
+        let bytesPerPixel = framebuffer.pixelFormat.bytesPerPixel
+
+        let controlByte = try await receiveExactly(1)[0]
+        let streamId = Int(controlByte & 0x0F)
+        if (controlByte & 0x80) != 0 {
+            tightDecoder.resetStream(id: streamId)
+        }
+
+        if (controlByte & 0x40) != 0 {
+            if (controlByte & 0x01) != 0 {
+                // Fill rectangle with solid color
+                let colorBytes = try await receiveExactly(bytesPerPixel)
+                framebuffer.fill(rect: rect, with: colorBytes)
+                return
+            } else {
+                throw VNCClientError.protocolViolation("Tight 特殊子编码暂不支持")
+            }
+        }
+
+        if (controlByte & 0x20) != 0 {
+            let filter = try await receiveExactly(1)[0]
+            guard filter == 0 else {
+                throw VNCClientError.protocolViolation("Tight 滤镜 \(filter) 暂未实现")
+            }
+        }
+
+        let compressedSize = try await readCompactLength()
+        let compressedData = try await receiveExactly(compressedSize)
+        let expectedSize = Int(rect.width) * Int(rect.height) * bytesPerPixel
+
+        let decompressed = try tightDecoder.decompress(streamId: streamId, data: compressedData, expectedSize: expectedSize)
+        framebuffer.update(rect: rect, payload: decompressed)
     }
 
     private func handleDesktopSize(rect: VNCFramebufferUpdateRect) async throws {
@@ -667,6 +708,20 @@ actor VNCClient {
             appendBigEndian(UInt32(bitPattern: encoding), to: &payload)
         }
         try await send(payload)
+    }
+
+    private func readCompactLength() async throws -> Int {
+        let first = try await receiveExactly(1)[0]
+        var length = Int(first & 0x7F)
+        if (first & 0x80) != 0 {
+            let second = try await receiveExactly(1)[0]
+            length |= Int(second & 0x7F) << 7
+            if (second & 0x80) != 0 {
+                let third = try await receiveExactly(1)[0]
+                length |= Int(third) << 14
+            }
+        }
+        return length
     }
 
     private func receiveExactly(_ length: Int) async throws -> Data {

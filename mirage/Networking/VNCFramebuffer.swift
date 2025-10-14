@@ -52,6 +52,36 @@ final class VNCFramebuffer {
         }
     }
 
+    func fill(rect: VNCFramebufferUpdateRect, with pixelBytes: Data) {
+        let bytesPerPixel = pixelFormat.bytesPerPixel
+        guard bytesPerPixel > 0, pixelBytes.count >= bytesPerPixel else { return }
+
+        let rectWidth = Int(rect.width)
+        let rectHeight = Int(rect.height)
+        let originX = Int(rect.x)
+        let originY = Int(rect.y)
+
+        guard rectWidth > 0, rectHeight > 0 else { return }
+
+        storage.withUnsafeMutableBytes { dstPtr in
+            guard let dstBase = dstPtr.baseAddress else { return }
+
+            let totalWidth = width
+            pixelBytes.withUnsafeBytes { colorPtr in
+                guard let colorBase = colorPtr.baseAddress else { return }
+
+                for row in 0..<rectHeight {
+                    let destinationRow = originY + row
+                    let rowOffset = (destinationRow * totalWidth + originX) * bytesPerPixel
+                    let rowPointer = dstBase.advanced(by: rowOffset)
+                    for column in 0..<rectWidth {
+                        memcpy(rowPointer.advanced(by: column * bytesPerPixel), colorBase, bytesPerPixel)
+                    }
+                }
+            }
+        }
+    }
+
     func makeImage() -> CGImage? {
         let bytesPerRow = width * pixelFormat.bytesPerPixel
         let colorSpace = CGColorSpaceCreateDeviceRGB()

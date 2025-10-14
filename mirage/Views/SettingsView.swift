@@ -23,6 +23,14 @@ struct SettingsView: View {
                 }
             }
 
+            Section("编码") {
+                Picker("压缩方式", selection: $coordinator.settings.encodingPreference) {
+                    ForEach(SettingsStore.EncodingPreference.allCases, id: \.self) { option in
+                        Text(option.title).tag(option)
+                    }
+                }
+            }
+
             Section("网络") {
                 Stepper(value: $coordinator.settings.defaultPort, in: 1...65535) {
                     Text("默认端口: \(coordinator.settings.defaultPort)")

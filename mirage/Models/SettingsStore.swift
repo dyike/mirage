@@ -1,6 +1,35 @@
 import Foundation
 
 struct SettingsStore: Equatable {
+    enum EncodingPreference: String, CaseIterable {
+        case raw
+        case tight
+        case zlib
+        case zrle
+
+        var title: String {
+            switch self {
+            case .raw: return "无压缩 (Raw)"
+            case .tight: return "Tight (推荐)"
+            case .zlib: return "Zlib"
+            case .zrle: return "ZRLE"
+            }
+        }
+
+        var encodingIds: [Int32] {
+            switch self {
+            case .raw:
+                return [Int32(0)]
+            case .tight:
+                return [Int32(7), Int32(0)]
+            case .zlib:
+                return [Int32(6), Int32(0)]
+            case .zrle:
+                return [Int32(16), Int32(0)]
+            }
+        }
+    }
+
     enum ZoomLevel: String, CaseIterable {
         case fit
         case fill
@@ -41,4 +70,5 @@ struct SettingsStore: Equatable {
     var displayStrategy: DisplayStrategy = .primary
     var defaultPort: Int = 5900
     var useTLS: Bool = false
+    var encodingPreference: EncodingPreference = .tight
 }

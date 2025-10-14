@@ -26,7 +26,10 @@ final class AppCoordinator: ObservableObject {
         }
 
         activeSession?.disconnect()
-        let session = VNCSessionViewModel(profile: profile)
+        var profileForSession = profile
+        profileForSession.preferredEncodings = settings.encodingPreference.encodingIds
+
+        let session = VNCSessionViewModel(profile: profileForSession)
         activeSession = session
         session.connect()
     }

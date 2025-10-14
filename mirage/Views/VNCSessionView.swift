@@ -391,7 +391,7 @@ private struct SessionControlBar: View {
     let togglePointerHold: () -> Void
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 6) {
             if isExpanded {
                 controlPanel
                     .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -403,18 +403,18 @@ private struct SessionControlBar: View {
                 }
             } label: {
                 Image(systemName: isExpanded ? "chevron.down" : "slider.horizontal.3")
-                    .font(.system(size: 18, weight: .semibold))
-                    .padding(12)
+                    .font(.system(size: 16, weight: .semibold))
+                    .padding(10)
                     .foregroundStyle(.primary)
                     .background(.ultraThinMaterial, in: Circle())
-                    .shadow(color: Color.black.opacity(0.2), radius: 8, y: 4)
+                    .shadow(color: Color.black.opacity(0.18), radius: 6, y: 3)
             }
             .accessibilityLabel(isExpanded ? "收起控制栏" : "展开控制栏")
         }
     }
 
     private var controlPanel: some View {
-        HStack(spacing: 18) {
+        HStack(spacing: 14) {
             controlButton(
                 systemName: isPanModeEnabled ? "hand.draw.fill" : "hand.draw",
                 label: "拖动浏览",
@@ -440,28 +440,28 @@ private struct SessionControlBar: View {
                 action: togglePointerHold
             )
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 14)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
         .background(.ultraThinMaterial, in: Capsule())
-        .shadow(color: Color.black.opacity(0.25), radius: 12, y: 8)
+        .shadow(color: Color.black.opacity(0.2), radius: 10, y: 6)
         .accessibilityElement(children: .contain)
     }
 
     private var zoomControls: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             Button {
                 setZoom(max(1.0, (zoomScale - 0.25).rounded(to: 2)))
             } label: {
                 Image(systemName: "minus.magnifyingglass")
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.plain)
             .disabled(zoomScale <= 1.01)
 
             Text("\(zoomScale, specifier: "%.2f")x")
-                .font(.footnote.monospacedDigit())
-                .frame(width: 48)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 4)
+                .font(.caption.monospacedDigit())
+                .frame(width: 44)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 3)
                 .background(Color.secondary.opacity(0.12), in: Capsule())
 
             Button {
@@ -469,7 +469,7 @@ private struct SessionControlBar: View {
             } label: {
                 Image(systemName: "plus.magnifyingglass")
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.plain)
             .disabled(zoomScale >= 3.99)
         }
     }
@@ -483,12 +483,12 @@ private struct SessionControlBar: View {
     ) -> some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.system(size: 18, weight: .semibold))
-                .padding(10)
-                .frame(minWidth: 36, minHeight: 36)
-                .background(isActive ? Color.accentColor.opacity(0.2) : Color.clear, in: Circle())
+                .font(.system(size: 16, weight: .semibold))
+                .padding(8)
+                .frame(minWidth: 32, minHeight: 32)
+                .background(isActive ? Color.accentColor.opacity(0.18) : Color.clear, in: Circle())
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.plain)
         .contentShape(Circle())
         .disabled(!isEnabled)
         .opacity(isEnabled ? 1.0 : 0.4)

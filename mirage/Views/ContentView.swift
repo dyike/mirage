@@ -1,81 +1,57 @@
 import SwiftUI
-import Combine
 
 struct ContentView: View {
     @EnvironmentObject private var coordinator: AppCoordinator
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     var body: some View {
-        Group {
-            if horizontalSizeClass == .compact {
-                CompactSessionContainer()
-            } else {
-                NavigationSplitView {
-                    ConnectionListView()
-                } detail: {
-                    if let session = coordinator.activeSession {
-                        VNCSessionView(viewModel: session)
-                    } else {
-                        PlaceholderSelectionView()
-                    }
-                }
-                .navigationSplitViewStyle(.balanced)
+        TabView {
+            NavigationStack {
+                NearbyDevicesView()
             }
+            .tabItem {
+                Label("附近", systemImage: "antenna.radiowaves.left.and.right")
+            }
+
+            NavigationStack {
+                LinksView()
+            }
+            .tabItem {
+                Label("链接", systemImage: "display.2")
+            }
+
+            NavigationStack {
+                SettingsView()
+            }
+            .tabItem {
+                Label("设置", systemImage: "gear")
+            }
+        }
+        .fullScreenCover(item: $coordinator.activeSession) { session in
+            SessionContainer(session: session)
         }
     }
 }
 
-private struct PlaceholderSelectionView: View {
-    var body: some View {
-        Text("选择或创建连接")
-            .font(.title2)
-            .foregroundStyle(.secondary)
-            .multilineTextAlignment(.center)
-            .padding()
-    }
-}
-
-private struct CompactSessionContainer: View {
+private struct SessionContainer: View {
     @EnvironmentObject private var coordinator: AppCoordinator
-    @State private var showingConnections = false
+    @StateObject var session: VNCSessionViewModel
+
+    init(session: VNCSessionViewModel) {
+        _session = StateObject(wrappedValue: session)
+    }
 
     var body: some View {
         NavigationStack {
-            Group {
-                if let session = coordinator.activeSession {
-                    VNCSessionView(viewModel: session)
-                        .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
-                } else {
-                    PlaceholderSelectionView()
-                }
-            }
-            .navigationTitle(coordinator.activeSession?.profile.name ?? "Mirage VNC")
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("连接") { showingConnections = true }
-                }
-                if coordinator.activeSession != nil {
+            VNCSessionView(viewModel: session)
+                .toolbar {
                     ToolbarItem(placement: .navigationBarLeading) {
-                        Button("断开") { coordinator.closeSession() }
-                    }
-                }
-            }
-        }
-        .sheet(isPresented: $showingConnections) {
-            NavigationStack {
-                ConnectionListView()
-                    .navigationTitle("连接")
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("完成") { showingConnections = false }
+                        Button("关闭") {
+                            coordinator.closeSession()
                         }
                     }
-            }
-            .presentationDetents([.medium, .large])
+                }
         }
-        .onChange(of: coordinator.activeSession?.id) { _ in
-            showingConnections = false
-        }
+        .interactiveDismissDisabled()
     }
 }
 

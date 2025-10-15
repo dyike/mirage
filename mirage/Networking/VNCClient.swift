@@ -27,6 +27,7 @@ actor VNCClient {
     private var isCancelled = false
     internal var updateRegion: FrameUpdateRegion?
     internal var tightDecoder = VNCTightDecoder()
+    internal var needsFullFramebufferRefresh = false
 
     private let queue = DispatchQueue(label: "com.mirage.vnc.connection", qos: .userInitiated)
 
@@ -151,6 +152,7 @@ actor VNCClient {
         latestFrame = nil
         tightDecoder = VNCTightDecoder()
         updateRegion = nil
+        needsFullFramebufferRefresh = false
         connectionState = .disconnected
     }
 
@@ -499,6 +501,9 @@ actor VNCClient {
             case 0: // Raw
                 log("Handling raw rect x=\(rect.x) y=\(rect.y) w=\(rect.width) h=\(rect.height)")
                 try await handleRawEncoding(rect: rect)
+            case 1: // CopyRect
+                log("Handling copyrect x=\(rect.x) y=\(rect.y) w=\(rect.width) h=\(rect.height)")
+                try await handleCopyRect(rect: rect)
             case 7: // Tight
                 log("Handling tight rect x=\(rect.x) y=\(rect.y) w=\(rect.width) h=\(rect.height)")
                 try await handleTightEncoding(rect: rect)
@@ -516,8 +521,14 @@ actor VNCClient {
             log("Delivered frame at \(frame.timestamp)")
         }
 
-        try await sendFramebufferUpdateRequest(incremental: true)
-        log("Requested incremental framebuffer update")
+        if needsFullFramebufferRefresh {
+            needsFullFramebufferRefresh = false
+            try await sendFramebufferUpdateRequest(incremental: false)
+            log("Requested full framebuffer update after resize")
+        } else {
+            try await sendFramebufferUpdateRequest(incremental: true)
+            log("Requested incremental framebuffer update")
+        }
     }
 
     private func decodePixelFormat(from data: Data) throws -> VNCPixelFormat {
@@ -645,6 +656,7 @@ actor VNCClient {
         latestFrame = nil
         displays = []
         updateRegion = nil
+        needsFullFramebufferRefresh = false
         log("Finished with error: \(error)")
     }
 

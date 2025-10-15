@@ -82,6 +82,38 @@ final class VNCFramebuffer {
         }
     }
 
+    func copy(rect: VNCFramebufferUpdateRect, fromX: Int, fromY: Int) {
+        let bytesPerPixel = pixelFormat.bytesPerPixel
+        guard bytesPerPixel > 0 else { return }
+
+        let rectWidth = Int(rect.width)
+        let rectHeight = Int(rect.height)
+        let destinationX = Int(rect.x)
+        let destinationY = Int(rect.y)
+
+        guard rectWidth > 0, rectHeight > 0 else { return }
+        guard destinationX >= 0, destinationY >= 0, fromX >= 0, fromY >= 0 else { return }
+        guard destinationX + rectWidth <= width,
+              destinationY + rectHeight <= height,
+              fromX + rectWidth <= width,
+              fromY + rectHeight <= height else { return }
+
+        storage.withUnsafeMutableBytes { bytes in
+            guard let base = bytes.baseAddress else { return }
+            for row in 0..<rectHeight {
+                let srcRow = fromY + row
+                let dstRow = destinationY + row
+                let sourceOffset = (srcRow * width + fromX) * bytesPerPixel
+                let destinationOffset = (dstRow * width + destinationX) * bytesPerPixel
+                memmove(
+                    base.advanced(by: destinationOffset),
+                    base.advanced(by: sourceOffset),
+                    rectWidth * bytesPerPixel
+                )
+            }
+        }
+    }
+
     func makeImage() -> CGImage? {
         let bytesPerRow = width * pixelFormat.bytesPerPixel
         let colorSpace = CGColorSpaceCreateDeviceRGB()

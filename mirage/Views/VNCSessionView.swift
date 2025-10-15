@@ -337,8 +337,8 @@ private struct RemoteDesktopImage: View {
         Image(decorative: image, scale: 1, orientation: .up)
             .resizable()
             .interpolation(.none)
-            .frame(width: frame.width, height: frame.height)
-            .position(x: frame.midX, y: frame.midY)
+            .frame(width: frame.width, height: frame.height, alignment: .topLeading)
+            .offset(x: frame.origin.x, y: frame.origin.y)
             .shadow(radius: 4, y: 2)
             .transition(.opacity.combined(with: .scale))
     }

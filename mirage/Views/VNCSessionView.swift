@@ -12,6 +12,7 @@ struct VNCSessionView: View {
     @State private var isPointerHoldEnabled = false
     @State private var trackpadLastTranslation: CGSize = .zero
     @State private var isControlBarExpanded = false
+    @State private var showStatusDetails = false
 
     var body: some View {
         GeometryReader { geometry in
@@ -27,13 +28,34 @@ struct VNCSessionView: View {
                     PlaceholderView(state: viewModel.state)
                 }
 
-                StatusOverlay(
-                    state: viewModel.state,
-                    profile: viewModel.profile,
-                    serverInfo: viewModel.serverInfo,
-                    lastUpdated: viewModel.lastUpdated,
-                    displayDescription: viewModel.selectedDisplayDescription()
-                )
+                StatusBadge(state: viewModel.state)
+                    .padding(.top, 12)
+                    .padding(.leading, 12)
+                    .onTapGesture {
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                            showStatusDetails.toggle()
+                        }
+                    }
+                    .accessibilityAddTraits(.isButton)
+
+                if showStatusDetails {
+                    StatusOverlay(
+                        state: viewModel.state,
+                        profile: viewModel.profile,
+                        serverInfo: viewModel.serverInfo,
+                        lastUpdated: viewModel.lastUpdated,
+                        displayDescription: viewModel.selectedDisplayDescription(),
+                        onDismiss: {
+                            withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                                showStatusDetails = false
+                            }
+                        }
+                    )
+                    .padding(.top, 12)
+                    .padding(.leading, 68)
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+                    .zIndex(2)
+                }
 
                 if let pointerPosition = viewModel.pointerPosition(in: geometry.size) {
                     PointerIndicator(isPressed: viewModel.pointerIsPressed)
@@ -119,6 +141,9 @@ struct VNCSessionView: View {
                     }
                     setPanMode(false)
                     setTrackpadMode(false)
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                        showStatusDetails = false
+                    }
                 }
             }
         }
@@ -378,6 +403,66 @@ private struct PointerShape: Shape {
     }
 }
 
+private struct StatusBadge: View {
+    let state: VNCSessionViewModel.ViewState
+
+    var body: some View {
+        Image(systemName: icon)
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(color)
+            .padding(10)
+            .background(
+                Circle()
+                    .fill(Color(.systemBackground).opacity(0.75))
+                    .overlay(
+                        Circle()
+                            .strokeBorder(color.opacity(0.35))
+                    )
+            )
+            .shadow(color: Color.black.opacity(0.18), radius: 6, y: 3)
+            .accessibilityLabel(title)
+    }
+
+    private var icon: String {
+        switch state {
+        case .idle:
+            return "pause.circle"
+        case .connecting:
+            return "hourglass"
+        case .connected:
+            return "checkmark.seal"
+        case .error:
+            return "exclamationmark.triangle"
+        }
+    }
+
+    private var title: String {
+        switch state {
+        case .idle:
+            return "未连接"
+        case .connecting:
+            return "连接中"
+        case .connected:
+            return "已连接"
+        case .error:
+            return "连接错误"
+        }
+    }
+
+    private var color: Color {
+        switch state {
+        case .idle:
+            return .secondary
+        case .connecting:
+            return .blue
+        case .connected:
+            return .green
+        case .error:
+            return .red
+        }
+    }
+}
+
 private struct SessionControlBar: View {
     @Binding var isExpanded: Bool
     let zoomScale: CGFloat
@@ -514,19 +599,12 @@ private struct PlaceholderView: View {
             case .connecting:
                 ProgressView("正在建立连接…")
                     .progressViewStyle(.circular)
-            case .error(let message):
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.largeTitle)
-                    .foregroundStyle(.yellow)
-                Text(message)
-                    .multilineTextAlignment(.center)
-                    .foregroundStyle(.secondary)
-            default:
-                Image(systemName: "display")
-                    .font(.largeTitle)
-                    .foregroundStyle(.secondary)
-                Text("等待连接")
-                    .foregroundStyle(.secondary)
+            case .error:
+                EmptyView()
+            case .idle:
+                EmptyView()
+            case .connected:
+                EmptyView()
             }
         }
         .padding()
@@ -539,44 +617,101 @@ private struct StatusOverlay: View {
     let serverInfo: VNCServerInit?
     let lastUpdated: Date?
     let displayDescription: String
+    let onDismiss: () -> Void
+
+    private struct InfoRow: Identifiable {
+        let id: String
+        let icon: String
+        let text: String
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label(stateDescription, systemImage: stateIcon)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(.ultraThinMaterial, in: Capsule())
-
-            if let serverInfo {
-                Text("分辨率: \(serverInfo.framebufferWidth) × \(serverInfo.framebufferHeight)")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                Text(serverInfo.desktopName)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: stateIcon)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(statusColor)
+                Text(stateDescription)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Spacer(minLength: 0)
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .padding(8)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("关闭状态详情")
             }
-
-            Text("目标: \(profile.host):\(profile.port)")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-
-            Text(displayDescription)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
 
             if let lastUpdated {
-                Text("更新时间: \(lastUpdated.formatted(.dateTime.hour().minute().second()))")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 4) {
+                    Image(systemName: "clock")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Text(lastUpdated.formatted(.dateTime.hour().minute().second()))
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            ForEach(details) { row in
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: row.icon)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text(row.text)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                }
             }
         }
-        .padding(12)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .frame(maxWidth: 240, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(.ultraThinMaterial)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.08))
+                )
         )
-        .padding(.top)
-        .padding(.leading)
+        .shadow(color: Color.black.opacity(0.15), radius: 8, y: 4)
+    }
+
+    private var statusColor: Color {
+        switch state {
+        case .idle:
+            return .secondary
+        case .connecting:
+            return .blue
+        case .connected:
+            return .green
+        case .error:
+            return .red
+        }
+    }
+
+    private var details: [InfoRow] {
+        switch state {
+        case .error(let message):
+            return [InfoRow(id: "error", icon: "exclamationmark.triangle", text: message)]
+        default:
+            var rows: [InfoRow] = []
+            if let serverInfo {
+                rows.append(InfoRow(id: "resolution", icon: "display", text: "分辨率 \(serverInfo.framebufferWidth) × \(serverInfo.framebufferHeight)"))
+                if serverInfo.desktopName.isEmpty == false {
+                    rows.append(InfoRow(id: "name", icon: "text.alignleft", text: serverInfo.desktopName))
+                }
+            }
+            rows.append(InfoRow(id: "endpoint", icon: "network", text: "\(profile.host):\(profile.port)"))
+            rows.append(InfoRow(id: "display", icon: "rectangle.on.rectangle", text: displayDescription))
+            return rows
+        }
     }
 
     private var stateDescription: String {

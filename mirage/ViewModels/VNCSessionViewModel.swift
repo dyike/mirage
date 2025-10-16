@@ -388,8 +388,9 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
             } else {
                 message = error.localizedDescription
             }
-            self.alertMessage = AlertMessage(title: "连接错误", message: message)
-            self.state = .error(message)
+            let friendly = Self.sanitizeErrorMessage(message)
+            self.alertMessage = AlertMessage(title: "连接错误", message: friendly)
+            self.state = .error(friendly)
             self.currentFrame = nil
             self.visibleFrame = nil
             self.availableDisplays = []
@@ -638,5 +639,41 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
         default:
             return UInt32(scalar.value)
         }
+    }
+
+    private static func sanitizeErrorMessage(_ message: String) -> String {
+        guard message.contains("VNCClientError") else { return message }
+
+        if let extracted = message.slice(between: "\"", and: "\"")?.trimmingCharacters(in: .whitespacesAndNewlines),
+           extracted.isEmpty == false {
+            return extracted
+        }
+
+        let mappings: [String: String] = [
+            "protocolViolation": "协议错误",
+            "authenticationRequired": "服务器需要密码",
+            "authenticationFailed": "密码错误或认证失败",
+            "connectionFailed": "连接服务器失败",
+            "connectionClosed": "连接已关闭",
+            "handshakeFailed": "握手失败",
+            "unsupportedSecurityType": "服务器不支持当前认证方式"
+        ]
+
+        for (key, value) in mappings {
+            if message.contains(key) {
+                return value
+            }
+        }
+
+        return "连接失败"
+    }
+}
+
+private extension String {
+    func slice(between start: String, and end: String) -> String? {
+        guard let startRange = range(of: start) else { return nil }
+        let searchStart = startRange.upperBound
+        guard let endRange = range(of: end, range: searchStart..<endIndex) else { return nil }
+        return String(self[searchStart..<endRange.lowerBound])
     }
 }

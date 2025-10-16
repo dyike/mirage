@@ -34,11 +34,7 @@ struct ContentView: View {
 
 private struct SessionContainer: View {
     @EnvironmentObject private var coordinator: AppCoordinator
-    @StateObject var session: VNCSessionViewModel
-
-    init(session: VNCSessionViewModel) {
-        _session = StateObject(wrappedValue: session)
-    }
+    @ObservedObject var session: VNCSessionViewModel
 
     var body: some View {
         NavigationStack {
@@ -51,6 +47,7 @@ private struct SessionContainer: View {
                     }
                 }
         }
+        .id(session.id)
         .interactiveDismissDisabled()
     }
 }

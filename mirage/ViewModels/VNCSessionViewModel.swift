@@ -74,7 +74,7 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
     @Published private(set) var pointerLocation: CGPoint?
     @Published private(set) var pointerIsPressed = false
 
-    private let client = VNCClient()
+    private var client = VNCClient()
     private var connectionTask: Task<Void, Never>?
     private var frameTask: Task<Void, Never>?
     private var displayTask: Task<Void, Never>?
@@ -87,7 +87,7 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
 
     init(profile: VNCConnectionProfile) {
         self.profile = profile
-        self.id = profile.id
+        self.id = UUID()
     }
 
     deinit {
@@ -101,6 +101,9 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
 
     func connect() {
         guard connectionTask == nil else { return }
+        let previousClient = client
+        client = VNCClient()
+        Task { await previousClient.disconnect() }
         print("[VNCSession] connect requested for \(profile.host):\(profile.port)")
         state = .connecting
         alertMessage = nil
@@ -108,6 +111,20 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
         pointerState = PointerState()
         pointerLocation = nil
         pointerIsPressed = false
+        frameTask?.cancel()
+        frameTask = nil
+        displayTask?.cancel()
+        displayTask = nil
+        connectionTask?.cancel()
+        connectionTask = nil
+        currentFrame = nil
+        visibleFrame = nil
+        lastUpdated = nil
+        serverInfo = nil
+        availableDisplays = []
+        selectedDisplayID = nil
+        zoomScale = 1.0
+        panOffset = .zero
 
         displayTask = Task { [weak self] in
             guard let self else { return }
@@ -197,9 +214,13 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
         state = .idle
         currentFrame = nil
         visibleFrame = nil
+        lastUpdated = nil
         availableDisplays = []
         selectedDisplayID = nil
+        serverInfo = nil
         hasUserSelectedDisplay = false
+        zoomScale = 1.0
+        panOffset = .zero
     }
 
     func handlePointer(location: CGPoint, in viewSize: CGSize, phase: DragPhase) {

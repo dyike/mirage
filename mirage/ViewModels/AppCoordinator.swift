@@ -9,14 +9,22 @@ final class AppCoordinator: ObservableObject {
     @Published var discoveredDevices: [DiscoveredDevice] = []
     @Published var settings = SettingsStore()
 
-    private var discoveryTask: Task<Void, Never>?
+    private let discoveryService = VNCDiscoveryService()
 
     init() {
+        discoveryService.onUpdate = { [weak self] devices in
+            guard let self else { return }
+            Task { @MainActor [weak self] in
+                self?.discoveredDevices = devices
+            }
+        }
         loadInitialData()
     }
 
     deinit {
-        discoveryTask?.cancel()
+        Task { @MainActor [service = discoveryService] in
+            service.stop()
+        }
     }
 
     func createSession(from profile: VNCConnectionProfile) {
@@ -48,29 +56,12 @@ final class AppCoordinator: ObservableObject {
     }
 
     func startDiscovery() {
-        discoveryTask?.cancel()
         discoveredDevices.removeAll()
-
-        let samples: [DiscoveredDevice] = [
-            DiscoveredDevice(name: "办公室 iMac", host: "192.168.5.21", port: 5900, requiresPassword: true, status: .secured),
-            DiscoveredDevice(name: "会议室 Mini", host: "192.168.5.55", port: 5901, requiresPassword: false, status: .new),
-            DiscoveredDevice(name: "演示机", host: "192.168.5.99", port: 5900, requiresPassword: true, status: .trusted)
-        ]
-
-        discoveryTask = Task { [weak self] in
-            guard let self else { return }
-            for (index, device) in samples.enumerated() {
-                try? await Task.sleep(nanoseconds: UInt64(400_000_000 * index))
-                await MainActor.run {
-                    self.discoveredDevices.append(device)
-                }
-            }
-        }
+        discoveryService.start()
     }
 
     func stopDiscovery() {
-        discoveryTask?.cancel()
-        discoveryTask = nil
+        discoveryService.stop()
     }
 
     func exportLogs() {

@@ -211,6 +211,7 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
         pointerIsPressed = false
 
         Task { await client.disconnect() }
+        alertMessage = nil
         state = .idle
         currentFrame = nil
         visibleFrame = nil
@@ -379,6 +380,7 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
     }
 
     private func handle(error: Error) async {
+        if error is CancellationError { return }
         await client.disconnect()
         print("[VNCSession] error: \(error)")
         await MainActor.run {

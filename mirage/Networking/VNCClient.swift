@@ -1,13 +1,16 @@
 import Foundation
-import Network
 import CoreGraphics
+import Darwin
+
+fileprivate struct FramePayload {
+    let data: Data
+    let width: Int
+    let height: Int
+    let stride: Int
+}
 
 actor VNCClient {
-    private enum Constants {
-        static let protocolVersion = "RFB 003.008\n"
-    }
-
-    enum ConnectionState {
+enum ConnectionState: Equatable {
         case idle
         case connecting
         case connected(VNCServerInit)
@@ -15,34 +18,15 @@ actor VNCClient {
         case disconnected
     }
 
-    private var connection: NWConnection?
-    internal var framebuffer: VNCFramebuffer?
-    internal var connectionState: ConnectionState = .idle
-    internal var framesContinuation: AsyncThrowingStream<VNCFrame, Error>.Continuation?
-    internal var displays: [VNCDisplay] = []
-    internal var displayContinuation: AsyncStream<[VNCDisplay]>.Continuation?
-    private var receiveTask: Task<Void, Never>?
+    private var connectionState: ConnectionState = .idle
+    private var handle: UInt64 = 0
     private var profile: VNCConnectionProfile?
-    internal var serverInfo: VNCServerInit?
-    private var isCancelled = false
-    internal var updateRegion: FrameUpdateRegion?
-    internal var tightDecoder = VNCTightDecoder()
-    internal var needsFullFramebufferRefresh = false
-
-    private let queue = DispatchQueue(label: "com.mirage.vnc.connection", qos: .userInitiated)
-
-    var latestFrame: VNCFrame?
-
-    struct FrameUpdateRegion {
-        let x: UInt16
-        let y: UInt16
-        let width: UInt16
-        let height: UInt16
-    }
-
-    nonisolated func log(_ message: String) {
-        print("[VNCClient] \(message)")
-    }
+    private var framesContinuation: AsyncThrowingStream<VNCFrame, Error>.Continuation?
+    private var displayContinuation: AsyncStream<[VNCDisplay]>.Continuation?
+    private var frameLoopTask: Task<Void, Never>?
+    private var latestFrame: VNCFrame?
+    private var serverInfo: VNCServerInit?
+    private var displays: [VNCDisplay] = []
 
     func currentState() -> ConnectionState {
         connectionState
@@ -50,12 +34,14 @@ actor VNCClient {
 
     func makeFrameStream() -> AsyncThrowingStream<VNCFrame, Error> {
         AsyncThrowingStream { continuation in
+            framesContinuation?.finish()
             framesContinuation = continuation
         }
     }
 
     func makeDisplayStream() -> AsyncStream<[VNCDisplay]> {
         AsyncStream { continuation in
+            displayContinuation?.finish()
             displayContinuation = continuation
             continuation.yield(displays)
         }
@@ -70,612 +56,380 @@ actor VNCClient {
     }
 
     func connect(with profile: VNCConnectionProfile) async throws -> VNCServerInit {
-        log("Begin connect to \(profile.host):\(profile.port) requiresPassword=\(profile.requiresPassword)")
         switch connectionState {
         case .idle, .disconnected:
             break
         default:
-            throw VNCClientError.handshakeFailed("已有连接正在进行")
-        }
-
-        isCancelled = false
-        connectionState = .connecting
-        self.profile = profile
-        log("Creating NWConnection")
-
-        let nwConnection = NWConnection(
-            host: NWEndpoint.Host(profile.host),
-            port: NWEndpoint.Port(rawValue: profile.port) ?? NWEndpoint.Port(rawValue: 5900)!,
-            using: .tcp
-        )
-        connection = nwConnection
-
-        try await startConnection(nwConnection)
-        log("TCP connection ready, performing handshake")
-        let serverInit = try await performHandshake()
-        log("Handshake complete: framebuffer=\(serverInit.framebufferWidth)x\(serverInit.framebufferHeight) name=\(serverInit.desktopName)")
-
-        connectionState = .connected(serverInit)
-        serverInfo = serverInit
-        framebuffer = VNCFramebuffer(
-            width: Int(serverInit.framebufferWidth),
-            height: Int(serverInit.framebufferHeight),
-            pixelFormat: .clientPreferred
-        )
-
-        receiveTask = Task { [weak self] in
-            guard let self else { return }
-            do {
-                await self.log("Start message loop")
-                try await self.messageLoop()
-            } catch {
-                await self.log("Message loop error: \(error)")
-                await self.finishWithError(error)
-            }
-        }
-
-        try await sendFramebufferUpdateRequest(incremental: false)
-        log("Requested initial framebuffer update")
-
-        if displays.isEmpty {
-            let initialDisplay = VNCDisplay(
-                id: 0,
-                x: 0,
-                y: 0,
-                width: Int(serverInit.framebufferWidth),
-                height: Int(serverInit.framebufferHeight),
-                flags: 0
-            )
-            displays = [initialDisplay]
-            displayContinuation?.yield(displays)
-        }
-
-        return serverInit
-    }
-
-    func disconnect() async {
-        log("Disconnect requested")
-        isCancelled = true
-        connectionState = .disconnecting
-        receiveTask?.cancel()
-        receiveTask = nil
-        connection?.cancel()
-        connection = nil
-        framesContinuation?.finish()
-        framesContinuation = nil
-        displays = []
-        displayContinuation?.finish()
-        displayContinuation = nil
-        framebuffer = nil
-        serverInfo = nil
-        profile = nil
-        latestFrame = nil
-        tightDecoder = VNCTightDecoder()
-        updateRegion = nil
-        needsFullFramebufferRefresh = false
-        connectionState = .disconnected
-    }
-
-    func sendPointerEvent(x: UInt16, y: UInt16, buttonMask: UInt8) async throws {
-        var payload = Data([5, buttonMask])
-        appendBigEndian(x, to: &payload)
-        appendBigEndian(y, to: &payload)
-        try await send(payload)
-    }
-
-    func sendKeyEvent(key: UInt32, down: Bool) async throws {
-        var payload = Data()
-        payload.append(4)
-        payload.append(down ? 1 : 0)
-        payload.append(0)
-        payload.append(0)
-        appendBigEndian(key, to: &payload)
-        try await send(payload)
-    }
-
-    func sendFramebufferUpdateRequest(incremental: Bool, x: UInt16 = 0, y: UInt16 = 0, width: UInt16? = nil, height: UInt16? = nil) async throws {
-        guard let serverInfo else { return }
-
-        var regionX = x
-        var regionY = y
-        var regionWidth = width ?? serverInfo.framebufferWidth
-        var regionHeight = height ?? serverInfo.framebufferHeight
-
-        if incremental,
-           width == nil,
-           height == nil,
-           x == 0,
-           y == 0,
-           let storedRegion = updateRegion {
-            regionX = storedRegion.x
-            regionY = storedRegion.y
-            regionWidth = storedRegion.width
-            regionHeight = storedRegion.height
-        }
-
-        if !incremental {
-            if regionX == 0,
-               regionY == 0,
-               regionWidth == serverInfo.framebufferWidth,
-               regionHeight == serverInfo.framebufferHeight {
-                updateRegion = nil
-            } else {
-                updateRegion = FrameUpdateRegion(
-                    x: regionX,
-                    y: regionY,
-                    width: regionWidth,
-                    height: regionHeight
-                )
-            }
-        }
-
-        var payload = Data()
-        payload.append(3)
-        payload.append(incremental ? 1 : 0)
-        appendBigEndian(regionX, to: &payload)
-        appendBigEndian(regionY, to: &payload)
-        appendBigEndian(regionWidth, to: &payload)
-        appendBigEndian(regionHeight, to: &payload)
-        try await send(payload)
-    }
-
-    func sendSetDesktopSize(width: UInt16, height: UInt16, screens: [VNCDisplay]) async throws {
-        log("Sending SetDesktopSize request width=\(width) height=\(height) screens=\(screens.count)")
-        var payload = Data()
-        payload.append(251) // pseudo-encoding SetDesktopSize
-        payload.append(0)
-        appendBigEndian(width, to: &payload)
-        appendBigEndian(height, to: &payload)
-        appendBigEndian(UInt16(screens.count), to: &payload)
-        for screen in screens {
-            appendBigEndian(UInt32(screen.id), to: &payload)
-            appendBigEndian(Int16(truncatingIfNeeded: screen.x), to: &payload)
-            appendBigEndian(Int16(truncatingIfNeeded: screen.y), to: &payload)
-            appendBigEndian(UInt16(truncatingIfNeeded: screen.width), to: &payload)
-            appendBigEndian(UInt16(truncatingIfNeeded: screen.height), to: &payload)
-            appendBigEndian(UInt32(screen.flags), to: &payload)
-        }
-        try await send(payload)
-    }
-
-    private func appendBigEndian<T: FixedWidthInteger>(_ value: T, to data: inout Data) {
-        withUnsafeBytes(of: value.bigEndian) { buffer in
-            data.append(contentsOf: buffer)
-        }
-    }
-
-
-    // MARK: - Private
-
-    private func startConnection(_ connection: NWConnection) async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            var didResume = false
-
-            func resumeSuccess() {
-                guard !didResume else { return }
-                didResume = true
-                connection.stateUpdateHandler = nil
-                log("NWConnection state ready")
-                continuation.resume(returning: ())
-            }
-
-            func resumeFailure(_ error: Error) {
-                guard !didResume else { return }
-                didResume = true
-                connection.stateUpdateHandler = nil
-                log("NWConnection state failed: \(error)")
-                continuation.resume(throwing: error)
-            }
-
-            connection.stateUpdateHandler = { [self] state in
-                switch state {
-                case .ready:
-                    resumeSuccess()
-                case .failed(let error):
-                    resumeFailure(VNCClientError.connectionFailed(error))
-                case .cancelled:
-                    resumeFailure(VNCClientError.connectionClosed)
-                default:
-                    log("NWConnection state transition: \(state)")
-                    break
-                }
-            }
-
-            connection.start(queue: queue)
-            log("NWConnection started")
-        }
-    }
-
-    private func performHandshake() async throws -> VNCServerInit {
-        guard let connection else {
             throw VNCClientError.connectionFailed(nil)
         }
 
-        let versionData = try await receiveExactly(12)
-        guard let serverVersion = String(data: versionData, encoding: .ascii)?.trimmingCharacters(in: .whitespacesAndNewlines),
-              serverVersion.hasPrefix("RFB") else {
-            throw VNCClientError.handshakeFailed("服务器返回的版本号无效")
-        }
+        connectionState = .connecting
+        self.profile = profile
 
-        log("Server protocol version: \(serverVersion)")
+        let address = "\(profile.host):\(profile.port)"
+        let password = profile.requiresPassword ? profile.password : nil
+        let timeoutMs: Int32 = 5000
 
-        try await send(Data(Constants.protocolVersion.utf8))
-        log("Sent client protocol version: \(Constants.protocolVersion.trimmingCharacters(in: .whitespacesAndNewlines))")
-
-        let versionComponents = serverVersion.split(separator: " ")
-        let versionString = versionComponents.last ?? "003.003"
-        let versionNumbers = versionString.split(separator: ".").compactMap { Int($0) }
-        let major = versionNumbers.first ?? 3
-        let minor = versionNumbers.dropFirst().first ?? 3
-
-        let securityType = try await negotiateSecurity(major: major, minor: minor)
-        if securityType != 1 && securityType != 2 {
-            throw VNCClientError.unsupportedSecurityType
-        }
-        log("Negotiated security type: \(securityType)")
-
-        if minor >= 7 {
-            try await expectSecurityResult()
-        }
-
-        try await send(Data([1])) // shared flag
-
-        return try await receiveServerInit()
-    }
-
-    private func negotiateSecurity(major: Int, minor: Int) async throws -> UInt8 {
-        switch (major, minor) {
-        case (3, let minor) where minor < 7:
-            let data = try await receiveExactly(4)
-            let securityTypeRaw = data.withUnsafeBytes { $0.load(as: UInt32.self).bigEndian }
-            if securityTypeRaw == 0 {
-                let reasonLengthData = try await receiveExactly(4)
-                let reasonLength = reasonLengthData.withUnsafeBytes { $0.load(as: UInt32.self).bigEndian }
-                let messageData = try await receiveExactly(Int(reasonLength))
-                let message = String(data: messageData, encoding: .utf8) ?? "未知原因"
-                throw VNCClientError.handshakeFailed(message)
-            }
-            log("Legacy security type: \(securityTypeRaw)")
-            switch securityTypeRaw {
-            case 1:
-                return 1
-            case 2:
-                log("Server requested VNC authentication")
-                try await performVNCAuthentication()
-                return 2
-            default:
-                throw VNCClientError.unsupportedSecurityType
-            }
-        default:
-            let numberTypesData = try await receiveExactly(1)
-            guard let numberOfTypes = numberTypesData.first, numberOfTypes > 0 else {
-                throw VNCClientError.handshakeFailed("服务器未提供可用的安全类型")
-            }
-            let typesData = try await receiveExactly(Int(numberOfTypes))
-            log("Server security types: \(typesData.map { String($0) }.joined(separator: ","))")
-            let requiresPassword = profile?.requiresPassword ?? false
-            let hasPassword = (profile?.password?.isEmpty == false)
-
-            if (requiresPassword || hasPassword), typesData.contains(2) {
-                log("Selecting security type 2 with password")
-                try await send(Data([2]))
-                try await performVNCAuthentication()
-                return 2
-            }
-
-            if typesData.contains(1) {
-                log("Selecting security type 1 (none)")
-                try await send(Data([1]))
-                return 1
-            }
-
-            if typesData.contains(2) {
-                guard hasPassword else {
-                    throw VNCClientError.authenticationRequired
-                }
-                log("Fallback to security type 2 with provided password")
-                try await send(Data([2]))
-                try await performVNCAuthentication()
-                return 2
-            }
-
-            throw VNCClientError.unsupportedSecurityType
-        }
-    }
-
-    private func performVNCAuthentication() async throws {
-        guard let password = profile?.password, !password.isEmpty else {
-            throw VNCClientError.authenticationRequired
-        }
-        log("Waiting for authentication challenge")
-        let challenge = try await receiveExactly(16)
-        let response: Data
+        let newHandle: UInt64
         do {
-            response = try VNCAuthentication.makeResponse(password: password, challenge: challenge)
+            newHandle = try NativeBridge.connect(address: address, password: password, timeoutMs: timeoutMs)
         } catch {
-            throw VNCClientError.protocolViolation("认证数据解析失败")
+            connectionState = .disconnected
+            self.profile = nil
+            throw mapNativeError((error as NSError).localizedDescription)
         }
-        log("Sending authentication response")
-        try await send(response)
+
+        handle = newHandle
+        let info = await fetchInitialServerInfo(handle: newHandle, profile: profile)
+        serverInfo = info
+        connectionState = .connected(info)
+        updateDisplays(width: Int(info.framebufferWidth), height: Int(info.framebufferHeight))
+        displayContinuation?.yield(displays)
+
+        startFrameLoop(handle: newHandle)
+
+        return info
     }
 
-    private func expectSecurityResult() async throws {
-        let resultData = try await receiveExactly(4)
-        let result = resultData.withUnsafeBytes { $0.load(as: UInt32.self).bigEndian }
-        guard result == 0 else {
-            let messageLengthData = try await receiveExactly(4)
-            let messageLength = messageLengthData.withUnsafeBytes { $0.load(as: UInt32.self).bigEndian }
-            let messageData = try await receiveExactly(Int(messageLength))
-            let message = String(data: messageData, encoding: .utf8) ?? "服务器拒绝连接"
-            throw VNCClientError.handshakeFailed(message)
+    func disconnect() async {
+        guard handle != 0 || connectionState == .connecting else {
+            resetState(transition: .disconnected)
+            return
         }
-        log("Security result accepted")
+
+        connectionState = .disconnecting
+        frameLoopTask?.cancel()
+        frameLoopTask = nil
+        if handle != 0 {
+            NativeBridge.disconnect(handle: handle)
+        }
+        handle = 0
+        finishStreams(error: nil)
+        resetState(transition: .disconnected)
+        profile = nil
     }
 
-    private func receiveServerInit() async throws -> VNCServerInit {
-        log("Waiting for ServerInit header")
-        let headerData = try await receiveExactly(24)
-        log("ServerInit header length=\(headerData.count) bytes: \(headerData.map { String(format: "%02X", $0) }.joined(separator: " "))")
-        var mutable = headerData
-        guard let width = mutable.consumeUInt16(),
-              let height = mutable.consumeUInt16() else {
-            throw VNCClientError.protocolViolation("无法解析帧缓冲尺寸")
+    func sendPointerEvent(x: UInt16, y: UInt16, buttonMask: UInt8) async throws {
+        guard handle != 0 else { throw VNCClientError.connectionClosed }
+        let result = NativeBridge.pointerEvent(handle: handle, mask: buttonMask, x: x, y: y)
+        if result < 0 {
+            throw mapNativeError(NativeBridge.clientError(handle: handle) ?? NativeBridge.globalError())
         }
-        log("Server framebuffer size \(width)x\(height)")
+    }
 
-        guard let pixelBytes = mutable.consume(count: 16) else {
-            throw VNCClientError.protocolViolation("无法解析像素格式")
+    func sendKeyEvent(key: UInt32, down: Bool) async throws {
+        guard handle != 0 else { throw VNCClientError.connectionClosed }
+        let result = NativeBridge.keyEvent(handle: handle, down: down, key: key)
+        if result < 0 {
+            throw mapNativeError(NativeBridge.clientError(handle: handle) ?? NativeBridge.globalError())
         }
-        _ = try decodePixelFormat(from: pixelBytes) // 记录服务器提供的格式，后续使用客户端偏好格式
+    }
 
-        guard let nameLength = mutable.consumeUInt32() else {
-            throw VNCClientError.protocolViolation("无法解析桌面名称长度")
+    func sendFramebufferUpdateRequest(incremental _: Bool, x _: UInt16 = 0, y _: UInt16 = 0, width _: UInt16? = nil, height _: UInt16? = nil) async throws {
+        // The native client continuously requests incremental updates internally.
+    }
+
+    private func startFrameLoop(handle: UInt64) {
+        frameLoopTask?.cancel()
+        frameLoopTask = Task.detached(priority: .userInitiated) { [weak self] in
+            guard let client = self else { return }
+            while !Task.isCancelled {
+                let status = NativeBridge.nextFrame(handle: handle, timeoutMs: -1)
+                if Task.isCancelled { break }
+
+                if status < 0 {
+                    let message = NativeBridge.clientError(handle: handle) ?? NativeBridge.globalError()
+                    await client.handleLoopFailure(message: message)
+                    await client.finalizeFrameLoop()
+                    return
+                }
+
+                if status == 0 {
+                    continue
+                }
+
+                if let payload = NativeBridge.framePayload(handle: handle) {
+                    await client.handleFrame(payload)
+                    continue
+                }
+
+                if let message = NativeBridge.clientError(handle: handle) ?? NativeBridge.globalError() {
+                    await client.handleLoopFailure(message: message)
+                    await client.finalizeFrameLoop()
+                    return
+                }
         }
-        guard nameLength < 1_048_576 else {
-            throw VNCClientError.protocolViolation("桌面名称长度异常: \(nameLength)")
+
+        await client.finalizeFrameLoop()
         }
-        log("Desktop name length=\(nameLength)")
-        let nameData = try await receiveExactly(Int(nameLength))
-        log("Desktop name data length=\(nameData.count)")
-        let name = String(data: nameData, encoding: .utf8) ?? "Unnamed"
-        log("Server desktop name: \(name)")
+    }
 
-        try await sendSetPixelFormat()
-        try await sendSetEncodings()
-        let negotiatedFormat = VNCPixelFormat.clientPreferred
+    private func handleFrame(_ payload: FramePayload) async {
+        let frameSize = payload.data.count
+        guard frameSize > 0 else { return }
 
+        guard let image = makeImage(from: payload.data, width: payload.width, height: payload.height, stride: payload.stride) else {
+            return
+        }
+
+        let frame = VNCFrame(image: image, timestamp: Date())
+        latestFrame = frame
+        print("[NativeVNC] frame \(payload.width)x\(payload.height) stride=\(payload.stride) bytes=\(payload.data.count)")
+        framesContinuation?.yield(frame)
+
+        if let existingInfo = serverInfo {
+            if existingInfo.framebufferWidth != UInt16(payload.width) || existingInfo.framebufferHeight != UInt16(payload.height) {
+                let updated = VNCServerInit(
+                    framebufferWidth: UInt16(payload.width),
+                    framebufferHeight: UInt16(payload.height),
+                    pixelFormat: .clientPreferred,
+                    desktopName: existingInfo.desktopName
+                )
+                serverInfo = updated
+                connectionState = .connected(updated)
+                updateDisplays(width: payload.width, height: payload.height)
+                displayContinuation?.yield(displays)
+            }
+            return
+        }
+
+        let info = VNCServerInit(
+            framebufferWidth: UInt16(payload.width),
+            framebufferHeight: UInt16(payload.height),
+            pixelFormat: .clientPreferred,
+            desktopName: NativeBridge.desktopName(handle: handle) ?? profile?.name ?? profile?.host ?? "VNC Server"
+        )
+        serverInfo = info
+        connectionState = .connected(info)
+        updateDisplays(width: payload.width, height: payload.height)
+        displayContinuation?.yield(displays)
+    }
+
+    private func finalizeFrameLoop() async {
+        frameLoopTask = nil
+        if case .disconnecting = connectionState {
+            finishStreams(error: nil)
+            resetState(transition: .disconnected)
+        }
+    }
+
+    private func handleLoopFailure(message: String?) async {
+        if case .disconnecting = connectionState {
+            finishStreams(error: nil)
+            resetState(transition: .disconnected)
+            return
+        }
+        let error = mapNativeError(message)
+        finishStreams(error: error)
+        resetState(transition: .disconnected)
+    }
+
+    private func finishStreams(error: Error?) {
+        if let error {
+            framesContinuation?.finish(throwing: error)
+        } else {
+            framesContinuation?.finish()
+        }
+        framesContinuation = nil
+        displayContinuation?.finish()
+        displayContinuation = nil
+    }
+
+    private func resetState(transition: ConnectionState) {
+        connectionState = transition
+        latestFrame = nil
+        serverInfo = nil
+        displays = []
+        profile = nil
+        handle = 0
+    }
+
+    private func updateDisplays(width: Int, height: Int) {
+        let safeWidth = max(width, 1)
+        let safeHeight = max(height, 1)
+        let display = VNCDisplay(id: 0, x: 0, y: 0, width: safeWidth, height: safeHeight, flags: 1)
+        displays = [display]
+    }
+
+    private func fetchInitialServerInfo(handle: UInt64, profile: VNCConnectionProfile?) async -> VNCServerInit {
+        let fallbackName: String
+        if let name = profile?.name, name.isEmpty == false {
+            fallbackName = name
+        } else if let host = profile?.host, host.isEmpty == false {
+            fallbackName = host
+        } else {
+            fallbackName = "VNC Server"
+        }
+
+        var attempts = 0
+        while attempts < 60 {
+            let info = NativeBridge.frameInfo(handle: handle)
+            if info.width > 0 && info.height > 0 {
+                let name = NativeBridge.desktopName(handle: handle) ?? fallbackName
+                return VNCServerInit(
+                    framebufferWidth: UInt16(info.width),
+                    framebufferHeight: UInt16(info.height),
+                    pixelFormat: .clientPreferred,
+                    desktopName: name
+                )
+            }
+            attempts += 1
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+
+        let name = NativeBridge.desktopName(handle: handle) ?? fallbackName
         return VNCServerInit(
-            framebufferWidth: width,
-            framebufferHeight: height,
-            pixelFormat: negotiatedFormat,
+            framebufferWidth: 0,
+            framebufferHeight: 0,
+            pixelFormat: .clientPreferred,
             desktopName: name
         )
     }
 
-    private func messageLoop() async throws {
-        guard connection != nil else { throw VNCClientError.connectionClosed }
-        while !Task.isCancelled && !isCancelled {
-            let messageTypeData = try await receiveExactly(1)
-            guard let messageType = messageTypeData.first else { throw VNCClientError.protocolViolation("缺少消息类型") }
-            switch messageType {
-            case 0:
-                try await handleFramebufferUpdate()
-            case 2:
-                continue
-            case 3: // ServerCutText
-                _ = try await receiveExactly(3) // padding
-                let lengthData = try await receiveExactly(4)
-                let length = lengthData.withUnsafeBytes { $0.load(as: UInt32.self).bigEndian }
-                _ = try await receiveExactly(Int(length))
-            default:
-                throw VNCClientError.protocolViolation("暂不支持的消息类型: \(messageType)")
-            }
-        }
-    }
+    private func makeImage(from data: Data, width: Int, height: Int, stride: Int) -> CGImage? {
+        guard width > 0, height > 0, stride >= width else { return nil }
+        guard stride % width == 0 else { return nil }
 
-    private func handleFramebufferUpdate() async throws {
-        _ = try await receiveExactly(1) // padding
-        let numberRectsData = try await receiveExactly(2)
-        let numberRects = numberRectsData.withUnsafeBytes { $0.load(as: UInt16.self).bigEndian }
+        let bytesPerPixel = stride / width
+        guard bytesPerPixel == 3 || bytesPerPixel == 4 else { return nil }
 
-        guard numberRects > 0 else {
-            try await sendFramebufferUpdateRequest(incremental: true)
-            return
+        let expectedSize = stride * height
+        guard data.count >= expectedSize else { return nil }
+        let frameData = data.prefix(expectedSize)
+
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitsPerComponent = 8
+        let bitsPerPixel = bytesPerPixel * 8
+
+        var bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue)
+        if bytesPerPixel == 4 {
+            bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue)
+            bitmapInfo.formUnion(.byteOrder32Little)
         }
 
-        log("Framebuffer update contains \(numberRects) rects")
-
-        for _ in 0..<numberRects {
-            let rectHeader = try await receiveExactly(12)
-            var dataCopy = rectHeader
-            guard let x = dataCopy.consumeUInt16(),
-                  let y = dataCopy.consumeUInt16(),
-                  let width = dataCopy.consumeUInt16(),
-                  let height = dataCopy.consumeUInt16(),
-                  let encoding = dataCopy.consumeInt32() else {
-                throw VNCClientError.protocolViolation("帧更新消息格式错误")
-            }
-
-            let rect = VNCFramebufferUpdateRect(x: x, y: y, width: width, height: height, encoding: encoding)
-            switch rect.encoding {
-            case 0: // Raw
-                log("Handling raw rect x=\(rect.x) y=\(rect.y) w=\(rect.width) h=\(rect.height)")
-                try await handleRawEncoding(rect: rect)
-            case 1: // CopyRect
-                log("Handling copyrect x=\(rect.x) y=\(rect.y) w=\(rect.width) h=\(rect.height)")
-                try await handleCopyRect(rect: rect)
-            case 7: // Tight
-                log("Handling tight rect x=\(rect.x) y=\(rect.y) w=\(rect.width) h=\(rect.height)")
-                try await handleTightEncoding(rect: rect)
-            case Int32(bitPattern: 0xFFFFFEFF), Int32(bitPattern: 0xFFFFFEFE):
-                try await handleDesktopSize(rect: rect)
-            default:
-                throw VNCClientError.protocolViolation("暂不支持的编码: \(rect.encoding)")
-            }
-        }
-
-        if let image = framebuffer?.makeImage() {
-            let frame = VNCFrame(image: image, timestamp: Date())
-            latestFrame = frame
-            framesContinuation?.yield(frame)
-            log("Delivered frame at \(frame.timestamp)")
-        }
-
-        if needsFullFramebufferRefresh {
-            needsFullFramebufferRefresh = false
-            try await sendFramebufferUpdateRequest(incremental: false)
-            log("Requested full framebuffer update after resize")
-        } else {
-            try await sendFramebufferUpdateRequest(incremental: true)
-            log("Requested incremental framebuffer update")
-        }
-    }
-
-    private func decodePixelFormat(from data: Data) throws -> VNCPixelFormat {
-        var mutable = data
-        guard let bitsPerPixel = mutable.consumeUInt8(),
-              let depth = mutable.consumeUInt8(),
-              let bigEndian = mutable.consumeUInt8(),
-              let trueColour = mutable.consumeUInt8(),
-              let redMax = mutable.consumeUInt16(),
-              let greenMax = mutable.consumeUInt16(),
-              let blueMax = mutable.consumeUInt16(),
-              let redShift = mutable.consumeUInt8(),
-              let greenShift = mutable.consumeUInt8(),
-              let blueShift = mutable.consumeUInt8() else {
-            throw VNCClientError.protocolViolation("像素格式解析失败")
-        }
-        let padding0 = mutable.consumeUInt8() ?? 0
-        let padding1 = mutable.consumeUInt8() ?? 0
-        let padding2 = mutable.consumeUInt8() ?? 0
-
-        return VNCPixelFormat(
+        guard let provider = CGDataProvider(data: frameData as CFData) else { return nil }
+        return CGImage(
+            width: width,
+            height: height,
+            bitsPerComponent: bitsPerComponent,
             bitsPerPixel: bitsPerPixel,
-            depth: depth,
-            bigEndianFlag: bigEndian,
-            trueColourFlag: trueColour,
-            redMax: redMax,
-            greenMax: greenMax,
-            blueMax: blueMax,
-            redShift: redShift,
-            greenShift: greenShift,
-            blueShift: blueShift,
-            padding: (padding0, padding1, padding2)
+            bytesPerRow: stride,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo,
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: true,
+            intent: .defaultIntent
         )
     }
 
-    private func sendSetPixelFormat() async throws {
-        var payload = Data()
-        payload.append(0)
-        payload.append(contentsOf: [0, 0, 0]) // padding
-        payload.append(VNCPixelFormat.clientPreferred.encode())
-        try await send(payload)
+    private func mapNativeError(_ message: String?) -> VNCClientError {
+        guard let message, message.isEmpty == false else {
+            return .connectionFailed(nil)
+        }
+        let lowered = message.lowercased()
+        if lowered.contains("authentication required") {
+            return .authenticationRequired
+        }
+        if lowered.contains("authentication") || lowered.contains("password") {
+            return .authenticationFailed
+        }
+        if lowered.contains("unsupported") && lowered.contains("security") {
+            return .unsupportedSecurityType
+        }
+        if lowered.contains("unknown client handle") || lowered.contains("client stopped") {
+            return .connectionClosed
+        }
+        if lowered.contains("resolve") || lowered.contains("no such host") || lowered.contains("unknown host") {
+            return .unableToResolveHost
+        }
+        if lowered.contains("handshake") {
+            return .handshakeFailed(message)
+        }
+        let error = NSError(domain: "com.mirage.vnc", code: -1, userInfo: [NSLocalizedDescriptionKey: message])
+        return .connectionFailed(error)
     }
+}
 
-    private func sendSetEncodings() async throws {
-        let configuredEncodings = profile?.preferredEncodings ?? []
-        var encodings = configuredEncodings
-        if encodings.isEmpty {
-            encodings = [Int32(0)]
-        }
-
-        let pseudoEncodings: [Int32] = [
-            Int32(bitPattern: 0xFFFFFEFF), // DesktopSize
-            Int32(bitPattern: 0xFFFFFEFE)  // ExtendedDesktopSize
-        ]
-        for pseudo in pseudoEncodings where !encodings.contains(pseudo) {
-            encodings.append(pseudo)
-        }
-        var payload = Data()
-        payload.append(2)
-        payload.append(0)
-        appendBigEndian(UInt16(encodings.count), to: &payload)
-        for encoding in encodings {
-            appendBigEndian(UInt32(bitPattern: encoding), to: &payload)
-        }
-        try await send(payload)
-    }
-
-
-    func receiveExactly(_ length: Int) async throws -> Data {
-        var buffer = Data()
-        buffer.reserveCapacity(length)
-        while buffer.count < length {
-            let chunk = try await receive(max: length - buffer.count)
-            log("receiveExactly chunk size=\(chunk.count) target=\(length)")
-            if chunk.isEmpty {
-                throw VNCClientError.connectionClosed
-            }
-            buffer.append(chunk)
-        }
-        return buffer
-    }
-
-    private func receive(max length: Int) async throws -> Data {
-        guard let connection else { throw VNCClientError.connectionClosed }
-        return try await withCheckedThrowingContinuation { continuation in
-            connection.receive(minimumIncompleteLength: 1, maximumLength: length) { data, _, isComplete, error in
-                if let data, !data.isEmpty {
-                    self.log("NWConnection receive delivered \(data.count) bytes (isComplete=\(isComplete))")
-                } else {
-                    self.log("NWConnection receive delivered no data (isComplete=\(isComplete))")
+private enum NativeBridge {
+    static func connect(address: String, password: String?, timeoutMs: Int32) throws -> UInt64 {
+        let handle: UInt64 = address.withCString { addressPtr in
+            if let password, password.isEmpty == false {
+                return password.withCString { passwordPtr in
+                    UInt64(VNCClientConnect(UnsafeMutablePointer(mutating: addressPtr), UnsafeMutablePointer(mutating: passwordPtr), timeoutMs))
                 }
-                if let error {
-                    continuation.resume(throwing: error)
-                } else if let data, !data.isEmpty {
-                    continuation.resume(returning: data)
-                } else {
-                    continuation.resume(throwing: VNCClientError.connectionClosed)
-                }
+            } else {
+                return UInt64(VNCClientConnect(UnsafeMutablePointer(mutating: addressPtr), nil, timeoutMs))
             }
         }
-    }
 
-    private func send(_ data: Data) async throws {
-        guard let connection else { throw VNCClientError.connectionClosed }
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            connection.send(content: data, completion: .contentProcessed { error in
-                if let error {
-                    continuation.resume(throwing: error)
-                } else {
-                    continuation.resume()
-                }
-            })
+        if handle == 0 {
+            let message = globalError() ?? "连接失败"
+            throw NSError(domain: "com.mirage.vnc", code: -1, userInfo: [NSLocalizedDescriptionKey: message])
         }
+        return handle
     }
 
-    private func finishWithError(_ error: Error) async {
-        framesContinuation?.finish(throwing: error)
-        framesContinuation = nil
-        displayContinuation?.finish()
-        displayContinuation = nil
-        connection?.cancel()
-        connection = nil
-        framebuffer = nil
-        connectionState = .disconnected
-        latestFrame = nil
-        displays = []
-        updateRegion = nil
-        needsFullFramebufferRefresh = false
-        log("Finished with error: \(error)")
+    static func disconnect(handle: UInt64) {
+        VNCClientDisconnect(handle)
     }
 
-    private func requestExtendedDesktopInfo() async throws {
-        guard let info = serverInfo else { return }
-        log("Requesting extended desktop info via SetDesktopSize")
-        do {
-            let fallbackDisplay = VNCDisplay(
-                id: 0,
-                x: 0,
-                y: 0,
-                width: Int(info.framebufferWidth),
-                height: Int(info.framebufferHeight),
-                flags: 1
-            )
-            let descriptors = displays.isEmpty ? [fallbackDisplay] : displays
-            try await sendSetDesktopSize(width: info.framebufferWidth, height: info.framebufferHeight, screens: descriptors)
-        } catch {
-            log("SetDesktopSize request failed: \(error)")
+    static func nextFrame(handle: UInt64, timeoutMs: Int32) -> Int32 {
+        VNCClientNextFrame(handle, timeoutMs)
+    }
+
+    static func framePayload(handle: UInt64) -> FramePayload? {
+        var width: Int32 = 0
+        var height: Int32 = 0
+        var stride: Int32 = 0
+        let length = VNCClientFrameInfo(handle, &width, &height, &stride)
+        guard length > 0 else { return nil }
+        var buffer = Data(count: Int(length))
+        let result = buffer.withUnsafeMutableBytes { bytes -> Int32 in
+            guard let base = bytes.baseAddress else { return -1 }
+            return VNCClientCopyFrame(handle, base, Int32(bytes.count))
         }
+        guard result >= 0 else { return nil }
+        return FramePayload(data: buffer, width: Int(width), height: Int(height), stride: Int(stride))
+    }
+
+    static func frameInfo(handle: UInt64) -> (width: Int, height: Int, stride: Int, hasFrame: Bool) {
+        var width: Int32 = 0
+        var height: Int32 = 0
+        var stride: Int32 = 0
+        let length = VNCClientFrameInfo(handle, &width, &height, &stride)
+        let w = Int(width)
+        let h = Int(height)
+        var s = Int(stride)
+        if s == 0 && w > 0 {
+            s = w * 4
+        }
+        return (w, h, s, length > 0)
+    }
+
+    static func pointerEvent(handle: UInt64, mask: UInt8, x: UInt16, y: UInt16) -> Int32 {
+        VNCClientPointerEvent(handle, mask, x, y)
+    }
+
+    static func keyEvent(handle: UInt64, down: Bool, key: UInt32) -> Int32 {
+        VNCClientKeyEvent(handle, down ? 1 : 0, key)
+    }
+
+    static func clientError(handle: UInt64) -> String? {
+        guard let pointer = VNCClientLastError(handle) else { return nil }
+        defer { free(pointer) }
+        return String(cString: pointer)
+    }
+
+    static func globalError() -> String? {
+        guard let pointer = VNCGlobalLastError() else { return nil }
+        defer { free(pointer) }
+        return String(cString: pointer)
+    }
+
+    static func desktopName(handle: UInt64) -> String? {
+        guard let pointer = VNCClientDesktopName(handle) else { return nil }
+        defer { free(pointer) }
+        return String(cString: pointer)
     }
 }

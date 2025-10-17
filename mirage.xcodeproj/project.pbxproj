@@ -6,8 +6,15 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		A6390CF92E9B0C2700367FD4 /* VNC2Video.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = A6390CF82E9B0C2700367FD4 /* VNC2Video.xcframework */; };
+		A6390CFA2E9B0C2700367FD4 /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A6390CF72E9B0C2700367FD4 /* Security.framework */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXFileReference section */
 		A6390CE12E9A95C800367FD4 /* mirage.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = mirage.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A6390CF72E9B0C2700367FD4 /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
+		A6390CF82E9B0C2700367FD4 /* VNC2Video.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = VNC2Video.xcframework; sourceTree = "<group>"; };
 		A6390D312E9A96DC00367FD4 /* mirage.xcodeproj */ = {isa = PBXFileReference; lastKnownFileType = "wrapper.pb-project"; path = mirage.xcodeproj; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -24,6 +31,8 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A6390CF92E9B0C2700367FD4 /* VNC2Video.xcframework in Frameworks */,
+				A6390CFA2E9B0C2700367FD4 /* Security.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -33,6 +42,7 @@
 		A6390CD82E9A95C800367FD4 = {
 			isa = PBXGroup;
 			children = (
+				A6390CF62E9B0C2700367FD4 /* Frameworks */,
 				A6390CE32E9A95C800367FD4 /* mirage */,
 				A6390CE22E9A95C800367FD4 /* Products */,
 			);
@@ -44,6 +54,15 @@
 				A6390CE12E9A95C800367FD4 /* mirage.app */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		A6390CF62E9B0C2700367FD4 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				A6390CF82E9B0C2700367FD4 /* VNC2Video.xcframework */,
+				A6390CF72E9B0C2700367FD4 /* Security.framework */,
+			);
+			path = Frameworks;
 			sourceTree = "<group>";
 		};
 		A6390D322E9A96DC00367FD4 /* Products */ = {
@@ -267,10 +286,16 @@
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
-				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_NSBonjourServices = (
-					"_rfb._tcp.",
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Frameworks",
 				);
+				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Frameworks/**",
+				);
+				INFOPLIST_KEY_NSBonjourServices = _rfb._tcp.;
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Mirage 需要访问局域网以搜索附近的 VNC 服务器";
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]" = YES;
@@ -296,6 +321,7 @@
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = mirage/VNC2VideoBridge.h;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2,7";
@@ -315,10 +341,16 @@
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
-				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_NSBonjourServices = (
-					"_rfb._tcp.",
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Frameworks",
 				);
+				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Frameworks/**",
+				);
+				INFOPLIST_KEY_NSBonjourServices = _rfb._tcp.;
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Mirage 需要访问局域网以搜索附近的 VNC 服务器";
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]" = YES;
@@ -344,6 +376,7 @@
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = mirage/VNC2VideoBridge.h;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2,7";

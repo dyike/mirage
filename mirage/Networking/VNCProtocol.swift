@@ -33,7 +33,7 @@ enum VNCClientError: LocalizedError {
     }
 }
 
-struct VNCPixelFormat: Sendable {
+struct VNCPixelFormat: Sendable, Equatable {
     var bitsPerPixel: UInt8
     var depth: UInt8
     var bigEndianFlag: UInt8
@@ -62,6 +62,24 @@ struct VNCPixelFormat: Sendable {
 }
 
 extension VNCPixelFormat {
+    static func == (lhs: VNCPixelFormat, rhs: VNCPixelFormat) -> Bool {
+        lhs.bitsPerPixel == rhs.bitsPerPixel &&
+        lhs.depth == rhs.depth &&
+        lhs.bigEndianFlag == rhs.bigEndianFlag &&
+        lhs.trueColourFlag == rhs.trueColourFlag &&
+        lhs.redMax == rhs.redMax &&
+        lhs.greenMax == rhs.greenMax &&
+        lhs.blueMax == rhs.blueMax &&
+        lhs.redShift == rhs.redShift &&
+        lhs.greenShift == rhs.greenShift &&
+        lhs.blueShift == rhs.blueShift &&
+        lhs.padding.0 == rhs.padding.0 &&
+        lhs.padding.1 == rhs.padding.1 &&
+        lhs.padding.2 == rhs.padding.2
+    }
+}
+
+extension VNCPixelFormat {
     var bytesPerPixel: Int { Int(bitsPerPixel) / 8 }
 
     func encode() -> Data {
@@ -83,11 +101,20 @@ extension VNCPixelFormat {
     }
 }
 
-struct VNCServerInit: Sendable {
+struct VNCServerInit: Sendable, Equatable {
     let framebufferWidth: UInt16
     let framebufferHeight: UInt16
     let pixelFormat: VNCPixelFormat
     let desktopName: String
+}
+
+extension VNCServerInit {
+    static func == (lhs: VNCServerInit, rhs: VNCServerInit) -> Bool {
+        lhs.framebufferWidth == rhs.framebufferWidth &&
+        lhs.framebufferHeight == rhs.framebufferHeight &&
+        lhs.pixelFormat == rhs.pixelFormat &&
+        lhs.desktopName == rhs.desktopName
+    }
 }
 
 struct VNCFrame: Sendable {

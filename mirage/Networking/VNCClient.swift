@@ -9,6 +9,13 @@ fileprivate struct FramePayload {
     let stride: Int
 }
 
+private final class FrameDataBox {
+    let data: Data
+    init(_ data: Data) {
+        self.data = data
+    }
+}
+
 actor VNCClient {
 enum ConnectionState: Equatable {
         case idle
@@ -295,33 +302,53 @@ enum ConnectionState: Equatable {
 
         let expectedSize = stride * height
         guard data.count >= expectedSize else { return nil }
-        let frameData = data.prefix(expectedSize)
 
+        let frameData = data
         let colorSpace = CGColorSpaceCreateDeviceRGB()
         let bitsPerComponent = 8
         let bitsPerPixel = bytesPerPixel * 8
 
-        var bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue)
-        if bytesPerPixel == 4 {
-            bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue)
-            bitmapInfo.formUnion(.byteOrder32Little)
-        }
+        return frameData.withUnsafeBytes { buffer -> CGImage? in
+            guard let baseAddress = buffer.baseAddress else { return nil }
 
-        guard let provider = CGDataProvider(data: frameData as CFData) else { return nil }
-        return CGImage(
-            width: width,
-            height: height,
-            bitsPerComponent: bitsPerComponent,
-            bitsPerPixel: bitsPerPixel,
-            bytesPerRow: stride,
-            space: colorSpace,
-            bitmapInfo: bitmapInfo,
-            provider: provider,
-            decode: nil,
-            shouldInterpolate: true,
-            intent: .defaultIntent
-        )
+            let box = FrameDataBox(frameData)
+            let infoPointer = Unmanaged.passRetained(box).toOpaque()
+
+            guard let provider = CGDataProvider(
+                dataInfo: infoPointer,
+                data: baseAddress,
+                size: expectedSize,
+                releaseData: { info, _, _ in
+                    guard let info else { return }
+                    Unmanaged<FrameDataBox>.fromOpaque(info).release()
+                }
+            ) else {
+                Unmanaged<FrameDataBox>.fromOpaque(infoPointer).release()
+                return nil
+            }
+
+            var bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue)
+            if bytesPerPixel == 4 {
+                bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue)
+                bitmapInfo.formUnion(.byteOrder32Little)
+            }
+
+            return CGImage(
+                width: width,
+                height: height,
+                bitsPerComponent: bitsPerComponent,
+                bitsPerPixel: bitsPerPixel,
+                bytesPerRow: stride,
+                space: colorSpace,
+                bitmapInfo: bitmapInfo,
+                provider: provider,
+                decode: nil,
+                shouldInterpolate: true,
+                intent: .defaultIntent
+            )
+        }
     }
+
 
     private func mapNativeError(_ message: String?) -> VNCClientError {
         guard let message, message.isEmpty == false else {

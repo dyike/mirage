@@ -80,6 +80,7 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
     private var displayTask: Task<Void, Never>?
     private var pointerState = PointerState()
     private var hasUserSelectedDisplay = false
+    private var scrollAccumulator: CGSize = .zero
 
     private struct PointerState {
         var lastRemotePoint: CGPoint?
@@ -124,6 +125,7 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
         selectedDisplayID = nil
         zoomScale = 1.0
         panOffset = .zero
+        scrollAccumulator = .zero
 
         displayTask = Task { [weak self] in
             guard let self else { return }
@@ -224,6 +226,7 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
         hasUserSelectedDisplay = false
         zoomScale = 1.0
         panOffset = .zero
+        scrollAccumulator = .zero
     }
 
     func handlePointer(location: CGPoint, in viewSize: CGSize, phase: DragPhase) {
@@ -363,6 +366,50 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
         }
     }
 
+    func handleScroll(delta viewDelta: CGSize, in viewSize: CGSize) {
+        guard state == .connected else { return }
+        guard let metrics = displayMetrics(for: viewSize), metrics.scale != 0 else { return }
+        guard let location = ensurePointerLocation() else { return }
+
+        let remoteDelta = CGSize(
+            width: viewDelta.width / metrics.scale,
+            height: viewDelta.height / metrics.scale
+        )
+
+        scrollAccumulator.width += remoteDelta.width
+        scrollAccumulator.height += remoteDelta.height
+
+        let verticalThreshold: CGFloat = 6
+        let horizontalThreshold: CGFloat = 14
+
+        let verticalSteps = extractScrollSteps(from: &scrollAccumulator.height, threshold: verticalThreshold)
+        let horizontalSteps = extractScrollSteps(from: &scrollAccumulator.width, threshold: horizontalThreshold)
+
+        guard verticalSteps != 0 || horizontalSteps != 0 else { return }
+
+        let clampedX = UInt16(clamping: Int(location.x.rounded()))
+        let clampedY = UInt16(clamping: Int(location.y.rounded()))
+
+        Task { [weak self] in
+            guard let self else { return }
+            let client = self.client
+            if verticalSteps != 0 {
+                let mask: UInt8 = verticalSteps > 0 ? 0x10 : 0x08
+                for _ in 0..<abs(verticalSteps) {
+                    try? await client.sendPointerEvent(x: clampedX, y: clampedY, buttonMask: mask)
+                    try? await client.sendPointerEvent(x: clampedX, y: clampedY, buttonMask: 0)
+                }
+            }
+            if horizontalSteps != 0 {
+                let mask: UInt8 = horizontalSteps > 0 ? 0x40 : 0x20
+                for _ in 0..<abs(horizontalSteps) {
+                    try? await client.sendPointerEvent(x: clampedX, y: clampedY, buttonMask: mask)
+                    try? await client.sendPointerEvent(x: clampedX, y: clampedY, buttonMask: 0)
+                }
+            }
+        }
+    }
+
     func performClick(clickCount: Int = 1) {
         guard state == .connected else { return }
         guard let location = ensurePointerLocation() else { return }
@@ -405,6 +452,7 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
             self.connectionTask = nil
             self.frameTask = nil
             self.displayTask = nil
+            self.scrollAccumulator = .zero
         }
     }
 
@@ -605,6 +653,13 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
         pointerLocation = center
         pointerState.lastRemotePoint = center
         return center
+    }
+
+    private func extractScrollSteps(from value: inout CGFloat, threshold: CGFloat) -> Int {
+        guard threshold > 0 else { return 0 }
+        let steps = Int(value / threshold)
+        value -= CGFloat(steps) * threshold
+        return steps
     }
 
     private func keysym(forTextScalar scalar: UnicodeScalar) -> UInt32? {

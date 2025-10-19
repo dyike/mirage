@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 struct VNCSessionView: View {
     @ObservedObject var viewModel: VNCSessionViewModel
@@ -165,6 +168,23 @@ struct VNCSessionView: View {
             setTrackpadMode(false)
             isControlBarExpanded = false
         }
+        #if canImport(UIKit)
+        .overlay {
+            GeometryReader { overlayGeometry in
+                if isTrackpadModeEnabled {
+                    TwoFingerScrollView(
+                        interactiveFrameProvider: {
+                            viewModel.displayMetrics(for: overlayGeometry.size)?.displayFrame ?? .zero
+                        },
+                        onScroll: { delta in
+                            viewModel.handleScroll(delta: delta, in: overlayGeometry.size)
+                        }
+                    )
+                    .frame(width: overlayGeometry.size.width, height: overlayGeometry.size.height)
+                }
+            }
+        }
+        #endif
     }
 
     private func dragGesture(in viewSize: CGSize, canPan: Bool) -> some Gesture {
@@ -402,6 +422,96 @@ private struct PointerShape: Shape {
         return path
     }
 }
+
+#if canImport(UIKit)
+private struct TwoFingerScrollView: UIViewRepresentable {
+    let interactiveFrameProvider: () -> CGRect
+    let onScroll: (CGSize) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeUIView(context: Context) -> SurfaceView {
+        let view = SurfaceView(coordinator: context.coordinator)
+        view.backgroundColor = .clear
+        view.isMultipleTouchEnabled = true
+        return view
+    }
+
+    func updateUIView(_ uiView: SurfaceView, context: Context) {
+        context.coordinator.parent = self
+    }
+
+    final class SurfaceView: UIView {
+        var coordinator: Coordinator
+
+        init(coordinator: Coordinator) {
+            self.coordinator = coordinator
+            super.init(frame: .zero)
+            setupRecognizer()
+        }
+
+        required init?(coder: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
+        }
+
+        private func setupRecognizer() {
+            let pan = UIPanGestureRecognizer(target: coordinator, action: #selector(Coordinator.handlePan(_:)))
+            pan.minimumNumberOfTouches = 2
+            pan.maximumNumberOfTouches = 2
+            pan.delegate = coordinator
+            addGestureRecognizer(pan)
+        }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var parent: TwoFingerScrollView
+        private var lastTranslation: CGPoint = .zero
+
+        init(parent: TwoFingerScrollView) {
+            self.parent = parent
+        }
+
+        @objc func handlePan(_ recognizer: UIPanGestureRecognizer) {
+            guard let view = recognizer.view else { return }
+            let translation = recognizer.translation(in: view)
+            let delta = CGSize(
+                width: translation.x - lastTranslation.x,
+                height: translation.y - lastTranslation.y
+            )
+
+            switch recognizer.state {
+            case .began:
+                lastTranslation = translation
+            case .changed:
+                if delta != .zero {
+                    parent.onScroll(delta)
+                }
+                lastTranslation = translation
+            case .ended, .cancelled, .failed:
+                lastTranslation = .zero
+            default:
+                break
+            }
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let view = gestureRecognizer.view else { return false }
+            let location = gestureRecognizer.location(in: view)
+            let frame = parent.interactiveFrameProvider()
+            return frame.contains(location)
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard let view = gestureRecognizer.view else { return false }
+            let location = touch.location(in: view)
+            let frame = parent.interactiveFrameProvider()
+            return frame.contains(location)
+        }
+    }
+}
+#endif
 
 private struct StatusBadge: View {
     let state: VNCSessionViewModel.ViewState

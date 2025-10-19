@@ -28,12 +28,14 @@ actor VNCClient {
     internal var updateRegion: FrameUpdateRegion?
     internal var tightDecoder = VNCTightDecoder()
     internal var needsFullFramebufferRefresh = false
+    private var continuousUpdatesRegion: FrameUpdateRegion?
+    private var supportsContinuousUpdates = false
 
     private let queue = DispatchQueue(label: "com.mirage.vnc.connection", qos: .userInitiated)
 
     var latestFrame: VNCFrame?
 
-    struct FrameUpdateRegion {
+    struct FrameUpdateRegion: Equatable {
         let x: UInt16
         let y: UInt16
         let width: UInt16
@@ -81,6 +83,9 @@ actor VNCClient {
         isCancelled = false
         connectionState = .connecting
         self.profile = profile
+        supportsContinuousUpdates = profile.allowContinuousUpdates
+        continuousUpdatesRegion = nil
+        log("Continuous updates allowed by profile: \(supportsContinuousUpdates)")
         log("Creating NWConnection")
 
         let nwConnection = NWConnection(
@@ -137,6 +142,7 @@ actor VNCClient {
         log("Disconnect requested")
         isCancelled = true
         connectionState = .disconnecting
+        await updateContinuousUpdatesRegion(to: nil, reason: "Client disconnect")
         receiveTask?.cancel()
         receiveTask = nil
         connection?.cancel()
@@ -153,6 +159,8 @@ actor VNCClient {
         tightDecoder = VNCTightDecoder()
         updateRegion = nil
         needsFullFramebufferRefresh = false
+        continuousUpdatesRegion = nil
+        supportsContinuousUpdates = profile?.allowContinuousUpdates ?? false
         connectionState = .disconnected
     }
 
@@ -181,11 +189,7 @@ actor VNCClient {
         var regionWidth = width ?? serverInfo.framebufferWidth
         var regionHeight = height ?? serverInfo.framebufferHeight
 
-        if incremental,
-           width == nil,
-           height == nil,
-           x == 0,
-           y == 0,
+        if x == 0, y == 0, width == nil, height == nil,
            let storedRegion = updateRegion {
             regionX = storedRegion.x
             regionY = storedRegion.y
@@ -193,29 +197,31 @@ actor VNCClient {
             regionHeight = storedRegion.height
         }
 
-        if !incremental {
-            if regionX == 0,
-               regionY == 0,
-               regionWidth == serverInfo.framebufferWidth,
-               regionHeight == serverInfo.framebufferHeight {
-                updateRegion = nil
-            } else {
-                updateRegion = FrameUpdateRegion(
-                    x: regionX,
-                    y: regionY,
-                    width: regionWidth,
-                    height: regionHeight
-                )
-            }
+        let finalRegion = FrameUpdateRegion(
+            x: regionX,
+            y: regionY,
+            width: regionWidth,
+            height: regionHeight
+        )
+
+        let isFullFrame = finalRegion.x == 0 &&
+            finalRegion.y == 0 &&
+            finalRegion.width == serverInfo.framebufferWidth &&
+            finalRegion.height == serverInfo.framebufferHeight
+
+        if isFullFrame {
+            updateRegion = nil
+        } else {
+            updateRegion = finalRegion
         }
 
         var payload = Data()
         payload.append(3)
         payload.append(incremental ? 1 : 0)
-        appendBigEndian(regionX, to: &payload)
-        appendBigEndian(regionY, to: &payload)
-        appendBigEndian(regionWidth, to: &payload)
-        appendBigEndian(regionHeight, to: &payload)
+        appendBigEndian(finalRegion.x, to: &payload)
+        appendBigEndian(finalRegion.y, to: &payload)
+        appendBigEndian(finalRegion.width, to: &payload)
+        appendBigEndian(finalRegion.height, to: &payload)
         try await send(payload)
     }
 
@@ -242,6 +248,84 @@ actor VNCClient {
         withUnsafeBytes(of: value.bigEndian) { buffer in
             data.append(contentsOf: buffer)
         }
+    }
+
+    private func updateContinuousUpdatesRegion(to region: FrameUpdateRegion?, reason: String) async {
+        guard supportsContinuousUpdates else {
+            if continuousUpdatesRegion != nil {
+                log("Continuous updates already disabled; clearing region (reason=\(reason))")
+            }
+            log("Skipping continuous updates change; feature disabled (reason=\(reason))")
+            continuousUpdatesRegion = nil
+            return
+        }
+
+        guard continuousUpdatesRegion != region else {
+            return
+        }
+
+        do {
+            if let region {
+                log("Enabling continuous updates x=\(region.x) y=\(region.y) w=\(region.width) h=\(region.height) reason=\(reason)")
+                try await sendEnableContinuousUpdates(enable: true, region: region)
+            } else if continuousUpdatesRegion != nil {
+                log("Disabling continuous updates (reason=\(reason))")
+                try await sendEnableContinuousUpdates(enable: false, region: nil)
+            } else {
+                return
+            }
+            continuousUpdatesRegion = region
+        } catch {
+            supportsContinuousUpdates = false
+            continuousUpdatesRegion = nil
+            log("Continuous updates request failed: \(error). Falling back to pull mode.")
+        }
+    }
+
+    private func updateSubscription(to region: FrameUpdateRegion?, source: String) async {
+        let previousRegion = updateRegion
+
+        if previousRegion != region {
+            do {
+                if let region {
+                    try await sendFramebufferUpdateRequest(
+                        incremental: false,
+                        x: region.x,
+                        y: region.y,
+                        width: region.width,
+                        height: region.height
+                    )
+                    log("Requested full refresh for region x=\(region.x) y=\(region.y) w=\(region.width) h=\(region.height) source=\(source)")
+                } else {
+                    try await sendFramebufferUpdateRequest(incremental: false)
+                    log("Requested full refresh for entire desktop source=\(source)")
+                }
+            } catch {
+                log("Framebuffer region update failed: \(error) source=\(source)")
+            }
+        }
+
+        let reason = previousRegion == region ? "unchanged" : "region-updated"
+        await updateContinuousUpdatesRegion(to: region, reason: "\(source)-\(reason)")
+    }
+
+    private func sendEnableContinuousUpdates(enable: Bool, region: FrameUpdateRegion?) async throws {
+        var payload = Data()
+        payload.append(150)
+        payload.append(enable ? 1 : 0)
+        appendBigEndian(UInt16(0), to: &payload) // padding
+
+        let targetX = region?.x ?? 0
+        let targetY = region?.y ?? 0
+        let targetWidth = region?.width ?? (serverInfo?.framebufferWidth ?? 0)
+        let targetHeight = region?.height ?? (serverInfo?.framebufferHeight ?? 0)
+
+        appendBigEndian(targetX, to: &payload)
+        appendBigEndian(targetY, to: &payload)
+        appendBigEndian(targetWidth, to: &payload)
+        appendBigEndian(targetHeight, to: &payload)
+
+        try await send(payload)
     }
 
 
@@ -507,8 +591,13 @@ actor VNCClient {
             case 7: // Tight
                 log("Handling tight rect x=\(rect.x) y=\(rect.y) w=\(rect.width) h=\(rect.height)")
                 try await handleTightEncoding(rect: rect)
-            case Int32(bitPattern: 0xFFFFFEFF), Int32(bitPattern: 0xFFFFFEFE):
+            case Int32(bitPattern: 0xFFFFFF21),
+                 Int32(bitPattern: 0xFFFFFEFF),
+                 Int32(bitPattern: 0xFFFFFECC),
+                 Int32(bitPattern: 0xFFFFFEFE):
                 try await handleDesktopSize(rect: rect)
+            case Int32(bitPattern: 0xFFFFFEC7):
+                log("Received ContinuousUpdates ack for region x=\(rect.x) y=\(rect.y) w=\(rect.width) h=\(rect.height)")
             default:
                 throw VNCClientError.protocolViolation("暂不支持的编码: \(rect.encoding)")
             }
@@ -580,9 +669,21 @@ actor VNCClient {
         }
 
         let pseudoEncodings: [Int32] = [
-            Int32(bitPattern: 0xFFFFFEFF), // DesktopSize
-            Int32(bitPattern: 0xFFFFFEFE)  // ExtendedDesktopSize
+            Int32(bitPattern: 0xFFFFFF21), // DesktopSize (-223)
+            Int32(bitPattern: 0xFFFFFEFF), // DesktopSize legacy (-257)
+            Int32(bitPattern: 0xFFFFFECC), // ExtendedDesktopSize (-308)
+            Int32(bitPattern: 0xFFFFFEFE), // ExtendedDesktopSize legacy (-258)
+            Int32(bitPattern: 0xFFFFFEC6), // CursorWithAlpha (-314)
+            Int32(bitPattern: 0xFFFFFEC8)  // Fence (-312)
         ]
+
+        if supportsContinuousUpdates {
+            let continuousEncoding = Int32(bitPattern: 0xFFFFFEC7)
+            if !encodings.contains(continuousEncoding) {
+                encodings.append(continuousEncoding)
+            }
+        }
+
         for pseudo in pseudoEncodings where !encodings.contains(pseudo) {
             encodings.append(pseudo)
         }
@@ -657,7 +758,56 @@ actor VNCClient {
         displays = []
         updateRegion = nil
         needsFullFramebufferRefresh = false
+        continuousUpdatesRegion = nil
+        supportsContinuousUpdates = profile?.allowContinuousUpdates ?? false
         log("Finished with error: \(error)")
+    }
+
+    private func region(for display: VNCDisplay) -> FrameUpdateRegion? {
+        let originX = max(0, display.x)
+        let originY = max(0, display.y)
+        let width = max(0, display.width)
+        let height = max(0, display.height)
+
+        guard width > 0, height > 0 else { return nil }
+
+        return FrameUpdateRegion(
+            x: UInt16(clamping: originX),
+            y: UInt16(clamping: originY),
+            width: UInt16(clamping: width),
+            height: UInt16(clamping: height)
+        )
+    }
+
+    private func primaryDisplayRegion() -> FrameUpdateRegion? {
+        let targetDisplay = displays.first(where: { $0.isPrimary }) ?? displays.first
+        guard let display = targetDisplay else { return nil }
+        return region(for: display)
+    }
+
+    func subscribeToPrimaryDisplay() async {
+        if let region = primaryDisplayRegion() {
+            log("Auto-subscribing to primary display region x=\(region.x) y=\(region.y) w=\(region.width) h=\(region.height)")
+            await updateSubscription(to: region, source: "primary-auto")
+        } else {
+            log("Primary display not identified; subscribing to entire desktop")
+            await updateSubscription(to: nil, source: "primary-auto")
+        }
+    }
+
+    func setDisplaySubscription(displayID: UInt32?) async {
+        if let id = displayID,
+           let display = displays.first(where: { $0.id == id }),
+           let region = region(for: display) {
+            log("Applying subscription for display id=\(id) region x=\(region.x) y=\(region.y) w=\(region.width) h=\(region.height)")
+            await updateSubscription(to: region, source: "user-selection")
+        } else if displayID != nil {
+            log("Requested subscription for unknown display id=\(displayID ?? 0); falling back to primary")
+            await subscribeToPrimaryDisplay()
+        } else {
+            log("Subscribing to entire desktop")
+            await updateSubscription(to: nil, source: "entire-desktop")
+        }
     }
 
     private func requestExtendedDesktopInfo() async throws {

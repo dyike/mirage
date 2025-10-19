@@ -77,10 +77,17 @@ extension VNCClient {
     }
 
     func handleDesktopSize(rect: VNCFramebufferUpdateRect) async throws {
-        let desktopSizeEncoding = Int32(bitPattern: 0xFFFFFEFF)
-        let extendedDesktopSizeEncoding = Int32(bitPattern: 0xFFFFFEFE)
+        let desktopSizeEncodings: Set<Int32> = [
+            Int32(bitPattern: 0xFFFFFF21),
+            Int32(bitPattern: 0xFFFFFEFF)
+        ]
 
-        if rect.encoding == desktopSizeEncoding {
+        let extendedDesktopSizeEncodings: Set<Int32> = [
+            Int32(bitPattern: 0xFFFFFECC),
+            Int32(bitPattern: 0xFFFFFEFE)
+        ]
+
+        if desktopSizeEncodings.contains(rect.encoding) {
             log("Handling basic desktop size update to \(rect.width)x\(rect.height)")
             let display = VNCDisplay(
                 id: 0,
@@ -91,10 +98,11 @@ extension VNCClient {
                 flags: 1
             )
             applyDesktopResize(width: rect.width, height: rect.height, displays: [display])
+            await subscribeToPrimaryDisplay()
             return
         }
 
-        guard rect.encoding == extendedDesktopSizeEncoding else {
+        guard extendedDesktopSizeEncodings.contains(rect.encoding) else {
             throw VNCClientError.protocolViolation("暂不支持的桌面尺寸编码: \(rect.encoding)")
         }
 
@@ -155,6 +163,7 @@ extension VNCClient {
         }
 
         applyDesktopResize(width: rect.width, height: rect.height, displays: newDisplays)
+        await subscribeToPrimaryDisplay()
     }
 
     private func applyDesktopResize(width: UInt16, height: UInt16, displays newDisplays: [VNCDisplay]) {

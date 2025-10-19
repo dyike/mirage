@@ -143,11 +143,11 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
                         self.pointerState = PointerState()
                         self.pointerLocation = nil
                         self.pointerIsPressed = false
-                        if self.state == .connected {
-                            self.requestFramebufferForCurrentSelection()
-                        }
                     }
                     self.refreshVisibleFrame()
+                    if self.state == .connected {
+                        self.requestFramebufferForCurrentSelection()
+                    }
                 }
             }
             await MainActor.run {
@@ -406,6 +406,7 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
     }
 
     func selectDisplay(id: UInt32) {
+        print("[VNCSession] user selected display id=\(id)")
         selectedDisplayID = id
         pointerState = PointerState()
         pointerLocation = nil
@@ -418,6 +419,7 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
     }
 
     func selectEntireDesktop() {
+        print("[VNCSession] user selected entire desktop")
         selectedDisplayID = nil
         pointerState = PointerState()
         pointerLocation = nil
@@ -575,40 +577,18 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
 
     private func requestFramebufferForCurrentSelection() {
         guard state == .connected else { return }
-
-        if let id = selectedDisplayID,
+        let targetID = selectedDisplayID
+        if let id = targetID,
            let display = availableDisplays.first(where: { $0.id == id }) {
-            let originX = max(0, display.x)
-            let originY = max(0, display.y)
-            let width = max(1, display.width)
-            let height = max(1, display.height)
-            Task { [weak self] in
-                guard let self else { return }
-                let clampedX = UInt16(clamping: originX)
-                let clampedY = UInt16(clamping: originY)
-                let clampedWidth = UInt16(clamping: width)
-                let clampedHeight = UInt16(clamping: height)
-                try? await self.client.sendFramebufferUpdateRequest(
-                    incremental: false,
-                    x: clampedX,
-                    y: clampedY,
-                    width: clampedWidth,
-                    height: clampedHeight
-                )
-            }
+            print("[VNCSession] request subscription display id=\(id) frame=\(display.frame)")
+        } else if let id = targetID {
+            print("[VNCSession] request subscription display id=\(id) (not found, fallback)")
         } else {
-            Task { [weak self] in
-                guard let self else { return }
-                let info = await self.client.serverInformation()
-                guard let info else { return }
-                try? await self.client.sendFramebufferUpdateRequest(
-                    incremental: false,
-                    x: 0,
-                    y: 0,
-                    width: info.framebufferWidth,
-                    height: info.framebufferHeight
-                )
-            }
+            print("[VNCSession] request subscription entire desktop")
+        }
+        Task { [weak self] in
+            guard let self else { return }
+            await self.client.setDisplaySubscription(displayID: targetID)
         }
     }
 

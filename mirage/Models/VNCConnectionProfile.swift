@@ -7,6 +7,7 @@ struct VNCConnectionProfile: Identifiable, Equatable, Hashable {
     var port: UInt16
     var requiresPassword: Bool
     var password: String?
+    var allowContinuousUpdates: Bool
     var preferredEncodings: [Int32]
 
     init(
@@ -16,6 +17,7 @@ struct VNCConnectionProfile: Identifiable, Equatable, Hashable {
         port: UInt16,
         requiresPassword: Bool,
         password: String? = nil,
+        allowContinuousUpdates: Bool = false,
         preferredEncodings: [Int32] = [0]
     ) {
         self.id = id
@@ -24,6 +26,7 @@ struct VNCConnectionProfile: Identifiable, Equatable, Hashable {
         self.port = port
         self.requiresPassword = requiresPassword
         self.password = password
+        self.allowContinuousUpdates = allowContinuousUpdates
         self.preferredEncodings = preferredEncodings
     }
 }

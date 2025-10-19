@@ -162,6 +162,7 @@ actor VNCClient {
         continuousUpdatesRegion = nil
         supportsContinuousUpdates = profile?.allowContinuousUpdates ?? false
         connectionState = .disconnected
+        try? await Task.sleep(nanoseconds: 200_000_000)
     }
 
     func sendPointerEvent(x: UInt16, y: UInt16, buttonMask: UInt8) async throws {
@@ -402,7 +403,9 @@ actor VNCClient {
             try await expectSecurityResult()
         }
 
-        try await send(Data([1])) // shared flag
+        let sharedFlag: UInt8 = (profile?.allowSharedSession ?? false) ? 1 : 0
+        log("Sending shared flag: \(sharedFlag)")
+        try await send(Data([sharedFlag]))
 
         return try await receiveServerInit()
     }

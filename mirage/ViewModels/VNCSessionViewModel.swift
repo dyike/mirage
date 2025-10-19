@@ -103,7 +103,6 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
         guard connectionTask == nil else { return }
         let previousClient = client
         client = VNCClient()
-        Task { await previousClient.disconnect() }
         print("[VNCSession] connect requested for \(profile.host):\(profile.port)")
         state = .connecting
         alertMessage = nil
@@ -180,6 +179,10 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
         connectionTask = Task { [weak self] in
             guard let self else { return }
             do {
+                if previousClient !== self.client {
+                    await previousClient.disconnect()
+                    try? await Task.sleep(nanoseconds: 200_000_000)
+                }
                 let info = try await self.client.connect(with: self.profile)
                 await MainActor.run {
                     self.serverInfo = info

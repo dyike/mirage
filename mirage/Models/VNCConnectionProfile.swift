@@ -8,6 +8,7 @@ struct VNCConnectionProfile: Identifiable, Equatable, Hashable {
     var requiresPassword: Bool
     var password: String?
     var allowContinuousUpdates: Bool
+    var allowSharedSession: Bool
     var preferredEncodings: [Int32]
 
     init(
@@ -18,6 +19,7 @@ struct VNCConnectionProfile: Identifiable, Equatable, Hashable {
         requiresPassword: Bool,
         password: String? = nil,
         allowContinuousUpdates: Bool = false,
+        allowSharedSession: Bool = false,
         preferredEncodings: [Int32] = [0]
     ) {
         self.id = id
@@ -27,6 +29,7 @@ struct VNCConnectionProfile: Identifiable, Equatable, Hashable {
         self.requiresPassword = requiresPassword
         self.password = password
         self.allowContinuousUpdates = allowContinuousUpdates
+        self.allowSharedSession = allowSharedSession
         self.preferredEncodings = preferredEncodings
     }
 }

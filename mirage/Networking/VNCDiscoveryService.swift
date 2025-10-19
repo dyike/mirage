@@ -27,6 +27,8 @@ final class VNCDiscoveryService: NSObject {
         guard isBrowsing == false else { return }
         services.removeAll()
         notify()
+        browser.schedule(in: .main, forMode: .common)
+        print("[Discovery] Browsing for _rfb._tcp. services")
         browser.searchForServices(ofType: "_rfb._tcp.", inDomain: "local.")
         isBrowsing = true
     }
@@ -41,6 +43,7 @@ final class VNCDiscoveryService: NSObject {
         services.removeAll()
         isBrowsing = false
         notify()
+        print("[Discovery] Stopped browsing")
     }
 
     private func notify() {
@@ -158,6 +161,7 @@ extension VNCDiscoveryService: NetServiceBrowserDelegate {
         isBrowsing = false
         services.removeAll()
         notify()
+        print("[Discovery] didNotSearch: \(errorDict)")
     }
 
     func netServiceBrowser(_ browser: NetServiceBrowser, didFind service: NetService, moreComing: Bool) {
@@ -165,6 +169,7 @@ extension VNCDiscoveryService: NetServiceBrowserDelegate {
         service.schedule(in: .main, forMode: .common)
         services[ObjectIdentifier(service)] = ServiceState(service: service, device: nil)
         service.resolve(withTimeout: 5)
+        print("[Discovery] Found service: \(service.name) host=\(service.hostName ?? "nil") port=\(service.port)")
         if !moreComing { notify() }
     }
 
@@ -173,20 +178,27 @@ extension VNCDiscoveryService: NetServiceBrowserDelegate {
         service.delegate = nil
         service.remove(from: .main, forMode: .common)
         if !moreComing { notify() }
+        print("[Discovery] Removed service: \(service.name)")
     }
 
     func netServiceBrowserDidStopSearch(_ browser: NetServiceBrowser) {
         isBrowsing = false
+        print("[Discovery] Browser did stop search")
     }
 }
 
 extension VNCDiscoveryService: NetServiceDelegate {
     func netServiceDidResolveAddress(_ sender: NetService) {
-        guard let device = makeDevice(from: sender) else { return }
+        guard let device = makeDevice(from: sender) else {
+            print("[Discovery] Failed to build device for service: \(sender.name)")
+            return
+        }
+        print("[Discovery] Resolved service: \(sender.name) host=\(device.host) port=\(device.port)")
         updateDevice(for: sender, device: device)
     }
 
     func netService(_ sender: NetService, didNotResolve errorDict: [String : NSNumber]) {
         updateDevice(for: sender, device: nil)
+        print("[Discovery] didNotResolve service: \(sender.name) error=\(errorDict)")
     }
 }

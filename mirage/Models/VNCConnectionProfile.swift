@@ -10,6 +10,7 @@ struct VNCConnectionProfile: Identifiable, Equatable, Hashable {
     var allowContinuousUpdates: Bool
     var allowSharedSession: Bool
     var preferredEncodings: [Int32]
+    var useTLS: Bool
 
     init(
         id: UUID = UUID(),
@@ -20,7 +21,8 @@ struct VNCConnectionProfile: Identifiable, Equatable, Hashable {
         password: String? = nil,
         allowContinuousUpdates: Bool = false,
         allowSharedSession: Bool = false,
-        preferredEncodings: [Int32] = [0]
+        preferredEncodings: [Int32] = [0],
+        useTLS: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -31,5 +33,6 @@ struct VNCConnectionProfile: Identifiable, Equatable, Hashable {
         self.allowContinuousUpdates = allowContinuousUpdates
         self.allowSharedSession = allowSharedSession
         self.preferredEncodings = preferredEncodings
+        self.useTLS = useTLS
     }
 }

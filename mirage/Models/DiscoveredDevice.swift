@@ -55,7 +55,8 @@ struct DiscoveredDevice: Identifiable, Equatable {
             name: name,
             host: host,
             port: UInt16(clamping: port),
-            requiresPassword: requiresPassword
+            requiresPassword: requiresPassword,
+            useTLS: false
         )
     }
 }

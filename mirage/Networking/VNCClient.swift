@@ -1,6 +1,7 @@
 import Foundation
 import Network
 import CoreGraphics
+import Security
 
 actor VNCClient {
     private enum Constants {
@@ -86,12 +87,13 @@ actor VNCClient {
         supportsContinuousUpdates = profile.allowContinuousUpdates
         continuousUpdatesRegion = nil
         log("Continuous updates allowed by profile: \(supportsContinuousUpdates)")
-        log("Creating NWConnection")
+        log("Creating NWConnection (TLS enabled: \(profile.useTLS))")
 
+        let parameters = makeConnectionParameters(for: profile)
         let nwConnection = NWConnection(
             host: NWEndpoint.Host(profile.host),
             port: NWEndpoint.Port(rawValue: profile.port) ?? NWEndpoint.Port(rawValue: 5900)!,
-            using: .tcp
+            using: parameters
         )
         connection = nwConnection
 
@@ -830,5 +832,16 @@ actor VNCClient {
         } catch {
             log("SetDesktopSize request failed: \(error)")
         }
+    }
+
+    private func makeConnectionParameters(for profile: VNCConnectionProfile) -> NWParameters {
+        guard profile.useTLS else { return .tcp }
+
+        let tlsOptions = NWProtocolTLS.Options()
+        sec_protocol_options_set_min_tls_protocol_version(tlsOptions.securityProtocolOptions, .TLSv12)
+
+        let parameters = NWParameters(tls: tlsOptions, tcp: NWProtocolTCP.Options())
+        parameters.allowLocalEndpointReuse = true
+        return parameters
     }
 }

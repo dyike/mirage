@@ -36,6 +36,7 @@ final class AppCoordinator: ObservableObject {
         activeSession?.disconnect()
         var profileForSession = profile
         profileForSession.preferredEncodings = settings.encodingPreference.encodingIds
+        profileForSession.useTLS = settings.useTLS
 
         let session = VNCSessionViewModel(profile: profileForSession)
         activeSession = session
@@ -48,7 +49,8 @@ final class AppCoordinator: ObservableObject {
     }
 
     func quickConnect(to device: DiscoveredDevice) {
-        let profile = device.toProfile()
+        var profile = device.toProfile()
+        profile.useTLS = settings.useTLS
         if connections.contains(where: { $0.host == profile.host && $0.port == profile.port }) == false {
             connections.append(profile)
         }

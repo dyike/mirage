@@ -106,6 +106,7 @@ extension VNCClient {
             throw VNCClientError.protocolViolation("暂不支持的桌面尺寸编码: \(rect.encoding)")
         }
 
+        markExplicitDisplayLayoutReceived()
         log("Handling extended desktop size update")
         let header = try await receiveExactly(4)
         log("Extended desktop header bytes: \(header.map { String(format: "%02X", $0) }.joined(separator: " "))")

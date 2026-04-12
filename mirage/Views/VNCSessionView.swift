@@ -16,6 +16,7 @@ struct VNCSessionView: View {
     @State private var trackpadLastTranslation: CGSize = .zero
     @State private var isControlBarExpanded = false
     @State private var showStatusDetails = false
+    @State private var showDisplayPicker = false
     @State private var didApplyInteractionDefaults = false
     @State private var lastAppliedZoomSignature = ""
 
@@ -174,6 +175,21 @@ struct VNCSessionView: View {
         .navigationTitle(viewModel.profile.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbarContent }
+        .sheet(isPresented: $showDisplayPicker) {
+            DisplayPickerSheet(
+                displays: viewModel.availableDisplays,
+                selectedDisplayID: viewModel.selectedDisplayID,
+                serverInfo: viewModel.serverInfo,
+                onSelectEntireDesktop: {
+                    viewModel.selectEntireDesktop()
+                    showDisplayPicker = false
+                },
+                onSelectDisplay: { id in
+                    viewModel.selectDisplay(id: id)
+                    showDisplayPicker = false
+                }
+            )
+        }
         .alert(item: $viewModel.alertMessage) { alert in
             Alert(title: Text(alert.title), message: Text(alert.message), dismissButton: .default(Text("好的")))
         }
@@ -365,35 +381,8 @@ struct VNCSessionView: View {
     private var toolbarContent: some ToolbarContent {
         ToolbarItem(placement: .navigationBarLeading) {
             if viewModel.state == .connected {
-                Menu {
-                    Button {
-                        viewModel.selectEntireDesktop()
-                    } label: {
-                        HStack {
-                            Text("整桌面")
-                            if viewModel.selectedDisplayID == nil {
-                                Image(systemName: "checkmark")
-                            }
-                        }
-                    }
-                    Divider()
-                    if viewModel.availableDisplays.isEmpty {
-                        Text("暂无其他显示器")
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ForEach(viewModel.availableDisplays) { display in
-                            Button {
-                                viewModel.selectDisplay(id: display.id)
-                            } label: {
-                                HStack {
-                                    Text("显示器 \(viewModel.availableDisplays.firstIndex(of: display).map { $0 + 1 } ?? 1) · \(display.width)x\(display.height)")
-                                    if viewModel.selectedDisplayID == display.id {
-                                        Image(systemName: "checkmark")
-                                    }
-                                }
-                            }
-                        }
-                    }
+                Button {
+                    showDisplayPicker = true
                 } label: {
                     Label("显示器", systemImage: "display.2")
                 }
@@ -416,6 +405,332 @@ struct VNCSessionView: View {
             }
             .disabled(viewModel.state != .connected)
         }
+    }
+}
+
+private struct DisplayPickerSheet: View {
+    let displays: [VNCDisplay]
+    let selectedDisplayID: UInt32?
+    let serverInfo: VNCServerInit?
+    let onSelectEntireDesktop: () -> Void
+    let onSelectDisplay: (UInt32) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+
+    private var desktopSizeText: String {
+        if let serverInfo {
+            return "\(serverInfo.framebufferWidth)x\(serverInfo.framebufferHeight)"
+        }
+        let bounds = desktopBounds
+        guard bounds.width > 0, bounds.height > 0 else { return "自动" }
+        return "\(Int(bounds.width))x\(Int(bounds.height))"
+    }
+
+    private var desktopBounds: CGRect {
+        let frames = displays.map(\.frame)
+        guard let first = frames.first else {
+            if let serverInfo {
+                return CGRect(
+                    x: 0,
+                    y: 0,
+                    width: Int(serverInfo.framebufferWidth),
+                    height: Int(serverInfo.framebufferHeight)
+                )
+            }
+            return .zero
+        }
+
+        return frames.dropFirst().reduce(first) { partial, frame in
+            partial.union(frame)
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("桌面选择")
+                            .font(.title2.weight(.semibold))
+                        Text("和 macOS 屏幕共享一样，先看屏幕布局，再切到整桌面或单独显示器。")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    DisplayLayoutPreview(
+                        displays: displays,
+                        selectedDisplayID: selectedDisplayID,
+                        onSelectEntireDesktop: {
+                            onSelectEntireDesktop()
+                            dismiss()
+                        },
+                        onSelectDisplay: { id in
+                            onSelectDisplay(id)
+                            dismiss()
+                        }
+                    )
+
+                    VStack(spacing: 12) {
+                        DisplayChoiceCard(
+                            title: "整桌面",
+                            subtitle: desktopSizeText,
+                            badge: displays.count > 1 ? "\(displays.count) 块屏幕" : "当前桌面",
+                            systemImage: "rectangle.on.rectangle",
+                            isSelected: selectedDisplayID == nil,
+                            action: {
+                                onSelectEntireDesktop()
+                                dismiss()
+                            }
+                        )
+
+                        ForEach(Array(displays.enumerated()), id: \.element.id) { index, display in
+                            DisplayChoiceCard(
+                                title: "显示器 \(index + 1)",
+                                subtitle: "\(display.width)x\(display.height)",
+                                badge: display.isPrimary ? "主屏幕" : nil,
+                                systemImage: "display",
+                                isSelected: selectedDisplayID == display.id,
+                                action: {
+                                    onSelectDisplay(display.id)
+                                    dismiss()
+                                }
+                            )
+                        }
+                    }
+                }
+                .padding(20)
+            }
+            .background(Color(.systemGroupedBackground))
+            .navigationTitle("显示器")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("关闭") {
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+}
+
+private struct DisplayLayoutPreview: View {
+    let displays: [VNCDisplay]
+    let selectedDisplayID: UInt32?
+    let onSelectEntireDesktop: () -> Void
+    let onSelectDisplay: (UInt32) -> Void
+
+    private var desktopBounds: CGRect {
+        guard let first = displays.first?.frame else { return .zero }
+        return displays.dropFirst().map(\.frame).reduce(first) { partial, frame in
+            partial.union(frame)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("屏幕布局", systemImage: "macwindow.on.rectangle")
+                    .font(.headline)
+                Spacer()
+                if selectedDisplayID == nil {
+                    Text("当前: 整桌面")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(.secondary)
+                } else if let index = displays.firstIndex(where: { $0.id == selectedDisplayID }) {
+                    Text("当前: 显示器 \(index + 1)")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            GeometryReader { geometry in
+                let canvasRect = CGRect(origin: .zero, size: geometry.size)
+
+                ZStack {
+                    RoundedRectangle(cornerRadius: 28, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    Color(red: 0.11, green: 0.15, blue: 0.21),
+                                    Color(red: 0.20, green: 0.26, blue: 0.35)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                                .stroke(Color.white.opacity(0.08), lineWidth: 1)
+                        )
+                        .onTapGesture {
+                            onSelectEntireDesktop()
+                        }
+
+                    if displays.isEmpty {
+                        ContentUnavailableView(
+                            "暂无显示器布局",
+                            systemImage: "display.trianglebadge.exclamationmark",
+                            description: Text("连接后这里会显示远端屏幕排列。")
+                        )
+                        .foregroundStyle(.white.opacity(0.8))
+                        .padding()
+                    } else {
+                        ForEach(Array(displays.enumerated()), id: \.element.id) { index, display in
+                            let frame = normalizedFrame(
+                                for: display.frame,
+                                in: desktopBounds,
+                                canvas: canvasRect.insetBy(dx: 16, dy: 16)
+                            )
+                            DisplayPreviewTile(
+                                index: index + 1,
+                                display: display,
+                                isSelected: selectedDisplayID == display.id
+                            )
+                            .frame(width: frame.width, height: frame.height)
+                            .position(x: frame.midX, y: frame.midY)
+                            .onTapGesture {
+                                onSelectDisplay(display.id)
+                            }
+                        }
+                    }
+                }
+            }
+            .frame(height: 240)
+
+            Text("点击上方任意屏幕可直接切换，点背景则返回整桌面。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func normalizedFrame(for frame: CGRect, in bounds: CGRect, canvas: CGRect) -> CGRect {
+        guard bounds.width > 0, bounds.height > 0, canvas.width > 0, canvas.height > 0 else {
+            return canvas
+        }
+
+        let scale = min(canvas.width / bounds.width, canvas.height / bounds.height)
+        let scaledWidth = bounds.width * scale
+        let scaledHeight = bounds.height * scale
+        let offsetX = canvas.minX + (canvas.width - scaledWidth) / 2
+        let offsetY = canvas.minY + (canvas.height - scaledHeight) / 2
+
+        return CGRect(
+            x: offsetX + (frame.minX - bounds.minX) * scale,
+            y: offsetY + (frame.minY - bounds.minY) * scale,
+            width: max(56, frame.width * scale),
+            height: max(40, frame.height * scale)
+        )
+    }
+}
+
+private struct DisplayPreviewTile: View {
+    let index: Int
+    let display: VNCDisplay
+    let isSelected: Bool
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: isSelected
+                            ? [Color(red: 0.49, green: 0.76, blue: 0.99), Color(red: 0.17, green: 0.50, blue: 0.92)]
+                            : [Color.white.opacity(0.18), Color.white.opacity(0.10)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .stroke(isSelected ? Color.white.opacity(0.9) : Color.white.opacity(0.16), lineWidth: isSelected ? 2 : 1)
+                )
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("显示器 \(index)")
+                        .font(.headline.weight(.semibold))
+                    if display.isPrimary {
+                        Text("主")
+                            .font(.caption2.weight(.bold))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(Color.black.opacity(0.18)))
+                    }
+                }
+
+                Spacer(minLength: 0)
+
+                Text("\(display.width)x\(display.height)")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.white.opacity(0.86))
+            }
+            .foregroundStyle(.white)
+            .padding(12)
+        }
+        .shadow(color: .black.opacity(isSelected ? 0.22 : 0.12), radius: isSelected ? 16 : 10, y: 8)
+    }
+}
+
+private struct DisplayChoiceCard: View {
+    let title: String
+    let subtitle: String
+    let badge: String?
+    let systemImage: String
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(isSelected ? Color.accentColor : Color(.secondarySystemGroupedBackground))
+                        .frame(width: 52, height: 52)
+                    Image(systemName: systemImage)
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(isSelected ? .white : .primary)
+                }
+
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 8) {
+                        Text(title)
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(.primary)
+                        if let badge {
+                            Text(badge)
+                                .font(.caption.weight(.medium))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Capsule().fill(Color(.tertiarySystemFill)))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Text(subtitle)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "chevron.right")
+                    .font(.title3)
+                    .foregroundStyle(isSelected ? Color.accentColor : Color.secondary.opacity(0.5))
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .fill(Color(.systemBackground))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .stroke(isSelected ? Color.accentColor.opacity(0.35) : Color.black.opacity(0.06), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
     }
 }
 

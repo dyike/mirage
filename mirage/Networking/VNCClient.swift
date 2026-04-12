@@ -7,6 +7,18 @@ actor VNCClient {
     private enum Constants {
         static let protocolVersion = "RFB 003.008\n"
         static let verboseLoggingEnabled = false
+        static let ardSharedSecretModeDefaultsKeyPrefix = "VNCAppleARD.SharedSecretMode."
+    }
+
+    private struct DisplayLayoutCandidate: Hashable {
+        let x: Int
+        let y: Int
+        let width: Int
+        let height: Int
+
+        var frame: CGRect {
+            CGRect(x: x, y: y, width: width, height: height)
+        }
     }
 
     enum ConnectionState {
@@ -38,6 +50,10 @@ actor VNCClient {
     private var continuousUpdatesRegion: FrameUpdateRegion?
     private var supportsContinuousUpdates = false
     private var prefersAppleRemoteDesktopCompatibilityEncodings = false
+    private var appleARDSharedSecretMode: VNCAppleRemoteDesktopAuthentication.SharedSecretMode = .minimal
+    private var selectedSecurityType: UInt8?
+    private var inferredDisplayCandidates: [DisplayLayoutCandidate: Int] = [:]
+    private var hasExplicitDisplayLayout = false
 
     private let queue = DispatchQueue(label: "com.mirage.vnc.connection", qos: .userInitiated)
 
@@ -109,64 +125,89 @@ actor VNCClient {
             throw VNCClientError.handshakeFailed("已有连接正在进行")
         }
 
-        isCancelled = false
-        connectionState = .connecting
-        self.profile = profile
-        supportsContinuousUpdates = profile.allowContinuousUpdates
-        prefersAppleRemoteDesktopCompatibilityEncodings = false
-        continuousUpdatesRegion = nil
-        log("Continuous updates allowed by profile: \(supportsContinuousUpdates)")
-        log("Creating NWConnection (TLS enabled: \(profile.useTLS))")
+        let secretModes = preferredAppleARDSharedSecretModes(for: profile)
 
-        let parameters = makeConnectionParameters(for: profile)
-        let nwConnection = NWConnection(
-            host: NWEndpoint.Host(profile.host),
-            port: NWEndpoint.Port(rawValue: profile.port) ?? NWEndpoint.Port(rawValue: 5900)!,
-            using: parameters
-        )
-        connection = nwConnection
+        for (index, mode) in secretModes.enumerated() {
+            isCancelled = false
+            connectionState = .connecting
+            self.profile = profile
+            supportsContinuousUpdates = profile.allowContinuousUpdates
+            prefersAppleRemoteDesktopCompatibilityEncodings = false
+            continuousUpdatesRegion = nil
+            selectedSecurityType = nil
+            appleARDSharedSecretMode = mode
+            inferredDisplayCandidates = [:]
+            hasExplicitDisplayLayout = false
+            log("Continuous updates allowed by profile: \(supportsContinuousUpdates)")
+            log("Creating NWConnection (TLS enabled: \(profile.useTLS))")
+            print("[VNCAuth] Type30 sharedSecretMode=\(mode.rawValue)")
 
-        try await startConnection(nwConnection)
-        log("TCP connection ready, performing handshake")
-        let serverInit = try await performHandshake()
-        log("Handshake complete: framebuffer=\(serverInit.framebufferWidth)x\(serverInit.framebufferHeight) name=\(serverInit.desktopName)")
+            let parameters = makeConnectionParameters(for: profile)
+            let nwConnection = NWConnection(
+                host: NWEndpoint.Host(profile.host),
+                port: NWEndpoint.Port(rawValue: profile.port) ?? NWEndpoint.Port(rawValue: 5900)!,
+                using: parameters
+            )
+            connection = nwConnection
 
-        connectionState = .connected(serverInit)
-        serverInfo = serverInit
-        framebuffer = VNCFramebuffer(
-            width: Int(serverInit.framebufferWidth),
-            height: Int(serverInit.framebufferHeight),
-            pixelFormat: .clientPreferred
-        )
-
-        receiveTask = Task { [weak self] in
-            guard let self else { return }
             do {
-                await self.log("Start message loop")
-                try await self.messageLoop()
+                try await startConnection(nwConnection)
+                log("TCP connection ready, performing handshake")
+                let serverInit = try await performHandshake()
+                log("Handshake complete: framebuffer=\(serverInit.framebufferWidth)x\(serverInit.framebufferHeight) name=\(serverInit.desktopName)")
+
+                connectionState = .connected(serverInit)
+                serverInfo = serverInit
+                framebuffer = VNCFramebuffer(
+                    width: Int(serverInit.framebufferWidth),
+                    height: Int(serverInit.framebufferHeight),
+                    pixelFormat: .clientPreferred
+                )
+
+                receiveTask = Task { [weak self] in
+                    guard let self else { return }
+                    do {
+                        await self.log("Start message loop")
+                        try await self.messageLoop()
+                    } catch {
+                        await self.log("Message loop error: \(error)")
+                        await self.finishWithError(error)
+                    }
+                }
+
+                try await sendFramebufferUpdateRequest(incremental: false)
+                log("Requested initial framebuffer update")
+
+                if displays.isEmpty {
+                    let initialDisplay = VNCDisplay(
+                        id: 0,
+                        x: 0,
+                        y: 0,
+                        width: Int(serverInit.framebufferWidth),
+                        height: Int(serverInit.framebufferHeight),
+                        flags: 0
+                    )
+                    displays = [initialDisplay]
+                    displayContinuation?.yield(displays)
+                }
+
+                if selectedSecurityType == 30 {
+                    persistAppleARDSharedSecretMode(mode, for: profile)
+                }
+
+                return serverInit
             } catch {
-                await self.log("Message loop error: \(error)")
-                await self.finishWithError(error)
+                let shouldRetry = index == 0 && shouldRetryAppleARDAuthentication(after: error)
+                await resetConnectionForRetry()
+                if shouldRetry {
+                    print("[VNCAuth] Retrying AppleRemoteDesktop(30) with sharedSecretMode=fixedWidth")
+                    continue
+                }
+                throw error
             }
         }
 
-        try await sendFramebufferUpdateRequest(incremental: false)
-        log("Requested initial framebuffer update")
-
-        if displays.isEmpty {
-            let initialDisplay = VNCDisplay(
-                id: 0,
-                x: 0,
-                y: 0,
-                width: Int(serverInit.framebufferWidth),
-                height: Int(serverInit.framebufferHeight),
-                flags: 0
-            )
-            displays = [initialDisplay]
-            displayContinuation?.yield(displays)
-        }
-
-        return serverInit
+        throw VNCClientError.handshakeFailed("Apple 远程桌面认证失败")
     }
 
     func disconnect() async {
@@ -199,6 +240,8 @@ actor VNCClient {
         needsFullFramebufferRefresh = false
         continuousUpdatesRegion = nil
         supportsContinuousUpdates = profile?.allowContinuousUpdates ?? false
+        inferredDisplayCandidates = [:]
+        hasExplicitDisplayLayout = false
         prefersAppleRemoteDesktopCompatibilityEncodings = false
         connectionState = .disconnected
         try? await Task.sleep(nanoseconds: 200_000_000)
@@ -485,12 +528,14 @@ actor VNCClient {
                 return 1
             case 2:
                 log("Server requested VNC authentication")
+                selectedSecurityType = 2
                 try await performVNCAuthentication()
                 return 2
             case 30:
                 log("Server requested Apple Remote Desktop authentication")
                 prefersAppleRemoteDesktopCompatibilityEncodings = true
                 supportsContinuousUpdates = false
+                selectedSecurityType = 30
                 try await performAppleRemoteDesktopAuthentication()
                 return 30
             default:
@@ -512,6 +557,7 @@ actor VNCClient {
                 log("Selecting security type 30 with username/password")
                 prefersAppleRemoteDesktopCompatibilityEncodings = true
                 supportsContinuousUpdates = false
+                selectedSecurityType = 30
                 try await send(Data([30]))
                 try await performAppleRemoteDesktopAuthentication()
                 return 30
@@ -519,6 +565,7 @@ actor VNCClient {
 
             if (requiresPassword || hasPassword), typesData.contains(2) {
                 log("Selecting security type 2 with password")
+                selectedSecurityType = 2
                 try await send(Data([2]))
                 try await performVNCAuthentication()
                 return 2
@@ -526,6 +573,7 @@ actor VNCClient {
 
             if typesData.contains(1) {
                 log("Selecting security type 1 (none)")
+                selectedSecurityType = 1
                 try await send(Data([1]))
                 return 1
             }
@@ -535,6 +583,7 @@ actor VNCClient {
                     throw VNCClientError.authenticationRequired(nil)
                 }
                 log("Fallback to security type 2 with provided password")
+                selectedSecurityType = 2
                 try await send(Data([2]))
                 try await performVNCAuthentication()
                 return 2
@@ -618,6 +667,7 @@ actor VNCClient {
         guard keySize > 0, keySize <= 512 else {
             throw VNCClientError.protocolViolation("Apple 远程桌面认证参数异常: keySize=\(keySize)")
         }
+        print("[VNCAuth] AppleRemoteDesktop(30) username=\(username) keySize=\(keySize)")
 
         let prime = try await receiveExactly(keySize)
         let peerKey = try await receiveExactly(keySize)
@@ -631,16 +681,20 @@ actor VNCClient {
         }
 
         let response: VNCAppleRemoteDesktopAuthentication.Response
+        let responseStart = CFAbsoluteTimeGetCurrent()
         do {
             response = try VNCAppleRemoteDesktopAuthentication.makeResponse(
                 username: username,
                 password: password,
-                challenge: challenge
+                challenge: challenge,
+                sharedSecretMode: appleARDSharedSecretMode
             )
         } catch {
             throw VNCClientError.protocolViolation("Apple 远程桌面认证数据构造失败")
         }
 
+        let responseElapsedMs = Int((CFAbsoluteTimeGetCurrent() - responseStart) * 1000)
+        print("[VNCAuth] AppleRemoteDesktop(30) response cipher=\(response.cipherText.count) publicKey=\(response.publicKey.count) mode=\(appleARDSharedSecretMode.rawValue) elapsedMs=\(responseElapsedMs)")
         try await send(response.cipherText)
         try await send(response.publicKey)
     }
@@ -653,6 +707,7 @@ actor VNCClient {
             let messageLength = messageLengthData.withUnsafeBytes { $0.load(as: UInt32.self).bigEndian }
             let messageData = try await receiveExactly(Int(messageLength))
             let message = String(data: messageData, encoding: .utf8) ?? "服务器拒绝连接"
+            print("[VNCAuth] SecurityResult failed code=\(result) message=\(message)")
             throw VNCClientError.handshakeFailed(message)
         }
         log("Security result accepted")
@@ -764,18 +819,22 @@ actor VNCClient {
             logEncoding(rect)
             switch rect.encoding {
             case 0: // Raw
+                recordPotentialDisplayRect(rect)
                 log("Handling raw rect x=\(rect.x) y=\(rect.y) w=\(rect.width) h=\(rect.height)")
                 try await handleRawEncoding(rect: rect)
             case 1: // CopyRect
                 log("Handling copyrect x=\(rect.x) y=\(rect.y) w=\(rect.width) h=\(rect.height)")
                 try await handleCopyRect(rect: rect)
             case 6: // Zlib
+                recordPotentialDisplayRect(rect)
                 log("Handling zlib rect x=\(rect.x) y=\(rect.y) w=\(rect.width) h=\(rect.height)")
                 try await handleZlibEncoding(rect: rect)
             case 7: // Tight
+                recordPotentialDisplayRect(rect)
                 log("Handling tight rect x=\(rect.x) y=\(rect.y) w=\(rect.width) h=\(rect.height)")
                 try await handleTightEncoding(rect: rect)
             case 16: // ZRLE
+                recordPotentialDisplayRect(rect)
                 log("Handling zrle rect x=\(rect.x) y=\(rect.y) w=\(rect.width) h=\(rect.height)")
                 try await handleZRLEEncoding(rect: rect)
             case Int32(bitPattern: 0xFFFFFEC6):
@@ -792,6 +851,8 @@ actor VNCClient {
                 throw VNCClientError.protocolViolation("暂不支持的编码: \(rect.encoding)")
             }
         }
+
+        flushPendingDisplayCandidates()
 
         let publishedImage: CGImage?
         if let region = updateRegion {
@@ -987,9 +1048,186 @@ actor VNCClient {
         needsFullFramebufferRefresh = false
         continuousUpdatesRegion = nil
         supportsContinuousUpdates = profile?.allowContinuousUpdates ?? false
+        inferredDisplayCandidates = [:]
+        hasExplicitDisplayLayout = false
         tightDecoder = VNCTightDecoder()
         zrleDecoder = VNCZRLEDecoder()
         log("Finished with error: \(error)")
+    }
+
+    private func shouldRetryAppleARDAuthentication(after error: Error) -> Bool {
+        guard selectedSecurityType == 30 else { return false }
+        guard let clientError = error as? VNCClientError else { return false }
+        guard case .handshakeFailed(let message) = clientError else { return false }
+        return message.localizedCaseInsensitiveContains("authentication or authorization failure")
+    }
+
+    private func preferredAppleARDSharedSecretModes(for profile: VNCConnectionProfile) -> [VNCAppleRemoteDesktopAuthentication.SharedSecretMode] {
+        let key = Self.appleARDSharedSecretModeDefaultsKey(for: profile)
+        let storedValue = UserDefaults.standard.string(forKey: key)
+        let storedMode = storedValue.flatMap(VNCAppleRemoteDesktopAuthentication.SharedSecretMode.init(rawValue:))
+
+        let preferred = storedMode ?? .fixedWidth
+        switch preferred {
+        case .fixedWidth:
+            return [.fixedWidth, .minimal]
+        case .minimal:
+            return [.minimal, .fixedWidth]
+        }
+    }
+
+    private func persistAppleARDSharedSecretMode(_ mode: VNCAppleRemoteDesktopAuthentication.SharedSecretMode, for profile: VNCConnectionProfile) {
+        let key = Self.appleARDSharedSecretModeDefaultsKey(for: profile)
+        UserDefaults.standard.set(mode.rawValue, forKey: key)
+    }
+
+    nonisolated private static func appleARDSharedSecretModeDefaultsKey(for profile: VNCConnectionProfile) -> String {
+        "\(Constants.ardSharedSecretModeDefaultsKeyPrefix)\(profile.host.lowercased()):\(profile.port)"
+    }
+
+    private func resetConnectionForRetry() async {
+        receiveTask?.cancel()
+        receiveTask = nil
+        connection?.cancel()
+        connection = nil
+        framebuffer = nil
+        serverInfo = nil
+        latestFrame = nil
+        latestCursorShape = nil
+        displays = []
+        updateRegion = nil
+        needsFullFramebufferRefresh = false
+        continuousUpdatesRegion = nil
+        selectedSecurityType = nil
+        supportsContinuousUpdates = profile?.allowContinuousUpdates ?? false
+        inferredDisplayCandidates = [:]
+        hasExplicitDisplayLayout = false
+        prefersAppleRemoteDesktopCompatibilityEncodings = false
+        zlibDecoder = VNCZlibDecoder()
+        tightDecoder = VNCTightDecoder()
+        zrleDecoder = VNCZRLEDecoder()
+        connectionState = .disconnected
+    }
+
+    private func recordPotentialDisplayRect(_ rect: VNCFramebufferUpdateRect) {
+        guard prefersAppleRemoteDesktopCompatibilityEncodings,
+              hasExplicitDisplayLayout == false else { return }
+        guard let info = serverInfo else { return }
+
+        let fullWidth = Int(info.framebufferWidth)
+        let fullHeight = Int(info.framebufferHeight)
+        guard fullWidth > 0, fullHeight > 0 else { return }
+
+        let candidate = DisplayLayoutCandidate(
+            x: Int(rect.x),
+            y: Int(rect.y),
+            width: Int(rect.width),
+            height: Int(rect.height)
+        )
+
+        let fullFrame = CGRect(x: 0, y: 0, width: fullWidth, height: fullHeight)
+        let candidateFrame = candidate.frame
+
+        guard candidate.width >= 1024, candidate.height >= 768 else { return }
+        guard candidateFrame != fullFrame else { return }
+        guard fullFrame.contains(candidateFrame) else { return }
+
+        let fullArea = fullWidth * fullHeight
+        let candidateArea = candidate.width * candidate.height
+        guard fullArea > 0, candidateArea * 4 >= fullArea else { return }
+        guard touchesOuterBounds(candidateFrame, inside: fullFrame) else { return }
+
+        inferredDisplayCandidates[candidate, default: 0] += 1
+    }
+
+    private func touchesOuterBounds(_ frame: CGRect, inside fullFrame: CGRect) -> Bool {
+        frame.minX <= fullFrame.minX ||
+        frame.minY <= fullFrame.minY ||
+        frame.maxX >= fullFrame.maxX ||
+        frame.maxY >= fullFrame.maxY
+    }
+
+    private func flushPendingDisplayCandidates() {
+        guard prefersAppleRemoteDesktopCompatibilityEncodings, hasExplicitDisplayLayout == false else {
+            return
+        }
+        // Already published — stop checking
+        guard displays.count < 2 else { return }
+
+        let allCandidates = inferredDisplayCandidates
+            .map(\.key)
+            .sorted {
+                if $0.y == $1.y { return $0.x < $1.x }
+                return $0.y < $1.y
+            }
+
+        guard allCandidates.count >= 2 else { return }
+
+        let nonOverlapping = filterNonOverlapping(allCandidates)
+        guard nonOverlapping.count >= 2 else { return }
+
+        guard let info = serverInfo else { return }
+        let desktopArea = Int(info.framebufferWidth) * Int(info.framebufferHeight)
+        let inferredArea = nonOverlapping.reduce(0) { $0 + ($1.width * $1.height) }
+        guard desktopArea > 0, inferredArea * 100 >= desktopArea * 75 else { return }
+
+        publishInferredDisplays(from: nonOverlapping)
+    }
+
+    private func filterNonOverlapping(_ candidates: [DisplayLayoutCandidate]) -> [DisplayLayoutCandidate] {
+        candidates.reduce(into: [DisplayLayoutCandidate]()) { result, candidate in
+            let overlapsExisting = result.contains { existing in
+                let intersection = existing.frame.intersection(candidate.frame)
+                guard intersection.isNull == false else { return false }
+                let intersectionArea = intersection.width * intersection.height
+                let minArea = min(
+                    existing.frame.width * existing.frame.height,
+                    candidate.frame.width * candidate.frame.height
+                )
+                return minArea > 0 && intersectionArea / minArea > 0.1
+            }
+            if !overlapsExisting {
+                result.append(candidate)
+            }
+        }
+    }
+
+    private func publishInferredDisplays(from candidates: [DisplayLayoutCandidate]) {
+        // Find the largest display — most likely the macOS primary
+        let largestArea = candidates.map { $0.width * $0.height }.max() ?? 0
+
+        // Sort: primary (largest) first, then by position
+        let sorted = candidates.sorted { lhs, rhs in
+            let lhsArea = lhs.width * lhs.height
+            let rhsArea = rhs.width * rhs.height
+            let lhsIsPrimary = lhsArea == largestArea
+            let rhsIsPrimary = rhsArea == largestArea
+            if lhsIsPrimary != rhsIsPrimary { return lhsIsPrimary }
+            if lhs.y != rhs.y { return lhs.y < rhs.y }
+            return lhs.x < rhs.x
+        }
+
+        let inferredDisplays = sorted.enumerated().map { index, candidate in
+            let isPrimary = (candidate.width * candidate.height) == largestArea
+            return VNCDisplay(
+                id: UInt32(index + 1),
+                x: candidate.x,
+                y: candidate.y,
+                width: candidate.width,
+                height: candidate.height,
+                flags: isPrimary ? 1 : 0
+            )
+        }
+
+        guard displays != inferredDisplays else { return }
+        displays = inferredDisplays
+        displayContinuation?.yield(inferredDisplays)
+        print("[VNCDisplay] inferred \(inferredDisplays.count) displays from framebuffer rects: \(inferredDisplays.map { "#\($0.id)=\($0.x),\($0.y) \($0.width)x\($0.height)" }.joined(separator: " | "))")
+    }
+
+    func markExplicitDisplayLayoutReceived() {
+        hasExplicitDisplayLayout = true
+        inferredDisplayCandidates = [:]
     }
 
     private func region(for display: VNCDisplay) -> FrameUpdateRegion? {
@@ -1046,25 +1284,6 @@ actor VNCClient {
         } else {
             log("Subscribing to entire desktop")
             await updateSubscription(to: nil, source: "entire-desktop")
-        }
-    }
-
-    private func requestExtendedDesktopInfo() async throws {
-        guard let info = serverInfo else { return }
-        log("Requesting extended desktop info via SetDesktopSize")
-        do {
-            let fallbackDisplay = VNCDisplay(
-                id: 0,
-                x: 0,
-                y: 0,
-                width: Int(info.framebufferWidth),
-                height: Int(info.framebufferHeight),
-                flags: 1
-            )
-            let descriptors = displays.isEmpty ? [fallbackDisplay] : displays
-            try await sendSetDesktopSize(width: info.framebufferWidth, height: info.framebufferHeight, screens: descriptors)
-        } catch {
-            log("SetDesktopSize request failed: \(error)")
         }
     }
 

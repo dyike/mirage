@@ -21,6 +21,8 @@ struct VNCSessionView: View {
     @State private var keyboardHeight: CGFloat = 0
     @State private var panOffsetBeforeKeyboard: CGPoint?
     @State private var controlOrbPosition: CGPoint?
+    @State private var activeKeyboardModifiers: Set<KeyboardModifierKey> = []
+    @State private var isTransientTrackpadHoldActive = false
 
     var body: some View {
         GeometryReader { geometry in
@@ -73,9 +75,10 @@ struct VNCSessionView: View {
                             .position(x: cursorOverlay.frame.midX, y: cursorOverlay.frame.midY)
                             .allowsHitTesting(false)
                             .accessibilityHidden(true)
-                    } else if let pointerPosition = viewModel.pointerPosition(in: geometry.size) {
+                    } else if isTrackpadModeEnabled,
+                              let pointerPosition = viewModel.pointerPosition(in: geometry.size) {
                         PointerIndicator(isPressed: viewModel.pointerIsPressed)
-                            .offset(x: pointerPosition.x, y: pointerPosition.y)
+                            .position(x: pointerPosition.x, y: pointerPosition.y)
                             .allowsHitTesting(false)
                             .accessibilityHidden(true)
                     }
@@ -99,19 +102,36 @@ struct VNCSessionView: View {
 
                 #if canImport(UIKit)
                 if isTrackpadModeEnabled {
+                    let pointerShouldBePressed = isPointerHoldEnabled || isTransientTrackpadHoldActive
                     TwoFingerScrollView(
                         interactiveFrameProvider: {
                             viewModel.displayMetrics(for: geometry.size)?.displayFrame ?? .zero
                         },
                         onPointerMove: { delta in
                             viewModel.initializePointerIfNeeded()
-                            viewModel.movePointer(by: delta, in: geometry.size, isPressed: isPointerHoldEnabled)
+                            viewModel.movePointer(by: delta, in: geometry.size, isPressed: pointerShouldBePressed)
                         },
                         onTap: {
                             viewModel.initializePointerIfNeeded()
                             if !isPointerHoldEnabled {
                                 viewModel.performClick()
                             }
+                        },
+                        onDoubleTap: {
+                            viewModel.initializePointerIfNeeded()
+                            if !isPointerHoldEnabled {
+                                viewModel.performClick(clickCount: 2)
+                            }
+                        },
+                        onSecondaryTap: {
+                            viewModel.initializePointerIfNeeded()
+                            viewModel.performSecondaryClick()
+                        },
+                        onLongPressStateChanged: { isPressed in
+                            guard !isPointerHoldEnabled else { return }
+                            isTransientTrackpadHoldActive = isPressed
+                            viewModel.initializePointerIfNeeded()
+                            viewModel.setPointerPressed(isPressed)
                         },
                         onScroll: { delta in
                             viewModel.handleScroll(delta: delta, in: geometry.size)
@@ -129,7 +149,7 @@ struct VNCSessionView: View {
             .simultaneousGesture(
                 SpatialTapGesture()
                     .onEnded { value in
-                        guard isTrackpadModeEnabled, !isPointerHoldEnabled else { return }
+                        guard !isTrackpadModeEnabled, !isPointerHoldEnabled else { return }
                         let tapPoint = value.location
                         if let metrics = viewModel.displayMetrics(for: geometry.size),
                            metrics.displayFrame.contains(tapPoint) {
@@ -144,6 +164,9 @@ struct VNCSessionView: View {
                         isExpanded: $isControlBarExpanded,
                         position: $controlOrbPosition,
                         containerSize: geometry.size,
+                        isKeyboardActive: isTextInputActive,
+                        toggleKeyboard: { toggleKeyboardInput() },
+                        openDisplayPicker: { showDisplayPicker = true },
                         zoomScale: viewModel.zoomScale,
                         setZoom: { scale in
                             viewModel.setZoom(scale: scale)
@@ -188,6 +211,8 @@ struct VNCSessionView: View {
                     didApplyInteractionDefaults = false
                     lastAppliedZoomSignature = ""
                     controlOrbPosition = nil
+                    setKeyboardInput(false)
+                    isTransientTrackpadHoldActive = false
                 } else {
                     applyViewDefaultsIfNeeded(in: geometry.size)
                 }
@@ -230,13 +255,30 @@ struct VNCSessionView: View {
             baseZoomScale = newValue
         }
         .onChange(of: viewModel.id) { _ in
-            isTextInputActive = false
+            setKeyboardInput(false)
             setPanMode(false)
             setTrackpadMode(false)
             isControlBarExpanded = false
             didApplyInteractionDefaults = false
             lastAppliedZoomSignature = ""
             controlOrbPosition = nil
+            isTransientTrackpadHoldActive = false
+        }
+        .overlay(alignment: .bottom) {
+            if viewModel.state == .connected, isTextInputActive {
+                KeyboardShortcutBar(
+                    activeModifiers: activeKeyboardModifiers,
+                    onToggleModifier: { modifier in
+                        toggleKeyboardModifier(modifier)
+                    },
+                    onSendKey: { key in
+                        sendKeyboardShortcut(key)
+                    }
+                )
+                .padding(.horizontal, 16)
+                .padding(.bottom, max(keyboardHeight, 0) + 12)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
         #if canImport(UIKit)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { notification in
@@ -266,7 +308,9 @@ struct VNCSessionView: View {
     private func dragGesture(in viewSize: CGSize, canPan: Bool) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
-                if keyboardHeight > 0 {
+                if isTrackpadModeEnabled {
+                    return
+                } else if keyboardHeight > 0 {
                     // Keyboard visible: drag always pans the image (any mode)
                     if !isPanGestureActive {
                         isPanGestureActive = true
@@ -297,7 +341,10 @@ struct VNCSessionView: View {
                 }
             }
             .onEnded { value in
-                if keyboardHeight > 0 {
+                if isTrackpadModeEnabled {
+                    isPanGestureActive = false
+                    isDragging = false
+                } else if keyboardHeight > 0 {
                     isPanGestureActive = false
                 } else if isPanModeEnabled {
                     isPanGestureActive = false
@@ -361,6 +408,7 @@ struct VNCSessionView: View {
             if isPointerHoldEnabled {
                 setPointerHold(false)
             } else {
+                isTransientTrackpadHoldActive = false
                 viewModel.setPointerPressed(false)
             }
             withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
@@ -373,6 +421,40 @@ struct VNCSessionView: View {
         setPointerHold(!isPointerHoldEnabled)
     }
 
+    private func toggleKeyboardInput() {
+        setKeyboardInput(!isTextInputActive)
+    }
+
+    private func setKeyboardInput(_ enabled: Bool) {
+        if !enabled {
+            releaseActiveKeyboardModifiers()
+        }
+        isTextInputActive = enabled
+    }
+
+    private func toggleKeyboardModifier(_ modifier: KeyboardModifierKey) {
+        let isActive = activeKeyboardModifiers.contains(modifier)
+        if isActive {
+            activeKeyboardModifiers.remove(modifier)
+        } else {
+            activeKeyboardModifiers.insert(modifier)
+        }
+        viewModel.setKeyPressed(modifier.keysym, pressed: !isActive)
+    }
+
+    private func sendKeyboardShortcut(_ key: KeyboardShortcutKey) {
+        viewModel.tapKey(key.keysym)
+    }
+
+    private func releaseActiveKeyboardModifiers() {
+        guard activeKeyboardModifiers.isEmpty == false else { return }
+        let modifiers = activeKeyboardModifiers
+        activeKeyboardModifiers.removeAll()
+        for modifier in modifiers {
+            viewModel.setKeyPressed(modifier.keysym, pressed: false)
+        }
+    }
+
     private func setPointerHold(_ enabled: Bool) {
         if isPointerHoldEnabled == enabled { return }
         if enabled && !isTrackpadModeEnabled { return }
@@ -381,6 +463,7 @@ struct VNCSessionView: View {
             isPointerHoldEnabled = enabled
         }
         if enabled {
+            isTransientTrackpadHoldActive = false
             viewModel.initializePointerIfNeeded()
         }
         viewModel.setPointerPressed(enabled)
@@ -420,7 +503,7 @@ struct VNCSessionView: View {
 
         ToolbarItemGroup(placement: .navigationBarTrailing) {
             Button {
-                isTextInputActive.toggle()
+                toggleKeyboardInput()
             } label: {
                 Image(systemName: "keyboard")
             }
@@ -763,6 +846,152 @@ private struct DisplayChoiceCard: View {
     }
 }
 
+private enum KeyboardModifierKey: String, CaseIterable, Hashable, Identifiable {
+    case command
+    case control
+    case option
+    case shift
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .command: return "Cmd"
+        case .control: return "Ctrl"
+        case .option: return "Opt"
+        case .shift: return "Shift"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .command: return "⌘"
+        case .control: return "⌃"
+        case .option: return "⌥"
+        case .shift: return "⇧"
+        }
+    }
+
+    var keysym: UInt32 {
+        switch self {
+        case .command: 0xFFE7
+        case .control: 0xFFE3
+        case .option: 0xFFE9
+        case .shift: 0xFFE1
+        }
+    }
+}
+
+private enum KeyboardShortcutKey: String, CaseIterable, Identifiable {
+    case escape
+    case tab
+    case delete
+    case up
+    case down
+    case left
+    case right
+    case enter
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .escape: return "Esc"
+        case .tab: return "Tab"
+        case .delete: return "⌫"
+        case .up: return "↑"
+        case .down: return "↓"
+        case .left: return "←"
+        case .right: return "→"
+        case .enter: return "↩"
+        }
+    }
+
+    var keysym: UInt32 {
+        switch self {
+        case .escape: 0xFF1B
+        case .tab: 0xFF09
+        case .delete: 0xFFFF
+        case .up: 0xFF52
+        case .down: 0xFF54
+        case .left: 0xFF51
+        case .right: 0xFF53
+        case .enter: 0xFF0D
+        }
+    }
+}
+
+private struct KeyboardShortcutBar: View {
+    let activeModifiers: Set<KeyboardModifierKey>
+    let onToggleModifier: (KeyboardModifierKey) -> Void
+    let onSendKey: (KeyboardShortcutKey) -> Void
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                ForEach(KeyboardModifierKey.allCases) { modifier in
+                    shortcutButton(
+                        title: modifier.symbol,
+                        subtitle: modifier.title,
+                        isActive: activeModifiers.contains(modifier),
+                        action: { onToggleModifier(modifier) }
+                    )
+                }
+
+                Divider()
+                    .frame(height: 24)
+
+                ForEach(KeyboardShortcutKey.allCases) { key in
+                    shortcutButton(
+                        title: key.title,
+                        subtitle: nil,
+                        isActive: false,
+                        action: { onSendKey(key) }
+                    )
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+        }
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(
+            Capsule()
+                .strokeBorder(Color.white.opacity(0.16))
+        )
+        .shadow(color: .black.opacity(0.18), radius: 12, y: 6)
+    }
+
+    private func shortcutButton(
+        title: String,
+        subtitle: String?,
+        isActive: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(spacing: subtitle == nil ? 0 : 2) {
+                Text(title)
+                    .font(.system(size: 15, weight: .semibold, design: .rounded))
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.caption2.weight(.medium))
+                }
+            }
+            .foregroundStyle(isActive ? Color.white : Color.primary)
+            .frame(minWidth: subtitle == nil ? 40 : 52, minHeight: 38)
+            .padding(.horizontal, subtitle == nil ? 4 : 8)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(isActive ? Color.accentColor : Color(.systemBackground).opacity(0.82))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(Color.white.opacity(isActive ? 0.10 : 0.14))
+            )
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 private struct RemoteDesktopImage: View {
     let image: CGImage
     let frame: CGRect
@@ -781,17 +1010,17 @@ private struct RemoteDesktopImage: View {
 private struct PointerIndicator: View {
     let isPressed: Bool
 
-    private let pointerSize = CGSize(width: 18, height: 26)
+    private let pointerSize = CGSize(width: 14, height: 20)
 
     var body: some View {
         PointerShape()
-            .fill(isPressed ? Color.accentColor : .white)
+            .fill(isPressed ? Color.accentColor : .black)
             .overlay(
                 PointerShape()
-                    .stroke(Color.black.opacity(0.6), lineWidth: 1)
+                    .stroke(isPressed ? Color.white.opacity(0.45) : Color.white.opacity(0.22), lineWidth: 0.8)
             )
             .frame(width: pointerSize.width, height: pointerSize.height, alignment: .topLeading)
-            .shadow(color: .black.opacity(0.35), radius: 2, x: 1, y: 1)
+            .shadow(color: .black.opacity(0.28), radius: 1.5, x: 0.8, y: 0.8)
             .accessibilityLabel("鼠标指针")
             .accessibilityValue(isPressed ? "按下" : "未按下")
     }
@@ -817,6 +1046,9 @@ private struct TwoFingerScrollView: UIViewRepresentable {
     let interactiveFrameProvider: () -> CGRect
     let onPointerMove: (CGSize) -> Void
     let onTap: () -> Void
+    let onDoubleTap: () -> Void
+    let onSecondaryTap: () -> Void
+    let onLongPressStateChanged: (Bool) -> Void
     let onScroll: (CGSize) -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -836,11 +1068,14 @@ private struct TwoFingerScrollView: UIViewRepresentable {
 
     final class SurfaceView: UIView {
         var coordinator: Coordinator
-        private weak var trackedSingleTouch: UITouch?
+        private var trackedSingleTouch: UITouch?
         private var singleTouchStartLocation: CGPoint?
         private var singleTouchLastLocation: CGPoint?
         private var singleTouchDidMove = false
-        private let tapMovementThreshold: CGFloat = 8
+        private let longPressMovementThreshold: CGFloat = 10
+        private let longPressDelay: TimeInterval = 0.35
+        private var pendingLongPressWorkItem: DispatchWorkItem?
+        private var isLongPressActive = false
 
         init(coordinator: Coordinator) {
             self.coordinator = coordinator
@@ -853,6 +1088,19 @@ private struct TwoFingerScrollView: UIViewRepresentable {
         }
 
         private func setupRecognizer() {
+            let singleTap = UITapGestureRecognizer(target: coordinator, action: #selector(Coordinator.handleSingleTapGesture(_:)))
+            singleTap.numberOfTouchesRequired = 1
+            singleTap.numberOfTapsRequired = 1
+            singleTap.delegate = coordinator
+            singleTap.cancelsTouchesInView = false
+
+            let doubleTap = UITapGestureRecognizer(target: coordinator, action: #selector(Coordinator.handleDoubleTapGesture(_:)))
+            doubleTap.numberOfTouchesRequired = 1
+            doubleTap.numberOfTapsRequired = 2
+            doubleTap.delegate = coordinator
+            doubleTap.cancelsTouchesInView = false
+            singleTap.require(toFail: doubleTap)
+
             let pan = UIPanGestureRecognizer(target: coordinator, action: #selector(Coordinator.handlePan(_:)))
             pan.minimumNumberOfTouches = 2
             pan.maximumNumberOfTouches = 2
@@ -860,7 +1108,18 @@ private struct TwoFingerScrollView: UIViewRepresentable {
             pan.cancelsTouchesInView = false
             pan.delaysTouchesBegan = false
             pan.delaysTouchesEnded = false
+
+            let secondaryTap = UITapGestureRecognizer(target: coordinator, action: #selector(Coordinator.handleSecondaryTap(_:)))
+            secondaryTap.numberOfTouchesRequired = 2
+            secondaryTap.numberOfTapsRequired = 1
+            secondaryTap.delegate = coordinator
+            secondaryTap.cancelsTouchesInView = false
+            secondaryTap.require(toFail: pan)
+
+            addGestureRecognizer(singleTap)
+            addGestureRecognizer(doubleTap)
             addGestureRecognizer(pan)
+            addGestureRecognizer(secondaryTap)
         }
 
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -882,6 +1141,7 @@ private struct TwoFingerScrollView: UIViewRepresentable {
             singleTouchStartLocation = location
             singleTouchLastLocation = location
             singleTouchDidMove = false
+            scheduleLongPress()
         }
 
         override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -890,6 +1150,7 @@ private struct TwoFingerScrollView: UIViewRepresentable {
             guard activeTouchCount(in: event) == 1,
                   let touch = trackedTouch(in: touches),
                   let lastLocation = singleTouchLastLocation else {
+                endLongPressIfNeeded()
                 resetSingleTouchTracking()
                 return
             }
@@ -899,6 +1160,12 @@ private struct TwoFingerScrollView: UIViewRepresentable {
                 width: location.x - lastLocation.x,
                 height: location.y - lastLocation.y
             )
+
+            let movementFromStart = hypot(location.x - (singleTouchStartLocation?.x ?? location.x),
+                                          location.y - (singleTouchStartLocation?.y ?? location.y))
+            if !isLongPressActive && movementFromStart > longPressMovementThreshold {
+                cancelPendingLongPress()
+            }
 
             if delta != .zero {
                 coordinator.handlePointerMove(delta)
@@ -913,21 +1180,42 @@ private struct TwoFingerScrollView: UIViewRepresentable {
 
             defer { resetSingleTouchTracking() }
 
-            guard let touch = trackedTouch(in: touches),
-                  let startLocation = singleTouchStartLocation else {
-                return
-            }
-
-            let location = touch.location(in: self)
-            let movement = hypot(location.x - startLocation.x, location.y - startLocation.y)
-            if singleTouchDidMove == false && movement <= tapMovementThreshold {
-                coordinator.handleSingleTap()
+            if isLongPressActive {
+                coordinator.handleLongPressStateChanged(false)
             }
         }
 
         override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
             super.touchesCancelled(touches, with: event)
+            if isLongPressActive {
+                coordinator.handleLongPressStateChanged(false)
+            }
             resetSingleTouchTracking()
+        }
+
+        private func scheduleLongPress() {
+            cancelPendingLongPress()
+            let workItem = DispatchWorkItem { [weak self] in
+                guard let self,
+                      self.trackedSingleTouch != nil,
+                      self.singleTouchDidMove == false else {
+                    return
+                }
+                self.isLongPressActive = true
+                self.coordinator.handleLongPressStateChanged(true)
+            }
+            pendingLongPressWorkItem = workItem
+            DispatchQueue.main.asyncAfter(deadline: .now() + longPressDelay, execute: workItem)
+        }
+
+        private func endLongPressIfNeeded() {
+            guard isLongPressActive else { return }
+            coordinator.handleLongPressStateChanged(false)
+        }
+
+        private func cancelPendingLongPress() {
+            pendingLongPressWorkItem?.cancel()
+            pendingLongPressWorkItem = nil
         }
 
         private func trackedTouch(in touches: Set<UITouch>) -> UITouch? {
@@ -948,10 +1236,12 @@ private struct TwoFingerScrollView: UIViewRepresentable {
         }
 
         private func resetSingleTouchTracking() {
+            cancelPendingLongPress()
             trackedSingleTouch = nil
             singleTouchStartLocation = nil
             singleTouchLastLocation = nil
             singleTouchDidMove = false
+            isLongPressActive = false
         }
     }
 
@@ -965,6 +1255,30 @@ private struct TwoFingerScrollView: UIViewRepresentable {
 
         func handleSingleTap() {
             parent.onTap()
+        }
+
+        func handleDoubleTap() {
+            parent.onDoubleTap()
+        }
+
+        @objc func handleSingleTapGesture(_ recognizer: UITapGestureRecognizer) {
+            guard recognizer.state == .ended,
+                  shouldHandle(recognizer: recognizer) else { return }
+            parent.onTap()
+        }
+
+        @objc func handleDoubleTapGesture(_ recognizer: UITapGestureRecognizer) {
+            guard recognizer.state == .ended,
+                  shouldHandle(recognizer: recognizer) else { return }
+            parent.onDoubleTap()
+        }
+
+        func handleSecondaryTap() {
+            parent.onSecondaryTap()
+        }
+
+        func handleLongPressStateChanged(_ isPressed: Bool) {
+            parent.onLongPressStateChanged(isPressed)
         }
 
         func handlePointerMove(_ delta: CGSize) {
@@ -1000,6 +1314,12 @@ private struct TwoFingerScrollView: UIViewRepresentable {
             default:
                 break
             }
+        }
+
+        @objc func handleSecondaryTap(_ recognizer: UITapGestureRecognizer) {
+            guard recognizer.state == .ended,
+                  shouldHandle(recognizer: recognizer) else { return }
+            parent.onSecondaryTap()
         }
 
         func isLocationInteractive(_ location: CGPoint, in view: UIView) -> Bool {
@@ -1102,6 +1422,9 @@ private struct SessionControlBar: View {
     @Binding var isExpanded: Bool
     @Binding var position: CGPoint?
     let containerSize: CGSize
+    let isKeyboardActive: Bool
+    let toggleKeyboard: () -> Void
+    let openDisplayPicker: () -> Void
     let zoomScale: CGFloat
     let setZoom: (CGFloat) -> Void
     let isPanModeEnabled: Bool
@@ -1113,6 +1436,7 @@ private struct SessionControlBar: View {
     let togglePointerHold: () -> Void
     let syncClipboard: () -> Void
     @GestureState private var dragTranslation: CGSize = .zero
+    @State private var showsMoreActions = false
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -1129,19 +1453,30 @@ private struct SessionControlBar: View {
         .onChange(of: containerSize) { _ in
             clampPositionIfNeeded()
         }
+        .onChange(of: isExpanded) { expanded in
+            if !expanded {
+                showsMoreActions = false
+            }
+        }
     }
 
     private var expandedMenu: some View {
-        HStack(spacing: 10) {
-            if directionX < 0 {
-                menuStrip
-                zoomBadge
-            } else {
-                zoomBadge
-                menuStrip
+        VStack(alignment: directionX > 0 ? .leading : .trailing, spacing: 10) {
+            if showsMoreActions {
+                secondaryStrip
+            }
+
+            HStack(spacing: 10) {
+                if directionX < 0 {
+                    primaryStrip
+                    zoomBadge
+                } else {
+                    zoomBadge
+                    primaryStrip
+                }
             }
         }
-        .position(x: menuCenterX, y: currentPosition.y)
+        .position(x: menuCenterX, y: currentPosition.y - (showsMoreActions ? 28 : 0))
     }
 
     private var mainButton: some View {
@@ -1172,7 +1507,11 @@ private struct SessionControlBar: View {
                     let distance = hypot(value.translation.width, value.translation.height)
                     if distance < 8 {
                         withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                            isExpanded.toggle()
+                            let nextExpanded = !isExpanded
+                            isExpanded = nextExpanded
+                            if !nextExpanded {
+                                showsMoreActions = false
+                            }
                         }
                     } else {
                         position = clampedPosition(
@@ -1187,15 +1526,23 @@ private struct SessionControlBar: View {
         .accessibilityLabel(isExpanded ? "收起控制菜单" : "展开控制菜单")
     }
 
-    private var menuItems: [LinearMenuItem] {
+    private var primaryItems: [LinearMenuItem] {
         [
             LinearMenuItem(
-                id: "pan",
-                systemName: isPanModeEnabled ? "hand.draw.fill" : "hand.draw",
-                label: "拖动浏览",
-                isActive: isPanModeEnabled,
-                isEnabled: canPan,
-                action: togglePanMode
+                id: "keyboard",
+                systemName: isKeyboardActive ? "keyboard.fill" : "keyboard",
+                label: "键盘",
+                isActive: isKeyboardActive,
+                isEnabled: true,
+                action: toggleKeyboard
+            ),
+            LinearMenuItem(
+                id: "display",
+                systemName: "display.2",
+                label: "显示器",
+                isActive: false,
+                isEnabled: true,
+                action: openDisplayPicker
             ),
             LinearMenuItem(
                 id: "zoomOut",
@@ -1208,22 +1555,6 @@ private struct SessionControlBar: View {
                 }
             ),
             LinearMenuItem(
-                id: "trackpad",
-                systemName: isTrackpadModeEnabled ? "rectangle.and.hand.point.up.left.fill" : "rectangle.and.hand.point.up.left",
-                label: "触控板模式",
-                isActive: isTrackpadModeEnabled,
-                isEnabled: true,
-                action: toggleTrackpadMode
-            ),
-            LinearMenuItem(
-                id: "hold",
-                systemName: isPointerHoldEnabled ? "hand.tap.fill" : "hand.tap",
-                label: "按键锁定",
-                isActive: isPointerHoldEnabled,
-                isEnabled: isTrackpadModeEnabled,
-                action: togglePointerHold
-            ),
-            LinearMenuItem(
                 id: "zoomIn",
                 systemName: "plus.magnifyingglass",
                 label: "放大",
@@ -1234,9 +1565,50 @@ private struct SessionControlBar: View {
                 }
             ),
             LinearMenuItem(
+                id: "more",
+                systemName: showsMoreActions ? "ellipsis.circle.fill" : "ellipsis.circle",
+                label: "更多",
+                isActive: showsMoreActions,
+                isEnabled: true,
+                action: {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                        showsMoreActions.toggle()
+                    }
+                }
+            )
+        ]
+    }
+
+    private var secondaryItems: [LinearMenuItem] {
+        [
+            LinearMenuItem(
+                id: "trackpad",
+                systemName: isTrackpadModeEnabled ? "rectangle.and.hand.point.up.left.fill" : "rectangle.and.hand.point.up.left",
+                label: "触控板",
+                isActive: isTrackpadModeEnabled,
+                isEnabled: true,
+                action: toggleTrackpadMode
+            ),
+            LinearMenuItem(
+                id: "hold",
+                systemName: isPointerHoldEnabled ? "hand.tap.fill" : "hand.tap",
+                label: "拖拽锁定",
+                isActive: isPointerHoldEnabled,
+                isEnabled: isTrackpadModeEnabled,
+                action: togglePointerHold
+            ),
+            LinearMenuItem(
+                id: "pan",
+                systemName: isPanModeEnabled ? "hand.draw.fill" : "hand.draw",
+                label: "浏览",
+                isActive: isPanModeEnabled,
+                isEnabled: canPan,
+                action: togglePanMode
+            ),
+            LinearMenuItem(
                 id: "clipboard",
                 systemName: "doc.on.doc",
-                label: "推送剪贴板",
+                label: "剪贴板",
                 isActive: false,
                 isEnabled: true,
                 action: syncClipboard
@@ -1268,16 +1640,30 @@ private struct SessionControlBar: View {
         44
     }
 
-    private var stripWidth: CGFloat {
-        CGFloat(menuItems.count) * itemWidth + CGFloat(max(0, menuItems.count - 1)) * 10 + 20
+    private func stripWidth(for count: Int) -> CGFloat {
+        CGFloat(count) * itemWidth + CGFloat(max(0, count - 1)) * 10 + 20
+    }
+
+    private var primaryStripWidth: CGFloat {
+        stripWidth(for: primaryItems.count)
+    }
+
+    private var secondaryStripWidth: CGFloat {
+        stripWidth(for: secondaryItems.count)
+    }
+
+    private var primaryRowWidth: CGFloat {
+        primaryStripWidth + 10 + badgeWidth
+    }
+
+    private var expandedMenuWidth: CGFloat {
+        max(primaryRowWidth, showsMoreActions ? secondaryStripWidth : 0)
     }
 
     private var menuCenterX: CGFloat {
         let spacing: CGFloat = 12
         let halfControl = controlSize.width / 2
-        let stripHalf = stripWidth / 2
-        let badgeHalf = badgeWidth / 2
-        let totalHalf = stripHalf + spacing + badgeHalf
+        let totalHalf = expandedMenuWidth / 2
         let desired = currentPosition.x + directionX * (halfControl + spacing + totalHalf)
         let minX = totalHalf + 12
         let maxX = max(minX, containerSize.width - totalHalf - 12)
@@ -1305,9 +1691,17 @@ private struct SessionControlBar: View {
         )
     }
 
-    private var menuStrip: some View {
+    private var primaryStrip: some View {
+        strip(for: primaryItems)
+    }
+
+    private var secondaryStrip: some View {
+        strip(for: secondaryItems)
+    }
+
+    private func strip(for items: [LinearMenuItem]) -> some View {
         HStack(spacing: 10) {
-            ForEach(menuItems) { item in
+            ForEach(items) { item in
                 linearActionButton(for: item)
             }
         }

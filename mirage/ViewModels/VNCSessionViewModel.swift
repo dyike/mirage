@@ -360,6 +360,18 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
         }
     }
 
+    func setKeyPressed(_ key: UInt32, pressed: Bool) {
+        sendKeyEvent(key: key, isDown: pressed)
+    }
+
+    func tapKey(_ key: UInt32) {
+        Task { [weak self] in
+            guard let self else { return }
+            try? await self.client.sendKeyEvent(key: key, down: true)
+            try? await self.client.sendKeyEvent(key: key, down: false)
+        }
+    }
+
     func sendText(_ text: String) {
         guard !text.isEmpty else { return }
         Task { [weak self] in
@@ -538,6 +550,14 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
     }
 
     func performClick(clickCount: Int = 1) {
+        performPointerClick(buttonMask: 1, clickCount: clickCount)
+    }
+
+    func performSecondaryClick(clickCount: Int = 1) {
+        performPointerClick(buttonMask: 0x04, clickCount: clickCount)
+    }
+
+    private func performPointerClick(buttonMask: UInt8, clickCount: Int) {
         guard state == .connected else { return }
         guard let location = ensurePointerLocation() else { return }
         let clampedX = UInt16(clamping: Int(location.x.rounded()))
@@ -548,7 +568,7 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
             let iterations = max(1, clickCount)
             for _ in 0..<iterations {
                 await MainActor.run { self.pointerIsPressed = true }
-                try? await self.client.sendPointerEvent(x: clampedX, y: clampedY, buttonMask: 1)
+                try? await self.client.sendPointerEvent(x: clampedX, y: clampedY, buttonMask: buttonMask)
                 try? await self.client.sendPointerEvent(x: clampedX, y: clampedY, buttonMask: 0)
             }
             await MainActor.run { self.pointerIsPressed = false }

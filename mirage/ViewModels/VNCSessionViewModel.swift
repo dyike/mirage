@@ -696,15 +696,36 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
         panOffset = CGPoint(x: clampedX, y: clampedY)
     }
 
+    func updatePanForKeyboard(offsetY: CGFloat) {
+        panOffset = CGPoint(x: panOffset.x, y: panOffset.y + offsetY)
+    }
+
+    func restorePan(to offset: CGPoint) {
+        panOffset = offset
+    }
+
     func selectedDisplayDescription() -> String {
         guard let id = selectedDisplayID,
               let display = availableDisplays.first(where: { $0.id == id }) else {
-            if let serverInfo {
-                return "整桌面 · \(serverInfo.framebufferWidth)x\(serverInfo.framebufferHeight)"
+            if availableDisplays.count > 1 {
+                return "整桌面 · \(availableDisplays.count) 块屏幕"
             }
             return "整桌面"
         }
-        return "显示器 \(availableDisplays.firstIndex(of: display).map { $0 + 1 } ?? 1) · \(display.width)x\(display.height)"
+        let index = availableDisplays.firstIndex(of: display).map { $0 + 1 } ?? 1
+        let primary = display.isPrimary ? " · 主屏幕" : ""
+        return "显示器 \(index)\(primary)"
+    }
+
+    func selectedDisplayResolution() -> String {
+        if let id = selectedDisplayID,
+           let display = availableDisplays.first(where: { $0.id == id }) {
+            return "\(display.width) × \(display.height)"
+        }
+        if let serverInfo {
+            return "\(serverInfo.framebufferWidth) × \(serverInfo.framebufferHeight)"
+        }
+        return "未知"
     }
 
     private func currentDisplayRect() -> CGRect {

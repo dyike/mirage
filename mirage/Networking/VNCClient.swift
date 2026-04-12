@@ -72,8 +72,8 @@ actor VNCClient {
     }
 
     nonisolated func logEncoding(_ rect: VNCFramebufferUpdateRect) {
-        let name = VNCEncodingType.name(for: rect.encoding)
-        print("[VNCEncoding] \(name)(\(rect.encoding)) rect=\(rect.x),\(rect.y) \(rect.width)x\(rect.height)")
+//        let name = VNCEncodingType.name(for: rect.encoding)
+//        print("[VNCEncoding] \(name)(\(rect.encoding)) rect=\(rect.x),\(rect.y) \(rect.width)x\(rect.height)")
     }
 
     func currentState() -> ConnectionState {

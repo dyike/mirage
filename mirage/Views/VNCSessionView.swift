@@ -13,12 +13,14 @@ struct VNCSessionView: View {
     @State private var isPanModeEnabled = false
     @State private var isTrackpadModeEnabled = false
     @State private var isPointerHoldEnabled = false
-    @State private var trackpadLastTranslation: CGSize = .zero
     @State private var isControlBarExpanded = false
     @State private var showStatusDetails = false
     @State private var showDisplayPicker = false
     @State private var didApplyInteractionDefaults = false
     @State private var lastAppliedZoomSignature = ""
+    @State private var keyboardHeight: CGFloat = 0
+    @State private var panOffsetBeforeKeyboard: CGPoint?
+    @State private var controlOrbPosition: CGPoint?
 
     var body: some View {
         GeometryReader { geometry in
@@ -50,6 +52,7 @@ struct VNCSessionView: View {
                         profile: viewModel.profile,
                         serverInfo: viewModel.serverInfo,
                         lastUpdated: viewModel.lastUpdated,
+                        resolutionDescription: viewModel.selectedDisplayResolution(),
                         displayDescription: viewModel.selectedDisplayDescription(),
                         onDismiss: {
                             withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
@@ -94,32 +97,29 @@ struct VNCSessionView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .allowsHitTesting(false)
 
-                if viewModel.state == .connected {
-                    VStack {
-                        Spacer()
-                        SessionControlBar(
-                            isExpanded: $isControlBarExpanded,
-                            zoomScale: viewModel.zoomScale,
-                            setZoom: { scale in
-                                viewModel.setZoom(scale: scale)
-                                if !viewModel.canPan(in: geometry.size) {
-                                    setPanMode(false)
-                                    isPanGestureActive = false
-                                }
-                            },
-                            isPanModeEnabled: isPanModeEnabled,
-                            togglePanMode: { togglePanMode(canPan: canPan) },
-                            canPan: canPan,
-                            isTrackpadModeEnabled: isTrackpadModeEnabled,
-                            toggleTrackpadMode: { toggleTrackpadMode() },
-                            isPointerHoldEnabled: isPointerHoldEnabled,
-                            togglePointerHold: { togglePointerHold() },
-                            syncClipboard: { viewModel.syncClipboardToServer() }
-                        )
-                        .padding(.bottom, 24)
-                    }
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                #if canImport(UIKit)
+                if isTrackpadModeEnabled {
+                    TwoFingerScrollView(
+                        interactiveFrameProvider: {
+                            viewModel.displayMetrics(for: geometry.size)?.displayFrame ?? .zero
+                        },
+                        onPointerMove: { delta in
+                            viewModel.initializePointerIfNeeded()
+                            viewModel.movePointer(by: delta, in: geometry.size, isPressed: isPointerHoldEnabled)
+                        },
+                        onTap: {
+                            viewModel.initializePointerIfNeeded()
+                            if !isPointerHoldEnabled {
+                                viewModel.performClick()
+                            }
+                        },
+                        onScroll: { delta in
+                            viewModel.handleScroll(delta: delta, in: geometry.size)
+                        }
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
+                #endif
             }
             .contentShape(Rectangle())
             .gesture(
@@ -138,6 +138,32 @@ struct VNCSessionView: View {
                         }
                     }
             )
+            .overlay(alignment: .topLeading) {
+                if viewModel.state == .connected {
+                    SessionControlBar(
+                        isExpanded: $isControlBarExpanded,
+                        position: $controlOrbPosition,
+                        containerSize: geometry.size,
+                        zoomScale: viewModel.zoomScale,
+                        setZoom: { scale in
+                            viewModel.setZoom(scale: scale)
+                            if !viewModel.canPan(in: geometry.size) {
+                                setPanMode(false)
+                                isPanGestureActive = false
+                            }
+                        },
+                        isPanModeEnabled: isPanModeEnabled,
+                        togglePanMode: { togglePanMode(canPan: canPan) },
+                        canPan: canPan,
+                        isTrackpadModeEnabled: isTrackpadModeEnabled,
+                        toggleTrackpadMode: { toggleTrackpadMode() },
+                        isPointerHoldEnabled: isPointerHoldEnabled,
+                        togglePointerHold: { togglePointerHold() },
+                        syncClipboard: { viewModel.syncClipboardToServer() }
+                    )
+                    .transition(.opacity)
+                }
+            }
             .onChange(of: canPan) { newValue in
                 if !newValue {
                     setPanMode(false)
@@ -161,6 +187,7 @@ struct VNCSessionView: View {
                     }
                     didApplyInteractionDefaults = false
                     lastAppliedZoomSignature = ""
+                    controlOrbPosition = nil
                 } else {
                     applyViewDefaultsIfNeeded(in: geometry.size)
                 }
@@ -172,6 +199,7 @@ struct VNCSessionView: View {
                 applyViewDefaultsIfNeeded(in: newSize)
             }
         }
+        .ignoresSafeArea(.keyboard)
         .navigationTitle(viewModel.profile.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbarContent }
@@ -208,21 +236,28 @@ struct VNCSessionView: View {
             isControlBarExpanded = false
             didApplyInteractionDefaults = false
             lastAppliedZoomSignature = ""
+            controlOrbPosition = nil
         }
         #if canImport(UIKit)
-        .overlay {
-            GeometryReader { overlayGeometry in
-                if isTrackpadModeEnabled {
-                    TwoFingerScrollView(
-                        interactiveFrameProvider: {
-                            viewModel.displayMetrics(for: overlayGeometry.size)?.displayFrame ?? .zero
-                        },
-                        onScroll: { delta in
-                            viewModel.handleScroll(delta: delta, in: overlayGeometry.size)
-                        }
-                    )
-                    .frame(width: overlayGeometry.size.width, height: overlayGeometry.size.height)
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { notification in
+            guard let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+            let height = frame.height
+            guard height > 0, keyboardHeight == 0 else { return }
+            keyboardHeight = height
+            panOffsetBeforeKeyboard = viewModel.panOffset
+            // Shift image up so its bottom edge sits at the keyboard top
+            withAnimation(.easeOut(duration: 0.25)) {
+                viewModel.updatePanForKeyboard(offsetY: -(height / 2))
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            guard keyboardHeight > 0 else { return }
+            keyboardHeight = 0
+            if let savedOffset = panOffsetBeforeKeyboard {
+                withAnimation(.easeOut(duration: 0.25)) {
+                    viewModel.restorePan(to: savedOffset)
                 }
+                panOffsetBeforeKeyboard = nil
             }
         }
         #endif
@@ -231,19 +266,18 @@ struct VNCSessionView: View {
     private func dragGesture(in viewSize: CGSize, canPan: Bool) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
-                if isTrackpadModeEnabled {
-                    viewModel.initializePointerIfNeeded()
-                    let delta = CGSize(
-                        width: value.translation.width - trackpadLastTranslation.width,
-                        height: value.translation.height - trackpadLastTranslation.height
-                    )
-                    trackpadLastTranslation = value.translation
-                    isPanGestureActive = false
-                    isDragging = false
-                    if delta.width != 0 || delta.height != 0 {
-                        viewModel.movePointer(by: delta, in: viewSize, isPressed: isPointerHoldEnabled)
+                if keyboardHeight > 0 {
+                    // Keyboard visible: drag always pans the image (any mode)
+                    if !isPanGestureActive {
+                        isPanGestureActive = true
+                        panGestureInitialOffset = viewModel.panOffset
                     }
-                } else if isPanModeEnabled, canPan {
+                    let proposed = CGPoint(
+                        x: panGestureInitialOffset.x + value.translation.width,
+                        y: panGestureInitialOffset.y + value.translation.height
+                    )
+                    viewModel.restorePan(to: proposed)
+                } else if isPanModeEnabled {
                     if !isPanGestureActive {
                         isPanGestureActive = true
                         panGestureInitialOffset = viewModel.panOffset
@@ -263,12 +297,9 @@ struct VNCSessionView: View {
                 }
             }
             .onEnded { value in
-                if isTrackpadModeEnabled {
-                    trackpadLastTranslation = .zero
-                    if !isPointerHoldEnabled {
-                        viewModel.setPointerPressed(false)
-                    }
-                } else if isPanModeEnabled, canPan {
+                if keyboardHeight > 0 {
+                    isPanGestureActive = false
+                } else if isPanModeEnabled {
                     isPanGestureActive = false
                 } else {
                     viewModel.handlePointer(location: value.location, in: viewSize, phase: .ended)
@@ -317,16 +348,14 @@ struct VNCSessionView: View {
 
         if enabled {
             setPanMode(false)
-            trackpadLastTranslation = .zero
             isPanGestureActive = false
             isDragging = false
             withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
                 isTrackpadModeEnabled = true
-                isControlBarExpanded = true
+                isControlBarExpanded = false
             }
             viewModel.initializePointerIfNeeded()
         } else {
-            trackpadLastTranslation = .zero
             isPanGestureActive = false
             isDragging = false
             if isPointerHoldEnabled {
@@ -786,6 +815,8 @@ private struct PointerShape: Shape {
 #if canImport(UIKit)
 private struct TwoFingerScrollView: UIViewRepresentable {
     let interactiveFrameProvider: () -> CGRect
+    let onPointerMove: (CGSize) -> Void
+    let onTap: () -> Void
     let onScroll: (CGSize) -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -805,6 +836,11 @@ private struct TwoFingerScrollView: UIViewRepresentable {
 
     final class SurfaceView: UIView {
         var coordinator: Coordinator
+        private weak var trackedSingleTouch: UITouch?
+        private var singleTouchStartLocation: CGPoint?
+        private var singleTouchLastLocation: CGPoint?
+        private var singleTouchDidMove = false
+        private let tapMovementThreshold: CGFloat = 8
 
         init(coordinator: Coordinator) {
             self.coordinator = coordinator
@@ -821,7 +857,101 @@ private struct TwoFingerScrollView: UIViewRepresentable {
             pan.minimumNumberOfTouches = 2
             pan.maximumNumberOfTouches = 2
             pan.delegate = coordinator
+            pan.cancelsTouchesInView = false
+            pan.delaysTouchesBegan = false
+            pan.delaysTouchesEnded = false
             addGestureRecognizer(pan)
+        }
+
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+            super.touchesBegan(touches, with: event)
+
+            guard trackedSingleTouch == nil,
+                  activeTouchCount(in: event) == 1,
+                  let touch = touches.first else {
+                return
+            }
+
+            let location = touch.location(in: self)
+            guard coordinator.isLocationInteractive(location, in: self) else {
+                resetSingleTouchTracking()
+                return
+            }
+
+            trackedSingleTouch = touch
+            singleTouchStartLocation = location
+            singleTouchLastLocation = location
+            singleTouchDidMove = false
+        }
+
+        override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+            super.touchesMoved(touches, with: event)
+
+            guard activeTouchCount(in: event) == 1,
+                  let touch = trackedTouch(in: touches),
+                  let lastLocation = singleTouchLastLocation else {
+                resetSingleTouchTracking()
+                return
+            }
+
+            let location = touch.location(in: self)
+            let delta = CGSize(
+                width: location.x - lastLocation.x,
+                height: location.y - lastLocation.y
+            )
+
+            if delta != .zero {
+                coordinator.handlePointerMove(delta)
+                singleTouchDidMove = true
+            }
+
+            singleTouchLastLocation = location
+        }
+
+        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+            super.touchesEnded(touches, with: event)
+
+            defer { resetSingleTouchTracking() }
+
+            guard let touch = trackedTouch(in: touches),
+                  let startLocation = singleTouchStartLocation else {
+                return
+            }
+
+            let location = touch.location(in: self)
+            let movement = hypot(location.x - startLocation.x, location.y - startLocation.y)
+            if singleTouchDidMove == false && movement <= tapMovementThreshold {
+                coordinator.handleSingleTap()
+            }
+        }
+
+        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+            super.touchesCancelled(touches, with: event)
+            resetSingleTouchTracking()
+        }
+
+        private func trackedTouch(in touches: Set<UITouch>) -> UITouch? {
+            guard let trackedSingleTouch else { return nil }
+            return touches.first(where: { $0 === trackedSingleTouch })
+        }
+
+        private func activeTouchCount(in event: UIEvent?) -> Int {
+            guard let allTouches = event?.allTouches else { return 0 }
+            return allTouches.reduce(into: 0) { count, touch in
+                switch touch.phase {
+                case .began, .moved, .stationary:
+                    count += 1
+                default:
+                    break
+                }
+            }
+        }
+
+        private func resetSingleTouchTracking() {
+            trackedSingleTouch = nil
+            singleTouchStartLocation = nil
+            singleTouchLastLocation = nil
+            singleTouchDidMove = false
         }
     }
 
@@ -833,8 +963,24 @@ private struct TwoFingerScrollView: UIViewRepresentable {
             self.parent = parent
         }
 
+        func handleSingleTap() {
+            parent.onTap()
+        }
+
+        func handlePointerMove(_ delta: CGSize) {
+            if delta != .zero {
+                parent.onPointerMove(delta)
+            }
+        }
+
         @objc func handlePan(_ recognizer: UIPanGestureRecognizer) {
-            guard let view = recognizer.view else { return }
+            guard shouldHandle(recognizer: recognizer),
+                  let view = recognizer.view else {
+                if recognizer.state == .ended || recognizer.state == .cancelled || recognizer.state == .failed {
+                    lastTranslation = .zero
+                }
+                return
+            }
             let translation = recognizer.translation(in: view)
             let delta = CGSize(
                 width: translation.x - lastTranslation.x,
@@ -856,17 +1002,36 @@ private struct TwoFingerScrollView: UIViewRepresentable {
             }
         }
 
-        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            guard let view = gestureRecognizer.view else { return false }
-            let location = gestureRecognizer.location(in: view)
-            let frame = parent.interactiveFrameProvider()
+        func isLocationInteractive(_ location: CGPoint, in view: UIView) -> Bool {
+            let frame = effectiveInteractiveFrame(in: view)
             return frame.contains(location)
+        }
+
+        private func effectiveInteractiveFrame(in view: UIView) -> CGRect {
+            let proposedFrame = parent.interactiveFrameProvider()
+            let bounds = view.bounds
+            guard bounds.isEmpty == false else { return proposedFrame }
+            let clippedFrame = proposedFrame.intersection(bounds)
+            if clippedFrame.width < 44 || clippedFrame.height < 44 {
+                return bounds
+            }
+            return clippedFrame.insetBy(dx: -24, dy: -24).intersection(bounds)
+        }
+
+        private func shouldHandle(recognizer: UIGestureRecognizer) -> Bool {
+            guard let view = recognizer.view else { return false }
+            let location = recognizer.location(in: view)
+            return isLocationInteractive(location, in: view)
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            shouldHandle(recognizer: gestureRecognizer)
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             guard let view = gestureRecognizer.view else { return false }
             let location = touch.location(in: view)
-            let frame = parent.interactiveFrameProvider()
+            let frame = effectiveInteractiveFrame(in: view)
             return frame.contains(location)
         }
     }
@@ -935,6 +1100,8 @@ private struct StatusBadge: View {
 
 private struct SessionControlBar: View {
     @Binding var isExpanded: Bool
+    @Binding var position: CGPoint?
+    let containerSize: CGSize
     let zoomScale: CGFloat
     let setZoom: (CGFloat) -> Void
     let isPanModeEnabled: Bool
@@ -945,118 +1112,257 @@ private struct SessionControlBar: View {
     let isPointerHoldEnabled: Bool
     let togglePointerHold: () -> Void
     let syncClipboard: () -> Void
+    @GestureState private var dragTranslation: CGSize = .zero
 
     var body: some View {
-        VStack(spacing: 6) {
+        ZStack(alignment: .topLeading) {
             if isExpanded {
-                controlPanel
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                expandedMenu
+                    .transition(.move(edge: directionX > 0 ? .leading : .trailing).combined(with: .opacity))
             }
-
-            Button {
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                    isExpanded.toggle()
-                }
-            } label: {
-                Image(systemName: isExpanded ? "chevron.down" : "slider.horizontal.3")
-                    .font(.system(size: 16, weight: .semibold))
-                    .padding(10)
-                    .foregroundStyle(.primary)
-                    .background(.ultraThinMaterial, in: Circle())
-                    .shadow(color: Color.black.opacity(0.18), radius: 6, y: 3)
-            }
-            .accessibilityLabel(isExpanded ? "收起控制栏" : "展开控制栏")
+            mainButton
+        }
+        .frame(width: containerSize.width, height: containerSize.height, alignment: .topLeading)
+        .onAppear {
+            initializePositionIfNeeded()
+        }
+        .onChange(of: containerSize) { _ in
+            clampPositionIfNeeded()
         }
     }
 
-    private var controlPanel: some View {
-        HStack(spacing: 14) {
-            controlButton(
+    private var expandedMenu: some View {
+        HStack(spacing: 10) {
+            if directionX < 0 {
+                menuStrip
+                zoomBadge
+            } else {
+                zoomBadge
+                menuStrip
+            }
+        }
+        .position(x: menuCenterX, y: currentPosition.y)
+    }
+
+    private var mainButton: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(.ultraThinMaterial)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.18))
+                )
+                .shadow(color: Color.black.opacity(0.22), radius: 12, y: 6)
+
+            Image(systemName: isExpanded ? "xmark" : "slider.horizontal.3")
+                .font(.system(size: 18, weight: .bold))
+                .foregroundStyle(.primary)
+        }
+        .frame(width: controlSize.width, height: controlSize.height)
+        .position(
+            x: currentPosition.x + dragTranslation.width,
+            y: currentPosition.y + dragTranslation.height
+        )
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .updating($dragTranslation) { value, state, _ in
+                    state = value.translation
+                }
+                .onEnded { value in
+                    let distance = hypot(value.translation.width, value.translation.height)
+                    if distance < 8 {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                            isExpanded.toggle()
+                        }
+                    } else {
+                        position = clampedPosition(
+                            CGPoint(
+                                x: currentPosition.x + value.translation.width,
+                                y: currentPosition.y + value.translation.height
+                            )
+                        )
+                    }
+                }
+        )
+        .accessibilityLabel(isExpanded ? "收起控制菜单" : "展开控制菜单")
+    }
+
+    private var menuItems: [LinearMenuItem] {
+        [
+            LinearMenuItem(
+                id: "pan",
                 systemName: isPanModeEnabled ? "hand.draw.fill" : "hand.draw",
                 label: "拖动浏览",
                 isActive: isPanModeEnabled,
                 isEnabled: canPan,
                 action: togglePanMode
-            )
-
-            zoomControls
-
-            controlButton(
+            ),
+            LinearMenuItem(
+                id: "zoomOut",
+                systemName: "minus.magnifyingglass",
+                label: "缩小",
+                isActive: false,
+                isEnabled: zoomScale > 1.01,
+                action: {
+                    setZoom(max(1.0, (zoomScale - 0.25).rounded(to: 2)))
+                }
+            ),
+            LinearMenuItem(
+                id: "trackpad",
                 systemName: isTrackpadModeEnabled ? "rectangle.and.hand.point.up.left.fill" : "rectangle.and.hand.point.up.left",
                 label: "触控板模式",
                 isActive: isTrackpadModeEnabled,
+                isEnabled: true,
                 action: toggleTrackpadMode
-            )
-
-            controlButton(
+            ),
+            LinearMenuItem(
+                id: "hold",
                 systemName: isPointerHoldEnabled ? "hand.tap.fill" : "hand.tap",
                 label: "按键锁定",
                 isActive: isPointerHoldEnabled,
                 isEnabled: isTrackpadModeEnabled,
                 action: togglePointerHold
-            )
-
-            controlButton(
+            ),
+            LinearMenuItem(
+                id: "zoomIn",
+                systemName: "plus.magnifyingglass",
+                label: "放大",
+                isActive: false,
+                isEnabled: zoomScale < 3.99,
+                action: {
+                    setZoom(min(4.0, (zoomScale + 0.25).rounded(to: 2)))
+                }
+            ),
+            LinearMenuItem(
+                id: "clipboard",
                 systemName: "doc.on.doc",
                 label: "推送剪贴板",
                 isActive: false,
+                isEnabled: true,
                 action: syncClipboard
             )
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .background(.ultraThinMaterial, in: Capsule())
-        .shadow(color: Color.black.opacity(0.2), radius: 10, y: 6)
-        .accessibilityElement(children: .contain)
+        ]
     }
 
-    private var zoomControls: some View {
+    private var currentPosition: CGPoint {
+        position ?? defaultPosition
+    }
+
+    private var defaultPosition: CGPoint {
+        CGPoint(x: 54, y: max(54, containerSize.height - 86))
+    }
+
+    private var directionX: CGFloat {
+        currentPosition.x < containerSize.width / 2 ? 1 : -1
+    }
+
+    private var controlSize: CGSize {
+        CGSize(width: 56, height: 56)
+    }
+
+    private var badgeWidth: CGFloat {
+        64
+    }
+
+    private var itemWidth: CGFloat {
+        44
+    }
+
+    private var stripWidth: CGFloat {
+        CGFloat(menuItems.count) * itemWidth + CGFloat(max(0, menuItems.count - 1)) * 10 + 20
+    }
+
+    private var menuCenterX: CGFloat {
+        let spacing: CGFloat = 12
+        let halfControl = controlSize.width / 2
+        let stripHalf = stripWidth / 2
+        let badgeHalf = badgeWidth / 2
+        let totalHalf = stripHalf + spacing + badgeHalf
+        let desired = currentPosition.x + directionX * (halfControl + spacing + totalHalf)
+        let minX = totalHalf + 12
+        let maxX = max(minX, containerSize.width - totalHalf - 12)
+        return min(max(desired, minX), maxX)
+    }
+
+    private func initializePositionIfNeeded() {
+        guard position == nil else { return }
+        position = defaultPosition
+    }
+
+    private func clampPositionIfNeeded() {
+        guard let position else {
+            self.position = defaultPosition
+            return
+        }
+        self.position = clampedPosition(position)
+    }
+
+    private func clampedPosition(_ point: CGPoint) -> CGPoint {
+        let inset: CGFloat = controlSize.width / 2 + 10
+        return CGPoint(
+            x: min(max(point.x, inset), max(inset, containerSize.width - inset)),
+            y: min(max(point.y, inset + 4), max(inset + 4, containerSize.height - inset - 18))
+        )
+    }
+
+    private var menuStrip: some View {
         HStack(spacing: 10) {
-            Button {
-                setZoom(max(1.0, (zoomScale - 0.25).rounded(to: 2)))
-            } label: {
-                Image(systemName: "minus.magnifyingglass")
+            ForEach(menuItems) { item in
+                linearActionButton(for: item)
             }
-            .buttonStyle(.plain)
-            .disabled(zoomScale <= 1.01)
-
-            Text("\(zoomScale, specifier: "%.2f")x")
-                .font(.caption.monospacedDigit())
-                .frame(width: 44)
-                .padding(.horizontal, 5)
-                .padding(.vertical, 3)
-                .background(Color.secondary.opacity(0.12), in: Capsule())
-
-            Button {
-                setZoom(min(4.0, (zoomScale + 0.25).rounded(to: 2)))
-            } label: {
-                Image(systemName: "plus.magnifyingglass")
-            }
-            .buttonStyle(.plain)
-            .disabled(zoomScale >= 3.99)
         }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(
+            Capsule()
+                .strokeBorder(Color.white.opacity(0.18))
+        )
+        .shadow(color: Color.black.opacity(0.18), radius: 10, y: 6)
     }
 
-    private func controlButton(
-        systemName: String,
-        label: String,
-        isActive: Bool,
-        isEnabled: Bool = true,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: 16, weight: .semibold))
-                .padding(8)
-                .frame(minWidth: 32, minHeight: 32)
-                .background(isActive ? Color.accentColor.opacity(0.18) : Color.clear, in: Circle())
+    private var zoomBadge: some View {
+        Text("\(zoomScale, specifier: "%.2f")x")
+            .font(.caption.monospacedDigit())
+            .frame(width: badgeWidth)
+            .padding(.vertical, 8)
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(
+                Capsule()
+                    .strokeBorder(Color.white.opacity(0.18))
+            )
+            .shadow(color: Color.black.opacity(0.18), radius: 8, y: 4)
+    }
+
+    private func linearActionButton(for item: LinearMenuItem) -> some View {
+        Button(action: item.action) {
+            Image(systemName: item.systemName)
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(item.isEnabled ? .primary : .secondary)
+                .frame(width: itemWidth, height: itemWidth)
+                .background(
+                    Circle()
+                        .fill(item.isActive ? Color.accentColor.opacity(0.22) : Color(.systemBackground).opacity(0.82))
+                        .overlay(
+                            Circle()
+                                .strokeBorder(Color.white.opacity(0.14))
+                        )
+                )
         }
         .buttonStyle(.plain)
-        .contentShape(Circle())
-        .disabled(!isEnabled)
-        .opacity(isEnabled ? 1.0 : 0.4)
-        .accessibilityLabel(label)
-        .accessibilityValue(isActive ? "已开启" : "未开启")
+        .disabled(!item.isEnabled)
+        .opacity(item.isEnabled ? 1.0 : 0.45)
+        .accessibilityLabel(item.label)
+        .accessibilityValue(item.isActive ? "已开启" : "未开启")
+    }
+
+    private struct LinearMenuItem: Identifiable {
+        let id: String
+        let systemName: String
+        let label: String
+        let isActive: Bool
+        let isEnabled: Bool
+        let action: () -> Void
     }
 }
 
@@ -1103,6 +1409,7 @@ private struct StatusOverlay: View {
     let profile: VNCConnectionProfile
     let serverInfo: VNCServerInit?
     let lastUpdated: Date?
+    let resolutionDescription: String
     let displayDescription: String
     let onDismiss: () -> Void
 
@@ -1189,14 +1496,12 @@ private struct StatusOverlay: View {
             return [InfoRow(id: "error", icon: "exclamationmark.triangle", text: message)]
         default:
             var rows: [InfoRow] = []
-            if let serverInfo {
-                rows.append(InfoRow(id: "resolution", icon: "display", text: "分辨率 \(serverInfo.framebufferWidth) × \(serverInfo.framebufferHeight)"))
-                if serverInfo.desktopName.isEmpty == false {
-                    rows.append(InfoRow(id: "name", icon: "text.alignleft", text: serverInfo.desktopName))
-                }
+            rows.append(InfoRow(id: "display", icon: "rectangle.on.rectangle", text: displayDescription))
+            rows.append(InfoRow(id: "resolution", icon: "display", text: "分辨率 \(resolutionDescription)"))
+            if let serverInfo, serverInfo.desktopName.isEmpty == false {
+                rows.append(InfoRow(id: "name", icon: "text.alignleft", text: serverInfo.desktopName))
             }
             rows.append(InfoRow(id: "endpoint", icon: "network", text: "\(profile.host):\(profile.port)"))
-            rows.append(InfoRow(id: "display", icon: "rectangle.on.rectangle", text: displayDescription))
             return rows
         }
     }

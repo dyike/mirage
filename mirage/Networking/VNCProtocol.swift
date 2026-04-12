@@ -5,8 +5,8 @@ enum VNCClientError: LocalizedError {
     case unableToResolveHost
     case connectionFailed(Error?)
     case handshakeFailed(String)
-    case unsupportedSecurityType
-    case authenticationRequired
+    case unsupportedSecurityType(String?)
+    case authenticationRequired(String?)
     case authenticationFailed
     case protocolViolation(String)
     case connectionClosed
@@ -19,9 +19,15 @@ enum VNCClientError: LocalizedError {
             return "连接服务器失败: \(error?.localizedDescription ?? "未知错误")"
         case .handshakeFailed(let reason):
             return "握手失败: \(reason)"
-        case .unsupportedSecurityType:
+        case .unsupportedSecurityType(let details):
+            if let details, details.isEmpty == false {
+                return "服务器不支持当前客户端的认证方式: \(details)"
+            }
             return "服务器不支持当前客户端的认证方式"
-        case .authenticationRequired:
+        case .authenticationRequired(let details):
+            if let details, details.isEmpty == false {
+                return details
+            }
             return "服务器需要密码"
         case .authenticationFailed:
             return "密码错误或认证失败"
@@ -95,6 +101,11 @@ struct VNCFrame: Sendable {
     let timestamp: Date
 }
 
+struct VNCCursorShape: Sendable {
+    let image: CGImage
+    let hotspot: CGPoint
+}
+
 struct VNCDisplay: Sendable, Identifiable, Equatable {
     let id: UInt32
     let x: Int
@@ -118,4 +129,98 @@ struct VNCFramebufferUpdateRect: Sendable {
     let width: UInt16
     let height: UInt16
     let encoding: Int32
+}
+
+enum VNCEncodingType {
+    static func name(for encoding: Int32) -> String {
+        switch encoding {
+        case 0:
+            return "Raw"
+        case 1:
+            return "CopyRect"
+        case 6:
+            return "Zlib"
+        case 7:
+            return "Tight"
+        case 16:
+            return "ZRLE"
+        case Int32(bitPattern: 0xFFFFFEC6):
+            return "CursorWithAlpha"
+        case Int32(bitPattern: 0xFFFFFEC7):
+            return "ContinuousUpdates"
+        case Int32(bitPattern: 0xFFFFFEC8):
+            return "Fence"
+        case Int32(bitPattern: 0xFFFFFF21):
+            return "DesktopSize"
+        case Int32(bitPattern: 0xFFFFFEFF):
+            return "DesktopSizeLegacy"
+        case Int32(bitPattern: 0xFFFFFECC):
+            return "ExtendedDesktopSize"
+        case Int32(bitPattern: 0xFFFFFEFE):
+            return "ExtendedDesktopSizeLegacy"
+        default:
+            return "Encoding\(encoding)"
+        }
+    }
+}
+
+enum VNCSecurityType {
+    static func name(for type: UInt32) -> String {
+        switch type {
+        case 0:
+            return "Invalid"
+        case 1:
+            return "None"
+        case 2:
+            return "VNCAuth"
+        case 16:
+            return "Tight"
+        case 18:
+            return "TLS"
+        case 19:
+            return "VeNCrypt"
+        case 20:
+            return "SASL"
+        case 21:
+            return "MD5"
+        case 22:
+            return "xvp"
+        case 30:
+            return "AppleRemoteDesktop"
+        case 31:
+            return "Apple31"
+        case 32:
+            return "Apple32"
+        case 33:
+            return "Apple33"
+        case 34:
+            return "Apple34"
+        case 35:
+            return "Apple35"
+        case 36:
+            return "Apple36"
+        case 256:
+            return "Plain"
+        case 257:
+            return "TLSNone"
+        case 258:
+            return "TLSVnc"
+        case 259:
+            return "TLSPlain"
+        case 260:
+            return "X509None"
+        case 261:
+            return "X509Vnc"
+        case 262:
+            return "X509Plain"
+        default:
+            return "Type\(type)"
+        }
+    }
+
+    static func describeList<S: Sequence>(_ values: S) -> String where S.Element == UInt32 {
+        values
+            .map { "\(name(for: $0))(\($0))" }
+            .joined(separator: ", ")
+    }
 }

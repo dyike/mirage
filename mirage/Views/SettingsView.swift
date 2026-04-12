@@ -36,6 +36,7 @@ struct SettingsView: View {
                     Text("默认端口: \(coordinator.settings.defaultPort)")
                 }
                 Toggle("启用 TLS", isOn: $coordinator.settings.useTLS)
+                Toggle("开启连续更新", isOn: $coordinator.settings.allowContinuousUpdates)
             }
 
             Section("诊断") {

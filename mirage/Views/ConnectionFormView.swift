@@ -4,7 +4,9 @@ struct ConnectionFormView: View {
     @Environment(\.dismiss) private var dismiss
     @Binding var profile: VNCConnectionProfile
     var onSave: (VNCConnectionProfile) -> Void
+    var title: String = "新建连接"
 
+    @State private var username: String = ""
     @State private var password: String = ""
 
     private static let portFormatter: NumberFormatter = {
@@ -30,6 +32,13 @@ struct ConnectionFormView: View {
             Section("认证") {
                 Toggle("需要密码", isOn: $profile.requiresPassword)
                 if profile.requiresPassword {
+                    TextField("用户名（macOS 屏幕共享等需要）", text: $username)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .onChange(of: username) { newValue in
+                            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                            profile.username = trimmed.isEmpty ? nil : trimmed
+                        }
                     SecureField("密码", text: $password)
                         .onChange(of: password) { newValue in
                             profile.password = newValue
@@ -37,7 +46,7 @@ struct ConnectionFormView: View {
                 }
             }
         }
-        .navigationTitle("新建连接")
+        .navigationTitle(title)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button("取消") { dismiss() }
@@ -45,6 +54,8 @@ struct ConnectionFormView: View {
             ToolbarItem(placement: .confirmationAction) {
                 Button("保存") {
                     var copy = profile
+                    let trimmedUsername = username.trimmingCharacters(in: .whitespacesAndNewlines)
+                    copy.username = profile.requiresPassword && !trimmedUsername.isEmpty ? trimmedUsername : nil
                     copy.password = profile.requiresPassword ? password : nil
                     onSave(copy)
                     dismiss()
@@ -53,6 +64,7 @@ struct ConnectionFormView: View {
             }
         }
         .onAppear {
+            username = profile.username ?? ""
             password = profile.password ?? ""
         }
     }
@@ -68,7 +80,7 @@ struct ConnectionFormView_Previews: PreviewProvider {
         NavigationStack {
             ConnectionFormView(
                 profile: .constant(
-                    .init(name: "我的服务器", host: "192.168.5.82", port: 5900, requiresPassword: true, password: "secret")
+                    .init(name: "我的服务器", host: "192.168.5.82", port: 5900, requiresPassword: true, username: "alice", password: "secret")
                 )
             ) { _ in }
         }

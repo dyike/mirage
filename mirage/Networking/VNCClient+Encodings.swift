@@ -216,6 +216,87 @@ extension VNCClient {
         return out
     }
 
+    func handleZlibEncoding(rect: VNCFramebufferUpdateRect) async throws {
+        guard let framebuffer else { return }
+        let header = try await receiveExactly(4)
+        let compressedSize = header.withUnsafeBytes { $0.load(as: UInt32.self).bigEndian }
+        guard compressedSize > 0 else {
+            throw VNCClientError.protocolViolation("Zlib rect 长度为 0")
+        }
+        let compressed = try await receiveExactly(Int(compressedSize))
+        let bytesPerPixel = framebuffer.pixelFormat.bytesPerPixel
+        let expectedBytes = Int(rect.width) * Int(rect.height) * bytesPerPixel
+        guard expectedBytes > 0 else { return }
+        let decoded = try zlibDecoder.decompress(data: compressed, expectedSize: expectedBytes)
+        framebuffer.update(rect: rect, payload: decoded)
+    }
+
+    func handleZRLEEncoding(rect: VNCFramebufferUpdateRect) async throws {
+        guard let framebuffer else { return }
+        let header = try await receiveExactly(4)
+        let compressedSize = header.withUnsafeBytes { $0.load(as: UInt32.self).bigEndian }
+        guard compressedSize > 0 else {
+            throw VNCClientError.protocolViolation("ZRLE rect 长度为 0")
+        }
+        let compressed = try await receiveExactly(Int(compressedSize))
+        let bytesPerPixel = framebuffer.pixelFormat.bytesPerPixel
+        try zrleDecoder.decode(
+            rect: rect,
+            compressedData: compressed,
+            bytesPerPixel: bytesPerPixel,
+            framebuffer: framebuffer
+        )
+    }
+
+    func handleCursorShape(rect: VNCFramebufferUpdateRect) async throws {
+        let width = Int(rect.width)
+        let height = Int(rect.height)
+        guard width > 0, height > 0 else { return }
+
+        let hotspotData = try await receiveExactly(4)
+        var hotspotCopy = hotspotData
+        guard let hotX = hotspotCopy.consumeUInt16(),
+              let hotY = hotspotCopy.consumeUInt16() else {
+            throw VNCClientError.protocolViolation("CursorWithAlpha 热点解析失败")
+        }
+
+        let pixelCount = width * height
+        guard pixelCount > 0 else { return }
+        let payloadSize = pixelCount * 4
+        let pixelBytes = try await receiveExactly(payloadSize)
+        guard let image = makeCursorImage(width: width, height: height, rgbaData: pixelBytes) else {
+            throw VNCClientError.protocolViolation("无法构建远程光标图像")
+        }
+
+        let cursor = VNCCursorShape(
+            image: image,
+            hotspot: CGPoint(x: Int(hotX), y: Int(hotY))
+        )
+        latestCursorShape = cursor
+        cursorContinuation?.yield(cursor)
+    }
+
+    private func makeCursorImage(width: Int, height: Int, rgbaData: Data) -> CGImage? {
+        let bytesPerRow = width * 4
+        guard let provider = CGDataProvider(data: rgbaData as CFData) else { return nil }
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue)
+            .union(.byteOrder32Big)
+        return CGImage(
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bitsPerPixel: 32,
+            bytesPerRow: bytesPerRow,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo,
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: true,
+            intent: .defaultIntent
+        )
+    }
+
     func readCompactLength() async throws -> Int {
         let first = try await receiveExactly(1)[0]
         var length = Int(first & 0x7F)

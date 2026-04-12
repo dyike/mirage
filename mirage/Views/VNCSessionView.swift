@@ -16,6 +16,8 @@ struct VNCSessionView: View {
     @State private var trackpadLastTranslation: CGSize = .zero
     @State private var isControlBarExpanded = false
     @State private var showStatusDetails = false
+    @State private var didApplyInteractionDefaults = false
+    @State private var lastAppliedZoomSignature = ""
 
     var body: some View {
         GeometryReader { geometry in
@@ -60,11 +62,19 @@ struct VNCSessionView: View {
                     .zIndex(2)
                 }
 
-                if let pointerPosition = viewModel.pointerPosition(in: geometry.size) {
-                    PointerIndicator(isPressed: viewModel.pointerIsPressed)
-                        .offset(x: pointerPosition.x, y: pointerPosition.y)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
+                if viewModel.shouldShowPointerOverlay {
+                    if let cursorOverlay = viewModel.remoteCursorOverlay(in: geometry.size) {
+                        RemoteCursorView(image: cursorOverlay.image)
+                            .frame(width: cursorOverlay.frame.width, height: cursorOverlay.frame.height)
+                            .position(x: cursorOverlay.frame.midX, y: cursorOverlay.frame.midY)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    } else if let pointerPosition = viewModel.pointerPosition(in: geometry.size) {
+                        PointerIndicator(isPressed: viewModel.pointerIsPressed)
+                            .offset(x: pointerPosition.x, y: pointerPosition.y)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
                 }
 
                 KeyboardCaptureView(
@@ -102,7 +112,8 @@ struct VNCSessionView: View {
                             isTrackpadModeEnabled: isTrackpadModeEnabled,
                             toggleTrackpadMode: { toggleTrackpadMode() },
                             isPointerHoldEnabled: isPointerHoldEnabled,
-                            togglePointerHold: { togglePointerHold() }
+                            togglePointerHold: { togglePointerHold() },
+                            syncClipboard: { viewModel.syncClipboardToServer() }
                         )
                         .padding(.bottom, 24)
                     }
@@ -147,7 +158,17 @@ struct VNCSessionView: View {
                     withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
                         showStatusDetails = false
                     }
+                    didApplyInteractionDefaults = false
+                    lastAppliedZoomSignature = ""
+                } else {
+                    applyViewDefaultsIfNeeded(in: geometry.size)
                 }
+            }
+            .onChange(of: viewModel.selectedDisplayDescription()) { _ in
+                applyPreferredZoomIfNeeded(in: geometry.size, force: false)
+            }
+            .onChange(of: geometry.size) { newSize in
+                applyViewDefaultsIfNeeded(in: newSize)
             }
         }
         .navigationTitle(viewModel.profile.name)
@@ -158,6 +179,8 @@ struct VNCSessionView: View {
         }
         .onAppear {
             baseZoomScale = viewModel.zoomScale
+            didApplyInteractionDefaults = false
+            lastAppliedZoomSignature = ""
         }
         .onChange(of: viewModel.zoomScale) { newValue in
             baseZoomScale = newValue
@@ -167,6 +190,8 @@ struct VNCSessionView: View {
             setPanMode(false)
             setTrackpadMode(false)
             isControlBarExpanded = false
+            didApplyInteractionDefaults = false
+            lastAppliedZoomSignature = ""
         }
         #if canImport(UIKit)
         .overlay {
@@ -314,6 +339,26 @@ struct VNCSessionView: View {
             viewModel.initializePointerIfNeeded()
         }
         viewModel.setPointerPressed(enabled)
+    }
+
+    private func applyViewDefaultsIfNeeded(in viewSize: CGSize) {
+        guard viewModel.state == .connected else { return }
+
+        if !didApplyInteractionDefaults {
+            didApplyInteractionDefaults = true
+            setTrackpadMode(viewModel.defaultTrackpadModeEnabled)
+        }
+
+        applyPreferredZoomIfNeeded(in: viewSize, force: false)
+    }
+
+    private func applyPreferredZoomIfNeeded(in viewSize: CGSize, force: Bool) {
+        guard viewModel.state == .connected else { return }
+        let signature = "\(viewModel.selectedDisplayDescription())|\(Int(viewSize.width))x\(Int(viewSize.height))"
+        guard force || signature != lastAppliedZoomSignature else { return }
+        viewModel.applyPreferredInitialZoom(in: viewSize)
+        baseZoomScale = viewModel.zoomScale
+        lastAppliedZoomSignature = signature
     }
 
     @ToolbarContentBuilder
@@ -584,6 +629,7 @@ private struct SessionControlBar: View {
     let toggleTrackpadMode: () -> Void
     let isPointerHoldEnabled: Bool
     let togglePointerHold: () -> Void
+    let syncClipboard: () -> Void
 
     var body: some View {
         VStack(spacing: 6) {
@@ -633,6 +679,13 @@ private struct SessionControlBar: View {
                 isActive: isPointerHoldEnabled,
                 isEnabled: isTrackpadModeEnabled,
                 action: togglePointerHold
+            )
+
+            controlButton(
+                systemName: "doc.on.doc",
+                label: "推送剪贴板",
+                isActive: false,
+                action: syncClipboard
             )
         }
         .padding(.horizontal, 14)
@@ -689,6 +742,15 @@ private struct SessionControlBar: View {
         .opacity(isEnabled ? 1.0 : 0.4)
         .accessibilityLabel(label)
         .accessibilityValue(isActive ? "已开启" : "未开启")
+    }
+}
+
+private struct RemoteCursorView: View {
+    let image: CGImage
+
+    var body: some View {
+        Image(decorative: image, scale: 1.0, orientation: .up)
+            .resizable()
     }
 }
 

@@ -6,11 +6,12 @@ Mirage 是一个使用 SwiftUI 构建的 iPad 优先 VNC 客户端示例，聚�
 
 - **完整的 RFB 3.x 握手**：支持 3.3 ~ 3.8 版本识别，内建 SecurityType `None` 与传统 VNC 密码认证（DES Challenge-Response）。
 - **可选 TLS 传输**：在设置中启用后，会通过 `NWProtocolTLS` 建立受信任的 TLS 隧道，再进行标准 RFB 握手，适合需要简易加密而无需 VeNCrypt 的场景。
-- **多种编码与桌面调整**：解析 Raw / CopyRect / Tight（含 JPEG）的帧缓冲，响应 DesktopSize 与 ExtendedDesktopSize 伪编码，可在多显示器间切换并应用连续更新订阅。
+- **多种编码与桌面调整**：解析 Raw / CopyRect / Zlib / Tight（含 JPEG）/ ZRLE 的帧缓冲，响应 DesktopSize 与 ExtendedDesktopSize 伪编码，可在多显示器间切换并应用连续更新订阅。
 - **SwiftUI 会话 UI**：全屏 Session 视图提供状态徽标、详细状态浮层、可折叠控制条、指针叠加与占位视图，手势输入与 UI 状态完全解耦。
 - **丰富的输入方式**：单指拖拽/点击映射鼠标左键，Trackpad 模式提供相对指针控制与两指滚动，支持滚轮（水平/垂直）、长按锁定、文本输入与逐键 KeySym 发送。
+- **远程光标与剪贴板**：解码 CursorWithAlpha 光标并在本地绘制，可通过设置隐藏指针覆盖；ServerCutText 自动同步到本机剪贴板，控制条提供“推送剪贴板”快速发送本地文本。
 - **连接管理与 Bonjour 发现**：侧栏展示已保存连接，`Nearby` 页利用 `NetServiceBrowser` 自动发现 `_rfb._tcp` 服务，支持一键“快速连接”并同步到列表。
-- **设置面板**：调节默认缩放、显示策略、Trackpad 及指针覆盖、编码偏好、端口等，同时预留 TLS、日志导出等高级项。
+- **设置面板**：调节默认缩放、显示策略、Trackpad 及指针覆盖、编码偏好、端口等；设置会持久化保存，并在新会话中自动应用。
 
 ## 运行环境与依赖
 
@@ -67,6 +68,7 @@ README.md
   - 拖动浏览（Pan）开关，针对缩放后大帧做边缘游标
   - Trackpad 模式开关，与按键锁定（Pointer Hold）联动
   - Trackpad 模式下的两指滚动区域（通过 `TwoFingerScrollView` 实现）
+  - “推送剪贴板”按钮：读取本地 UIPasteboard 并发送给服务器，远端回传的剪贴板内容会自动写回本机
 
 ### 输入映射
 
@@ -74,6 +76,7 @@ README.md
 - **Trackpad 模式**：在显示区内滑动将以相对偏移移动远程指针，并支持长按锁定（持续发送按下态）。
 - **滚轮**：Trackpad 模式下两指垂直/水平滑动分别映射滚轮上下与左右，内部做阈值累计以兼容慢速移动。
 - **键盘输入**：`KeyboardCaptureView` 捕获硬件键盘事件，通过 `sendKeyEvent` 逐个发送 KeySym；`TextInputCaptureView` 则提供软键盘/IME 文本，逐字转换为按下/抬起。
+- **剪贴板**：ServerCutText 自动同步到 iPad 剪贴板；控制条的“推送剪贴板”按钮会把当前 UIPasteboard 文本发送为 ClientCutText。
 
 ### 显示器管理
 
@@ -86,9 +89,9 @@ Settings Tab 的每一个开关都直接对应 `AppCoordinator.settings`：
 
 | 选项 | 作用 |
 | ---- | ---- |
-| 默认开启触控板模式 | 创建会话时是否即刻进入 Trackpad 模式（待接入到 ViewModel） |
-| 显示指针覆盖 | 控制 `PointerIndicator` 是否显示（待实现） |
-| 默认缩放 / 主屏策略 | 影响初次进入会话的显示策略（待实现自定义策略） |
+| 默认开启触控板模式 | 创建会话时是否即刻进入 Trackpad 模式 |
+| 显示指针覆盖 | 控制是否渲染远程指针（CursorWithAlpha）。关闭后不再显示任何本地覆盖 |
+| 默认缩放 / 主屏策略 | 影响初次进入会话时的缩放与默认显示器选择；`记住上次` 会恢复最近一次缩放和显示器 |
 | 编码方式 | `EncodingPreference.encodingIds` 会在新会话创建时注入 `VNCConnectionProfile.preferredEncodings` |
 | 默认端口 | 用于新建连接表单的默认值 |
 | 启用 TLS | 决定是否对即将建立的 VNC 会话启用 TLS 传输（基于系统信任链） |
@@ -98,7 +101,7 @@ Settings Tab 的每一个开关都直接对应 `AppCoordinator.settings`：
 
 - 使用 `NWConnection` 进行 TCP 连接，所有读写通过 Swift Concurrency 的 `withCheckedThrowingContinuation` 封装，具备串行处理与错误恢复。可选的 TLS 会通过 `NWProtocolTLS` 封装（默认要求 TLS 1.2+），无需额外的 RFB 扩展即可在受信任的隧道中完成握手。
 - 握手阶段会根据服务器版本差异选择“Legacy 单一 security type”或“3.7+ 多类型列表”流程，并在需要时触发 DES 密码加密。认证失败会抛出 `VNCClientError` 对应提示。
-- 帧缓冲使用自维护的 `VNCFramebuffer`，`VNCTightDecoder` 负责解压 Zlib/JPEG 内容；`VNCClient.FrameUpdateRegion` 则管理订阅区域与连续更新。
+- 帧缓冲使用自维护的 `VNCFramebuffer`，`VNCTightDecoder` 负责解压 Zlib/JPEG 内容；`VNCClient.FrameUpdateRegion` 则管理订阅区域与连续更新，同时实现 CursorWithAlpha、DesktopSize、ContinuousUpdates、Server/ClientCutText 等伪编码。
 - Bonjour 发现 (`VNCDiscoveryService`) 自动解析 TXT 记录判断是否需要密码，并通过 SHA256 截断生成稳定 UUID，方便在 UI 中做 diff。
 
 ## 限制与路线图
@@ -108,7 +111,7 @@ Settings Tab 的每一个开关都直接对应 `AppCoordinator.settings`：
 1. **VeNCrypt / 高级安全类型**：在现有 TLS 隧道之外，支持 SecurityType 19（VeNCrypt）、RSA-AES 等更强的协商方式。
 2. **编码补全**：为 Settings 中的 Zlib/ZRLE 选项提供实际解码器，实现 `VNCClient.handleFramebufferUpdate` 中对应分支。
 3. **远程光标与剪贴板**：解析 `CursorWithAlpha`、`ServerCutText`，实现 `ClientCutText` 发送，配合 iPad 剪贴板。
-4. **持久化与日志导出**：将连接列表/设置保存到 `UserDefaults`/Keychain，真正实现“导出日志”并支持分享。
-5. **设置落地**：让“默认缩放/Trackpad/指针可见”在 `VNCSessionViewModel` 初始化时生效，并记住上次显示器选择。
+4. **日志导出与更安全存储**：当前连接列表/设置已保存到 `UserDefaults`；后续可将敏感凭据迁移到 `Keychain`，并真正实现“导出日志”与分享。
+5. **高级显示策略**：继续扩展会话级显示策略，例如区分“首次进入默认值”与“切屏后的重置行为”，以及更细粒度的每连接偏好。
 
 欢迎基于此路线继续扩展，如需提交 PR 可在 README 中同步勾掉对应项。

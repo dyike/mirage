@@ -1,7 +1,7 @@
 import Foundation
 
-struct SettingsStore: Equatable {
-    enum EncodingPreference: String, CaseIterable {
+struct SettingsStore: Equatable, Codable {
+    enum EncodingPreference: String, CaseIterable, Codable {
         case raw
         case tight
         case zlib
@@ -19,18 +19,18 @@ struct SettingsStore: Equatable {
         var encodingIds: [Int32] {
             switch self {
             case .raw:
-                return [Int32(0)]
+                return [Int32(1), Int32(0)]
             case .tight:
-                return [Int32(7), Int32(0)]
+                return [Int32(7), Int32(16), Int32(6), Int32(1), Int32(0)]
             case .zlib:
-                return [Int32(6), Int32(0)]
+                return [Int32(6), Int32(16), Int32(7), Int32(1), Int32(0)]
             case .zrle:
-                return [Int32(16), Int32(0)]
+                return [Int32(16), Int32(7), Int32(6), Int32(1), Int32(0)]
             }
         }
     }
 
-    enum ZoomLevel: String, CaseIterable {
+    enum ZoomLevel: String, CaseIterable, Codable {
         case fit
         case fill
         case custom
@@ -47,7 +47,7 @@ struct SettingsStore: Equatable {
         }
     }
 
-    enum DisplayStrategy: String, CaseIterable {
+    enum DisplayStrategy: String, CaseIterable, Codable {
         case primary
         case lastUsed
         case entireDesktop
@@ -71,4 +71,5 @@ struct SettingsStore: Equatable {
     var defaultPort: Int = 5900
     var useTLS: Bool = false
     var encodingPreference: EncodingPreference = .tight
+    var allowContinuousUpdates: Bool = true
 }

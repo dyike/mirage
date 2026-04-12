@@ -6,6 +6,7 @@ import Security
 actor VNCClient {
     private enum Constants {
         static let protocolVersion = "RFB 003.008\n"
+        static let verboseLoggingEnabled = false
     }
 
     enum ConnectionState {
@@ -22,15 +23,21 @@ actor VNCClient {
     internal var framesContinuation: AsyncThrowingStream<VNCFrame, Error>.Continuation?
     internal var displays: [VNCDisplay] = []
     internal var displayContinuation: AsyncStream<[VNCDisplay]>.Continuation?
+    internal var cursorContinuation: AsyncStream<VNCCursorShape>.Continuation?
+    internal var clipboardContinuation: AsyncStream<String>.Continuation?
     private var receiveTask: Task<Void, Never>?
     private var profile: VNCConnectionProfile?
     internal var serverInfo: VNCServerInit?
     private var isCancelled = false
     internal var updateRegion: FrameUpdateRegion?
+    internal var zlibDecoder = VNCZlibDecoder()
     internal var tightDecoder = VNCTightDecoder()
+    internal var zrleDecoder = VNCZRLEDecoder()
+    internal var latestCursorShape: VNCCursorShape?
     internal var needsFullFramebufferRefresh = false
     private var continuousUpdatesRegion: FrameUpdateRegion?
     private var supportsContinuousUpdates = false
+    private var prefersAppleRemoteDesktopCompatibilityEncodings = false
 
     private let queue = DispatchQueue(label: "com.mirage.vnc.connection", qos: .userInitiated)
 
@@ -44,7 +51,13 @@ actor VNCClient {
     }
 
     nonisolated func log(_ message: String) {
+        guard Constants.verboseLoggingEnabled else { return }
         print("[VNCClient] \(message)")
+    }
+
+    nonisolated func logEncoding(_ rect: VNCFramebufferUpdateRect) {
+        let name = VNCEncodingType.name(for: rect.encoding)
+        print("[VNCEncoding] \(name)(\(rect.encoding)) rect=\(rect.x),\(rect.y) \(rect.width)x\(rect.height)")
     }
 
     func currentState() -> ConnectionState {
@@ -61,6 +74,21 @@ actor VNCClient {
         AsyncStream { continuation in
             displayContinuation = continuation
             continuation.yield(displays)
+        }
+    }
+
+    func makeCursorStream() -> AsyncStream<VNCCursorShape> {
+        AsyncStream { continuation in
+            cursorContinuation = continuation
+            if let cursor = latestCursorShape {
+                continuation.yield(cursor)
+            }
+        }
+    }
+
+    func makeClipboardStream() -> AsyncStream<String> {
+        AsyncStream { continuation in
+            clipboardContinuation = continuation
         }
     }
 
@@ -85,6 +113,7 @@ actor VNCClient {
         connectionState = .connecting
         self.profile = profile
         supportsContinuousUpdates = profile.allowContinuousUpdates
+        prefersAppleRemoteDesktopCompatibilityEncodings = false
         continuousUpdatesRegion = nil
         log("Continuous updates allowed by profile: \(supportsContinuousUpdates)")
         log("Creating NWConnection (TLS enabled: \(profile.useTLS))")
@@ -154,15 +183,23 @@ actor VNCClient {
         displays = []
         displayContinuation?.finish()
         displayContinuation = nil
+        cursorContinuation?.finish()
+        cursorContinuation = nil
+        clipboardContinuation?.finish()
+        clipboardContinuation = nil
         framebuffer = nil
         serverInfo = nil
         profile = nil
         latestFrame = nil
+        latestCursorShape = nil
+        zlibDecoder = VNCZlibDecoder()
         tightDecoder = VNCTightDecoder()
+        zrleDecoder = VNCZRLEDecoder()
         updateRegion = nil
         needsFullFramebufferRefresh = false
         continuousUpdatesRegion = nil
         supportsContinuousUpdates = profile?.allowContinuousUpdates ?? false
+        prefersAppleRemoteDesktopCompatibilityEncodings = false
         connectionState = .disconnected
         try? await Task.sleep(nanoseconds: 200_000_000)
     }
@@ -181,6 +218,17 @@ actor VNCClient {
         payload.append(0)
         payload.append(0)
         appendBigEndian(key, to: &payload)
+        try await send(payload)
+    }
+
+    func sendClientCutText(_ text: String) async throws {
+        guard !text.isEmpty else { return }
+        guard let content = text.data(using: .utf8) ?? text.data(using: .isoLatin1) else { return }
+        var payload = Data()
+        payload.append(6)
+        payload.append(contentsOf: [0, 0, 0])
+        appendBigEndian(UInt32(content.count), to: &payload)
+        payload.append(content)
         try await send(payload)
     }
 
@@ -286,6 +334,13 @@ actor VNCClient {
     }
 
     private func updateSubscription(to region: FrameUpdateRegion?, source: String) async {
+        if prefersAppleRemoteDesktopCompatibilityEncodings {
+            updateRegion = nil
+            continuousUpdatesRegion = nil
+            log("Skipping server-side display subscription in Apple ARD compatibility mode source=\(source)")
+            return
+        }
+
         let previousRegion = updateRegion
 
         if previousRegion != region {
@@ -396,8 +451,8 @@ actor VNCClient {
         let minor = versionNumbers.dropFirst().first ?? 3
 
         let securityType = try await negotiateSecurity(major: major, minor: minor)
-        if securityType != 1 && securityType != 2 {
-            throw VNCClientError.unsupportedSecurityType
+        if securityType != 1 && securityType != 2 && securityType != 30 {
+            throw VNCClientError.unsupportedSecurityType(nil)
         }
         log("Negotiated security type: \(securityType)")
 
@@ -432,8 +487,14 @@ actor VNCClient {
                 log("Server requested VNC authentication")
                 try await performVNCAuthentication()
                 return 2
+            case 30:
+                log("Server requested Apple Remote Desktop authentication")
+                prefersAppleRemoteDesktopCompatibilityEncodings = true
+                supportsContinuousUpdates = false
+                try await performAppleRemoteDesktopAuthentication()
+                return 30
             default:
-                throw VNCClientError.unsupportedSecurityType
+                throw unsupportedSecurityTypeError(for: [securityTypeRaw])
             }
         default:
             let numberTypesData = try await receiveExactly(1)
@@ -442,8 +503,19 @@ actor VNCClient {
             }
             let typesData = try await receiveExactly(Int(numberOfTypes))
             log("Server security types: \(typesData.map { String($0) }.joined(separator: ","))")
+            let offeredTypes = typesData.map(UInt32.init)
             let requiresPassword = profile?.requiresPassword ?? false
+            let hasUsername = (profile?.username?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
             let hasPassword = (profile?.password?.isEmpty == false)
+
+            if hasUsername && hasPassword && typesData.contains(30) {
+                log("Selecting security type 30 with username/password")
+                prefersAppleRemoteDesktopCompatibilityEncodings = true
+                supportsContinuousUpdates = false
+                try await send(Data([30]))
+                try await performAppleRemoteDesktopAuthentication()
+                return 30
+            }
 
             if (requiresPassword || hasPassword), typesData.contains(2) {
                 log("Selecting security type 2 with password")
@@ -460,7 +532,7 @@ actor VNCClient {
 
             if typesData.contains(2) {
                 guard hasPassword else {
-                    throw VNCClientError.authenticationRequired
+                    throw VNCClientError.authenticationRequired(nil)
                 }
                 log("Fallback to security type 2 with provided password")
                 try await send(Data([2]))
@@ -468,13 +540,51 @@ actor VNCClient {
                 return 2
             }
 
-            throw VNCClientError.unsupportedSecurityType
+            if typesData.contains(30) {
+                throw VNCClientError.authenticationRequired(
+                    "该 macOS 屏幕共享服务器需要用户名和密码认证。请在连接设置中填写 macOS 用户名和密码后重试。"
+                )
+            }
+
+            throw unsupportedSecurityTypeError(for: offeredTypes)
         }
+    }
+
+    private func unsupportedSecurityTypeError(for offeredTypes: [UInt32]) -> VNCClientError {
+        let offered = VNCSecurityType.describeList(offeredTypes)
+
+        if offeredTypes.contains(19) {
+            return .unsupportedSecurityType(
+                "服务端提供了 \(offered)。当前客户端只实现了 None(1) 和 VNCAuth(2)，尚未实现 VeNCrypt(19) 及其 TLSVnc/TLSPlain/X509Vnc 等扩展认证"
+            )
+        }
+
+        if offeredTypes.contains(18) {
+            return .unsupportedSecurityType(
+                "服务端提供了 \(offered)。当前客户端尚未实现 RFB 原生 TLS 安全类型 TLS(18)"
+            )
+        }
+
+        if offeredTypes.contains(where: { (30...36).contains(Int($0)) }) {
+            if offeredTypes.contains(30) {
+                return .unsupportedSecurityType(
+                    "服务端提供了 \(offered)。当前客户端已支持 Apple Remote Desktop 的基础 Diffie-Hellman 认证 Type30(30)，其余 Apple 私有扩展类型暂未实现。"
+                )
+            }
+
+            return .unsupportedSecurityType(
+                "服务端提供了 \(offered)。这些属于 Apple/macOS 屏幕共享的私有认证类型，当前客户端尚未实现。"
+            )
+        }
+
+        return .unsupportedSecurityType(
+            "服务端提供了 \(offered)，当前客户端仅支持 None(1) 和 VNCAuth(2)"
+        )
     }
 
     private func performVNCAuthentication() async throws {
         guard let password = profile?.password, !password.isEmpty else {
-            throw VNCClientError.authenticationRequired
+            throw VNCClientError.authenticationRequired(nil)
         }
         log("Waiting for authentication challenge")
         let challenge = try await receiveExactly(16)
@@ -486,6 +596,53 @@ actor VNCClient {
         }
         log("Sending authentication response")
         try await send(response)
+    }
+
+    private func performAppleRemoteDesktopAuthentication() async throws {
+        guard let profile else {
+            throw VNCClientError.authenticationRequired("缺少连接配置，无法完成 Apple 远程桌面认证")
+        }
+
+        let username = profile.username?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard username.isEmpty == false,
+              let password = profile.password,
+              password.isEmpty == false else {
+            throw VNCClientError.authenticationRequired(
+                "该 macOS 屏幕共享服务器需要用户名和密码认证。请在连接设置中填写 macOS 用户名和密码后重试。"
+            )
+        }
+
+        let generator = try await receiveExactly(2)
+        let keySizeData = try await receiveExactly(2)
+        let keySize = Int(keySizeData.withUnsafeBytes { $0.load(as: UInt16.self).bigEndian })
+        guard keySize > 0, keySize <= 512 else {
+            throw VNCClientError.protocolViolation("Apple 远程桌面认证参数异常: keySize=\(keySize)")
+        }
+
+        let prime = try await receiveExactly(keySize)
+        let peerKey = try await receiveExactly(keySize)
+        guard let challenge = VNCAppleRemoteDesktopAuthentication.Challenge(
+            generator: generator,
+            keySize: keySize,
+            prime: prime,
+            peerKey: peerKey
+        ) else {
+            throw VNCClientError.protocolViolation("Apple 远程桌面认证参数格式无效")
+        }
+
+        let response: VNCAppleRemoteDesktopAuthentication.Response
+        do {
+            response = try VNCAppleRemoteDesktopAuthentication.makeResponse(
+                username: username,
+                password: password,
+                challenge: challenge
+            )
+        } catch {
+            throw VNCClientError.protocolViolation("Apple 远程桌面认证数据构造失败")
+        }
+
+        try await send(response.cipherText)
+        try await send(response.publicKey)
     }
 
     private func expectSecurityResult() async throws {
@@ -555,11 +712,29 @@ actor VNCClient {
                 _ = try await receiveExactly(3) // padding
                 let lengthData = try await receiveExactly(4)
                 let length = lengthData.withUnsafeBytes { $0.load(as: UInt32.self).bigEndian }
-                _ = try await receiveExactly(Int(length))
+                guard length < 16_777_216 else {
+                    throw VNCClientError.protocolViolation("剪贴板数据过大: \(length)")
+                }
+                let textData = try await receiveExactly(Int(length))
+                handleServerCutText(data: textData)
             default:
                 throw VNCClientError.protocolViolation("暂不支持的消息类型: \(messageType)")
             }
         }
+    }
+
+    private func handleServerCutText(data: Data) {
+        guard !data.isEmpty else { return }
+        let clipboardText: String
+        if let utf8 = String(data: data, encoding: .utf8) {
+            clipboardText = utf8
+        } else if let latin = String(data: data, encoding: .isoLatin1) {
+            clipboardText = latin
+        } else {
+            clipboardText = String(decoding: data, as: Unicode.UTF8.self)
+        }
+        guard clipboardText.isEmpty == false else { return }
+        clipboardContinuation?.yield(clipboardText)
     }
 
     private func handleFramebufferUpdate() async throws {
@@ -586,6 +761,7 @@ actor VNCClient {
             }
 
             let rect = VNCFramebufferUpdateRect(x: x, y: y, width: width, height: height, encoding: encoding)
+            logEncoding(rect)
             switch rect.encoding {
             case 0: // Raw
                 log("Handling raw rect x=\(rect.x) y=\(rect.y) w=\(rect.width) h=\(rect.height)")
@@ -593,9 +769,18 @@ actor VNCClient {
             case 1: // CopyRect
                 log("Handling copyrect x=\(rect.x) y=\(rect.y) w=\(rect.width) h=\(rect.height)")
                 try await handleCopyRect(rect: rect)
+            case 6: // Zlib
+                log("Handling zlib rect x=\(rect.x) y=\(rect.y) w=\(rect.width) h=\(rect.height)")
+                try await handleZlibEncoding(rect: rect)
             case 7: // Tight
                 log("Handling tight rect x=\(rect.x) y=\(rect.y) w=\(rect.width) h=\(rect.height)")
                 try await handleTightEncoding(rect: rect)
+            case 16: // ZRLE
+                log("Handling zrle rect x=\(rect.x) y=\(rect.y) w=\(rect.width) h=\(rect.height)")
+                try await handleZRLEEncoding(rect: rect)
+            case Int32(bitPattern: 0xFFFFFEC6):
+                log("Handling cursor shape update w=\(rect.width) h=\(rect.height)")
+                try await handleCursorShape(rect: rect)
             case Int32(bitPattern: 0xFFFFFF21),
                  Int32(bitPattern: 0xFFFFFEFF),
                  Int32(bitPattern: 0xFFFFFECC),
@@ -608,7 +793,21 @@ actor VNCClient {
             }
         }
 
-        if let image = framebuffer?.makeImage() {
+        let publishedImage: CGImage?
+        if let region = updateRegion {
+            publishedImage = framebuffer?.makeImage(
+                croppingTo: CGRect(
+                    x: Int(region.x),
+                    y: Int(region.y),
+                    width: Int(region.width),
+                    height: Int(region.height)
+                )
+            )
+        } else {
+            publishedImage = framebuffer?.makeImage()
+        }
+
+        if let image = publishedImage {
             let frame = VNCFrame(image: image, timestamp: Date())
             latestFrame = frame
             framesContinuation?.yield(frame)
@@ -673,6 +872,13 @@ actor VNCClient {
             encodings = [Int32(0)]
         }
 
+        if prefersAppleRemoteDesktopCompatibilityEncodings {
+            encodings.removeAll { $0 == 16 }
+            if encodings.isEmpty {
+                encodings = [Int32(7), Int32(6), Int32(1), Int32(0)]
+            }
+        }
+
         let pseudoEncodings: [Int32] = [
             Int32(bitPattern: 0xFFFFFF21), // DesktopSize (-223)
             Int32(bitPattern: 0xFFFFFEFF), // DesktopSize legacy (-257)
@@ -689,9 +895,20 @@ actor VNCClient {
             }
         }
 
-        for pseudo in pseudoEncodings where !encodings.contains(pseudo) {
+        if prefersAppleRemoteDesktopCompatibilityEncodings {
+            encodings.removeAll { encoding in
+                encoding == Int32(bitPattern: 0xFFFFFEC7) || encoding == Int32(bitPattern: 0xFFFFFEC8)
+            }
+        }
+
+        let disabledPseudoEncodings: Set<Int32> = prefersAppleRemoteDesktopCompatibilityEncodings
+            ? [Int32(bitPattern: 0xFFFFFEC7), Int32(bitPattern: 0xFFFFFEC8)]
+            : []
+
+        for pseudo in pseudoEncodings where !encodings.contains(pseudo) && !disabledPseudoEncodings.contains(pseudo) {
             encodings.append(pseudo)
         }
+        print("[VNCEncodings] advertising=\(encodings.map { VNCEncodingType.name(for: $0) + "(\($0))" }.joined(separator: ", "))")
         var payload = Data()
         payload.append(2)
         payload.append(0)
@@ -755,16 +972,23 @@ actor VNCClient {
         framesContinuation = nil
         displayContinuation?.finish()
         displayContinuation = nil
+        cursorContinuation?.finish()
+        cursorContinuation = nil
+        clipboardContinuation?.finish()
+        clipboardContinuation = nil
         connection?.cancel()
         connection = nil
         framebuffer = nil
         connectionState = .disconnected
         latestFrame = nil
+        latestCursorShape = nil
         displays = []
         updateRegion = nil
         needsFullFramebufferRefresh = false
         continuousUpdatesRegion = nil
         supportsContinuousUpdates = profile?.allowContinuousUpdates ?? false
+        tightDecoder = VNCTightDecoder()
+        zrleDecoder = VNCZRLEDecoder()
         log("Finished with error: \(error)")
     }
 
@@ -791,6 +1015,11 @@ actor VNCClient {
     }
 
     func subscribeToPrimaryDisplay() async {
+        if prefersAppleRemoteDesktopCompatibilityEncodings {
+            updateRegion = nil
+            log("Apple ARD compatibility mode: keeping full-desktop subscription for primary display")
+            return
+        }
         if let region = primaryDisplayRegion() {
             log("Auto-subscribing to primary display region x=\(region.x) y=\(region.y) w=\(region.width) h=\(region.height)")
             await updateSubscription(to: region, source: "primary-auto")
@@ -801,6 +1030,11 @@ actor VNCClient {
     }
 
     func setDisplaySubscription(displayID: UInt32?) async {
+        if prefersAppleRemoteDesktopCompatibilityEncodings {
+            updateRegion = nil
+            log("Apple ARD compatibility mode: ignoring server-side display selection displayID=\(displayID.map(String.init) ?? "nil")")
+            return
+        }
         if let id = displayID,
            let display = displays.first(where: { $0.id == id }),
            let region = region(for: display) {

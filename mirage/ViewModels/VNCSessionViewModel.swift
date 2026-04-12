@@ -1,9 +1,53 @@
 import SwiftUI
 import Combine
+#if canImport(UIKit)
+import UIKit
+#endif
 
 
 @MainActor
 final class VNCSessionViewModel: ObservableObject, Identifiable {
+    private static let verboseLoggingEnabled = false
+
+    enum DisplaySelection: Equatable {
+        case entireDesktop
+        case display(UInt32)
+    }
+
+    struct SessionOptions {
+        let showPointerOverlay: Bool
+        let defaultTrackpadMode: Bool
+        let defaultZoomLevel: SettingsStore.ZoomLevel
+        let displayStrategy: SettingsStore.DisplayStrategy
+        let rememberedDisplayID: UInt32?
+        let rememberedEntireDesktop: Bool
+        let rememberedZoomScale: CGFloat?
+        let onDisplaySelectionChanged: ((DisplaySelection) -> Void)?
+        let onZoomScaleChanged: ((CGFloat) -> Void)?
+
+        init(
+            showPointerOverlay: Bool = true,
+            defaultTrackpadMode: Bool = false,
+            defaultZoomLevel: SettingsStore.ZoomLevel = .fit,
+            displayStrategy: SettingsStore.DisplayStrategy = .primary,
+            rememberedDisplayID: UInt32? = nil,
+            rememberedEntireDesktop: Bool = false,
+            rememberedZoomScale: CGFloat? = nil,
+            onDisplaySelectionChanged: ((DisplaySelection) -> Void)? = nil,
+            onZoomScaleChanged: ((CGFloat) -> Void)? = nil
+        ) {
+            self.showPointerOverlay = showPointerOverlay
+            self.defaultTrackpadMode = defaultTrackpadMode
+            self.defaultZoomLevel = defaultZoomLevel
+            self.displayStrategy = displayStrategy
+            self.rememberedDisplayID = rememberedDisplayID
+            self.rememberedEntireDesktop = rememberedEntireDesktop
+            self.rememberedZoomScale = rememberedZoomScale
+            self.onDisplaySelectionChanged = onDisplaySelectionChanged
+            self.onZoomScaleChanged = onZoomScaleChanged
+        }
+    }
+
     enum ViewState: Equatable {
         case idle
         case connecting
@@ -60,6 +104,7 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
 
     let id: UUID
     let profile: VNCConnectionProfile
+    private let options: SessionOptions
 
     @Published private(set) var state: ViewState = .idle
     @Published private(set) var currentFrame: CGImage?
@@ -73,11 +118,15 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
     @Published private(set) var panOffset: CGPoint = .zero
     @Published private(set) var pointerLocation: CGPoint?
     @Published private(set) var pointerIsPressed = false
+    @Published private(set) var remoteCursor: VNCCursorShape?
+    @Published private(set) var lastRemoteClipboard: String?
 
     private var client = VNCClient()
     private var connectionTask: Task<Void, Never>?
     private var frameTask: Task<Void, Never>?
     private var displayTask: Task<Void, Never>?
+    private var cursorTask: Task<Void, Never>?
+    private var clipboardTask: Task<Void, Never>?
     private var pointerState = PointerState()
     private var hasUserSelectedDisplay = false
     private var scrollAccumulator: CGSize = .zero
@@ -86,16 +135,28 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
         var lastRemotePoint: CGPoint?
     }
 
-    init(profile: VNCConnectionProfile) {
+    convenience init(profile: VNCConnectionProfile) {
+        self.init(profile: profile, options: .init())
+    }
+
+    init(profile: VNCConnectionProfile, options: SessionOptions) {
         self.profile = profile
         self.id = UUID()
+        self.options = options
+    }
+
+    nonisolated private static func debugLog(_ message: String) {
+        guard Self.verboseLoggingEnabled else { return }
+        print("[VNCSession] \(message)")
     }
 
     deinit {
-        print("[VNCSession] deinit for \(profile.host):\(profile.port)")
+        Self.debugLog("deinit for \(profile.host):\(profile.port)")
         frameTask?.cancel()
         connectionTask?.cancel()
         displayTask?.cancel()
+        cursorTask?.cancel()
+        clipboardTask?.cancel()
         let currentClient = client
         Task { await currentClient.disconnect() }
     }
@@ -104,7 +165,7 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
         guard connectionTask == nil else { return }
         let previousClient = client
         client = VNCClient()
-        print("[VNCSession] connect requested for \(profile.host):\(profile.port)")
+        Self.debugLog("connect requested for \(profile.host):\(profile.port)")
         state = .connecting
         alertMessage = nil
         hasUserSelectedDisplay = false
@@ -115,6 +176,10 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
         frameTask = nil
         displayTask?.cancel()
         displayTask = nil
+        cursorTask?.cancel()
+        cursorTask = nil
+        clipboardTask?.cancel()
+        clipboardTask = nil
         connectionTask?.cancel()
         connectionTask = nil
         currentFrame = nil
@@ -126,6 +191,8 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
         zoomScale = 1.0
         panOffset = .zero
         scrollAccumulator = .zero
+        remoteCursor = nil
+        lastRemoteClipboard = nil
 
         displayTask = Task { [weak self] in
             guard let self else { return }
@@ -144,6 +211,8 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
                         self.pointerState = PointerState()
                         self.pointerLocation = nil
                         self.pointerIsPressed = false
+                        self.currentFrame = nil
+                        self.visibleFrame = nil
                     }
                     self.refreshVisibleFrame()
                     if self.state == .connected {
@@ -158,7 +227,7 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
 
         frameTask = Task { [weak self] in
             guard let self else { return }
-            print("[VNCSession] frame stream started")
+            Self.debugLog("frame stream started")
             let frameStream = await self.client.makeFrameStream()
             do {
                 for try await frame in frameStream {
@@ -167,7 +236,7 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
                         self.lastUpdated = frame.timestamp
                         self.refreshVisibleFrame()
                     }
-                    print("[VNCSession] received frame at \(frame.timestamp)")
+                    Self.debugLog("received frame at \(frame.timestamp)")
                 }
             } catch {
                 await self.handle(error: error)
@@ -175,7 +244,33 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
             await MainActor.run {
                 self.frameTask = nil
             }
-            print("[VNCSession] frame stream ended")
+            Self.debugLog("frame stream ended")
+        }
+
+        cursorTask = Task { [weak self] in
+            guard let self else { return }
+            let cursorStream = await self.client.makeCursorStream()
+            for await cursor in cursorStream {
+                await MainActor.run {
+                    self.remoteCursor = cursor
+                }
+            }
+            await MainActor.run {
+                self.cursorTask = nil
+            }
+        }
+
+        clipboardTask = Task { [weak self] in
+            guard let self else { return }
+            let clipboardStream = await self.client.makeClipboardStream()
+            for await text in clipboardStream {
+                await MainActor.run {
+                    self.applyRemoteClipboard(text)
+                }
+            }
+            await MainActor.run {
+                self.clipboardTask = nil
+            }
         }
 
         connectionTask = Task { [weak self] in
@@ -192,25 +287,29 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
                     self.refreshVisibleFrame()
                     self.requestFramebufferForCurrentSelection()
                 }
-                print("[VNCSession] connected with framebuffer \(info.framebufferWidth)x\(info.framebufferHeight)")
+                Self.debugLog("connected with framebuffer \(info.framebufferWidth)x\(info.framebufferHeight)")
             } catch {
                 await self.handle(error: error)
             }
             await MainActor.run {
                 self.connectionTask = nil
             }
-            print("[VNCSession] connection task completed")
+            Self.debugLog("connection task completed")
         }
     }
 
     func disconnect() {
-        print("[VNCSession] disconnect requested")
+        Self.debugLog("disconnect requested")
         connectionTask?.cancel()
         connectionTask = nil
         frameTask?.cancel()
         frameTask = nil
         displayTask?.cancel()
         displayTask = nil
+        cursorTask?.cancel()
+        cursorTask = nil
+        clipboardTask?.cancel()
+        clipboardTask = nil
         pointerState = PointerState()
         pointerLocation = nil
         pointerIsPressed = false
@@ -227,6 +326,7 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
         zoomScale = 1.0
         panOffset = .zero
         scrollAccumulator = .zero
+        lastRemoteClipboard = nil
     }
 
     func handlePointer(location: CGPoint, in viewSize: CGSize, phase: DragPhase) {
@@ -309,6 +409,33 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
             return nil
         }
         return viewPoint
+    }
+
+    var shouldShowPointerOverlay: Bool {
+        options.showPointerOverlay
+    }
+
+    var defaultTrackpadModeEnabled: Bool {
+        options.defaultTrackpadMode
+    }
+
+    func remoteCursorOverlay(in viewSize: CGSize) -> RemoteCursorOverlay? {
+        guard options.showPointerOverlay,
+              let cursor = remoteCursor,
+              let pointerPoint = pointerPosition(in: viewSize),
+              let metrics = displayMetrics(for: viewSize) else {
+            return nil
+        }
+        let scale = metrics.scale
+        guard scale > 0 else { return nil }
+        let width = CGFloat(cursor.image.width) * scale
+        let height = CGFloat(cursor.image.height) * scale
+        let origin = CGPoint(
+            x: pointerPoint.x - cursor.hotspot.x * scale,
+            y: pointerPoint.y - cursor.hotspot.y * scale
+        )
+        let frame = CGRect(origin: origin, size: CGSize(width: width, height: height))
+        return RemoteCursorOverlay(image: cursor.image, frame: frame)
     }
 
     func initializePointerIfNeeded() {
@@ -428,9 +555,19 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
         }
     }
 
+    func syncClipboardToServer() {
+        #if canImport(UIKit)
+        guard let text = UIPasteboard.general.string, text.isEmpty == false else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            try? await self.client.sendClientCutText(text)
+        }
+        #endif
+    }
+
     private func handle(error: Error) async {
         await client.disconnect()
-        print("[VNCSession] error: \(error)")
+        Self.debugLog("error: \(error)")
         await MainActor.run {
             let message: String
             if let vncError = error as? VNCClientError {
@@ -457,7 +594,7 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
     }
 
     func selectDisplay(id: UInt32) {
-        print("[VNCSession] user selected display id=\(id)")
+        Self.debugLog("user selected display id=\(id)")
         selectedDisplayID = id
         pointerState = PointerState()
         pointerLocation = nil
@@ -465,12 +602,15 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
         hasUserSelectedDisplay = true
         zoomScale = 1.0
         panOffset = .zero
+        currentFrame = nil
+        visibleFrame = nil
         refreshVisibleFrame()
         requestFramebufferForCurrentSelection()
+        options.onDisplaySelectionChanged?(.display(id))
     }
 
     func selectEntireDesktop() {
-        print("[VNCSession] user selected entire desktop")
+        Self.debugLog("user selected entire desktop")
         selectedDisplayID = nil
         pointerState = PointerState()
         pointerLocation = nil
@@ -478,8 +618,11 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
         hasUserSelectedDisplay = true
         zoomScale = 1.0
         panOffset = .zero
+        currentFrame = nil
+        visibleFrame = nil
         refreshVisibleFrame()
         requestFramebufferForCurrentSelection()
+        options.onDisplaySelectionChanged?(.entireDesktop)
     }
 
     func setZoom(scale: CGFloat) {
@@ -487,6 +630,31 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
         guard abs(clamped - zoomScale) > 0.001 else { return }
         zoomScale = clamped
         panOffset = .zero
+        options.onZoomScaleChanged?(clamped)
+    }
+
+    func applyPreferredInitialZoom(in viewSize: CGSize) {
+        guard let remoteSize = remoteDisplaySize(),
+              remoteSize.width > 0,
+              remoteSize.height > 0,
+              viewSize.width > 0,
+              viewSize.height > 0 else {
+            return
+        }
+
+        let targetScale: CGFloat
+        switch options.defaultZoomLevel {
+        case .fit:
+            targetScale = 1.0
+        case .fill:
+            let fitScale = min(viewSize.width / remoteSize.width, viewSize.height / remoteSize.height)
+            let fillScale = max(viewSize.width / remoteSize.width, viewSize.height / remoteSize.height)
+            targetScale = fitScale > 0 ? fillScale / fitScale : 1.0
+        case .custom:
+            targetScale = options.rememberedZoomScale ?? 1.0
+        }
+
+        setZoom(scale: targetScale)
     }
 
     func panLimits(for viewSize: CGSize) -> CGPoint {
@@ -558,6 +726,21 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
     }
 
     private func preferredDisplayID(from displays: [VNCDisplay]) -> UInt32? {
+        switch options.displayStrategy {
+        case .entireDesktop:
+            return nil
+        case .lastUsed:
+            if options.rememberedEntireDesktop {
+                return nil
+            }
+            if let rememberedDisplayID = options.rememberedDisplayID,
+               displays.contains(where: { $0.id == rememberedDisplayID }) {
+                return rememberedDisplayID
+            }
+        case .primary:
+            break
+        }
+
         if let primary = displays.first(where: { $0.isPrimary }) {
             return primary.id
         }
@@ -631,11 +814,11 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
         let targetID = selectedDisplayID
         if let id = targetID,
            let display = availableDisplays.first(where: { $0.id == id }) {
-            print("[VNCSession] request subscription display id=\(id) frame=\(display.frame)")
+            Self.debugLog("request subscription display id=\(id) frame=\(display.frame)")
         } else if let id = targetID {
-            print("[VNCSession] request subscription display id=\(id) (not found, fallback)")
+            Self.debugLog("request subscription display id=\(id) (not found, fallback)")
         } else {
-            print("[VNCSession] request subscription entire desktop")
+            Self.debugLog("request subscription entire desktop")
         }
         Task { [weak self] in
             guard let self else { return }
@@ -660,6 +843,13 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
         let steps = Int(value / threshold)
         value -= CGFloat(steps) * threshold
         return steps
+    }
+
+    private func applyRemoteClipboard(_ text: String) {
+        lastRemoteClipboard = text
+        #if canImport(UIKit)
+        UIPasteboard.general.string = text
+        #endif
     }
 
     private func keysym(forTextScalar scalar: UnicodeScalar) -> UInt32? {
@@ -704,6 +894,13 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
         }
 
         return "连接失败"
+    }
+}
+
+extension VNCSessionViewModel {
+    struct RemoteCursorOverlay {
+        let image: CGImage
+        let frame: CGRect
     }
 }
 

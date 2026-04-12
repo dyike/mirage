@@ -114,13 +114,13 @@ final class VNCFramebuffer {
         }
     }
 
-    func makeImage() -> CGImage? {
+    func makeImage(croppingTo rect: CGRect? = nil) -> CGImage? {
         let bytesPerRow = width * pixelFormat.bytesPerPixel
         let colorSpace = CGColorSpaceCreateDeviceRGB()
         let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue)
             .union(.byteOrder32Little)
         guard let provider = CGDataProvider(data: storage as CFData) else { return nil }
-        return CGImage(
+        guard let image = CGImage(
             width: width,
             height: height,
             bitsPerComponent: 8,
@@ -132,6 +132,23 @@ final class VNCFramebuffer {
             decode: nil,
             shouldInterpolate: true,
             intent: .defaultIntent
-        )
+        ) else {
+            return nil
+        }
+
+        guard let rect else { return image }
+
+        let normalizedRect = CGRect(
+            x: max(0, min(rect.origin.x.rounded(.down), CGFloat(width - 1))),
+            y: max(0, min(rect.origin.y.rounded(.down), CGFloat(height - 1))),
+            width: max(0, min(rect.width.rounded(.up), CGFloat(width))),
+            height: max(0, min(rect.height.rounded(.up), CGFloat(height)))
+        ).integral
+
+        guard normalizedRect.width > 0, normalizedRect.height > 0 else {
+            return image
+        }
+
+        return image.cropping(to: normalizedRect) ?? image
     }
 }

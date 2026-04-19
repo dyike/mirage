@@ -6,10 +6,10 @@ struct ContentView: View {
     var body: some View {
         TabView {
             NavigationStack {
-                NearbyDevicesView()
+                ACPConsoleView()
             }
             .tabItem {
-                Label("附近", systemImage: "antenna.radiowaves.left.and.right")
+                Label("ACP", systemImage: "apple.terminal")
             }
 
             NavigationStack {

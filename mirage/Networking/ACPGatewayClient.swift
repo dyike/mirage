@@ -1,6 +1,6 @@
 import Foundation
 
-struct ACPGatewayClient {
+struct ACPGatewayClient: ACPGatewayServicing {
     private let session: URLSession
 
     init(session: URLSession = .shared) {

@@ -1248,6 +1248,11 @@ private struct TwoFingerScrollView: UIViewRepresentable {
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var parent: TwoFingerScrollView
         private var lastTranslation: CGPoint = .zero
+        private var inertiaWorkItem: DispatchWorkItem?
+        private let inertiaFrameInterval: TimeInterval = 1.0 / 60.0
+        private let inertiaVelocityThreshold: CGFloat = 120
+        private let inertiaDecay: CGFloat = 0.9
+        private let inertiaStepScale: CGFloat = 0.022
 
         init(parent: TwoFingerScrollView) {
             self.parent = parent
@@ -1303,6 +1308,7 @@ private struct TwoFingerScrollView: UIViewRepresentable {
 
             switch recognizer.state {
             case .began:
+                cancelScrollInertia()
                 lastTranslation = translation
             case .changed:
                 if delta != .zero {
@@ -1310,6 +1316,8 @@ private struct TwoFingerScrollView: UIViewRepresentable {
                 }
                 lastTranslation = translation
             case .ended, .cancelled, .failed:
+                let velocity = recognizer.velocity(in: view)
+                startScrollInertia(with: velocity)
                 lastTranslation = .zero
             default:
                 break
@@ -1353,6 +1361,49 @@ private struct TwoFingerScrollView: UIViewRepresentable {
             let location = touch.location(in: view)
             let frame = effectiveInteractiveFrame(in: view)
             return frame.contains(location)
+        }
+
+        private func startScrollInertia(with velocity: CGPoint) {
+            let initialVelocity = CGSize(width: velocity.x, height: velocity.y)
+            guard max(abs(initialVelocity.width), abs(initialVelocity.height)) >= inertiaVelocityThreshold else {
+                cancelScrollInertia()
+                return
+            }
+
+            cancelScrollInertia()
+            scheduleScrollInertiaStep(velocity: initialVelocity)
+        }
+
+        private func scheduleScrollInertiaStep(velocity: CGSize) {
+            let workItem = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+
+                let delta = CGSize(
+                    width: velocity.width * self.inertiaStepScale,
+                    height: velocity.height * self.inertiaStepScale
+                )
+                if delta != .zero {
+                    self.parent.onScroll(delta)
+                }
+
+                let nextVelocity = CGSize(
+                    width: velocity.width * self.inertiaDecay,
+                    height: velocity.height * self.inertiaDecay
+                )
+                if max(abs(nextVelocity.width), abs(nextVelocity.height)) >= self.inertiaVelocityThreshold {
+                    self.scheduleScrollInertiaStep(velocity: nextVelocity)
+                } else {
+                    self.inertiaWorkItem = nil
+                }
+            }
+
+            inertiaWorkItem = workItem
+            DispatchQueue.main.asyncAfter(deadline: .now() + inertiaFrameInterval, execute: workItem)
+        }
+
+        private func cancelScrollInertia() {
+            inertiaWorkItem?.cancel()
+            inertiaWorkItem = nil
         }
     }
 }

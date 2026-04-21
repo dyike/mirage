@@ -507,19 +507,19 @@ final class VNCSessionViewModel: ObservableObject, Identifiable {
 
     func handleScroll(delta viewDelta: CGSize, in viewSize: CGSize) {
         guard state == .connected else { return }
-        guard let metrics = displayMetrics(for: viewSize), metrics.scale != 0 else { return }
         guard let location = ensurePointerLocation() else { return }
 
-        let remoteDelta = CGSize(
-            width: viewDelta.width / metrics.scale,
-            height: viewDelta.height / metrics.scale
+        // Trackpad scrolling should feel consistent regardless of zoom level.
+        let scrollDelta = CGSize(
+            width: viewDelta.width * 2.1,
+            height: viewDelta.height * 2.1
         )
 
-        scrollAccumulator.width += remoteDelta.width
-        scrollAccumulator.height += remoteDelta.height
+        scrollAccumulator.width += scrollDelta.width
+        scrollAccumulator.height += scrollDelta.height
 
-        let verticalThreshold: CGFloat = 6
-        let horizontalThreshold: CGFloat = 14
+        let verticalThreshold: CGFloat = 1.6
+        let horizontalThreshold: CGFloat = 3.2
 
         let verticalSteps = extractScrollSteps(from: &scrollAccumulator.height, threshold: verticalThreshold)
         let horizontalSteps = extractScrollSteps(from: &scrollAccumulator.width, threshold: horizontalThreshold)

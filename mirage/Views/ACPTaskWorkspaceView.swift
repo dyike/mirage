@@ -20,10 +20,17 @@ struct ACPTaskWorkspaceView: View {
                     selectedTab = .overview
                 }
             } else {
-                Text("先创建或选中一个 task。")
-                    .font(.footnote)
-                    .foregroundStyle(ACPTheme.mutedText)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 12) {
+                    ACPIconTile(icon: "cursorarrow.click.2", tone: .thinking)
+                    Text("选择一个 task")
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(ACPTheme.text)
+                    Text("从 Queue 里打开一次运行，或者先在 Compose 投递 prompt。这里会显示回答、reasoning、审批和底层 trace。")
+                        .font(.footnote)
+                        .foregroundStyle(ACPTheme.mutedText)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(2)
             }
         }
     }
@@ -70,9 +77,12 @@ private struct ACPInsightCard: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 6) {
+                    Text("RUN \(detail.task.id.prefix(8))")
+                        .font(.caption2.monospaced().weight(.bold))
+                        .foregroundStyle(ACPTheme.accent)
                     Text(insight.headline)
                         .font(.system(.title3, design: .rounded, weight: .bold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(ACPTheme.text)
                     Text(insight.summary)
                         .font(.footnote)
                         .foregroundStyle(ACPTheme.text.opacity(0.8))
@@ -82,7 +92,7 @@ private struct ACPInsightCard: View {
             }
 
             Text(insight.nextAction)
-                .font(.footnote)
+                .font(.footnote.monospaced())
                 .foregroundStyle(ACPTheme.softText)
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -94,8 +104,8 @@ private struct ACPInsightCard: View {
                     ForEach(insight.badges) { badge in
                         VStack(alignment: .leading, spacing: 2) {
                             Text(badge.value)
-                                .font(.footnote.weight(.bold))
-                                .foregroundStyle(.white)
+                                .font(.footnote.monospaced().weight(.bold))
+                                .foregroundStyle(ACPTheme.text)
                             Text(badge.label)
                                 .font(.caption2)
                                 .foregroundStyle(ACPTheme.softText)
@@ -132,8 +142,8 @@ private struct ACPRunContextCard: View {
             ACPSectionTitle(title: "Run Context", subtitle: detail.statusSummary)
             ACPConversationBubble(role: "User Intent", icon: "person.fill", tone: .status) {
                 Text(detail.task.prompt)
-                    .font(.body)
-                    .foregroundStyle(.white)
+                    .font(.body.monospaced())
+                    .foregroundStyle(ACPTheme.text)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
 
@@ -162,7 +172,7 @@ private struct ACPAnswerCard: View {
             ACPConversationBubble(role: "Assistant", icon: "sparkles", tone: detail.task.status == "failed" ? .error : .success) {
                 Text(detail.resultText.isEmpty ? detail.answerPlaceholder : detail.resultText)
                     .font(.body)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(ACPTheme.text)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
             }
@@ -182,7 +192,7 @@ private struct ACPReasoningCard: View {
             ACPConversationBubble(role: "Reasoning", icon: "brain.head.profile", tone: .thinking) {
                 Text(detail.thinkingText.isEmpty ? detail.reasoningPlaceholder : detail.thinkingText)
                     .font(.footnote.monospaced())
-                    .foregroundStyle(.white.opacity(0.92))
+                    .foregroundStyle(ACPTheme.text.opacity(0.92))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
             }
@@ -204,10 +214,10 @@ private struct ACPActionCenterCard: View {
             ForEach(detail.permissionPrompts) { permission in
                 VStack(alignment: .leading, spacing: 10) {
                     Text(permission.prompt.title)
-                        .font(.footnote.weight(.semibold))
+                        .font(.footnote.monospaced().weight(.semibold))
                         .foregroundStyle(ACPTheme.warn)
 
-                    Text("kind=\(permission.prompt.kind) · toolCallId=\(permission.prompt.toolCallId)")
+                    Text("这个 Agent 需要你确认一次工具操作。")
                         .font(.caption.monospaced())
                         .foregroundStyle(ACPTheme.softText)
 
@@ -232,19 +242,19 @@ private struct ACPActionCenterCard: View {
 
                     if let submitted = permission.submittedOptionID {
                         Text("已提交: \(submitted)")
-                            .font(.caption)
+                            .font(.caption.monospaced())
                             .foregroundStyle(ACPTheme.good)
                     }
 
                     if let error = permission.errorMessage {
                         Text(error)
-                            .font(.caption)
+                            .font(.caption.monospaced())
                             .foregroundStyle(ACPTheme.danger)
                     }
                 }
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(ACPTheme.warn.opacity(0.08))
+                .background(ACPTheme.ink.opacity(0.56))
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .stroke(ACPTheme.warn.opacity(0.25), lineWidth: 1)
@@ -266,11 +276,11 @@ private struct ACPEmptyActionCenterCard: View {
             )
 
             Text(detail.lastReason ?? "当前任务没有等待批准的工具调用，可以直接看结果或底层 trace。")
-                .font(.footnote)
+                .font(.footnote.monospaced())
                 .foregroundStyle(ACPTheme.softText)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
-                .background(ACPTheme.panelElevated)
+                .background(ACPTheme.ink.opacity(0.56))
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
     }
@@ -302,7 +312,7 @@ private struct ACPTraceCard: View {
                             Spacer()
                             Text(item.title)
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(ACPTheme.text)
                         }
 
                         Text(item.body)
@@ -312,7 +322,7 @@ private struct ACPTraceCard: View {
                             .textSelection(.enabled)
                     }
                     .padding(10)
-                    .background(ACPTheme.panelElevated)
+                    .background(ACPTheme.ink.opacity(0.56))
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
             }

@@ -4,20 +4,123 @@ struct ACPHeaderSection: View {
     @ObservedObject var viewModel: ACPConsoleViewModel
 
     var body: some View {
-        ACPPanel {
+        VStack(alignment: .leading, spacing: 18) {
             HStack(alignment: .top, spacing: 14) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("ACP Gateway Workspace")
-                        .font(.system(.title3, design: .rounded, weight: .bold))
-                        .foregroundStyle(.white)
-                    Text("把连接配置、任务编排、AI 详情洞察和底层事件流放进同一个工作台。")
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        Text("MIRAGE")
+                            .font(.caption.monospaced().weight(.black))
+                            .tracking(2.2)
+                            .foregroundStyle(ACPTheme.accent)
+                        Text("LOCAL AGENTS")
+                            .font(.caption2.monospaced().weight(.bold))
+                            .foregroundStyle(ACPTheme.softText)
+                    }
+
+                    Text("家里的 Agent 控制台")
+                        .font(.system(size: 30, weight: .black, design: .rounded))
+                        .foregroundStyle(ACPTheme.text)
+                        .lineLimit(2)
+
+                    Text("把家里的各种 agent 收进一个顺手的移动 TUI：同步、下发任务、查看进度、处理审批。")
                         .font(.footnote)
                         .foregroundStyle(ACPTheme.mutedText)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer()
+
+                Spacer(minLength: 10)
                 ACPHealthBadge(state: viewModel.healthState)
             }
+
+            ACPHeroCommandLine(viewModel: viewModel)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ACPMetricPill(label: "agents", value: "\(viewModel.availableAgents.count)", tint: ACPTheme.good)
+                    ACPMetricPill(label: "tasks", value: "\(viewModel.tasks.count)", tint: ACPTheme.accent)
+                    ACPMetricPill(label: "active", value: "\(activeTaskCount)", tint: ACPTheme.cyan)
+                    ACPMetricPill(label: "approval", value: "\(approvalCount)", tint: ACPTheme.warn)
+                }
+            }
         }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            ZStack(alignment: .topTrailing) {
+                ACPTheme.heroGradient
+                Circle()
+                    .fill(ACPTheme.accent.opacity(0.18))
+                    .frame(width: 180, height: 180)
+                    .blur(radius: 28)
+                    .offset(x: 60, y: -70)
+                TerminalGridAccent()
+                    .opacity(0.34)
+            }
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .stroke(ACPTheme.line, lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.34), radius: 30, x: 0, y: 20)
+    }
+
+    private var activeTaskCount: Int {
+        viewModel.tasks.filter { $0.status == "pending" || $0.status == "running" }.count
+    }
+
+    private var approvalCount: Int {
+        viewModel.tasks.reduce(into: 0) { result, task in
+            result += viewModel.detail(for: task).pendingPermissionCount
+        }
+    }
+}
+
+private struct ACPHeroCommandLine: View {
+    @ObservedObject var viewModel: ACPConsoleViewModel
+
+    var body: some View {
+        HStack(spacing: 9) {
+            Text(">")
+                .font(.callout.monospaced().weight(.bold))
+                .foregroundStyle(ACPTheme.accentSoft)
+            Text(commandText)
+                .font(.callout.monospaced().weight(.semibold))
+                .foregroundStyle(ACPTheme.text)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            Circle()
+                .fill(ACPTheme.accentSoft)
+                .frame(width: 8, height: 8)
+                .shadow(color: ACPTheme.accentSoft.opacity(0.8), radius: 6)
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 12)
+        .background(ACPTheme.ink.opacity(0.72))
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(ACPTheme.line, lineWidth: 1)
+        )
+    }
+
+    private var commandText: String {
+        let agent = viewModel.configuration.selectedAgent.isEmpty ? "agent" : viewModel.configuration.selectedAgent
+        let cwd = viewModel.configuration.trimmedCWD.isEmpty ? "~" : viewModel.configuration.trimmedCWD
+        return "\(agent) @ \(cwd)"
+    }
+}
+
+private struct TerminalGridAccent: View {
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 7) {
+            ForEach(0..<7, id: \.self) { index in
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(ACPTheme.text.opacity(index.isMultiple(of: 2) ? 0.12 : 0.055))
+                    .frame(width: CGFloat(48 + index * 13), height: 3)
+            }
+        }
+        .padding(22)
     }
 }
 
@@ -29,7 +132,7 @@ struct ACPConnectionSection: View {
     var body: some View {
         ACPModulePanel(module: .gateway) {
             VStack(spacing: 12) {
-                ACPField(title: "Base URL") {
+                ACPField(title: "控制台地址") {
                     TextField("http://127.0.0.1:7080", text: binding(\.baseURL))
                         .textInputAutocapitalization(.never)
                         .keyboardType(.URL)
@@ -37,14 +140,14 @@ struct ACPConnectionSection: View {
                         .focused(focusedField, equals: .baseURL)
                 }
 
-                ACPField(title: "Bearer Token") {
+                ACPField(title: "访问令牌") {
                     HStack(spacing: 8) {
                         Group {
                             if revealToken {
-                                TextField("leave empty if auth is disabled", text: binding(\.token))
+                                TextField("没有开启鉴权可留空", text: binding(\.token))
                                     .focused(focusedField, equals: .token)
                             } else {
-                                SecureField("leave empty if auth is disabled", text: binding(\.token))
+                                SecureField("没有开启鉴权可留空", text: binding(\.token))
                                     .focused(focusedField, equals: .token)
                             }
                         }
@@ -74,15 +177,20 @@ struct ACPConnectionSection: View {
                                 ProgressView()
                                     .controlSize(.small)
                             }
-                            Text("Refresh Agents")
+                            Text("同步 Agent")
                         }
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(ACPTheme.accent)
+                    .foregroundStyle(Color.black)
 
                     Text("\(viewModel.availableAgents.count) agent\(viewModel.availableAgents.count == 1 ? "" : "s")")
-                        .font(.footnote)
-                        .foregroundStyle(ACPTheme.mutedText)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(ACPTheme.softText)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(ACPTheme.ink.opacity(0.36))
+                        .clipShape(Capsule())
 
                     Spacer()
                 }
@@ -107,10 +215,13 @@ struct ACPComposerSection: View {
             VStack(spacing: 12) {
                 ACPField(title: "Agent") {
                     if viewModel.availableAgents.isEmpty {
-                        Text("先刷新 Agent 列表")
-                            .font(.footnote)
-                            .foregroundStyle(ACPTheme.mutedText)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        HStack(spacing: 8) {
+                            Image(systemName: "antenna.radiowaves.left.and.right.slash")
+                            Text("先同步 Agent 列表")
+                        }
+                        .font(.footnote)
+                        .foregroundStyle(ACPTheme.mutedText)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     } else {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
@@ -119,13 +230,13 @@ struct ACPComposerSection: View {
                                         viewModel.selectAgent(agent)
                                     } label: {
                                         Text(agent)
-                                            .font(.footnote.weight(.semibold))
+                                            .font(.footnote.monospaced().weight(.semibold))
                                             .padding(.horizontal, 10)
                                             .padding(.vertical, 8)
                                             .foregroundStyle(viewModel.isSelectedAgent(agent) ? Color.black : ACPTheme.text)
                                             .background(
                                                 viewModel.isSelectedAgent(agent)
-                                                ? ACPTheme.good
+                                                ? ACPTheme.accentSoft
                                                 : ACPTheme.panelElevated
                                             )
                                             .clipShape(Capsule())
@@ -137,14 +248,14 @@ struct ACPComposerSection: View {
                     }
                 }
 
-                ACPField(title: "Working Directory (cwd)") {
+                ACPField(title: "工作目录") {
                     TextField("/tmp", text: binding(\.cwd))
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .focused(focusedField, equals: .cwd)
                 }
 
-                ACPField(title: "Prompt") {
+                ACPField(title: "任务描述") {
                     TextEditor(text: $viewModel.prompt)
                         .frame(minHeight: 128)
                         .scrollContentBackground(.hidden)
@@ -162,16 +273,17 @@ struct ACPComposerSection: View {
                                 ProgressView()
                                     .controlSize(.small)
                             }
-                            Text("POST /api/tasks")
+                            Text("开始执行")
                         }
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(ACPTheme.accent)
+                    .foregroundStyle(Color.black)
                     .disabled(viewModel.isSubmitting)
 
                     Spacer()
 
-                    Text(viewModel.configuration.trimmedCWD.isEmpty ? "cwd 未设置" : viewModel.configuration.trimmedCWD)
+                    Text(viewModel.configuration.trimmedCWD.isEmpty ? "未设置工作目录" : viewModel.configuration.trimmedCWD)
                         .font(.caption.monospaced())
                         .foregroundStyle(ACPTheme.softText)
                         .lineLimit(1)
@@ -352,26 +464,6 @@ struct ACPTaskListSection: View {
             return 3
         default:
             return 4
-        }
-    }
-}
-
-struct ACPReferenceSection: View {
-    var body: some View {
-        ACPModulePanel(module: .reference) {
-            Text(
-"""
-GET   /healthz
-GET   /api/agents
-POST  /api/tasks               {agent, prompt, cwd}
-GET   /api/tasks/{id}
-GET   /api/tasks/{id}/stream   SSE: status | event | permission
-POST  /api/tasks/{id}/approve  {toolCallId, optionId}
-"""
-            )
-            .font(.caption.monospaced())
-            .foregroundStyle(ACPTheme.softText)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }

@@ -26,6 +26,9 @@ struct ContentView: View {
                 Label("设置", systemImage: "gear")
             }
         }
+        .tint(ACPTheme.accent)
+        .toolbarBackground(ACPTheme.canvas, for: .tabBar)
+        .toolbarBackground(.visible, for: .tabBar)
         .fullScreenCover(item: $coordinator.activeSession) { session in
             SessionContainer(session: session)
         }

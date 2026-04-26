@@ -14,38 +14,34 @@ struct ACPConsoleView: View {
     @State private var selectedModule: ACPModuleKind = .gateway
     @FocusState private var focusedField: ACPConsoleFocusField?
 
-    private let pageModules: [ACPModuleKind] = [.gateway, .composer, .queue, .workspace, .reference]
+    private let pageModules: [ACPModuleKind] = [.gateway, .composer, .queue, .workspace]
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 16) {
-                ACPHeaderSection(viewModel: viewModel)
-                ACPModuleRail(modules: pageModules, selectedModule: $selectedModule)
-                    .onChange(of: selectedModule) { _, _ in
-                        focusedField = nil
-                    }
-                activeModuleView
+        VStack(spacing: 0) {
+            ACPModuleRail(modules: pageModules, selectedModule: $selectedModule)
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+                .padding(.bottom, 10)
+                .onChange(of: selectedModule) { _, _ in
+                    focusedField = nil
+                }
+
+            TabView(selection: $selectedModule) {
+                ForEach(pageModules) { module in
+                    modulePage(module)
+                        .tag(module)
+                }
             }
-            .padding(16)
-            .contentShape(Rectangle())
-            .onTapGesture {
-                focusedField = nil
-            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
         }
-        .scrollDismissesKeyboard(.interactively)
-        .background(ACPTheme.canvas.ignoresSafeArea())
-        .navigationTitle("ACP Gateway")
+        .background(ACPTerminalBackdrop().ignoresSafeArea())
+        .navigationTitle("Mirage")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(ACPTheme.canvas, for: .navigationBar)
+        .toolbarBackground(ACPTheme.canvas.opacity(0.92), for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
-        .toolbarColorScheme(.dark, for: .navigationBar)
-        .preferredColorScheme(.dark)
+        .tint(ACPTheme.accent)
         .task {
             await viewModel.loadIfNeeded()
-        }
-        .refreshable {
-            await viewModel.refreshHealth()
-            await viewModel.refreshAgents()
         }
         .alert("请求失败", isPresented: errorBinding) {
             Button("知道了") {
@@ -68,8 +64,35 @@ struct ACPConsoleView: View {
     }
 
     @ViewBuilder
-    private var activeModuleView: some View {
-        switch selectedModule {
+    private func modulePage(_ module: ACPModuleKind) -> some View {
+        ScrollView {
+            VStack(spacing: 18) {
+                if module == .gateway {
+                    ACPHeaderSection(viewModel: viewModel)
+                } else {
+                    ACPPageBanner(module: module)
+                }
+
+                moduleContent(module)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+            .padding(.bottom, 28)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                focusedField = nil
+            }
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .refreshable {
+            await viewModel.refreshHealth()
+            await viewModel.refreshAgents()
+        }
+    }
+
+    @ViewBuilder
+    private func moduleContent(_ module: ACPModuleKind) -> some View {
+        switch module {
         case .gateway:
             ACPConnectionSection(
                 viewModel: viewModel,
@@ -82,8 +105,6 @@ struct ACPConsoleView: View {
             ACPTaskListSection(viewModel: viewModel, focusedField: $focusedField)
         case .workspace:
             ACPTaskWorkspaceView(viewModel: viewModel)
-        case .reference:
-            ACPReferenceSection()
         case .context, .conversation, .actionCenter, .trace:
             EmptyView()
         }

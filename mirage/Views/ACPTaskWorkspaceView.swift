@@ -2,22 +2,15 @@ import SwiftUI
 
 struct ACPTaskWorkspaceView: View {
     @ObservedObject var viewModel: ACPConsoleViewModel
-    @State private var selectedTab: ACPWorkspaceTab = .overview
 
     var body: some View {
         ACPModulePanel(module: .workspace) {
             if let detail = viewModel.selectedDetail {
                 let insight = viewModel.insight(for: detail)
 
-                VStack(spacing: 14) {
-                    ACPWorkspaceTabRail(tabs: ACPWorkspaceTab.allCases, selectedTab: $selectedTab)
-                    tabContent(detail: detail, insight: insight)
-                }
+                ACPTaskChatTranscript(detail: detail, insight: insight, viewModel: viewModel)
                 .task(id: detail.task.id) {
                     await viewModel.refreshTask(taskID: detail.task.id)
-                }
-                .onChange(of: detail.task.id) { _, _ in
-                    selectedTab = .overview
                 }
             } else {
                 VStack(alignment: .leading, spacing: 12) {
@@ -34,38 +27,242 @@ struct ACPTaskWorkspaceView: View {
             }
         }
     }
+}
 
-    @ViewBuilder
-    private func tabContent(detail: ACPTaskDetailState, insight: ACPTaskInsight) -> some View {
-        switch selectedTab {
-        case .overview:
-            ACPModulePanel(module: .context) {
-                VStack(spacing: 14) {
-                    ACPInsightCard(detail: detail, insight: insight)
-                    ACPRunContextCard(detail: detail)
+private struct ACPTaskChatTranscript: View {
+    let detail: ACPTaskDetailState
+    let insight: ACPTaskInsight
+    @ObservedObject var viewModel: ACPConsoleViewModel
+    @State private var showsContext = false
+    @State private var showsReasoning = false
+    @State private var showsTrace = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+
+            VStack(spacing: 16) {
+                ACPChatBubble(role: "You", icon: "person.fill", tone: .status, side: .user) {
+                    Text(detail.task.prompt)
+                        .font(.body.monospaced())
+                        .foregroundStyle(ACPTheme.text)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                }
+
+                if detail.permissionPrompts.isEmpty == false {
+                    ACPChatSystemBlock(tone: .tool) {
+                        ACPActionCenterCard(detail: detail, viewModel: viewModel)
+                    }
+                }
+
+                ACPChatBubble(role: detail.task.agent, icon: "sparkles", tone: answerTone, side: .agent) {
+                    Text(detail.resultText.isEmpty ? detail.answerPlaceholder : detail.resultText)
+                        .font(.body)
+                        .foregroundStyle(ACPTheme.text)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                }
+
+                ACPChatNotice(title: insight.headline, message: insight.nextAction, tone: noticeTone)
+
+                disclosureRow
+
+                if showsReasoning {
+                    ACPChatSystemBlock(tone: .thinking) {
+                        ACPReasoningCard(detail: detail)
+                    }
+                }
+
+                if showsContext {
+                    ACPChatSystemBlock(tone: .status) {
+                        ACPRunContextCard(detail: detail)
+                    }
+                }
+
+                if showsTrace {
+                    ACPChatSystemBlock(tone: .status) {
+                        ACPTraceCard(detail: detail, viewModel: viewModel)
+                    }
                 }
             }
-        case .answer:
-            ACPModulePanel(module: .conversation) {
-                ACPAnswerCard(detail: detail)
-            }
-        case .reasoning:
-            ACPModulePanel(module: .conversation) {
-                ACPReasoningCard(detail: detail)
-            }
-        case .actions:
-            ACPModulePanel(module: .actionCenter) {
-                if detail.permissionPrompts.isEmpty {
-                    ACPEmptyActionCenterCard(detail: detail)
-                } else {
-                    ACPActionCenterCard(detail: detail, viewModel: viewModel)
+            .padding(.top, 16)
+        }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("RUN \(detail.task.id.prefix(8))")
+                        .font(ACPFont.mono(11, weight: .bold))
+                        .foregroundStyle(ACPTheme.accent)
+                    Text(insight.summary)
+                        .font(ACPFont.mono(12))
+                        .foregroundStyle(ACPTheme.mutedText)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                Spacer(minLength: 0)
+                ACPStatusPill(status: detail.task.status)
             }
-        case .trace:
-            ACPModulePanel(module: .trace) {
-                ACPTraceCard(detail: detail, viewModel: viewModel)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ACPMiniChip(text: detail.task.agent, icon: "terminal", tint: ACPTheme.accent)
+                    ACPMiniChip(text: shortUpdatedAt, icon: "clock", tint: ACPTheme.softText)
+                    ACPMiniChip(text: detail.task.cwd.isEmpty ? "cwd: none" : detail.task.cwd, icon: "folder", tint: ACPTheme.softText)
+                    if detail.pendingPermissionCount > 0 {
+                        ACPMiniChip(text: "\(detail.pendingPermissionCount) approval", icon: "hand.raised", tint: ACPTheme.warn)
+                    }
+                }
             }
         }
+        .padding(.bottom, 14)
+        .overlay(alignment: .bottom) { Rectangle().fill(ACPTheme.line).frame(height: 1) }
+    }
+
+    private var disclosureRow: some View {
+        HStack(spacing: 10) {
+            ACPTUIButton(title: showsReasoning ? "hide reasoning" : "show reasoning", tone: .thinking) {
+                withAnimation(.snappy) {
+                    showsReasoning.toggle()
+                }
+            }
+
+            ACPTUIButton(title: showsContext ? "hide context" : "show context", tone: .status) {
+                withAnimation(.snappy) {
+                    showsContext.toggle()
+                }
+            }
+
+            ACPTUIButton(title: showsTrace ? "hide trace" : "show trace", tone: .status) {
+                withAnimation(.snappy) {
+                    showsTrace.toggle()
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var shortUpdatedAt: String {
+        detail.task.updatedDate?.acpShortDate ?? detail.task.updatedAt
+    }
+
+    private var answerTone: ACPEventTone {
+        detail.task.status == "failed" ? .error : .success
+    }
+
+    private var noticeTone: ACPEventTone {
+        switch insight.mood {
+        case .active:
+            return .thinking
+        case .waiting:
+            return .tool
+        case .success:
+            return .success
+        case .failure:
+            return .error
+        }
+    }
+}
+
+private enum ACPChatSide {
+    case user
+    case agent
+}
+
+private struct ACPChatBubble<Content: View>: View {
+    let role: String
+    let icon: String
+    let tone: ACPEventTone
+    let side: ACPChatSide
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        HStack(alignment: .top) {
+            if side == .user {
+                Spacer(minLength: 34)
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Image(systemName: icon)
+                        .font(ACPFont.mono(11, weight: .bold))
+                    Text(role)
+                        .font(ACPFont.mono(12, weight: .bold))
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(ACPTheme.color(for: tone))
+
+                content
+            }
+            .padding(14)
+            .frame(maxWidth: 640, alignment: .leading)
+            .background(background)
+            .overlay(alignment: .top) { Rectangle().fill(ACPTheme.color(for: tone).opacity(0.38)).frame(height: 1) }
+            .overlay(alignment: .bottom) { Rectangle().fill(ACPTheme.line.opacity(0.72)).frame(height: 1) }
+
+            if side == .agent {
+                Spacer(minLength: 34)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: side == .user ? .trailing : .leading)
+    }
+
+    private var background: Color {
+        side == .user
+        ? ACPTheme.color(for: tone).opacity(0.10)
+        : ACPTheme.ink.opacity(0.48)
+    }
+}
+
+private struct ACPChatNotice: View {
+    let title: String
+    let message: String
+    let tone: ACPEventTone
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text(">")
+                .font(ACPFont.mono(13, weight: .bold))
+                .foregroundStyle(ACPTheme.color(for: tone))
+            VStack(alignment: .leading, spacing: 5) {
+                Text(title)
+                    .font(ACPFont.mono(12, weight: .bold))
+                    .foregroundStyle(ACPTheme.text)
+                Text(message)
+                    .font(ACPFont.mono(11))
+                    .foregroundStyle(ACPTheme.mutedText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(ACPTheme.color(for: tone).opacity(0.08))
+        .overlay(alignment: .leading) { Rectangle().fill(ACPTheme.color(for: tone)).frame(width: 2) }
+    }
+}
+
+private struct ACPChatSystemBlock<Content: View>: View {
+    let tone: ACPEventTone
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "gearshape.2")
+                Text("system")
+            }
+            .font(ACPFont.mono(11, weight: .bold))
+            .foregroundStyle(ACPTheme.color(for: tone))
+
+            content
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(ACPTheme.ink.opacity(0.34))
+        .overlay(alignment: .top) { Rectangle().fill(ACPTheme.line.opacity(0.7)).frame(height: 1) }
+        .overlay(alignment: .bottom) { Rectangle().fill(ACPTheme.line.opacity(0.7)).frame(height: 1) }
     }
 }
 

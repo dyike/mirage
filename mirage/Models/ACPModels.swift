@@ -27,14 +27,70 @@ struct ACPHealthResponse: Decodable, Equatable {
     let status: String
 }
 
-struct ACPTaskRequest: Encodable, Equatable {
+struct ACPWorkdirResponse: Decodable, Equatable {
+    let workdir: String
+}
+
+struct ACPProjectsResponse: Decodable, Equatable {
+    let projects: [ACPProject]
+}
+
+struct ACPSessionsResponse: Decodable, Equatable {
+    let sessions: [ACPSession]
+}
+
+struct ACPProject: Identifiable, Codable, Equatable {
+    let id: String
+    let name: String
+    let path: String
+    let createdAt: String
+}
+
+struct ACPProjectRequest: Encodable, Equatable {
+    let name: String
+    let path: String
+}
+
+struct ACPSession: Identifiable, Codable, Equatable {
+    let id: String
+    let projectId: String
     let agent: String
+    let title: String
+    let status: String
+    let cwd: String
+    let createdAt: String
+    let updatedAt: String
+
+    var updatedDate: Date? {
+        ACPDateParser.parse(updatedAt)
+    }
+}
+
+struct ACPSessionDetail: Identifiable, Codable, Equatable {
+    let id: String
+    let projectId: String
+    let agent: String
+    let title: String
+    let status: String
+    let cwd: String
+    let createdAt: String
+    let updatedAt: String
+    let turns: [ACPTask]
+}
+
+struct ACPSessionRequest: Encodable, Equatable {
+    let projectId: String
+    let agent: String
+    let title: String?
+}
+
+struct ACPTurnRequest: Encodable, Equatable {
     let prompt: String
-    let cwd: String?
 }
 
 struct ACPTask: Identifiable, Codable, Equatable {
     let id: String
+    let sessionId: String
     let agent: String
     let prompt: String
     let cwd: String
@@ -85,6 +141,10 @@ struct ACPPermissionOption: Codable, Equatable, Identifiable {
 struct ACPApproveRequest: Encodable, Equatable {
     let toolCallId: String
     let optionId: String
+}
+
+struct ACPStatusResponse: Decodable, Equatable {
+    let status: String
 }
 
 struct ACPStreamEvent: Codable, Equatable {

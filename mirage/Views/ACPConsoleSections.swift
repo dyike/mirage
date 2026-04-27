@@ -4,26 +4,26 @@ struct ACPHeaderSection: View {
     @ObservedObject var viewModel: ACPConsoleViewModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 14) {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 8) {
                         Text("MIRAGE")
-                            .font(.caption.monospaced().weight(.black))
+                            .font(ACPFont.mono(18, weight: .bold))
                             .tracking(2.2)
                             .foregroundStyle(ACPTheme.accent)
-                        Text("LOCAL AGENTS")
-                            .font(.caption2.monospaced().weight(.bold))
+                        Text("// local agents")
+                            .font(ACPFont.mono(11, weight: .medium))
                             .foregroundStyle(ACPTheme.softText)
                     }
 
                     Text("家里的 Agent 控制台")
-                        .font(.system(size: 30, weight: .black, design: .rounded))
+                        .font(ACPFont.mono(15, weight: .semibold))
                         .foregroundStyle(ACPTheme.text)
                         .lineLimit(2)
 
                     Text("把家里的各种 agent 收进一个顺手的移动 TUI：同步、下发任务、查看进度、处理审批。")
-                        .font(.footnote)
+                        .font(ACPFont.mono(11))
                         .foregroundStyle(ACPTheme.mutedText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -31,8 +31,13 @@ struct ACPHeaderSection: View {
                 Spacer(minLength: 10)
                 ACPHealthBadge(state: viewModel.healthState)
             }
+            .padding(.horizontal, 20)
+            .padding(.top, 20)
+            .padding(.bottom, 14)
 
             ACPHeroCommandLine(viewModel: viewModel)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 12)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
@@ -41,28 +46,13 @@ struct ACPHeaderSection: View {
                     ACPMetricPill(label: "active", value: "\(activeTaskCount)", tint: ACPTheme.cyan)
                     ACPMetricPill(label: "approval", value: "\(approvalCount)", tint: ACPTheme.warn)
                 }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 16)
             }
         }
-        .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            ZStack(alignment: .topTrailing) {
-                ACPTheme.heroGradient
-                Circle()
-                    .fill(ACPTheme.accent.opacity(0.18))
-                    .frame(width: 180, height: 180)
-                    .blur(radius: 28)
-                    .offset(x: 60, y: -70)
-                TerminalGridAccent()
-                    .opacity(0.34)
-            }
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .stroke(ACPTheme.line, lineWidth: 1)
-        )
-        .shadow(color: Color.black.opacity(0.34), radius: 30, x: 0, y: 20)
+        .background(ACPTheme.panel.opacity(0.38))
+        .overlay(alignment: .bottom) { Rectangle().fill(ACPTheme.line).frame(height: 1) }
     }
 
     private var activeTaskCount: Int {
@@ -82,10 +72,10 @@ private struct ACPHeroCommandLine: View {
     var body: some View {
         HStack(spacing: 9) {
             Text(">")
-                .font(.callout.monospaced().weight(.bold))
-                .foregroundStyle(ACPTheme.accentSoft)
+                .font(ACPFont.mono(13, weight: .bold))
+                .foregroundStyle(ACPTheme.accent)
             Text(commandText)
-                .font(.callout.monospaced().weight(.semibold))
+                .font(ACPFont.mono(12, weight: .medium))
                 .foregroundStyle(ACPTheme.text)
                 .lineLimit(1)
             Spacer(minLength: 8)
@@ -95,32 +85,16 @@ private struct ACPHeroCommandLine: View {
                 .shadow(color: ACPTheme.accentSoft.opacity(0.8), radius: 6)
         }
         .padding(.horizontal, 13)
-        .padding(.vertical, 12)
-        .background(ACPTheme.ink.opacity(0.72))
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(ACPTheme.line, lineWidth: 1)
-        )
+        .padding(.vertical, 10)
+        .background(ACPTheme.ink.opacity(0.50))
+        .overlay(alignment: .top) { Rectangle().fill(ACPTheme.line).frame(height: 1) }
+        .overlay(alignment: .bottom) { Rectangle().fill(ACPTheme.line).frame(height: 1) }
     }
 
     private var commandText: String {
         let agent = viewModel.configuration.selectedAgent.isEmpty ? "agent" : viewModel.configuration.selectedAgent
         let cwd = viewModel.configuration.trimmedCWD.isEmpty ? "~" : viewModel.configuration.trimmedCWD
         return "\(agent) @ \(cwd)"
-    }
-}
-
-private struct TerminalGridAccent: View {
-    var body: some View {
-        VStack(alignment: .trailing, spacing: 7) {
-            ForEach(0..<7, id: \.self) { index in
-                RoundedRectangle(cornerRadius: 2, style: .continuous)
-                    .fill(ACPTheme.text.opacity(index.isMultiple(of: 2) ? 0.12 : 0.055))
-                    .frame(width: CGFloat(48 + index * 13), height: 3)
-            }
-        }
-        .padding(22)
     }
 }
 
@@ -165,32 +139,20 @@ struct ACPConnectionSection: View {
                 }
 
                 HStack(spacing: 10) {
-                    Button {
+                    ACPTUIButton(
+                        title: "同步 Agent",
+                        isLoading: viewModel.isLoadingAgents
+                    ) {
                         focusedField.wrappedValue = nil
                         Task {
                             await viewModel.refreshHealth()
                             await viewModel.refreshAgents()
                         }
-                    } label: {
-                        HStack(spacing: 8) {
-                            if viewModel.isLoadingAgents {
-                                ProgressView()
-                                    .controlSize(.small)
-                            }
-                            Text("同步 Agent")
-                        }
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(ACPTheme.accent)
-                    .foregroundStyle(Color.black)
 
                     Text("\(viewModel.availableAgents.count) agent\(viewModel.availableAgents.count == 1 ? "" : "s")")
-                        .font(.caption.monospaced())
+                        .font(ACPFont.mono(11))
                         .foregroundStyle(ACPTheme.softText)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 7)
-                        .background(ACPTheme.ink.opacity(0.36))
-                        .clipShape(Capsule())
 
                     Spacer()
                 }
@@ -264,22 +226,15 @@ struct ACPComposerSection: View {
                 }
 
                 HStack {
-                    Button {
+                    ACPTUIButton(
+                        title: "开始执行",
+                        isLoading: viewModel.isSubmitting,
+                        isDisabled: viewModel.isSubmitting,
+                        tone: .success
+                    ) {
                         focusedField.wrappedValue = nil
                         Task { await viewModel.submitPrompt() }
-                    } label: {
-                        HStack(spacing: 8) {
-                            if viewModel.isSubmitting {
-                                ProgressView()
-                                    .controlSize(.small)
-                            }
-                            Text("开始执行")
-                        }
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(ACPTheme.accent)
-                    .foregroundStyle(Color.black)
-                    .disabled(viewModel.isSubmitting)
 
                     Spacer()
 
@@ -303,6 +258,7 @@ struct ACPComposerSection: View {
 struct ACPTaskListSection: View {
     @ObservedObject var viewModel: ACPConsoleViewModel
     var focusedField: FocusState<ACPConsoleFocusField?>.Binding
+    var onSelectTask: (() -> Void)? = nil
     @State private var selectedFilter: ACPTaskQueueFilter = .all
     @State private var queueSearch = ""
     @State private var selectedSort: ACPTaskQueueSort = .newest
@@ -354,6 +310,7 @@ struct ACPTaskListSection: View {
                         Button {
                             focusedField.wrappedValue = nil
                             viewModel.selectTask(task.id)
+                            onSelectTask?()
                             Task { await viewModel.refreshTask(taskID: task.id) }
                         } label: {
                             ACPTaskRow(

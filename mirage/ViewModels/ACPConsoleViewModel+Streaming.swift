@@ -7,6 +7,7 @@ extension ACPConsoleViewModel {
         var detail = detailFromStore(taskID: taskID) ?? ACPTaskDetailState(
             task: ACPTask(
                 id: taskID,
+                sessionId: "",
                 agent: configuration.selectedAgent,
                 prompt: "",
                 cwd: configuration.trimmedCWD,

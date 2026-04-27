@@ -32,56 +32,57 @@ private extension Color {
 
 enum ACPTheme {
     static let ink = Color.acpAdaptive(
-        light: ACPRGB(0.91, 0.88, 0.78),
-        dark: ACPRGB(0.015, 0.018, 0.016)
+        light: ACPRGB(0.922, 0.922, 0.902),
+        dark: ACPRGB(0.145, 0.145, 0.145)
     )
     static let canvas = Color.acpAdaptive(
-        light: ACPRGB(0.96, 0.94, 0.86),
-        dark: ACPRGB(0.035, 0.041, 0.036)
+        light: ACPRGB(0.961, 0.961, 0.941),
+        dark: ACPRGB(0.110, 0.110, 0.110)
     )
     static let panel = Color.acpAdaptive(
-        light: ACPRGB(0.985, 0.965, 0.89),
-        dark: ACPRGB(0.071, 0.080, 0.070)
+        light: ACPRGB(0.922, 0.922, 0.902),
+        dark: ACPRGB(0.145, 0.145, 0.145)
     )
     static let panelElevated = Color.acpAdaptive(
-        light: ACPRGB(0.93, 0.90, 0.79),
-        dark: ACPRGB(0.102, 0.114, 0.099)
+        light: ACPRGB(0.875, 0.875, 0.843),
+        dark: ACPRGB(0.192, 0.192, 0.192)
     )
     static let line = Color.acpAdaptive(
-        light: ACPRGB(0.08, 0.07, 0.04, 0.12),
-        dark: ACPRGB(1, 1, 1, 0.085)
+        light: ACPRGB(0.45, 0.43, 0.37, 0.36),
+        dark: ACPRGB(1, 1, 1, 0.16)
     )
-    static let accent = Color(red: 0.92, green: 0.76, blue: 0.47)
-    static let accentSoft = Color(red: 0.70, green: 0.95, blue: 0.68)
-    static let good = Color(red: 0.57, green: 0.88, blue: 0.51)
-    static let warn = Color(red: 1.0, green: 0.73, blue: 0.33)
-    static let danger = Color(red: 1.0, green: 0.42, blue: 0.38)
-    static let cyan = Color(red: 0.45, green: 0.88, blue: 0.92)
+    static let accent = Color.acpAdaptive(
+        light: ACPRGB(0.41, 0.30, 0.12),
+        dark: ACPRGB(0.93, 0.76, 0.47)
+    )
+    static let accentSoft = Color.acpAdaptive(
+        light: ACPRGB(0.25, 0.45, 0.22),
+        dark: ACPRGB(0.70, 0.95, 0.68)
+    )
+    static let good = Color.acpAdaptive(
+        light: ACPRGB(0.20, 0.45, 0.18),
+        dark: ACPRGB(0.57, 0.88, 0.51)
+    )
+    static let warn = Color.acpAdaptive(
+        light: ACPRGB(0.63, 0.37, 0.08),
+        dark: ACPRGB(1.0, 0.73, 0.33)
+    )
+    static let danger = Color.acpAdaptive(
+        light: ACPRGB(0.68, 0.18, 0.14),
+        dark: ACPRGB(1.0, 0.42, 0.38)
+    )
+    static let cyan = Color.acpAdaptive(
+        light: ACPRGB(0.13, 0.43, 0.47),
+        dark: ACPRGB(0.45, 0.88, 0.92)
+    )
     static let text = Color.acpAdaptive(
-        light: ACPRGB(0.13, 0.12, 0.08),
-        dark: ACPRGB(0.96, 0.95, 0.88)
+        light: ACPRGB(0.102, 0.102, 0.102),
+        dark: ACPRGB(0.937, 0.937, 0.937)
     )
     static let mutedText = text.opacity(0.68)
     static let softText = text.opacity(0.46)
 
-    static let heroGradient = LinearGradient(
-        colors: [
-            Color.acpAdaptive(light: ACPRGB(1.0, 0.94, 0.74), dark: ACPRGB(0.15, 0.18, 0.13)),
-            Color.acpAdaptive(light: ACPRGB(0.95, 0.91, 0.80), dark: ACPRGB(0.06, 0.075, 0.061)),
-            Color.acpAdaptive(light: ACPRGB(0.87, 0.83, 0.71), dark: ACPRGB(0.025, 0.030, 0.026))
-        ],
-        startPoint: .topLeading,
-        endPoint: .bottomTrailing
-    )
-
-    static let panelGradient = LinearGradient(
-        colors: [
-            Color.acpAdaptive(light: ACPRGB(1, 1, 1, 0.36), dark: ACPRGB(1, 1, 1, 0.050)),
-            Color.acpAdaptive(light: ACPRGB(1, 1, 1, 0.08), dark: ACPRGB(1, 1, 1, 0.018))
-        ],
-        startPoint: .topLeading,
-        endPoint: .bottomTrailing
-    )
+    static let panelGradient = LinearGradient(colors: [panel, panel], startPoint: .top, endPoint: .bottom)
 
     static func elevated(for tone: ACPEventTone) -> Color {
         color(for: tone).opacity(0.16)
@@ -100,6 +101,12 @@ enum ACPTheme {
         case .error:
             return danger
         }
+    }
+}
+
+enum ACPFont {
+    static func mono(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        .system(size: size, weight: weight, design: .monospaced)
     }
 }
 
@@ -134,18 +141,9 @@ struct ACPPageBanner: View {
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            ZStack {
-                ACPTheme.panel
-                ACPTheme.panelGradient
-            }
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .stroke(ACPTheme.line, lineWidth: 1)
-        )
-        .shadow(color: Color.black.opacity(0.14), radius: 18, x: 0, y: 12)
+        .background(ACPTheme.panel.opacity(0.42))
+        .overlay(alignment: .top) { Rectangle().fill(ACPTheme.line).frame(height: 1) }
+        .overlay(alignment: .bottom) { Rectangle().fill(ACPTheme.line).frame(height: 1) }
     }
 }
 
@@ -398,14 +396,12 @@ struct ACPModulePanel<Content: View>: View {
         ACPPanel {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .top, spacing: 12) {
-                    ACPIconTile(icon: module.icon, tone: module.tone)
-
                     VStack(alignment: .leading, spacing: 4) {
                         Text(module.title)
-                            .font(.headline.weight(.bold))
+                            .font(ACPFont.mono(13, weight: .semibold))
                             .foregroundStyle(ACPTheme.text)
                         Text(module.summary)
-                            .font(.caption)
+                            .font(ACPFont.mono(11))
                             .foregroundStyle(ACPTheme.softText)
                     }
                     Spacer()
@@ -434,18 +430,9 @@ struct ACPPanel<Content: View>: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            ZStack {
-                ACPTheme.panel
-                ACPTheme.panelGradient
-            }
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .stroke(ACPTheme.line, lineWidth: 1)
-        )
-        .shadow(color: Color.black.opacity(0.22), radius: 24, x: 0, y: 18)
+        .background(ACPTheme.panel.opacity(0.42))
+        .overlay(alignment: .top) { Rectangle().fill(ACPTheme.line).frame(height: 1) }
+        .overlay(alignment: .bottom) { Rectangle().fill(ACPTheme.line).frame(height: 1) }
     }
 }
 
@@ -456,19 +443,16 @@ struct ACPField<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
-                .font(.caption2.monospaced().weight(.bold))
+                .font(ACPFont.mono(11, weight: .medium))
                 .foregroundStyle(ACPTheme.softText)
                 .textCase(.uppercase)
             content
                 .padding(.horizontal, 14)
-                .padding(.vertical, 12)
-                .background(ACPTheme.ink.opacity(0.68))
+                .padding(.vertical, 10)
+                .background(ACPTheme.ink.opacity(0.60))
                 .foregroundStyle(ACPTheme.text)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(ACPTheme.line, lineWidth: 1)
-                )
+                .overlay(alignment: .top) { Rectangle().fill(ACPTheme.line.opacity(0.7)).frame(height: 1) }
+                .overlay(alignment: .bottom) { Rectangle().fill(ACPTheme.line.opacity(0.7)).frame(height: 1) }
         }
     }
 }
@@ -480,10 +464,10 @@ struct ACPSectionTitle: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(title)
-                .font(.subheadline.weight(.semibold))
+                .font(ACPFont.mono(13, weight: .semibold))
                 .foregroundStyle(ACPTheme.text)
             Text(subtitle)
-                .font(.caption)
+                .font(ACPFont.mono(11))
                 .foregroundStyle(ACPTheme.softText)
         }
     }
@@ -509,12 +493,9 @@ struct ACPConversationBubble<Content: View>: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(ACPTheme.ink.opacity(0.62))
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(ACPTheme.line, lineWidth: 1)
-        )
+        .background(ACPTheme.ink.opacity(0.48))
+        .overlay(alignment: .top) { Rectangle().fill(ACPTheme.line.opacity(0.7)).frame(height: 1) }
+        .overlay(alignment: .bottom) { Rectangle().fill(ACPTheme.line.opacity(0.7)).frame(height: 1) }
     }
 }
 
@@ -593,12 +574,8 @@ struct ACPTaskRow: View {
         }
         .padding(15)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(isSelected ? ACPTheme.accent.opacity(0.13) : ACPTheme.panelElevated.opacity(0.82))
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(isSelected ? ACPTheme.accent.opacity(0.58) : ACPTheme.line, lineWidth: 1)
-        )
+        .background(isSelected ? ACPTheme.accent.opacity(0.08) : Color.clear)
+        .overlay(alignment: .top) { Rectangle().fill(ACPTheme.line.opacity(0.55)).frame(height: 1) }
     }
 
     private var statusColor: Color {
@@ -615,12 +592,15 @@ struct ACPStatusPill: View {
 
     var body: some View {
         Text(status.localizedACPStatus)
-            .font(.caption.monospaced().weight(.bold))
+            .font(ACPFont.mono(11, weight: .bold))
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
-            .foregroundStyle(Color.black.opacity(0.78))
-            .background(status.acpStatusColor)
-            .clipShape(Capsule())
+            .foregroundStyle(status.acpStatusColor)
+            .background(status.acpStatusColor.opacity(0.10))
+            .overlay(
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .stroke(status.acpStatusColor.opacity(0.35), lineWidth: 1)
+            )
     }
 }
 
@@ -670,48 +650,25 @@ struct ACPTerminalBackdrop: View {
     var body: some View {
         ZStack {
             ACPTheme.canvas
-            RadialGradient(
-                colors: [
-                    ACPTheme.accent.opacity(0.20),
-                    ACPTheme.accent.opacity(0.05),
-                    .clear
-                ],
-                center: .topTrailing,
-                startRadius: 12,
-                endRadius: 430
-            )
-            RadialGradient(
-                colors: [
-                    ACPTheme.accentSoft.opacity(0.14),
-                    .clear
-                ],
-                center: .bottomLeading,
-                startRadius: 10,
-                endRadius: 360
-            )
-            TerminalGrid()
-                .opacity(0.26)
+            PaperNoise()
+                .opacity(0.18)
         }
     }
 }
 
-private struct TerminalGrid: View {
+private struct PaperNoise: View {
     var body: some View {
         Canvas { context, size in
-            let spacing: CGFloat = 22
-            var path = Path()
-
-            for x in stride(from: CGFloat.zero, through: size.width, by: spacing) {
-                path.move(to: CGPoint(x: x, y: 0))
-                path.addLine(to: CGPoint(x: x, y: size.height))
+            let step: CGFloat = 7
+            for x in stride(from: CGFloat.zero, through: size.width, by: step) {
+                for y in stride(from: CGFloat.zero, through: size.height, by: step) {
+                    let seed = Int(x * 13 + y * 17) % 9
+                    if seed == 0 || seed == 5 {
+                        let rect = CGRect(x: x, y: y, width: 1, height: 1)
+                        context.fill(Path(rect), with: .color(ACPTheme.text.opacity(seed == 0 ? 0.08 : 0.04)))
+                    }
+                }
             }
-
-            for y in stride(from: CGFloat.zero, through: size.height, by: spacing) {
-                path.move(to: CGPoint(x: 0, y: y))
-                path.addLine(to: CGPoint(x: size.width, y: y))
-            }
-
-            context.stroke(path, with: .color(ACPTheme.line.opacity(0.58)), lineWidth: 0.7)
         }
     }
 }
@@ -744,22 +701,19 @@ struct ACPMetricPill: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(label)
-                .font(.caption2.monospaced().weight(.bold))
+                .font(ACPFont.mono(10, weight: .bold))
                 .foregroundStyle(ACPTheme.softText)
                 .textCase(.uppercase)
             Text(value)
-                .font(.callout.monospaced().weight(.bold))
+                .font(ACPFont.mono(13, weight: .bold))
                 .foregroundStyle(tint)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .frame(minWidth: 86, alignment: .leading)
-        .background(ACPTheme.ink.opacity(0.56))
-        .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 15, style: .continuous)
-                .stroke(tint.opacity(0.20), lineWidth: 1)
-        )
+        .background(ACPTheme.ink.opacity(0.42))
+        .overlay(alignment: .top) { Rectangle().fill(tint.opacity(0.24)).frame(height: 1) }
+        .overlay(alignment: .bottom) { Rectangle().fill(ACPTheme.line.opacity(0.6)).frame(height: 1) }
     }
 }
 
@@ -770,13 +724,40 @@ struct ACPMiniChip: View {
 
     var body: some View {
         Label(text, systemImage: icon)
-            .font(.caption2.monospaced())
+            .font(ACPFont.mono(10))
             .foregroundStyle(tint)
             .lineLimit(1)
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
-            .background(Color.black.opacity(0.20))
-            .clipShape(Capsule())
+            .background(ACPTheme.ink.opacity(0.28))
+    }
+}
+
+struct ACPTUIButton: View {
+    let title: String
+    var isLoading = false
+    var isDisabled = false
+    var tone: ACPEventTone = .status
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Text("[")
+                    .foregroundStyle(isDisabled ? ACPTheme.line : ACPTheme.color(for: tone))
+                if isLoading {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+                Text(title)
+                    .foregroundStyle(isDisabled ? ACPTheme.softText : ACPTheme.color(for: tone))
+                Text("]")
+                    .foregroundStyle(isDisabled ? ACPTheme.line : ACPTheme.color(for: tone))
+            }
+            .font(ACPFont.mono(12, weight: .medium))
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
     }
 }
 

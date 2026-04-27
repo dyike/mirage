@@ -21,14 +21,33 @@ struct ACPGatewayClient: ACPGatewayServicing {
         return try JSONDecoder().decode(ACPAgentsResponse.self, from: data).agents
     }
 
+    func fetchTasks(config: ACPGatewayConfiguration) async throws -> [ACPTask] {
+        let sessions = try await fetchSessions(config: config).sorted(by: sortSessionByUpdate)
+        var turns: [ACPTask] = []
+        for acpSession in sessions {
+            let detail = try await fetchSessionDetail(id: acpSession.id, config: config)
+            turns.append(contentsOf: detail.turns)
+        }
+
+        return turns.sorted { lhs, rhs in
+            switch (lhs.updatedDate, rhs.updatedDate) {
+            case let (left?, right?):
+                return left > right
+            case (_?, nil):
+                return true
+            case (nil, _?):
+                return false
+            default:
+                return lhs.id > rhs.id
+            }
+        }
+    }
+
     func createTask(config: ACPGatewayConfiguration, prompt: String) async throws -> ACPTask {
-        let body = ACPTaskRequest(
-            agent: config.selectedAgent,
-            prompt: prompt,
-            cwd: config.trimmedCWD.isEmpty ? nil : config.trimmedCWD
-        )
-        var request = try makeRequest(path: "/api/tasks", method: "POST", config: config)
-        request.httpBody = try JSONEncoder().encode(body)
+        let project = try await resolveProject(config: config)
+        let acpSession = try await resolveSession(project: project, prompt: prompt, config: config)
+        var request = try makeRequest(path: "/api/sessions/\(acpSession.id)/turns", method: "POST", config: config)
+        request.httpBody = try JSONEncoder().encode(ACPTurnRequest(prompt: prompt))
 
         let (data, response) = try await session.data(for: request)
         try validate(response: response, data: data)
@@ -36,14 +55,17 @@ struct ACPGatewayClient: ACPGatewayServicing {
     }
 
     func fetchTask(id: String, config: ACPGatewayConfiguration) async throws -> ACPTask {
-        let request = try makeRequest(path: "/api/tasks/\(id)", method: "GET", config: config)
-        let (data, response) = try await session.data(for: request)
-        try validate(response: response, data: data)
-        return try JSONDecoder().decode(ACPTask.self, from: data)
+        let (_, turn) = try await findTurn(id: id, config: config)
+        return turn
     }
 
     func approve(taskID: String, toolCallID: String, optionID: String, config: ACPGatewayConfiguration) async throws {
-        var request = try makeRequest(path: "/api/tasks/\(taskID)/approve", method: "POST", config: config)
+        let (sessionID, _) = try await findTurn(id: taskID, config: config)
+        var request = try makeRequest(
+            path: "/api/sessions/\(sessionID)/turns/\(taskID)/approve",
+            method: "POST",
+            config: config
+        )
         request.httpBody = try JSONEncoder().encode(ACPApproveRequest(toolCallId: toolCallID, optionId: optionID))
 
         let (data, response) = try await session.data(for: request)
@@ -54,8 +76,9 @@ struct ACPGatewayClient: ACPGatewayServicing {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
+                    let (sessionID, _) = try await findTurn(id: id, config: config)
                     var request = try makeRequest(
-                        path: "/api/tasks/\(id)/stream",
+                        path: "/api/sessions/\(sessionID)/turns/\(id)/stream",
                         method: "GET",
                         config: config,
                         accept: "text/event-stream",
@@ -107,6 +130,106 @@ struct ACPGatewayClient: ACPGatewayServicing {
         }
     }
 
+    private func resolveProject(config: ACPGatewayConfiguration) async throws -> ACPProject {
+        let projectPath = try await resolvedProjectPath(config: config)
+        let projects = try await fetchProjects(config: config)
+        if let existing = projects.first(where: { $0.path == projectPath }) {
+            return existing
+        }
+
+        let name = URL(fileURLWithPath: projectPath).lastPathComponent
+        var request = try makeRequest(path: "/api/projects", method: "POST", config: config)
+        request.httpBody = try JSONEncoder().encode(
+            ACPProjectRequest(name: name.isEmpty ? "Home" : name, path: projectPath)
+        )
+
+        let (data, response) = try await session.data(for: request)
+        try validate(response: response, data: data)
+        return try JSONDecoder().decode(ACPProject.self, from: data)
+    }
+
+    private func resolvedProjectPath(config: ACPGatewayConfiguration) async throws -> String {
+        let cwd = config.trimmedCWD
+        if cwd.isEmpty == false {
+            return cwd
+        }
+
+        let request = try makeRequest(path: "/api/workdir", method: "GET", config: config)
+        let (data, response) = try await session.data(for: request)
+        try validate(response: response, data: data)
+        return try JSONDecoder().decode(ACPWorkdirResponse.self, from: data).workdir
+    }
+
+    private func fetchProjects(config: ACPGatewayConfiguration) async throws -> [ACPProject] {
+        let request = try makeRequest(path: "/api/projects", method: "GET", config: config)
+        let (data, response) = try await session.data(for: request)
+        try validate(response: response, data: data)
+        return try JSONDecoder().decode(ACPProjectsResponse.self, from: data).projects
+    }
+
+    private func resolveSession(project: ACPProject, prompt: String, config: ACPGatewayConfiguration) async throws -> ACPSession {
+        let sessions = try await fetchSessions(projectID: project.id, config: config)
+        if let existing = sessions
+            .filter({ $0.agent == config.selectedAgent && $0.status != "cancelled" })
+            .sorted(by: sortSessionByUpdate)
+            .first {
+            return existing
+        }
+
+        var request = try makeRequest(path: "/api/sessions", method: "POST", config: config)
+        request.httpBody = try JSONEncoder().encode(
+            ACPSessionRequest(
+                projectId: project.id,
+                agent: config.selectedAgent,
+                title: String(prompt.prefix(80))
+            )
+        )
+
+        let (data, response) = try await session.data(for: request)
+        try validate(response: response, data: data)
+        return try JSONDecoder().decode(ACPSession.self, from: data)
+    }
+
+    private func fetchSessions(projectID: String? = nil, config: ACPGatewayConfiguration) async throws -> [ACPSession] {
+        let queryItems = projectID.map { [URLQueryItem(name: "projectId", value: $0)] } ?? []
+        let request = try makeRequest(path: "/api/sessions", method: "GET", config: config, queryItems: queryItems)
+        let (data, response) = try await session.data(for: request)
+        try validate(response: response, data: data)
+        return try JSONDecoder().decode(ACPSessionsResponse.self, from: data).sessions
+    }
+
+    private func fetchSessionDetail(id: String, config: ACPGatewayConfiguration) async throws -> ACPSessionDetail {
+        let request = try makeRequest(path: "/api/sessions/\(id)", method: "GET", config: config)
+        let (data, response) = try await session.data(for: request)
+        try validate(response: response, data: data)
+        return try JSONDecoder().decode(ACPSessionDetail.self, from: data)
+    }
+
+    private func findTurn(id: String, config: ACPGatewayConfiguration) async throws -> (sessionID: String, turn: ACPTask) {
+        let sessions = try await fetchSessions(config: config).sorted(by: sortSessionByUpdate)
+        for acpSession in sessions {
+            let detail = try await fetchSessionDetail(id: acpSession.id, config: config)
+            if let turn = detail.turns.first(where: { $0.id == id }) {
+                return (detail.id, turn)
+            }
+        }
+
+        throw ACPGatewayError.message("找不到运行记录: \(id)")
+    }
+
+    private func sortSessionByUpdate(_ lhs: ACPSession, _ rhs: ACPSession) -> Bool {
+        switch (lhs.updatedDate, rhs.updatedDate) {
+        case let (left?, right?):
+            return left > right
+        case (_?, nil):
+            return true
+        case (nil, _?):
+            return false
+        default:
+            return lhs.id > rhs.id
+        }
+    }
+
     private func decodeFrame(eventName: String?, dataLines: [String]) throws -> ACPStreamFrame? {
         guard let eventName, dataLines.isEmpty == false else {
             return nil
@@ -134,12 +257,32 @@ struct ACPGatewayClient: ACPGatewayServicing {
         path: String,
         method: String,
         config: ACPGatewayConfiguration,
+        queryItems: [URLQueryItem] = [],
         accept: String = "application/json",
         timeout: TimeInterval = 60,
         requiresAuth: Bool = true
     ) throws -> URLRequest {
-        guard let url = try resolvedBaseURL(from: config.trimmedBaseURL)?.appending(path: path) else {
+        guard let baseURL = try resolvedBaseURL(from: config.trimmedBaseURL) else {
             throw ACPGatewayError.message("网关地址不合法")
+        }
+
+        let cleanPath = path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        var url = baseURL
+        if cleanPath.isEmpty == false {
+            for component in cleanPath.split(separator: "/") {
+                url.append(path: String(component))
+            }
+        }
+
+        if queryItems.isEmpty == false {
+            guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+                throw ACPGatewayError.message("网关地址不合法")
+            }
+            components.queryItems = queryItems
+            guard let resolvedURL = components.url else {
+                throw ACPGatewayError.message("网关地址不合法")
+            }
+            url = resolvedURL
         }
 
         var request = URLRequest(url: url)

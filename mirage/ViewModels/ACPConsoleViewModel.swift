@@ -41,6 +41,7 @@ final class ACPConsoleViewModel: ObservableObject {
         hasLoaded = true
         await refreshHealth()
         await refreshAgents()
+        await refreshTasks()
     }
 
     func refreshHealth() async {
@@ -65,6 +66,32 @@ final class ACPConsoleViewModel: ObservableObject {
             lastErrorMessage = nil
         } catch {
             availableAgents = []
+            lastErrorMessage = readableMessage(for: error)
+        }
+    }
+
+    func refreshTasks() async {
+        do {
+            let fetchedTasks = try await service.fetchTasks(config: configuration)
+            tasks = fetchedTasks
+            for task in fetchedTasks {
+                if var detail = taskDetails[task.id] {
+                    detail.task = task
+                    taskDetails[task.id] = detail
+                } else {
+                    taskDetails[task.id] = ACPTaskDetailState(task: task)
+                }
+
+                if task.status == "pending" || task.status == "running" {
+                    startStreaming(taskID: task.id)
+                }
+            }
+
+            if selectedTaskID == nil {
+                selectedTaskID = fetchedTasks.first?.id
+            }
+            lastErrorMessage = nil
+        } catch {
             lastErrorMessage = readableMessage(for: error)
         }
     }

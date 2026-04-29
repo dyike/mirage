@@ -10,6 +10,12 @@ final class ACPConsoleViewModel: ObservableObject {
     @Published var configuration: ACPGatewayConfiguration {
         didSet { saveConfiguration() }
     }
+    @Published var gatewayInfo: ACPGatewayInfo?
+    @Published var systemInfo: ACPSystemInfo?
+    @Published var agentDetails: [ACPAgentDetail] = []
+    @Published var projects: [ACPProject] = []
+    @Published var sessions: [ACPSession] = []
+    @Published var fileBrowser: ACPFilesResponse?
     @Published var availableAgents: [String] = []
     @Published var prompt = ""
     @Published var tasks: [ACPTask] = []
@@ -17,6 +23,7 @@ final class ACPConsoleViewModel: ObservableObject {
     @Published var isLoadingAgents = false
     @Published var isSubmitting = false
     @Published var lastErrorMessage: String?
+    @Published var agentsRefreshErrorMessage: String?
     @Published private(set) var hasLoaded = false
     @Published var selectedTaskID: String?
     @Published var healthState: ACPHealthState = .idle
@@ -40,8 +47,12 @@ final class ACPConsoleViewModel: ObservableObject {
         guard hasLoaded == false else { return }
         hasLoaded = true
         await refreshHealth()
-        await refreshAgents()
-        await refreshTasks()
+        await refreshGatewayInfo()
+        await refreshSystemInfo()
+        await refreshAgents(showsError: false)
+        await refreshProjects()
+        await refreshSessions()
+        await refreshTasks(showsError: false)
     }
 
     func refreshHealth() async {
@@ -53,24 +64,53 @@ final class ACPConsoleViewModel: ObservableObject {
         }
     }
 
-    func refreshAgents() async {
+    func refreshAgents(showsError: Bool = true) async {
         isLoadingAgents = true
         defer { isLoadingAgents = false }
 
         do {
-            let agents = try await service.fetchAgents(config: configuration)
-            availableAgents = agents
-            if agents.contains(configuration.selectedAgent) == false {
-                configuration.selectedAgent = agents.first ?? ""
+            let details = try await service.fetchAgentDetails(config: configuration)
+            agentDetails = details
+            availableAgents = details.map(\.id)
+            if availableAgents.contains(configuration.selectedAgent) == false {
+                configuration.selectedAgent = availableAgents.first ?? ""
             }
+            agentsRefreshErrorMessage = nil
             lastErrorMessage = nil
         } catch {
-            availableAgents = []
-            lastErrorMessage = readableMessage(for: error)
+            if case .error = healthState {
+                agentDetails = []
+                availableAgents = []
+                if configuration.selectedAgent.isEmpty == false {
+                    configuration.selectedAgent = ""
+                }
+            }
+            agentsRefreshErrorMessage = readableMessage(for: error)
+            if showsError {
+                lastErrorMessage = agentsRefreshErrorMessage
+            }
         }
     }
 
-    func refreshTasks() async {
+    func refreshGatewayInfo() async {
+        do {
+            gatewayInfo = try await service.fetchGatewayInfo(config: configuration)
+            lastErrorMessage = nil
+        } catch {
+            gatewayInfo = nil
+        }
+    }
+
+    func refreshSystemInfo() async {
+        do {
+            systemInfo = try await service.fetchSystemInfo(config: configuration)
+            lastErrorMessage = nil
+        } catch {
+            systemInfo = nil
+        }
+    }
+
+    func refreshTasks(showsError: Bool = true) async {
         do {
             let fetchedTasks = try await service.fetchTasks(config: configuration)
             tasks = fetchedTasks
@@ -90,6 +130,151 @@ final class ACPConsoleViewModel: ObservableObject {
             if selectedTaskID == nil {
                 selectedTaskID = fetchedTasks.first?.id
             }
+            lastErrorMessage = nil
+        } catch {
+            if showsError {
+                lastErrorMessage = readableMessage(for: error)
+            }
+        }
+    }
+
+    func refreshProjects() async {
+        do {
+            projects = try await service.fetchProjects(config: configuration)
+            lastErrorMessage = nil
+        } catch {
+            projects = []
+        }
+    }
+
+    func createProject(name: String, path: String) async {
+        let trimmedPath = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmedPath.isEmpty == false else {
+            lastErrorMessage = "请输入项目路径"
+            return
+        }
+
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            let project = try await service.createProject(
+                ACPProjectRequest(
+                    name: trimmedName.isEmpty ? URL(fileURLWithPath: trimmedPath).lastPathComponent : trimmedName,
+                    path: trimmedPath
+                ),
+                config: configuration
+            )
+            projects.insert(project, at: 0)
+            configuration.cwd = project.path
+            lastErrorMessage = nil
+        } catch {
+            lastErrorMessage = readableMessage(for: error)
+        }
+    }
+
+    func deleteProject(_ projectID: String) async {
+        do {
+            try await service.deleteProject(id: projectID, config: configuration)
+            projects.removeAll { $0.id == projectID }
+            if sessions.contains(where: { $0.projectId == projectID }) {
+                await refreshSessions()
+                await refreshTasks()
+            }
+            lastErrorMessage = nil
+        } catch {
+            lastErrorMessage = readableMessage(for: error)
+        }
+    }
+
+    func refreshSessions(projectID: String? = nil) async {
+        do {
+            sessions = try await service.fetchSessions(projectID: projectID, config: configuration)
+            lastErrorMessage = nil
+        } catch {
+            sessions = []
+        }
+    }
+
+    func deleteSession(_ sessionID: String) async {
+        do {
+            try await service.deleteSession(id: sessionID, config: configuration)
+            sessions.removeAll { $0.id == sessionID }
+            tasks.removeAll { $0.sessionId == sessionID }
+            if selectedTaskID.flatMap({ selectedID in tasks.first(where: { $0.id == selectedID }) }) == nil {
+                selectedTaskID = tasks.first?.id
+            }
+            lastErrorMessage = nil
+        } catch {
+            lastErrorMessage = readableMessage(for: error)
+        }
+    }
+
+    func cancelSession(_ sessionID: String) async {
+        do {
+            _ = try await service.cancelSession(id: sessionID, config: configuration)
+            await refreshSessions()
+            await refreshTasks()
+            lastErrorMessage = nil
+        } catch {
+            lastErrorMessage = readableMessage(for: error)
+        }
+    }
+
+    func addAgent(_ request: ACPAgentRequest) async {
+        do {
+            let agent = try await service.addAgent(request, config: configuration)
+            upsertAgent(agent)
+            lastErrorMessage = nil
+        } catch {
+            lastErrorMessage = readableMessage(for: error)
+        }
+    }
+
+    func updateAgent(id: String, request: ACPAgentRequest) async {
+        do {
+            let agent = try await service.updateAgent(id: id, request: request, config: configuration)
+            upsertAgent(agent)
+            lastErrorMessage = nil
+        } catch {
+            lastErrorMessage = readableMessage(for: error)
+        }
+    }
+
+    func deleteAgent(_ agentID: String) async {
+        do {
+            try await service.deleteAgent(id: agentID, config: configuration)
+            agentDetails.removeAll { $0.id == agentID }
+            availableAgents.removeAll { $0 == agentID }
+            if configuration.selectedAgent == agentID {
+                configuration.selectedAgent = availableAgents.first ?? ""
+            }
+            lastErrorMessage = nil
+        } catch {
+            lastErrorMessage = readableMessage(for: error)
+        }
+    }
+
+    func restartAgent(_ agentID: String) async {
+        do {
+            _ = try await service.restartAgent(id: agentID, config: configuration)
+            await refreshAgents()
+            lastErrorMessage = nil
+        } catch {
+            lastErrorMessage = readableMessage(for: error)
+        }
+    }
+
+    func browse(path: String? = nil, dirsOnly: Bool = true) async {
+        do {
+            fileBrowser = try await service.browse(path: path, dirsOnly: dirsOnly, config: configuration)
+            lastErrorMessage = nil
+        } catch {
+            lastErrorMessage = readableMessage(for: error)
+        }
+    }
+
+    func fetchProjectFiles(projectID: String, path: String = "") async {
+        do {
+            fileBrowser = try await service.fetchProjectFiles(projectID: projectID, path: path, config: configuration)
             lastErrorMessage = nil
         } catch {
             lastErrorMessage = readableMessage(for: error)
@@ -118,6 +303,7 @@ final class ACPConsoleViewModel: ObservableObject {
             prompt = ""
             lastErrorMessage = nil
             startStreaming(taskID: task.id)
+            await refreshAgents()
         } catch {
             lastErrorMessage = readableMessage(for: error)
         }
@@ -198,6 +384,36 @@ final class ACPConsoleViewModel: ObservableObject {
         taskDetails[taskID] = detail
     }
 
+    func cancelTask(_ taskID: String) async {
+        do {
+            _ = try await service.cancelTask(taskID: taskID, config: configuration)
+            await refreshTask(taskID: taskID)
+            lastErrorMessage = nil
+        } catch {
+            lastErrorMessage = readableMessage(for: error)
+        }
+    }
+
+    func refreshTaskEvents(taskID: String) async {
+        do {
+            let events = try await service.fetchTaskEvents(taskID: taskID, config: configuration)
+            guard var detail = detailFromStore(taskID: taskID) else { return }
+            detail.eventLog = events.compactMap { event in
+                ACPEventLogItem(
+                    timestamp: event.date ?? Date(),
+                    channel: event.type,
+                    title: event.type,
+                    body: event.data.prettyPrinted,
+                    tone: tone(forBufferedEventType: event.type)
+                )
+            }
+            taskDetails[taskID] = detail
+            lastErrorMessage = nil
+        } catch {
+            lastErrorMessage = readableMessage(for: error)
+        }
+    }
+
     func clearError() {
         lastErrorMessage = nil
     }
@@ -225,5 +441,30 @@ final class ACPConsoleViewModel: ObservableObject {
         }
 
         return error.localizedDescription
+    }
+
+    private func tone(forBufferedEventType type: String) -> ACPEventTone {
+        switch type {
+        case "permission":
+            return .tool
+        case "status":
+            return .status
+        case "event":
+            return .thinking
+        default:
+            return .status
+        }
+    }
+
+    private func upsertAgent(_ agent: ACPAgentDetail) {
+        if let index = agentDetails.firstIndex(where: { $0.id == agent.id }) {
+            agentDetails[index] = agent
+        } else {
+            agentDetails.append(agent)
+        }
+        availableAgents = agentDetails.map(\.id)
+        if configuration.selectedAgent.isEmpty {
+            configuration.selectedAgent = agent.id
+        }
     }
 }

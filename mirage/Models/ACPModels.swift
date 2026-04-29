@@ -19,24 +19,66 @@ struct ACPGatewayConfiguration: Codable, Equatable {
     }
 }
 
-struct ACPAgentsResponse: Decodable, Equatable {
-    let agents: [String]
-}
-
 struct ACPHealthResponse: Decodable, Equatable {
     let status: String
+}
+
+struct ACPGatewayInfo: Codable, Equatable {
+    let version: String
+    let startTime: String
+    let uptimeSec: Double
+    let connections: Int
+    let agents: Int
+}
+
+struct ACPSystemInfo: Codable, Equatable {
+    let goroutines: Int
+    let heapMB: Double
+    let allocMB: Double
+    let diskTotalGB: Double
+    let diskFreeGB: Double
+    let diskUsedPct: Double
 }
 
 struct ACPWorkdirResponse: Decodable, Equatable {
     let workdir: String
 }
 
-struct ACPProjectsResponse: Decodable, Equatable {
-    let projects: [ACPProject]
+struct ACPAgentsResponse: Decodable, Equatable {
+    let agents: [ACPAgentDetail]
 }
 
-struct ACPSessionsResponse: Decodable, Equatable {
-    let sessions: [ACPSession]
+struct ACPAgentDetail: Identifiable, Codable, Equatable {
+    let id: String
+    let name: String
+    let command: String
+    let args: [String]
+    let status: String
+    let activeTurns: Int
+    let totalSessions: Int
+    let totalTurns: Int
+}
+
+struct ACPAgentRequest: Encodable, Equatable {
+    let id: String
+    let name: String
+    let command: String
+    let args: [String]
+}
+
+struct ACPFilesResponse: Decodable, Equatable {
+    let path: String
+    let parent: String?
+    let files: [ACPFileEntry]
+}
+
+struct ACPFileEntry: Identifiable, Codable, Equatable {
+    let name: String
+    let path: String
+    let isDir: Bool
+    let modTime: String
+
+    var id: String { path }
 }
 
 struct ACPProject: Identifiable, Codable, Equatable {
@@ -49,6 +91,10 @@ struct ACPProject: Identifiable, Codable, Equatable {
 struct ACPProjectRequest: Encodable, Equatable {
     let name: String
     let path: String
+}
+
+struct ACPProjectsResponse: Decodable, Equatable {
+    let projects: [ACPProject]
 }
 
 struct ACPSession: Identifiable, Codable, Equatable {
@@ -82,6 +128,10 @@ struct ACPSessionRequest: Encodable, Equatable {
     let projectId: String
     let agent: String
     let title: String?
+}
+
+struct ACPSessionsResponse: Decodable, Equatable {
+    let sessions: [ACPSession]
 }
 
 struct ACPTurnRequest: Encodable, Equatable {
@@ -145,6 +195,50 @@ struct ACPApproveRequest: Encodable, Equatable {
 
 struct ACPStatusResponse: Decodable, Equatable {
     let status: String
+}
+
+struct ACPTurnsResponse: Decodable, Equatable {
+    let turns: [ACPTask]
+}
+
+struct ACPTurnFilter: Equatable {
+    var status: String?
+    var agent: String?
+    var sessionID: String?
+    var limit: Int?
+
+    var queryItems: [URLQueryItem] {
+        var items: [URLQueryItem] = []
+        if let status, status.isEmpty == false {
+            items.append(URLQueryItem(name: "status", value: status))
+        }
+        if let agent, agent.isEmpty == false {
+            items.append(URLQueryItem(name: "agent", value: agent))
+        }
+        if let sessionID, sessionID.isEmpty == false {
+            items.append(URLQueryItem(name: "sessionId", value: sessionID))
+        }
+        if let limit {
+            items.append(URLQueryItem(name: "limit", value: "\(limit)"))
+        }
+        return items
+    }
+}
+
+struct ACPBufferedEventsResponse: Decodable, Equatable {
+    let events: [ACPBufferedEvent]
+}
+
+struct ACPBufferedEvent: Identifiable, Codable, Equatable {
+    let time: String
+    let type: String
+    let data: ACPJSONValue
+
+    var id: String { "\(time)-\(type)" }
+
+    var date: Date? {
+        ACPDateParser.parse(time)
+    }
 }
 
 struct ACPStreamEvent: Codable, Equatable {

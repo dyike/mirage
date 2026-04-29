@@ -8,68 +8,179 @@ struct ACPGatewayClient: ACPGatewayServicing {
     }
 
     func fetchHealth(config: ACPGatewayConfiguration) async throws -> ACPHealthResponse {
-        let request = try makeRequest(path: "/healthz", method: "GET", config: config, requiresAuth: false)
-        let (data, response) = try await session.data(for: request)
-        try validate(response: response, data: data)
-        return try JSONDecoder().decode(ACPHealthResponse.self, from: data)
+        try await get("/healthz", config: config, requiresAuth: false)
+    }
+
+    func fetchGatewayInfo(config: ACPGatewayConfiguration) async throws -> ACPGatewayInfo {
+        try await get("/api/info", config: config)
+    }
+
+    func fetchSystemInfo(config: ACPGatewayConfiguration) async throws -> ACPSystemInfo {
+        try await get("/api/system", config: config)
+    }
+
+    func fetchAgentDetails(config: ACPGatewayConfiguration) async throws -> [ACPAgentDetail] {
+        let response: ACPAgentsResponse = try await get("/api/agents", config: config)
+        return response.agents
     }
 
     func fetchAgents(config: ACPGatewayConfiguration) async throws -> [String] {
-        let request = try makeRequest(path: "/api/agents", method: "GET", config: config)
-        let (data, response) = try await session.data(for: request)
-        try validate(response: response, data: data)
-        return try JSONDecoder().decode(ACPAgentsResponse.self, from: data).agents
+        try await fetchAgentDetails(config: config).map(\.id)
+    }
+
+    func fetchAgent(id: String, config: ACPGatewayConfiguration) async throws -> ACPAgentDetail {
+        try await get("/api/agents/\(id)", config: config)
+    }
+
+    func addAgent(_ agent: ACPAgentRequest, config: ACPGatewayConfiguration) async throws -> ACPAgentDetail {
+        try await send("/api/agents", method: "POST", body: agent, config: config)
+    }
+
+    func updateAgent(id: String, request: ACPAgentRequest, config: ACPGatewayConfiguration) async throws -> ACPAgentDetail {
+        try await send("/api/agents/\(id)", method: "PUT", body: request, config: config)
+    }
+
+    func deleteAgent(id: String, config: ACPGatewayConfiguration) async throws {
+        try await sendWithoutBody("/api/agents/\(id)", method: "DELETE", config: config)
+    }
+
+    func restartAgent(id: String, config: ACPGatewayConfiguration) async throws -> ACPStatusResponse {
+        try await sendEmpty("/api/agents/\(id)/restart", method: "POST", config: config)
+    }
+
+    func fetchWorkdir(config: ACPGatewayConfiguration) async throws -> String {
+        let response: ACPWorkdirResponse = try await get("/api/workdir", config: config)
+        return response.workdir
+    }
+
+    func fetchFiles(path: String = "", config: ACPGatewayConfiguration) async throws -> ACPFilesResponse {
+        try await get(
+            "/api/files",
+            config: config,
+            queryItems: [URLQueryItem(name: "path", value: path)]
+        )
+    }
+
+    func browse(path: String? = nil, dirsOnly: Bool = false, config: ACPGatewayConfiguration) async throws -> ACPFilesResponse {
+        var queryItems: [URLQueryItem] = []
+        if let path, path.isEmpty == false {
+            queryItems.append(URLQueryItem(name: "path", value: path))
+        }
+        if dirsOnly {
+            queryItems.append(URLQueryItem(name: "dirs", value: "true"))
+        }
+        return try await get("/api/browse", config: config, queryItems: queryItems)
+    }
+
+    func fetchProjects(config: ACPGatewayConfiguration) async throws -> [ACPProject] {
+        let response: ACPProjectsResponse = try await get("/api/projects", config: config)
+        return response.projects
+    }
+
+    func createProject(_ request: ACPProjectRequest, config: ACPGatewayConfiguration) async throws -> ACPProject {
+        try await send("/api/projects", method: "POST", body: request, config: config)
+    }
+
+    func fetchProject(id: String, config: ACPGatewayConfiguration) async throws -> ACPProject {
+        try await get("/api/projects/\(id)", config: config)
+    }
+
+    func deleteProject(id: String, config: ACPGatewayConfiguration) async throws {
+        try await sendWithoutBody("/api/projects/\(id)", method: "DELETE", config: config)
+    }
+
+    func fetchProjectFiles(projectID: String, path: String = "", config: ACPGatewayConfiguration) async throws -> ACPFilesResponse {
+        try await get(
+            "/api/projects/\(projectID)/files",
+            config: config,
+            queryItems: [URLQueryItem(name: "path", value: path)]
+        )
+    }
+
+    func fetchSessions(projectID: String? = nil, config: ACPGatewayConfiguration) async throws -> [ACPSession] {
+        let queryItems = projectID.map { [URLQueryItem(name: "projectId", value: $0)] } ?? []
+        let response: ACPSessionsResponse = try await get("/api/sessions", config: config, queryItems: queryItems)
+        return response.sessions
+    }
+
+    func createSession(_ request: ACPSessionRequest, config: ACPGatewayConfiguration) async throws -> ACPSession {
+        try await send("/api/sessions", method: "POST", body: request, config: config)
+    }
+
+    func fetchSessionDetail(id: String, config: ACPGatewayConfiguration) async throws -> ACPSessionDetail {
+        try await get("/api/sessions/\(id)", config: config)
+    }
+
+    func deleteSession(id: String, config: ACPGatewayConfiguration) async throws {
+        try await sendWithoutBody("/api/sessions/\(id)", method: "DELETE", config: config)
+    }
+
+    func cancelSession(id: String, config: ACPGatewayConfiguration) async throws -> ACPStatusResponse {
+        try await sendEmpty("/api/sessions/\(id)/cancel", method: "POST", config: config)
+    }
+
+    func fetchTurns(filter: ACPTurnFilter, config: ACPGatewayConfiguration) async throws -> [ACPTask] {
+        let response: ACPTurnsResponse = try await get("/api/turns", config: config, queryItems: filter.queryItems)
+        return response.turns
     }
 
     func fetchTasks(config: ACPGatewayConfiguration) async throws -> [ACPTask] {
-        let sessions = try await fetchSessions(config: config).sorted(by: sortSessionByUpdate)
-        var turns: [ACPTask] = []
-        for acpSession in sessions {
-            let detail = try await fetchSessionDetail(id: acpSession.id, config: config)
-            turns.append(contentsOf: detail.turns)
-        }
-
-        return turns.sorted { lhs, rhs in
-            switch (lhs.updatedDate, rhs.updatedDate) {
-            case let (left?, right?):
-                return left > right
-            case (_?, nil):
-                return true
-            case (nil, _?):
-                return false
-            default:
-                return lhs.id > rhs.id
+        do {
+            return try await fetchTurns(filter: ACPTurnFilter(limit: 100), config: config)
+        } catch {
+            let sessions = try await fetchSessions(config: config).sorted(by: sortSessionByUpdate)
+            var turns: [ACPTask] = []
+            for acpSession in sessions {
+                let detail = try await fetchSessionDetail(id: acpSession.id, config: config)
+                turns.append(contentsOf: detail.turns)
             }
+            return sortedTurns(turns)
         }
     }
 
     func createTask(config: ACPGatewayConfiguration, prompt: String) async throws -> ACPTask {
         let project = try await resolveProject(config: config)
         let acpSession = try await resolveSession(project: project, prompt: prompt, config: config)
-        var request = try makeRequest(path: "/api/sessions/\(acpSession.id)/turns", method: "POST", config: config)
-        request.httpBody = try JSONEncoder().encode(ACPTurnRequest(prompt: prompt))
-
-        let (data, response) = try await session.data(for: request)
-        try validate(response: response, data: data)
-        return try JSONDecoder().decode(ACPTask.self, from: data)
+        return try await send(
+            "/api/sessions/\(acpSession.id)/turns",
+            method: "POST",
+            body: ACPTurnRequest(prompt: prompt),
+            config: config
+        )
     }
 
     func fetchTask(id: String, config: ACPGatewayConfiguration) async throws -> ACPTask {
+        let turns = try await fetchTurns(filter: ACPTurnFilter(limit: 200), config: config)
+        if let turn = turns.first(where: { $0.id == id }) {
+            return turn
+        }
+
         let (_, turn) = try await findTurn(id: id, config: config)
         return turn
     }
 
     func approve(taskID: String, toolCallID: String, optionID: String, config: ACPGatewayConfiguration) async throws {
         let (sessionID, _) = try await findTurn(id: taskID, config: config)
-        var request = try makeRequest(
-            path: "/api/sessions/\(sessionID)/turns/\(taskID)/approve",
+        let _: ACPStatusResponse = try await send(
+            "/api/sessions/\(sessionID)/turns/\(taskID)/approve",
             method: "POST",
+            body: ACPApproveRequest(toolCallId: toolCallID, optionId: optionID),
             config: config
         )
-        request.httpBody = try JSONEncoder().encode(ACPApproveRequest(toolCallId: toolCallID, optionId: optionID))
+    }
 
-        let (data, response) = try await session.data(for: request)
-        try validate(response: response, data: data)
+    func cancelTask(taskID: String, config: ACPGatewayConfiguration) async throws -> ACPStatusResponse {
+        let (sessionID, _) = try await findTurn(id: taskID, config: config)
+        return try await sendEmpty("/api/sessions/\(sessionID)/turns/\(taskID)/cancel", method: "POST", config: config)
+    }
+
+    func fetchTaskEvents(taskID: String, config: ACPGatewayConfiguration) async throws -> [ACPBufferedEvent] {
+        let (sessionID, _) = try await findTurn(id: taskID, config: config)
+        let response: ACPBufferedEventsResponse = try await get(
+            "/api/sessions/\(sessionID)/turns/\(taskID)/events",
+            config: config
+        )
+        return response.events
     }
 
     func streamTask(id: String, config: ACPGatewayConfiguration) -> AsyncThrowingStream<ACPStreamFrame, Error> {
@@ -77,14 +188,13 @@ struct ACPGatewayClient: ACPGatewayServicing {
             let task = Task {
                 do {
                     let (sessionID, _) = try await findTurn(id: id, config: config)
-                    var request = try makeRequest(
+                    let request = try makeRequest(
                         path: "/api/sessions/\(sessionID)/turns/\(id)/stream",
                         method: "GET",
                         config: config,
                         accept: "text/event-stream",
                         timeout: 60 * 60 * 24
                     )
-                    request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
 
                     let (bytes, response) = try await session.bytes(for: request)
                     try validate(response: response, data: Data())
@@ -130,6 +240,55 @@ struct ACPGatewayClient: ACPGatewayServicing {
         }
     }
 
+    private func get<T: Decodable>(
+        _ path: String,
+        config: ACPGatewayConfiguration,
+        queryItems: [URLQueryItem] = [],
+        requiresAuth: Bool = true
+    ) async throws -> T {
+        let request = try makeRequest(
+            path: path,
+            method: "GET",
+            config: config,
+            queryItems: queryItems,
+            requiresAuth: requiresAuth
+        )
+        let (data, response) = try await session.data(for: request)
+        try validate(response: response, data: data)
+        return try decode(T.self, from: data)
+    }
+
+    private func send<T: Decodable, Body: Encodable>(
+        _ path: String,
+        method: String,
+        body: Body,
+        config: ACPGatewayConfiguration
+    ) async throws -> T {
+        var request = try makeRequest(path: path, method: method, config: config)
+        request.httpBody = try JSONEncoder().encode(body)
+        let (data, response) = try await session.data(for: request)
+        try validate(response: response, data: data)
+        return try decode(T.self, from: data)
+    }
+
+    private func sendEmpty<T: Decodable>(
+        _ path: String,
+        method: String,
+        config: ACPGatewayConfiguration
+    ) async throws -> T {
+        var request = try makeRequest(path: path, method: method, config: config)
+        request.httpBody = Data()
+        let (data, response) = try await session.data(for: request)
+        try validate(response: response, data: data)
+        return try decode(T.self, from: data)
+    }
+
+    private func sendWithoutBody(_ path: String, method: String, config: ACPGatewayConfiguration) async throws {
+        let request = try makeRequest(path: path, method: method, config: config)
+        let (data, response) = try await session.data(for: request)
+        try validate(response: response, data: data)
+    }
+
     private func resolveProject(config: ACPGatewayConfiguration) async throws -> ACPProject {
         let projectPath = try await resolvedProjectPath(config: config)
         let projects = try await fetchProjects(config: config)
@@ -138,14 +297,10 @@ struct ACPGatewayClient: ACPGatewayServicing {
         }
 
         let name = URL(fileURLWithPath: projectPath).lastPathComponent
-        var request = try makeRequest(path: "/api/projects", method: "POST", config: config)
-        request.httpBody = try JSONEncoder().encode(
-            ACPProjectRequest(name: name.isEmpty ? "Home" : name, path: projectPath)
+        return try await createProject(
+            ACPProjectRequest(name: name.isEmpty ? "Home" : name, path: projectPath),
+            config: config
         )
-
-        let (data, response) = try await session.data(for: request)
-        try validate(response: response, data: data)
-        return try JSONDecoder().decode(ACPProject.self, from: data)
     }
 
     private func resolvedProjectPath(config: ACPGatewayConfiguration) async throws -> String {
@@ -154,17 +309,7 @@ struct ACPGatewayClient: ACPGatewayServicing {
             return cwd
         }
 
-        let request = try makeRequest(path: "/api/workdir", method: "GET", config: config)
-        let (data, response) = try await session.data(for: request)
-        try validate(response: response, data: data)
-        return try JSONDecoder().decode(ACPWorkdirResponse.self, from: data).workdir
-    }
-
-    private func fetchProjects(config: ACPGatewayConfiguration) async throws -> [ACPProject] {
-        let request = try makeRequest(path: "/api/projects", method: "GET", config: config)
-        let (data, response) = try await session.data(for: request)
-        try validate(response: response, data: data)
-        return try JSONDecoder().decode(ACPProjectsResponse.self, from: data).projects
+        return try await fetchWorkdir(config: config)
     }
 
     private func resolveSession(project: ACPProject, prompt: String, config: ACPGatewayConfiguration) async throws -> ACPSession {
@@ -176,36 +321,21 @@ struct ACPGatewayClient: ACPGatewayServicing {
             return existing
         }
 
-        var request = try makeRequest(path: "/api/sessions", method: "POST", config: config)
-        request.httpBody = try JSONEncoder().encode(
+        return try await createSession(
             ACPSessionRequest(
                 projectId: project.id,
                 agent: config.selectedAgent,
                 title: String(prompt.prefix(80))
-            )
+            ),
+            config: config
         )
-
-        let (data, response) = try await session.data(for: request)
-        try validate(response: response, data: data)
-        return try JSONDecoder().decode(ACPSession.self, from: data)
-    }
-
-    private func fetchSessions(projectID: String? = nil, config: ACPGatewayConfiguration) async throws -> [ACPSession] {
-        let queryItems = projectID.map { [URLQueryItem(name: "projectId", value: $0)] } ?? []
-        let request = try makeRequest(path: "/api/sessions", method: "GET", config: config, queryItems: queryItems)
-        let (data, response) = try await session.data(for: request)
-        try validate(response: response, data: data)
-        return try JSONDecoder().decode(ACPSessionsResponse.self, from: data).sessions
-    }
-
-    private func fetchSessionDetail(id: String, config: ACPGatewayConfiguration) async throws -> ACPSessionDetail {
-        let request = try makeRequest(path: "/api/sessions/\(id)", method: "GET", config: config)
-        let (data, response) = try await session.data(for: request)
-        try validate(response: response, data: data)
-        return try JSONDecoder().decode(ACPSessionDetail.self, from: data)
     }
 
     private func findTurn(id: String, config: ACPGatewayConfiguration) async throws -> (sessionID: String, turn: ACPTask) {
+        if let turn = try? await fetchTurns(filter: ACPTurnFilter(limit: 200), config: config).first(where: { $0.id == id }) {
+            return (turn.sessionId, turn)
+        }
+
         let sessions = try await fetchSessions(config: config).sorted(by: sortSessionByUpdate)
         for acpSession in sessions {
             let detail = try await fetchSessionDetail(id: acpSession.id, config: config)
@@ -215,6 +345,21 @@ struct ACPGatewayClient: ACPGatewayServicing {
         }
 
         throw ACPGatewayError.message("找不到运行记录: \(id)")
+    }
+
+    private func sortedTurns(_ turns: [ACPTask]) -> [ACPTask] {
+        turns.sorted { lhs, rhs in
+            switch (lhs.updatedDate, rhs.updatedDate) {
+            case let (left?, right?):
+                return left > right
+            case (_?, nil):
+                return true
+            case (nil, _?):
+                return false
+            default:
+                return lhs.id > rhs.id
+            }
+        }
     }
 
     private func sortSessionByUpdate(_ lhs: ACPSession, _ rhs: ACPSession) -> Bool {
@@ -319,6 +464,15 @@ struct ACPGatewayClient: ACPGatewayServicing {
             let message = String(data: data, encoding: .utf8)?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             throw ACPGatewayError.message(message?.isEmpty == false ? message! : "请求失败 (\(httpResponse.statusCode))")
+        }
+    }
+
+    private func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
+        do {
+            return try JSONDecoder().decode(T.self, from: data)
+        } catch {
+            let snippet = String(data: data, encoding: .utf8) ?? "<non-utf8>"
+            throw ACPGatewayError.message("响应解析失败: \(error.localizedDescription)\n\(snippet)")
         }
     }
 }

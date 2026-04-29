@@ -4,31 +4,10 @@ struct ContentView: View {
     @EnvironmentObject private var coordinator: AppCoordinator
 
     var body: some View {
-        TabView {
-            NavigationStack {
-                ACPConsoleView()
-            }
-            .tabItem {
-                Label("ACP", systemImage: "apple.terminal")
-            }
-
-            NavigationStack {
-                LinksView()
-            }
-            .tabItem {
-                Label("链接", systemImage: "display.2")
-            }
-
-            NavigationStack {
-                SettingsView()
-            }
-            .tabItem {
-                Label("设置", systemImage: "gear")
-            }
+        NavigationStack {
+            ACPConsoleView()
         }
         .tint(ACPTheme.accent)
-        .toolbarBackground(ACPTheme.canvas, for: .tabBar)
-        .toolbarBackground(.visible, for: .tabBar)
         .fullScreenCover(item: $coordinator.activeSession) { session in
             SessionContainer(session: session)
         }

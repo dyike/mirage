@@ -44,6 +44,109 @@ struct ACPWorkdirResponse: Decodable, Equatable {
     let workdir: String
 }
 
+struct ACPTokenkitOverview: Decodable, Equatable {
+    let sync: ACPTokenkitSyncStatus?
+    let totals: [String: ACPTokenUsageSummary]
+    let projects: [ACPTokenScopedUsage]
+    let sessions: [ACPTokenScopedUsage]
+    let timeline: [ACPTokenTimeBucket]
+    let records: [ACPTokenUsageRecord]
+    let codexStatus: ACPCodexStatusSnapshot?
+}
+
+struct ACPTokenkitSyncStatus: Decodable, Equatable {
+    let enabled: Bool
+    let running: Bool
+    let intervalSeconds: Double?
+    let lastStartedAt: String?
+    let lastFinishedAt: String?
+    let lastError: String?
+    let lastErrors: [String: String]?
+}
+
+struct ACPTokenkitScanResponse: Decodable, Equatable {
+    let target: String
+    let stats: [String: ACPTokenkitScanStats]
+}
+
+struct ACPTokenkitScanStats: Decodable, Equatable {
+    let filesScanned: Int
+    let recordsSeen: Int
+}
+
+struct ACPTokenUsageSummary: Decodable, Equatable {
+    let localDate: String?
+    let app: String?
+    let source: String?
+    let model: String?
+    let measurementMethod: String?
+    let inputTokens: Int
+    let outputTokens: Int
+    let cachedInputTokens: Int
+    let reasoningTokens: Int
+    let toolTokens: Int
+    let unsplitTokens: Int
+    let totalTokens: Int
+    let records: Int
+    let estimatedCostUsd: Double?
+}
+
+struct ACPTokenScopedUsage: Identifiable, Decodable, Equatable {
+    let id: String
+    let name: String?
+    let path: String?
+    let projectId: String?
+    let agent: String?
+    let match: String
+    let totals: ACPTokenUsageSummary
+}
+
+struct ACPTokenTimeBucket: Identifiable, Decodable, Equatable {
+    let localDate: String
+    let app: String?
+    let inputTokens: Int
+    let outputTokens: Int
+    let cachedInputTokens: Int
+    let reasoningTokens: Int
+    let toolTokens: Int
+    let unsplitTokens: Int
+    let totalTokens: Int
+    let records: Int
+    let estimatedCostUsd: Double?
+
+    var id: String { "\(localDate)-\(app ?? "unknown")" }
+}
+
+struct ACPTokenUsageRecord: Identifiable, Decodable, Equatable {
+    let id: Int?
+    let source: String
+    let app: String
+    let externalId: String
+    let startedAt: String
+    let localDate: String
+    let measurementMethod: String
+    let model: String?
+    let inputTokens: Int
+    let outputTokens: Int
+    let cachedInputTokens: Int
+    let reasoningTokens: Int
+    let toolTokens: Int
+    let unsplitTokens: Int
+    let totalTokens: Int
+    let category: String?
+    let workspace: String?
+
+    var stableID: String { "\(source)-\(externalId)" }
+}
+
+struct ACPCodexStatusSnapshot: Decodable, Equatable {
+    let capturedAt: String
+    let model: String?
+    let accountEmail: String?
+    let accountPlan: String?
+    let sessionId: String?
+}
+
 struct ACPAgentsResponse: Decodable, Equatable {
     let agents: [ACPAgentDetail]
 }
@@ -97,11 +200,35 @@ struct ACPProjectsResponse: Decodable, Equatable {
     let projects: [ACPProject]
 }
 
+struct ACPProfile: Identifiable, Codable, Equatable {
+    let id: String
+    let name: String
+    let description: String?
+    let agentId: String
+    let systemPrompt: String
+    let icon: String?
+    let createdAt: String
+    let updatedAt: String
+}
+
+struct ACPProfileRequest: Encodable, Equatable {
+    let name: String
+    let agentId: String
+    let systemPrompt: String
+    let description: String
+    let icon: String
+}
+
+struct ACPProfilesResponse: Decodable, Equatable {
+    let profiles: [ACPProfile]
+}
+
 struct ACPSession: Identifiable, Codable, Equatable {
     let id: String
     let projectId: String
     let agent: String
-    let title: String
+    let profileId: String?
+    let title: String?
     let status: String
     let cwd: String
     let createdAt: String
@@ -116,7 +243,8 @@ struct ACPSessionDetail: Identifiable, Codable, Equatable {
     let id: String
     let projectId: String
     let agent: String
-    let title: String
+    let profileId: String?
+    let title: String?
     let status: String
     let cwd: String
     let createdAt: String
@@ -127,6 +255,7 @@ struct ACPSessionDetail: Identifiable, Codable, Equatable {
 struct ACPSessionRequest: Encodable, Equatable {
     let projectId: String
     let agent: String
+    let profileId: String?
     let title: String?
 }
 

@@ -12,15 +12,22 @@ final class ACPConsoleViewModel: ObservableObject {
     }
     @Published var gatewayInfo: ACPGatewayInfo?
     @Published var systemInfo: ACPSystemInfo?
+    @Published var tokenkitOverview: ACPTokenkitOverview?
+    @Published var tokenUsageDays = 7
+    @Published var isSyncingTokenUsage = false
     @Published var agentDetails: [ACPAgentDetail] = []
     @Published var projects: [ACPProject] = []
+    @Published var profiles: [ACPProfile] = []
     @Published var sessions: [ACPSession] = []
+    @Published var selectedSessionID: String?
+    @Published var selectedSessionDetail: ACPSessionDetail?
     @Published var fileBrowser: ACPFilesResponse?
     @Published var availableAgents: [String] = []
     @Published var prompt = ""
     @Published var tasks: [ACPTask] = []
     @Published var taskDetails: [String: ACPTaskDetailState] = [:]
     @Published var isLoadingAgents = false
+    @Published var isCreatingProject = false
     @Published var isSubmitting = false
     @Published var lastErrorMessage: String?
     @Published var agentsRefreshErrorMessage: String?
@@ -49,10 +56,11 @@ final class ACPConsoleViewModel: ObservableObject {
         await refreshHealth()
         await refreshGatewayInfo()
         await refreshSystemInfo()
+        await refreshTokenkitOverview(showsError: false)
         await refreshAgents(showsError: false)
+        await refreshProfiles()
         await refreshProjects()
         await refreshSessions()
-        await refreshTasks(showsError: false)
     }
 
     func refreshHealth() async {
@@ -110,31 +118,33 @@ final class ACPConsoleViewModel: ObservableObject {
         }
     }
 
-    func refreshTasks(showsError: Bool = true) async {
+    func refreshTokenkitOverview(showsError: Bool = true) async {
         do {
-            let fetchedTasks = try await service.fetchTasks(config: configuration)
-            tasks = fetchedTasks
-            for task in fetchedTasks {
-                if var detail = taskDetails[task.id] {
-                    detail.task = task
-                    taskDetails[task.id] = detail
-                } else {
-                    taskDetails[task.id] = ACPTaskDetailState(task: task)
-                }
-
-                if task.status == "pending" || task.status == "running" {
-                    startStreaming(taskID: task.id)
-                }
-            }
-
-            if selectedTaskID == nil {
-                selectedTaskID = fetchedTasks.first?.id
-            }
+            tokenkitOverview = try await service.fetchTokenkitOverview(config: configuration, days: tokenUsageDays)
             lastErrorMessage = nil
         } catch {
+            tokenkitOverview = nil
             if showsError {
                 lastErrorMessage = readableMessage(for: error)
             }
+        }
+    }
+
+    func setTokenUsageDays(_ days: Int) async {
+        guard tokenUsageDays != days else { return }
+        tokenUsageDays = days
+        await refreshTokenkitOverview()
+    }
+
+    func syncTokenUsage() async {
+        isSyncingTokenUsage = true
+        defer { isSyncingTokenUsage = false }
+        do {
+            _ = try await service.scanTokenkit(config: configuration)
+            await refreshTokenkitOverview()
+            lastErrorMessage = nil
+        } catch {
+            lastErrorMessage = readableMessage(for: error)
         }
     }
 
@@ -147,14 +157,54 @@ final class ACPConsoleViewModel: ObservableObject {
         }
     }
 
-    func createProject(name: String, path: String) async {
+    func refreshProfiles() async {
+        do {
+            profiles = try await service.fetchProfiles(config: configuration)
+            lastErrorMessage = nil
+        } catch {
+            profiles = []
+        }
+    }
+
+    func saveProfile(id: String?, request: ACPProfileRequest) async -> Bool {
+        do {
+            let profile: ACPProfile
+            if let id {
+                profile = try await service.updateProfile(id: id, request: request, config: configuration)
+            } else {
+                profile = try await service.createProfile(request, config: configuration)
+            }
+            profiles.removeAll { $0.id == profile.id }
+            profiles.insert(profile, at: 0)
+            lastErrorMessage = nil
+            return true
+        } catch {
+            lastErrorMessage = readableMessage(for: error)
+            return false
+        }
+    }
+
+    func deleteProfile(_ profileID: String) async {
+        do {
+            try await service.deleteProfile(id: profileID, config: configuration)
+            profiles.removeAll { $0.id == profileID }
+            lastErrorMessage = nil
+        } catch {
+            lastErrorMessage = readableMessage(for: error)
+        }
+    }
+
+    func createProject(name: String, path: String) async -> Bool {
         let trimmedPath = path.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmedPath.isEmpty == false else {
             lastErrorMessage = "请输入项目路径"
-            return
+            return false
         }
 
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        isCreatingProject = true
+        defer { isCreatingProject = false }
+
         do {
             let project = try await service.createProject(
                 ACPProjectRequest(
@@ -166,18 +216,24 @@ final class ACPConsoleViewModel: ObservableObject {
             projects.insert(project, at: 0)
             configuration.cwd = project.path
             lastErrorMessage = nil
+            return true
         } catch {
             lastErrorMessage = readableMessage(for: error)
+            return false
         }
     }
 
     func deleteProject(_ projectID: String) async {
         do {
+            let removedSessionIDs = Set(sessions.filter { $0.projectId == projectID }.map(\.id))
             try await service.deleteProject(id: projectID, config: configuration)
             projects.removeAll { $0.id == projectID }
-            if sessions.contains(where: { $0.projectId == projectID }) {
-                await refreshSessions()
-                await refreshTasks()
+            sessions.removeAll { $0.projectId == projectID }
+            tasks.removeAll { removedSessionIDs.contains($0.sessionId) }
+            if removedSessionIDs.contains(selectedSessionID ?? "") {
+                selectedSessionID = nil
+                selectedSessionDetail = nil
+                selectedTaskID = nil
             }
             lastErrorMessage = nil
         } catch {
@@ -191,6 +247,50 @@ final class ACPConsoleViewModel: ObservableObject {
             lastErrorMessage = nil
         } catch {
             sessions = []
+        }
+    }
+
+    func createSession(projectID: String, agent: String, profileID: String?, title: String?) async -> Bool {
+        do {
+            let session = try await service.createSession(
+                ACPSessionRequest(projectId: projectID, agent: agent, profileId: profileID, title: title),
+                config: configuration
+            )
+            sessions.removeAll { $0.id == session.id }
+            sessions.insert(session, at: 0)
+            selectedSessionID = session.id
+            selectedSessionDetail = try await service.fetchSessionDetail(id: session.id, config: configuration)
+            configuration.selectedAgent = session.agent
+            lastErrorMessage = nil
+            return true
+        } catch {
+            lastErrorMessage = readableMessage(for: error)
+            return false
+        }
+    }
+
+    func openSession(_ sessionID: String) async {
+        do {
+            selectedSessionID = sessionID
+            let detail = try await service.fetchSessionDetail(id: sessionID, config: configuration)
+            selectedSessionDetail = detail
+            configuration.selectedAgent = detail.agent
+            tasks.removeAll { $0.sessionId == sessionID }
+            for turn in detail.turns {
+                upsert(turn)
+            }
+            if let last = detail.turns.sorted(by: { ($0.updatedDate ?? .distantPast) > ($1.updatedDate ?? .distantPast) }).first {
+                upsert(last)
+                selectedTaskID = last.id
+                if last.status == "pending" || last.status == "running" {
+                    startStreaming(taskID: last.id)
+                }
+            } else {
+                selectedTaskID = nil
+            }
+            lastErrorMessage = nil
+        } catch {
+            lastErrorMessage = readableMessage(for: error)
         }
     }
 
@@ -212,7 +312,9 @@ final class ACPConsoleViewModel: ObservableObject {
         do {
             _ = try await service.cancelSession(id: sessionID, config: configuration)
             await refreshSessions()
-            await refreshTasks()
+            if selectedSessionID == sessionID {
+                await openSession(sessionID)
+            }
             lastErrorMessage = nil
         } catch {
             lastErrorMessage = readableMessage(for: error)
@@ -288,8 +390,8 @@ final class ACPConsoleViewModel: ObservableObject {
             return
         }
 
-        guard configuration.selectedAgent.isEmpty == false else {
-            lastErrorMessage = "请先拉取并选择 Agent"
+        guard let selectedSessionID else {
+            lastErrorMessage = "请先在 Project 下创建或打开 Session"
             return
         }
 
@@ -297,13 +399,13 @@ final class ACPConsoleViewModel: ObservableObject {
         defer { isSubmitting = false }
 
         do {
-            let task = try await service.createTask(config: configuration, prompt: trimmedPrompt)
+            let task = try await service.createTurn(sessionID: selectedSessionID, prompt: trimmedPrompt, config: configuration)
             upsert(task)
             selectedTaskID = task.id
             prompt = ""
             lastErrorMessage = nil
             startStreaming(taskID: task.id)
-            await refreshAgents()
+            await refreshAgents(showsError: false)
         } catch {
             lastErrorMessage = readableMessage(for: error)
         }
@@ -360,10 +462,27 @@ final class ACPConsoleViewModel: ObservableObject {
     }
 
     var selectedDetail: ACPTaskDetailState? {
-        guard let taskID = selectedTaskID ?? tasks.first?.id else {
+        let fallbackTaskID = selectedSessionTurns.last?.id
+        guard let taskID = selectedTaskID ?? fallbackTaskID else {
             return nil
         }
+        if let selectedSessionID,
+           tasks.contains(where: { $0.id == taskID && $0.sessionId == selectedSessionID }) == false {
+            return fallbackTaskID.flatMap(detailFromStore)
+        }
         return detailFromStore(taskID: taskID)
+    }
+
+    var selectedSessionTurns: [ACPTask] {
+        guard let selectedSessionID else { return [] }
+        return tasks
+            .filter { $0.sessionId == selectedSessionID }
+            .sorted { ($0.updatedDate ?? .distantPast) < ($1.updatedDate ?? .distantPast) }
+    }
+
+    var selectedSession: ACPSession? {
+        guard let selectedSessionID else { return nil }
+        return sessions.first { $0.id == selectedSessionID }
     }
 
     func selectAgent(_ agent: String) {
@@ -382,16 +501,6 @@ final class ACPConsoleViewModel: ObservableObject {
         guard var detail = taskDetails[taskID] else { return }
         detail.eventLog.removeAll()
         taskDetails[taskID] = detail
-    }
-
-    func cancelTask(_ taskID: String) async {
-        do {
-            _ = try await service.cancelTask(taskID: taskID, config: configuration)
-            await refreshTask(taskID: taskID)
-            lastErrorMessage = nil
-        } catch {
-            lastErrorMessage = readableMessage(for: error)
-        }
     }
 
     func refreshTaskEvents(taskID: String) async {

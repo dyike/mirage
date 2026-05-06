@@ -164,7 +164,7 @@ enum ACPModuleKind: String, CaseIterable, Identifiable {
         case .gateway:
             return "Home"
         case .composer:
-            return "New Task"
+            return "New Turn"
         case .queue:
             return "Runs"
         case .workspace:
@@ -185,11 +185,11 @@ enum ACPModuleKind: String, CaseIterable, Identifiable {
         case .gateway:
             return "连接家里的 agent hub，同步可用助手。"
         case .composer:
-            return "选择 agent、工作目录和要交给它的任务。"
+            return "在当前 Session 里发送下一条消息。"
         case .queue:
-            return "查看近期运行状态，快速切到正在处理的任务。"
+            return "查看当前 Session 的 Turn 状态。"
         case .workspace:
-            return "阅读回答、处理审批，并观察任务推进情况。"
+            return "阅读回答、处理审批，并观察 Turn 推进情况。"
         case .context:
             return "Who is running, where it runs, and what was asked."
         case .conversation:
@@ -280,37 +280,6 @@ struct ACPModuleRail: View {
     }
 }
 
-struct ACPFilterRail: View {
-    let filters: [ACPTaskQueueFilter]
-    @Binding var selectedFilter: ACPTaskQueueFilter
-    let countProvider: (ACPTaskQueueFilter) -> Int
-
-    var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(filters) { filter in
-                    Button {
-                        selectedFilter = filter
-                    } label: {
-                        HStack(spacing: 6) {
-                            Text(filter.title)
-                            Text("\(countProvider(filter))")
-                                .foregroundStyle(selectedFilter == filter ? Color.black.opacity(0.72) : ACPTheme.softText)
-                        }
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(selectedFilter == filter ? Color.black : ACPTheme.text)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 7)
-                        .background(selectedFilter == filter ? ACPTheme.accent : ACPTheme.panelElevated)
-                        .clipShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-    }
-}
-
 struct ACPWorkspaceTabRail: View {
     let tabs: [ACPWorkspaceTab]
     @Binding var selectedTab: ACPWorkspaceTab
@@ -336,54 +305,6 @@ struct ACPWorkspaceTabRail: View {
                     .buttonStyle(.plain)
                 }
             }
-        }
-    }
-}
-
-struct ACPQueueSearchField: View {
-    @Binding var text: String
-    var focusedField: FocusState<ACPConsoleFocusField?>.Binding? = nil
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Text("/")
-                .font(.footnote.monospaced().weight(.bold))
-                .foregroundStyle(ACPTheme.accent)
-            searchField
-
-            if text.isEmpty == false {
-                Button {
-                    text = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(ACPTheme.softText)
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .background(ACPTheme.ink.opacity(0.68))
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(ACPTheme.line, lineWidth: 1)
-        )
-    }
-
-    @ViewBuilder
-    private var searchField: some View {
-        if let focusedField {
-            TextField("搜索任务、Agent、目录或状态", text: $text)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .foregroundStyle(ACPTheme.text)
-                .focused(focusedField, equals: .queueSearch)
-        } else {
-            TextField("搜索任务、Agent、目录或状态", text: $text)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .foregroundStyle(ACPTheme.text)
         }
     }
 }
@@ -514,76 +435,6 @@ struct ACPMetaRow: View {
                 .foregroundStyle(ACPTheme.text)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-    }
-}
-
-struct ACPTaskRow: View {
-    let task: ACPTask
-    let detail: ACPTaskDetailState
-    let insight: ACPTaskInsight
-    let isSelected: Bool
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            RoundedRectangle(cornerRadius: 3, style: .continuous)
-                .fill(statusColor)
-                .frame(width: 4)
-                .padding(.vertical, 2)
-
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 7) {
-                            Text("$")
-                                .font(.subheadline.monospaced().weight(.bold))
-                                .foregroundStyle(ACPTheme.accent)
-                            Text(task.agent)
-                                .font(.subheadline.monospaced().weight(.bold))
-                                .foregroundStyle(ACPTheme.text)
-                        }
-                        Text(task.prompt)
-                            .font(.footnote)
-                            .foregroundStyle(ACPTheme.mutedText)
-                            .lineLimit(2)
-                    }
-                    Spacer()
-                    ACPStatusPill(status: task.status)
-                }
-
-                Text(insight.headline)
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(ACPTheme.text.opacity(0.92))
-                    .lineLimit(1)
-
-                Text(insight.summary)
-                    .font(.caption)
-                    .foregroundStyle(ACPTheme.softText)
-                    .lineLimit(2)
-
-                HStack(spacing: 8) {
-                    ACPMiniChip(text: shortUpdatedAt, icon: "clock", tint: ACPTheme.softText)
-                    ACPMiniChip(text: task.cwd.isEmpty ? "cwd: none" : task.cwd, icon: "folder", tint: ACPTheme.softText)
-                    if detail.pendingPermissionCount > 0 {
-                        ACPMiniChip(text: "approval", icon: "hand.raised", tint: ACPTheme.warn)
-                    } else if detail.isStreaming {
-                        ACPMiniChip(text: "live", icon: "dot.radiowaves.left.and.right", tint: ACPTheme.good)
-                    }
-                    Spacer(minLength: 0)
-                }
-            }
-        }
-        .padding(15)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(isSelected ? ACPTheme.accent.opacity(0.08) : Color.clear)
-        .overlay(alignment: .top) { Rectangle().fill(ACPTheme.line.opacity(0.55)).frame(height: 1) }
-    }
-
-    private var statusColor: Color {
-        task.status.acpStatusColor
-    }
-
-    private var shortUpdatedAt: String {
-        task.updatedDate?.acpShortDate ?? task.updatedAt
     }
 }
 
@@ -788,7 +639,7 @@ private extension ACPModuleKind {
         case .gateway:
             return "home"
         case .composer:
-            return "new task"
+            return "new turn"
         case .queue:
             return "running"
         case .workspace:

@@ -10,13 +10,13 @@ extension ACPTaskDetailState {
     var answerPlaceholder: String {
         switch task.status {
         case "pending":
-            return "任务已经提交到 gateway，正在等待 worker 会话接单。"
+            return "Turn 已经提交到 gateway，正在等待 worker 会话接单。"
         case "running":
             return "助手还没有产出最终文本，可能正在思考、调用工具，或者等待下一段流式输出。"
         case "completed":
-            return "任务已完成，但没有捕获到 assistant 文本。"
+            return "Turn 已完成，但没有捕获到 assistant 文本。"
         case "failed":
-            return streamError ?? task.error ?? "任务失败，没有可展示的 assistant 文本。"
+            return streamError ?? task.error ?? "Turn 失败，没有可展示的 assistant 文本。"
         default:
             return "暂无内容。"
         }

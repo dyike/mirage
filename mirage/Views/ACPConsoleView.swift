@@ -13,7 +13,7 @@ private enum AgentHubPage: String, CaseIterable, Identifiable {
     case terminal
     case vnc
     case projects
-    case tasks
+    case usage
     case settings
 
     var id: String { rawValue }
@@ -28,8 +28,8 @@ private enum AgentHubPage: String, CaseIterable, Identifiable {
             return "VNC"
         case .projects:
             return "项目"
-        case .tasks:
-            return "任务"
+        case .usage:
+            return "用量"
         case .settings:
             return "设置"
         }
@@ -45,8 +45,8 @@ private enum AgentHubPage: String, CaseIterable, Identifiable {
             return "display.2"
         case .projects:
             return "folder"
-        case .tasks:
-            return "list.bullet.clipboard"
+        case .usage:
+            return "chart.bar.xaxis"
         case .settings:
             return "gearshape"
         }
@@ -90,6 +90,13 @@ struct ACPConsoleView: View {
     @State private var showingAddAgent = false
     @State private var editingAgent: ACPAgentDetail?
     @State private var showingAddProject = false
+    @State private var showingAddSession = false
+    @State private var showingAddProfile = false
+    @State private var editingProfile: ACPProfile?
+    @State private var sessionDraftProjectID = ""
+    @State private var sessionDraftProfileID = ""
+    @State private var sessionDraftAgent = ""
+    @State private var sessionDraftTitle = ""
     @State private var newProjectName = ""
     @State private var newProjectPath = ""
 
@@ -97,7 +104,7 @@ struct ACPConsoleView: View {
         GeometryReader { proxy in
             Group {
                 if proxy.size.width >= 760 {
-                    iPadLayout
+                    iPadLayout(width: proxy.size.width)
                 } else {
                     iPhoneLayout
                 }
@@ -134,6 +141,54 @@ struct ACPConsoleView: View {
                 }
             }
         }
+        .sheet(isPresented: $showingAddProfile) {
+            ProfileEditorSheet(profile: nil, agents: displayedAgents) { request in
+                Task {
+                    if await viewModel.saveProfile(id: nil, request: request) {
+                        showingAddProfile = false
+                    }
+                }
+            }
+        }
+        .sheet(item: $editingProfile) { profile in
+            ProfileEditorSheet(profile: profile, agents: displayedAgents) { request in
+                Task {
+                    if await viewModel.saveProfile(id: profile.id, request: request) {
+                        editingProfile = nil
+                    }
+                }
+            } onDelete: {
+                Task {
+                    await viewModel.deleteProfile(profile.id)
+                    editingProfile = nil
+                }
+            }
+        }
+        .sheet(isPresented: $showingAddSession) {
+            SessionEditorSheet(
+                projects: viewModel.projects,
+                profiles: viewModel.profiles,
+                agents: displayedAgents,
+                projectID: $sessionDraftProjectID,
+                profileID: $sessionDraftProfileID,
+                agentID: $sessionDraftAgent,
+                title: $sessionDraftTitle
+            ) {
+                Task {
+                    let profile = viewModel.profiles.first { $0.id == sessionDraftProfileID }
+                    let agent = profile?.agentId ?? sessionDraftAgent
+                    if await viewModel.createSession(
+                        projectID: sessionDraftProjectID,
+                        agent: agent,
+                        profileID: sessionDraftProfileID.isEmpty ? nil : sessionDraftProfileID,
+                        title: sessionDraftTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : sessionDraftTitle
+                    ) {
+                        showingAddSession = false
+                        selectedPage = .terminal
+                    }
+                }
+            }
+        }
     }
 
     private var iPhoneLayout: some View {
@@ -145,7 +200,7 @@ struct ACPConsoleView: View {
         }
     }
 
-    private var iPadLayout: some View {
+    private func iPadLayout(width: CGFloat) -> some View {
         HStack(spacing: 0) {
             AgentHubSidebar(
                 selectedPage: $selectedPage,
@@ -160,6 +215,24 @@ struct ACPConsoleView: View {
 
             activePage
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            if width >= 1040, selectedPage != .usage {
+                Rectangle()
+                    .fill(AgentHubPalette.divider)
+                    .frame(width: 1)
+
+                TokenUsagePanel(
+                    overview: viewModel.tokenkitOverview,
+                    isSyncing: viewModel.isSyncingTokenUsage,
+                    selectedDays: viewModel.tokenUsageDays,
+                    compact: true
+                ) {
+                    Task { await viewModel.syncTokenUsage() }
+                } onDaysChange: { days in
+                    Task { await viewModel.setTokenUsageDays(days) }
+                }
+                .frame(width: 320)
+            }
         }
     }
 
@@ -174,8 +247,8 @@ struct ACPConsoleView: View {
             vncPage
         case .projects:
             projectsPage
-        case .tasks:
-            tasksPage
+        case .usage:
+            usagePage
         case .settings:
             settingsPage
         }
@@ -190,9 +263,10 @@ struct ACPConsoleView: View {
                         await viewModel.refreshGatewayInfo()
                         await viewModel.refreshSystemInfo()
                         await viewModel.refreshAgents(showsError: false)
+                        await viewModel.refreshProfiles()
                         await viewModel.refreshProjects()
                         await viewModel.refreshSessions()
-                        await viewModel.refreshTasks(showsError: false)
+                        await viewModel.refreshTokenkitOverview(showsError: false)
                     }
                 }
 
@@ -278,29 +352,32 @@ struct ACPConsoleView: View {
 
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
-                        AgentHubSectionTitle("最近任务")
+                        AgentHubSectionTitle("最近 Session")
                         Spacer()
                         Button("查看全部") {
-                            selectedPage = .tasks
+                            selectedPage = .projects
                         }
                         .font(.caption.weight(.semibold))
                     }
 
                     AgentHubCard {
-                        if recentTasks.isEmpty {
-                            EmptyTasksView()
+                        if recentSessions.isEmpty {
+                            Text("No sessions yet")
+                                .font(.caption)
+                                .foregroundStyle(AgentHubPalette.secondaryText)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.vertical, 8)
                         } else {
                             VStack(spacing: 0) {
-                                ForEach(recentTasks.prefix(5)) { task in
-                                    TaskRow(
-                                        task: task,
-                                        subtitle: task.agent,
-                                        onTap: {
-                                            viewModel.selectTask(task.id)
-                                            selectedPage = .tasks
-                                        }
+                                ForEach(recentSessions.prefix(5)) { session in
+                                    WebSessionRow(
+                                        session: session,
+                                        isSelected: session.id == viewModel.selectedSessionID,
+                                        showsAgent: true,
+                                        onOpen: { openSession(session) },
+                                        onDelete: { Task { await viewModel.deleteSession(session.id) } }
                                     )
-                                    if task.id != recentTasks.prefix(5).last?.id {
+                                    if session.id != recentSessions.prefix(5).last?.id {
                                         Divider().padding(.leading, 34)
                                     }
                                 }
@@ -318,7 +395,6 @@ struct ACPConsoleView: View {
             await viewModel.refreshAgents(showsError: false)
             await viewModel.refreshProjects()
             await viewModel.refreshSessions()
-            await viewModel.refreshTasks(showsError: false)
         }
     }
 
@@ -402,7 +478,7 @@ struct ACPConsoleView: View {
         VStack(spacing: 0) {
             HStack {
                 Button {
-                    selectedPage = .tasks
+                    selectedPage = .projects
                 } label: {
                     Image(systemName: "chevron.left")
                         .font(.headline.weight(.semibold))
@@ -410,15 +486,34 @@ struct ACPConsoleView: View {
                 }
 
                 Spacer()
-                Text("会话工作台")
-                    .font(.headline.weight(.semibold))
-                    .foregroundStyle(AgentHubPalette.text)
+                VStack(spacing: 2) {
+                    Text(viewModel.selectedSession.map(sessionTitle) ?? "选择 Session")
+                        .font(.headline.weight(.semibold))
+                        .foregroundStyle(AgentHubPalette.text)
+                        .lineLimit(1)
+                    Text(selectedSessionContext)
+                        .font(.caption2)
+                        .foregroundStyle(AgentHubPalette.secondaryText)
+                        .lineLimit(1)
+                }
                 Spacer()
 
                 Menu {
-                    ForEach(displayedAgents) { agent in
-                        Button(agent.name) {
-                            select(agent)
+                    Button {
+                        prepareNewSession(projectID: viewModel.selectedSession?.projectId, profileID: viewModel.selectedSession?.profileId)
+                    } label: {
+                        Label("新建 Session", systemImage: "plus")
+                    }
+
+                    Divider()
+
+                    ForEach(viewModel.projects.filter { proj in viewModel.sessions.contains { $0.projectId == proj.id } }) { project in
+                        Section(project.name) {
+                            ForEach(viewModel.sessions.filter { $0.projectId == project.id }.sorted(by: sortSessionsByUpdate)) { session in
+                                Button(sessionTitle(session)) {
+                                    openSession(session)
+                                }
+                            }
                         }
                     }
                 } label: {
@@ -433,7 +528,7 @@ struct ACPConsoleView: View {
 
             AgentHubWorkspace(
                 selectedAgentName: selectedAgentName,
-                tasks: recentTasks,
+                tasks: viewModel.selectedSessionTurns,
                 selectedTaskID: viewModel.selectedTaskID,
                 selectedDetail: selectedDetail,
                 text: $commandText,
@@ -443,7 +538,6 @@ struct ACPConsoleView: View {
                     Task { await viewModel.refreshTaskEvents(taskID: taskID) }
                 },
                 onSubmit: submitWorkspacePrompt,
-                onQuickAction: appendQuickAction,
                 onApprove: { optionID, promptID, taskID in
                     Task {
                         await viewModel.approve(optionID: optionID, promptID: promptID, taskID: taskID)
@@ -544,60 +638,39 @@ struct ACPConsoleView: View {
     private var projectsPage: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                AgentHubTopBar(title: "项目", subtitle: "Project、Session 和远程文件浏览") {
-                    newProjectName = ""
-                    newProjectPath = viewModel.configuration.trimmedCWD
-                    showingAddProject = true
+                AgentHubTopBar(title: "项目", subtitle: "按 Project 和 Profile 浏览并打开会话") {
+                    prepareNewSession(projectID: viewModel.selectedSessionDetail?.projectId ?? viewModel.projects.first?.id, profileID: nil)
                 }
 
-                if viewModel.projects.isEmpty {
-                    AgentHubCard {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Image(systemName: "folder.badge.plus")
-                                .font(.title2)
-                                .foregroundStyle(AgentHubPalette.blue)
-                            Text("还没有 Project")
-                                .font(.headline.weight(.semibold))
-                                .foregroundStyle(AgentHubPalette.text)
-                            Text("Project 会把 Agent 的文件操作限制在指定目录内。")
+                AgentHubCard {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            AgentHubSectionTitle("Profiles")
+                            Spacer()
+                            Button {
+                                showingAddProfile = true
+                            } label: {
+                                Label("新建 Profile", systemImage: "plus")
+                            }
+                            .font(.caption.weight(.semibold))
+                        }
+
+                        if viewModel.profiles.isEmpty {
+                            Text("暂无 Profile。Profile 会绑定 Agent 和 system prompt，用来快速创建会话。")
                                 .font(.caption)
                                 .foregroundStyle(AgentHubPalette.secondaryText)
-                            Button {
-                                newProjectName = ""
-                                newProjectPath = viewModel.configuration.trimmedCWD
-                                showingAddProject = true
-                            } label: {
-                                Label("创建 Project", systemImage: "plus")
-                                    .font(.subheadline.weight(.semibold))
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 12)
-                                    .foregroundStyle(Color.white)
-                                    .background(AgentHubPalette.blue)
-                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        } else {
+                            ForEach(viewModel.profiles) { profile in
+                                ProfileSessionGroup(
+                                    profile: profile,
+                                    sessions: sessions(forProfile: profile.id),
+                                    selectedSessionID: viewModel.selectedSessionID,
+                                    onEdit: { editingProfile = profile },
+                                    onNewSession: { prepareNewSession(projectID: nil, profileID: profile.id) },
+                                    onOpenSession: openSession,
+                                    onDeleteSession: { session in Task { await viewModel.deleteSession(session.id) } }
+                                )
                             }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                } else {
-                    VStack(spacing: 10) {
-                        ForEach(viewModel.projects) { project in
-                            ProjectCard(
-                                project: project,
-                                isCurrent: project.path == viewModel.configuration.trimmedCWD,
-                                onUse: {
-                                    viewModel.configuration.cwd = project.path
-                                    Task {
-                                        await viewModel.refreshSessions(projectID: project.id)
-                                        await viewModel.fetchProjectFiles(projectID: project.id)
-                                    }
-                                },
-                                onBrowse: {
-                                    Task { await viewModel.fetchProjectFiles(projectID: project.id) }
-                                },
-                                onDelete: {
-                                    Task { await viewModel.deleteProject(project.id) }
-                                }
-                            )
                         }
                     }
                 }
@@ -605,28 +678,44 @@ struct ACPConsoleView: View {
                 AgentHubCard {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {
-                            AgentHubSectionTitle("Sessions")
+                            AgentHubSectionTitle("Projects")
                             Spacer()
-                            Button("刷新") {
-                                Task { await viewModel.refreshSessions() }
+                            Button {
+                                newProjectName = ""
+                                newProjectPath = viewModel.configuration.trimmedCWD
+                                showingAddProject = true
+                            } label: {
+                                Image(systemName: "folder.badge.plus")
                             }
-                            .font(.caption.weight(.semibold))
+                            .buttonStyle(AgentHubMiniButtonStyle(tint: AgentHubPalette.blue))
                         }
 
-                        if viewModel.sessions.isEmpty {
-                            Text("暂无会话。创建任务后会自动生成 Session。")
-                                .font(.caption)
-                                .foregroundStyle(AgentHubPalette.secondaryText)
+                        if viewModel.projects.isEmpty {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("还没有 Project。Project 会把 Agent 的文件操作限制在指定目录内。")
+                                    .font(.caption)
+                                    .foregroundStyle(AgentHubPalette.secondaryText)
+                                Button {
+                                    newProjectName = ""
+                                    newProjectPath = viewModel.configuration.trimmedCWD
+                                    showingAddProject = true
+                                } label: {
+                                    Label("创建 Project", systemImage: "plus")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(AgentHubPalette.secondaryText)
+                                }
+                                .buttonStyle(.plain)
+                            }
                         } else {
-                            ForEach(viewModel.sessions) { session in
-                                SessionRow(
-                                    session: session,
-                                    onCancel: {
-                                        Task { await viewModel.cancelSession(session.id) }
-                                    },
-                                    onDelete: {
-                                        Task { await viewModel.deleteSession(session.id) }
-                                    }
+                            ForEach(viewModel.projects) { project in
+                                ProjectSessionGroup(
+                                    project: project,
+                                    sessions: sessions(forProject: project.id),
+                                    selectedSessionID: viewModel.selectedSessionID,
+                                    onNewSession: { prepareNewSession(projectID: project.id, profileID: nil) },
+                                    onOpenSession: openSession,
+                                    onDeleteSession: { session in Task { await viewModel.deleteSession(session.id) } },
+                                    onDeleteProject: { Task { await viewModel.deleteProject(project.id) } }
                                 )
                             }
                         }
@@ -659,65 +748,95 @@ struct ACPConsoleView: View {
             .padding(20)
         }
         .refreshable {
+            await viewModel.refreshProfiles()
             await viewModel.refreshProjects()
             await viewModel.refreshSessions()
         }
         .sheet(isPresented: $showingAddProject) {
-            ProjectEditorSheet(name: $newProjectName, path: $newProjectPath) {
+            ProjectEditorSheet(
+                name: $newProjectName,
+                path: $newProjectPath,
+                browser: viewModel.fileBrowser,
+                isSaving: viewModel.isCreatingProject,
+                errorMessage: viewModel.lastErrorMessage
+            ) {
                 Task {
-                    await viewModel.createProject(name: newProjectName, path: newProjectPath)
-                    showingAddProject = false
+                    if await viewModel.createProject(name: newProjectName, path: newProjectPath) {
+                        showingAddProject = false
+                    }
                 }
-            } onBrowse: {
-                Task { await viewModel.browse(path: nil, dirsOnly: true) }
+            } onBrowse: { path in
+                Task { await viewModel.browse(path: path, dirsOnly: true) }
+            }
+            .presentationDetents([.large])
+            .task {
+                await viewModel.browse(path: newProjectPath.isEmpty ? nil : newProjectPath, dirsOnly: true)
             }
         }
     }
 
-    private var tasksPage: some View {
+    private func sessions(forProfile profileID: String) -> [ACPSession] {
+        viewModel.sessions
+            .filter { $0.profileId == profileID }
+            .sorted(by: sortSessionsByUpdate)
+    }
+
+    private func sessions(forProject projectID: String) -> [ACPSession] {
+        viewModel.sessions
+            .filter { $0.projectId == projectID && ($0.profileId ?? "").isEmpty }
+            .sorted(by: sortSessionsByUpdate)
+    }
+
+    private func sortSessionsByUpdate(_ lhs: ACPSession, _ rhs: ACPSession) -> Bool {
+        (lhs.updatedDate ?? .distantPast) > (rhs.updatedDate ?? .distantPast)
+    }
+
+    private func prepareNewSession(projectID: String?, profileID: String?) {
+        guard viewModel.projects.isEmpty == false else {
+            viewModel.lastErrorMessage = "请先创建 Project"
+            return
+        }
+        let profile = profileID.flatMap { id in viewModel.profiles.first { $0.id == id } }
+        sessionDraftProjectID = projectID ?? viewModel.selectedSessionDetail?.projectId ?? viewModel.projects.first?.id ?? ""
+        sessionDraftProfileID = profileID ?? ""
+        sessionDraftAgent = profile?.agentId ?? viewModel.configuration.selectedAgent
+        if sessionDraftAgent.isEmpty {
+            sessionDraftAgent = displayedAgents.first?.agentID ?? ""
+        }
+        sessionDraftTitle = ""
+        showingAddSession = true
+    }
+
+    private func openSession(_ session: ACPSession) {
+        Task {
+            await viewModel.openSession(session.id)
+            selectedAgentName = session.agent
+            selectedPage = .terminal
+        }
+    }
+
+    private var usagePage: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                AgentHubTopBar(title: "任务", subtitle: "完整任务生命周期和执行日志") {
-                    Task { await viewModel.refreshTasks() }
+                AgentHubTopBar(title: "Token Usage", subtitle: "按 Codex、Claude Code、Gemini 查看本地 token 消耗") {
+                    Task { await viewModel.syncTokenUsage() }
                 }
 
-                HStack(spacing: 8) {
-                    FilterPill(title: "全部", isSelected: true)
-                    FilterPill(title: "运行中", isSelected: false)
-                    FilterPill(title: "成功", isSelected: false)
-                    FilterPill(title: "失败", isSelected: false)
-                }
-
-                if recentTasks.isEmpty {
-                    AgentHubCard {
-                        EmptyTasksView()
-                    }
-                } else {
-                    VStack(spacing: 10) {
-                        ForEach(recentTasks) { task in
-                            AgentHubCard {
-                                TaskDetailRow(
-                                    task: task,
-                                    detail: viewModel.detail(for: task),
-                                    onTap: {
-                                        viewModel.selectTask(task.id)
-                                    },
-                                    onCancel: {
-                                        Task { await viewModel.cancelTask(task.id) }
-                                    },
-                                    onLoadEvents: {
-                                        Task { await viewModel.refreshTaskEvents(taskID: task.id) }
-                                    }
-                                )
-                            }
-                        }
-                    }
+                TokenUsagePanel(
+                    overview: viewModel.tokenkitOverview,
+                    isSyncing: viewModel.isSyncingTokenUsage,
+                    selectedDays: viewModel.tokenUsageDays,
+                    compact: false
+                ) {
+                    Task { await viewModel.syncTokenUsage() }
+                } onDaysChange: { days in
+                    Task { await viewModel.setTokenUsageDays(days) }
                 }
             }
             .padding(20)
         }
         .refreshable {
-            await viewModel.refreshTasks()
+            await viewModel.refreshTokenkitOverview()
         }
     }
 
@@ -857,12 +976,16 @@ struct ACPConsoleView: View {
         }
     }
 
-    private var recentTasks: [ACPTask] {
-        if viewModel.tasks.isEmpty {
-            return sampleTasks
-        }
+    private var recentSessions: [ACPSession] {
+        viewModel.sessions.sorted(by: sortSessionsByUpdate)
+    }
 
-        return viewModel.tasks
+    private var selectedSessionContext: String {
+        guard let session = viewModel.selectedSession else {
+            return "Project -> Session -> Turn"
+        }
+        let project = viewModel.projects.first { $0.id == session.projectId }?.name ?? session.cwd
+        return "\(project) · \(session.agent)"
     }
 
     private var selectedDetail: ACPTaskDetailState? {
@@ -902,15 +1025,6 @@ struct ACPConsoleView: View {
         }
     }
 
-    private var sampleTasks: [ACPTask] {
-        [
-            sampleTask(id: "local-202405201430-001", agent: "Claude Code", prompt: "修复登录模块 Bug", status: "running", offset: "2024-05-20T14:30:00Z"),
-            sampleTask(id: "local-202405201415-002", agent: "Codex", prompt: "实现数据库统计接口", status: "completed", offset: "2024-05-20T14:15:00Z"),
-            sampleTask(id: "local-202405201330-003", agent: "Gemini", prompt: "优化查询性能", status: "completed", offset: "2024-05-20T13:30:00Z"),
-            sampleTask(id: "local-202405201210-004", agent: "Claude Code", prompt: "更新组合包版本", status: "failed", offset: "2024-05-20T12:10:00Z")
-        ]
-    }
-
     private var errorBinding: Binding<Bool> {
         Binding(
             get: { viewModel.lastErrorMessage != nil },
@@ -933,26 +1047,6 @@ struct ACPConsoleView: View {
         viewModel.prompt = command
         commandText = ""
         Task { await viewModel.submitPrompt() }
-    }
-
-    private func appendQuickAction(_ command: String) {
-        commandText = command
-        submitWorkspacePrompt()
-    }
-
-    private func tokenCount(for agent: String) -> String {
-        let count = viewModel.tasks
-            .filter { $0.agent == agent }
-            .reduce(0) { partial, task in
-                partial + task.prompt.count * 8 + (task.result?.count ?? 0)
-            }
-
-        let fallback = agent == "Claude Code" ? 14500 : agent == "Codex" ? 8600 : 4300
-        return compactNumber(max(count, fallback))
-    }
-
-    private func taskCount(for agent: String) -> Int {
-        max(viewModel.tasks.filter { $0.agent == agent }.count, agent == "Claude Code" ? 8 : 3)
     }
 
     private func compactNumber(_ value: Int) -> String {
@@ -1027,21 +1121,6 @@ struct ACPConsoleView: View {
         default:
             return status
         }
-    }
-
-    private func sampleTask(id: String, agent: String, prompt: String, status: String, offset: String) -> ACPTask {
-        ACPTask(
-            id: id,
-            sessionId: "sample",
-            agent: agent,
-            prompt: prompt,
-            cwd: "/Users/me/webapp",
-            status: status,
-            result: status == "completed" ? "任务已完成" : nil,
-            error: status == "failed" ? "依赖版本冲突" : nil,
-            createdAt: offset,
-            updatedAt: offset
-        )
     }
 
     private func prepareNewVNCProfile() {
@@ -1225,7 +1304,7 @@ private struct AgentStatusCard: View {
 
                 VStack(alignment: .leading, spacing: 5) {
                     InfoPair(label: "会话时长", value: agent.uptime)
-                    InfoPair(label: "任务数", value: "\(taskCount)")
+                    InfoPair(label: "Turn 数", value: "\(taskCount)")
                 }
             }
             .padding(14)
@@ -1416,198 +1495,6 @@ private struct ResourceRing: View {
     }
 }
 
-private struct TaskRow: View {
-    let task: ACPTask
-    let subtitle: String
-    let onTap: () -> Void
-
-    var body: some View {
-        Button(action: onTap) {
-            HStack(spacing: 11) {
-                Image(systemName: taskIcon)
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(taskColor)
-                    .frame(width: 22, height: 22)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(task.prompt)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(AgentHubPalette.text)
-                        .lineLimit(1)
-                    Text(subtitle)
-                        .font(.caption2)
-                        .foregroundStyle(AgentHubPalette.secondaryText)
-                        .lineLimit(1)
-                }
-
-                Spacer()
-
-                Text(timeLabel)
-                    .font(.caption2)
-                    .foregroundStyle(AgentHubPalette.secondaryText)
-            }
-            .padding(.vertical, 10)
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var taskIcon: String {
-        switch task.status {
-        case "completed":
-            return "checkmark.circle"
-        case "failed", "cancelled":
-            return "xmark.circle"
-        case "running":
-            return "asterisk"
-        default:
-            return "circle"
-        }
-    }
-
-    private var taskColor: Color {
-        switch task.status {
-        case "completed":
-            return AgentHubPalette.green
-        case "failed", "cancelled":
-            return .red
-        case "running":
-            return AgentHubPalette.blue
-        default:
-            return AgentHubPalette.orange
-        }
-    }
-
-    private var timeLabel: String {
-        switch task.status {
-        case "running":
-            return "刚刚"
-        case "completed":
-            return "15 分钟前"
-        case "failed":
-            return "2 小时前"
-        default:
-            return "1 小时前"
-        }
-    }
-}
-
-private struct TaskDetailRow: View {
-    let task: ACPTask
-    let detail: ACPTaskDetailState
-    let onTap: () -> Void
-    let onCancel: () -> Void
-    let onLoadEvents: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .top, spacing: 12) {
-                    Image(systemName: icon)
-                        .font(.subheadline.weight(.bold))
-                        .foregroundStyle(color)
-                        .frame(width: 24, height: 24)
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(task.prompt)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(AgentHubPalette.text)
-                        Text(task.agent)
-                            .font(.caption)
-                            .foregroundStyle(AgentHubPalette.secondaryText)
-                    }
-
-                    Spacer()
-
-                    Text(statusText)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(color)
-                }
-
-                if detail.resultText.isEmpty == false {
-                    Text(detail.resultText)
-                        .font(.caption)
-                        .foregroundStyle(AgentHubPalette.secondaryText)
-                        .lineLimit(2)
-                }
-
-                Text(task.id)
-                    .font(.caption2.monospaced())
-                    .foregroundStyle(AgentHubPalette.secondaryText)
-
-                if detail.eventLog.isEmpty == false {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(detail.eventLog.suffix(3)) { item in
-                            Text("\(item.channel): \(item.title)")
-                                .font(.caption2)
-                                .foregroundStyle(AgentHubPalette.secondaryText)
-                                .lineLimit(1)
-                        }
-                    }
-                }
-
-                HStack(spacing: 8) {
-                    Button("事件日志", action: onLoadEvents)
-                        .buttonStyle(AgentHubMiniButtonStyle(tint: AgentHubPalette.blue))
-
-                    if task.status == "pending" || task.status == "running" {
-                        Button("取消", role: .destructive, action: onCancel)
-                            .buttonStyle(AgentHubMiniButtonStyle(tint: .red))
-                    }
-                }
-            }
-        .contentShape(Rectangle())
-        .onTapGesture(perform: onTap)
-    }
-
-    private var icon: String {
-        task.status == "failed" ? "xmark.circle" : task.status == "completed" ? "checkmark.circle" : "circle.dotted"
-    }
-
-    private var color: Color {
-        switch task.status {
-        case "completed":
-            return AgentHubPalette.green
-        case "failed", "cancelled":
-            return .red
-        case "running":
-            return AgentHubPalette.blue
-        default:
-            return AgentHubPalette.orange
-        }
-    }
-
-    private var statusText: String {
-        switch task.status {
-        case "completed":
-            return "成功"
-        case "failed":
-            return "失败"
-        case "running":
-            return "运行中"
-        case "pending":
-            return "排队中"
-        default:
-            return task.status
-        }
-    }
-}
-
-private struct EmptyTasksView: View {
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Image(systemName: "list.bullet.clipboard")
-                .font(.title2)
-                .foregroundStyle(AgentHubPalette.blue)
-            Text("还没有任务")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(AgentHubPalette.text)
-            Text("在会话工作台提交 Prompt 后，任务会显示在这里。")
-                .font(.caption)
-                .foregroundStyle(AgentHubPalette.secondaryText)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
 private struct VNCConnectionRow: View {
     let profile: VNCConnectionProfile
     let isActive: Bool
@@ -1662,45 +1549,174 @@ private struct VNCConnectionRow: View {
     }
 }
 
-private struct ProjectCard: View {
+private struct ProfileSessionGroup: View {
+    let profile: ACPProfile
+    let sessions: [ACPSession]
+    let selectedSessionID: String?
+    let onEdit: () -> Void
+    let onNewSession: () -> Void
+    let onOpenSession: (ACPSession) -> Void
+    let onDeleteSession: (ACPSession) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text((profile.icon?.isEmpty == false ? profile.icon : "🤖") ?? "🤖")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(profile.name)
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(AgentHubPalette.text)
+                    Text(profile.agentId)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(AgentHubPalette.secondaryText)
+                }
+                Spacer()
+                Button(action: onNewSession) {
+                    Image(systemName: "plus")
+                }
+                .buttonStyle(AgentHubMiniButtonStyle(tint: AgentHubPalette.blue))
+                Button(action: onEdit) {
+                    Image(systemName: "pencil")
+                }
+                .buttonStyle(AgentHubMiniButtonStyle(tint: AgentHubPalette.gray))
+            }
+
+            if sessions.isEmpty {
+                Button(action: onNewSession) {
+                    Label("New session", systemImage: "plus")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(AgentHubPalette.secondaryText)
+                }
+                .buttonStyle(.plain)
+                .padding(.leading, 28)
+            } else {
+                ForEach(sessions) { session in
+                    WebSessionRow(
+                        session: session,
+                        isSelected: session.id == selectedSessionID,
+                        showsAgent: false,
+                        onOpen: { onOpenSession(session) },
+                        onDelete: { onDeleteSession(session) }
+                    )
+                }
+                Button(action: onNewSession) {
+                    Label("New session", systemImage: "plus")
+                        .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(AgentHubMiniButtonStyle(tint: AgentHubPalette.blue))
+                .padding(.leading, 28)
+            }
+        }
+        .padding(.vertical, 8)
+    }
+}
+
+private struct ProjectSessionGroup: View {
     let project: ACPProject
-    let isCurrent: Bool
-    let onUse: () -> Void
-    let onBrowse: () -> Void
+    let sessions: [ACPSession]
+    let selectedSessionID: String?
+    let onNewSession: () -> Void
+    let onOpenSession: (ACPSession) -> Void
+    let onDeleteSession: (ACPSession) -> Void
+    let onDeleteProject: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "folder")
+                    .foregroundStyle(AgentHubPalette.blue)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(project.name)
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(AgentHubPalette.text)
+                    Text(project.path)
+                        .font(.caption2)
+                        .foregroundStyle(AgentHubPalette.secondaryText)
+                        .lineLimit(1)
+                }
+                Spacer()
+                Text("\(sessions.count)")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(AgentHubPalette.secondaryText)
+                Button(action: onNewSession) {
+                    Image(systemName: "plus")
+                }
+                .buttonStyle(AgentHubMiniButtonStyle(tint: AgentHubPalette.blue))
+                Button(role: .destructive, action: onDeleteProject) {
+                    Image(systemName: "trash")
+                }
+                .buttonStyle(AgentHubMiniButtonStyle(tint: .red))
+            }
+
+            if sessions.isEmpty {
+                Button(action: onNewSession) {
+                    Label("New session", systemImage: "plus")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(AgentHubPalette.secondaryText)
+                }
+                .buttonStyle(.plain)
+                .padding(.leading, 28)
+            } else {
+                ForEach(sessions) { session in
+                    WebSessionRow(
+                        session: session,
+                        isSelected: session.id == selectedSessionID,
+                        showsAgent: true,
+                        onOpen: { onOpenSession(session) },
+                        onDelete: { onDeleteSession(session) }
+                    )
+                }
+            }
+        }
+        .padding(.vertical, 8)
+    }
+}
+
+private struct WebSessionRow: View {
+    let session: ACPSession
+    let isSelected: Bool
+    let showsAgent: Bool
+    let onOpen: () -> Void
     let onDelete: () -> Void
 
     var body: some View {
-        AgentHubCard {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 10) {
-                    Image(systemName: isCurrent ? "folder.fill" : "folder")
-                        .foregroundStyle(AgentHubPalette.blue)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(project.name)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(AgentHubPalette.text)
-                        Text(project.path)
-                            .font(.caption)
-                            .foregroundStyle(AgentHubPalette.secondaryText)
-                            .lineLimit(1)
-                    }
-                    Spacer()
-                    if isCurrent {
-                        Text("当前")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(AgentHubPalette.green)
-                    }
+        Button(action: onOpen) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(statusColor)
+                    .frame(width: 8, height: 8)
+                Text(sessionTitle(session))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(isSelected ? Color.white : AgentHubPalette.text)
+                    .lineLimit(1)
+                Spacer()
+                if showsAgent {
+                    Text(session.agent)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(isSelected ? Color.white.opacity(0.8) : AgentHubPalette.secondaryText)
                 }
-
-                HStack(spacing: 8) {
-                    Button("使用", action: onUse)
-                        .buttonStyle(AgentHubMiniButtonStyle(tint: AgentHubPalette.blue))
-                    Button("文件", action: onBrowse)
-                        .buttonStyle(AgentHubMiniButtonStyle(tint: AgentHubPalette.gray))
-                    Button("删除", role: .destructive, action: onDelete)
-                        .buttonStyle(AgentHubMiniButtonStyle(tint: .red))
+                Button(role: .destructive, action: onDelete) {
+                    Image(systemName: "xmark")
+                        .font(.caption2.weight(.bold))
                 }
+                .buttonStyle(.plain)
+                .foregroundStyle(isSelected ? Color.white.opacity(0.8) : AgentHubPalette.secondaryText)
             }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(isSelected ? AgentHubPalette.blue : Color.black.opacity(0.035))
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .padding(.leading, 22)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var statusColor: Color {
+        switch session.status {
+        case "running": return AgentHubPalette.blue
+        case "idle": return AgentHubPalette.green
+        case "cancelled": return .red
+        default: return AgentHubPalette.gray
         }
     }
 }
@@ -1714,7 +1730,7 @@ private struct SessionRow: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(session.title.isEmpty ? session.id : session.title)
+                    Text(sessionTitle(session))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(AgentHubPalette.text)
                         .lineLimit(1)
@@ -1778,10 +1794,9 @@ private struct AgentHubWorkspace: View {
     let isSubmitting: Bool
     let onSelectTask: (String) -> Void
     let onSubmit: () -> Void
-    let onQuickAction: (String) -> Void
     let onApprove: (String, String, String) -> Void
 
-    private let actions = ["git status", "run tests", "fix errors", "explain", "review diff", "deploy"]
+    @FocusState private var inputFocused: Bool
 
     var body: some View {
         GeometryReader { proxy in
@@ -1955,26 +1970,6 @@ private struct AgentHubWorkspace: View {
 
     private var composer: some View {
         VStack(spacing: 10) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(actions, id: \.self) { action in
-                        Button {
-                            onQuickAction(actionPrompt(for: action))
-                        } label: {
-                            Text(action)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(AgentHubPalette.text)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                                .background(Color.white)
-                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 14)
-            }
-
             HStack(spacing: 10) {
                 TextField("让 \(selectedAgentName) 做什么...", text: $text, axis: .vertical)
                     .lineLimit(1...4)
@@ -1985,6 +1980,12 @@ private struct AgentHubWorkspace: View {
                     .padding(.vertical, 11)
                     .background(Color.white)
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .focused($inputFocused)
+                    .onChange(of: text) { newValue in
+                        if newValue.isEmpty {
+                            inputFocused = true
+                        }
+                    }
                     .onSubmit(onSubmit)
 
                 Button(action: onSubmit) {
@@ -2020,25 +2021,6 @@ private struct AgentHubWorkspace: View {
             return "\(selectedAgentName) · 准备创建 Turn"
         }
         return "\(task.agent) · \(task.cwd)"
-    }
-
-    private func actionPrompt(for action: String) -> String {
-        switch action {
-        case "git status":
-            return "检查当前项目的 git 状态，并总结未提交变更。"
-        case "run tests":
-            return "运行项目测试，失败时指出原因和修复建议。"
-        case "fix errors":
-            return "检查最近的错误并直接修复相关代码。"
-        case "explain":
-            return "解释当前选中任务的实现思路和关键风险。"
-        case "review diff":
-            return "审查当前代码 diff，列出可能的 bug 和缺失测试。"
-        case "deploy":
-            return "检查部署前状态，并给出下一步部署命令。"
-        default:
-            return action
-        }
     }
 
     private func statusColor(_ status: String) -> Color {
@@ -2262,7 +2244,7 @@ private struct WorkspaceEmptyState: View {
             Image(systemName: "bubble.left.and.bubble.right")
                 .font(.title2)
                 .foregroundStyle(AgentHubPalette.blue)
-            Text("选择一个 Turn，或直接提交新任务。")
+            Text("选择一个 Turn，或在当前 Session 里发送下一条消息。")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(AgentHubPalette.text)
             Text("这里会显示 Agent 的流式输出、工具调用、结果和权限确认，不再把移动端当作传统终端使用。")
@@ -2274,10 +2256,357 @@ private struct WorkspaceEmptyState: View {
     }
 }
 
+private struct TokenUsagePanel: View {
+    let overview: ACPTokenkitOverview?
+    let isSyncing: Bool
+    let selectedDays: Int
+    let compact: Bool
+    let onSync: () -> Void
+    let onDaysChange: (Int) -> Void
+
+    private let apps = ["codex", "claude-code", "gemini"]
+    private let windows = [7, 30]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Token Usage")
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(AgentHubPalette.text)
+                    Text(statusText)
+                        .font(.caption)
+                        .foregroundStyle(AgentHubPalette.secondaryText)
+                        .lineLimit(2)
+                }
+                Spacer()
+                Button(action: onSync) {
+                    Label(isSyncing ? "Syncing" : "Sync", systemImage: isSyncing ? "arrow.triangle.2.circlepath" : "arrow.clockwise")
+                        .font(.caption.weight(.semibold))
+                }
+                .disabled(isSyncing)
+                .buttonStyle(.bordered)
+            }
+
+            Picker("Range", selection: selectedDaysBinding) {
+                ForEach(windows, id: \.self) { days in
+                    Text("\(days)天").tag(days)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            if let overview {
+                VStack(spacing: 10) {
+                    ForEach(apps, id: \.self) { app in
+                        TokenAppSummaryCard(app: app, summary: overview.totals[app])
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("最近 \(selectedDays) 天")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(AgentHubPalette.text)
+
+                    ForEach(Array(dailyRows(from: overview.timeline).prefix(compact ? 5 : selectedDays))) { day in
+                        TokenDailyCard(day: day, apps: apps)
+                    }
+                }
+            } else {
+                AgentHubCard {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Image(systemName: "chart.bar.doc.horizontal")
+                            .font(.title2)
+                            .foregroundStyle(AgentHubPalette.blue)
+                        Text("还没有用量数据")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(AgentHubPalette.text)
+                        Text("连接 acp-gateway 后点击 Sync，读取本地 Codex、Claude Code 和 Gemini token 统计。")
+                            .font(.caption)
+                            .foregroundStyle(AgentHubPalette.secondaryText)
+                    }
+                }
+            }
+        }
+        .padding(compact ? 14 : 0)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(compact ? AgentHubPalette.background : Color.clear)
+    }
+
+    private var selectedDaysBinding: Binding<Int> {
+        Binding(
+            get: { selectedDays },
+            set: { onDaysChange($0) }
+        )
+    }
+
+    private var statusText: String {
+        guard let sync = overview?.sync else { return "未同步" }
+        if isSyncing || sync.running { return "正在同步本地 usage logs" }
+        if let error = sync.lastError, error.isEmpty == false { return "同步失败: \(error)" }
+        if let finished = sync.lastFinishedAt, finished.isEmpty == false { return "最近同步 \(relativeTime(finished))" }
+        return sync.enabled ? "等待后台同步" : "后台同步关闭"
+    }
+
+    private func dailyRows(from buckets: [ACPTokenTimeBucket]) -> [TokenDailyUsage] {
+        var index: [String: TokenDailyUsage] = [:]
+        for bucket in buckets {
+            var day = index[bucket.localDate] ?? TokenDailyUsage(localDate: bucket.localDate)
+            let app = bucket.app ?? "unknown"
+            day.apps[app, default: .empty].accumulate(bucket)
+            day.total += bucket.totalTokens
+            index[bucket.localDate] = day
+        }
+        return index.values.sorted { $0.localDate > $1.localDate }
+    }
+}
+
+private struct TokenAppSummaryCard: View {
+    let app: String
+    let summary: ACPTokenUsageSummary?
+
+    var body: some View {
+        AgentHubCard {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    Image(systemName: icon)
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(tint)
+                        .frame(width: 24, height: 24)
+                        .background(tint.opacity(0.12))
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(appDisplayName(app))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(AgentHubPalette.text)
+                        Text("\(summary?.records ?? 0) records")
+                            .font(.caption2)
+                            .foregroundStyle(AgentHubPalette.secondaryText)
+                    }
+
+                    Spacer()
+
+                    Text(formatTokens(summary?.totalTokens ?? 0))
+                        .font(.subheadline.monospacedDigit().weight(.bold))
+                        .foregroundStyle(tint)
+                }
+
+                TokenMetricGrid(row: TokenUsageNumbers(summary: summary))
+            }
+        }
+    }
+
+    private var icon: String {
+        switch app {
+        case "codex": return "hexagon"
+        case "claude-code": return "diamond"
+        case "gemini": return "sparkle"
+        default: return "circle"
+        }
+    }
+
+    private var tint: Color {
+        switch app {
+        case "codex": return AgentHubPalette.blue
+        case "claude-code": return AgentHubPalette.orange
+        case "gemini": return AgentHubPalette.green
+        default: return AgentHubPalette.gray
+        }
+    }
+}
+
+private struct TokenDailyCard: View {
+    let day: TokenDailyUsage
+    let apps: [String]
+
+    var body: some View {
+        AgentHubCard {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text(day.localDate)
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(AgentHubPalette.text)
+                    Spacer()
+                    Text(formatTokens(day.total))
+                        .font(.subheadline.monospacedDigit().weight(.bold))
+                        .foregroundStyle(AgentHubPalette.blue)
+                }
+
+                Grid(alignment: .trailing, horizontalSpacing: 10, verticalSpacing: 5) {
+                    GridRow {
+                        Text("")
+                        ForEach(apps, id: \.self) { app in
+                            Text(shortAppName(app))
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(AgentHubPalette.secondaryText)
+                        }
+                    }
+
+                    ForEach(TokenUsageMetric.allCases) { metric in
+                        GridRow {
+                            Text(metric.title)
+                                .font(.caption2)
+                                .foregroundStyle(AgentHubPalette.secondaryText)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+
+                            ForEach(apps, id: \.self) { app in
+                                let value = day.apps[app]?.value(for: metric) ?? 0
+                                Text(formatTokens(value))
+                                    .font(.caption2.monospacedDigit().weight(metric == .total ? .bold : .regular))
+                                    .foregroundStyle(metric == .total ? AgentHubPalette.text : AgentHubPalette.secondaryText)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct TokenMetricGrid: View {
+    let row: TokenUsageNumbers
+
+    var body: some View {
+        Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+            GridRow {
+                metric("in", row.input)
+                metric("out", row.output)
+                metric("cache", row.cache)
+            }
+            GridRow {
+                metric("reason", row.reasoning)
+                metric("tool", row.tool)
+                metric("total", row.total, emphasized: true)
+            }
+        }
+    }
+
+    private func metric(_ title: String, _ value: Int, emphasized: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(AgentHubPalette.secondaryText)
+            Text(formatTokens(value))
+                .font(.caption.monospacedDigit().weight(emphasized ? .bold : .semibold))
+                .foregroundStyle(emphasized ? AgentHubPalette.text : AgentHubPalette.secondaryText)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private enum TokenUsageMetric: String, CaseIterable, Identifiable {
+    case input
+    case output
+    case cache
+    case reasoning
+    case tool
+    case total
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .input: return "in"
+        case .output: return "out"
+        case .cache: return "cache"
+        case .reasoning: return "reason"
+        case .tool: return "tool"
+        case .total: return "total"
+        }
+    }
+}
+
+private struct TokenDailyUsage: Identifiable {
+    let localDate: String
+    var total = 0
+    var apps: [String: TokenUsageNumbers] = [:]
+
+    var id: String { localDate }
+}
+
+private struct TokenUsageNumbers {
+    var input = 0
+    var output = 0
+    var cache = 0
+    var reasoning = 0
+    var tool = 0
+    var total = 0
+
+    static let empty = TokenUsageNumbers()
+
+    init() {}
+
+    init(summary: ACPTokenUsageSummary?) {
+        input = summary?.inputTokens ?? 0
+        output = summary?.outputTokens ?? 0
+        cache = summary?.cachedInputTokens ?? 0
+        reasoning = summary?.reasoningTokens ?? 0
+        tool = summary?.toolTokens ?? 0
+        total = summary?.totalTokens ?? 0
+    }
+
+    mutating func accumulate(_ bucket: ACPTokenTimeBucket) {
+        input += bucket.inputTokens
+        output += bucket.outputTokens
+        cache += bucket.cachedInputTokens
+        reasoning += bucket.reasoningTokens
+        tool += bucket.toolTokens
+        total += bucket.totalTokens
+    }
+
+    func value(for metric: TokenUsageMetric) -> Int {
+        switch metric {
+        case .input: return input
+        case .output: return output
+        case .cache: return cache
+        case .reasoning: return reasoning
+        case .tool: return tool
+        case .total: return total
+        }
+    }
+}
+
+private func appDisplayName(_ app: String) -> String {
+    switch app {
+    case "codex": return "Codex"
+    case "claude-code": return "Claude Code"
+    case "gemini": return "Gemini"
+    default: return app
+    }
+}
+
+private func sessionTitle(_ session: ACPSession) -> String {
+    let title = session.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    return title.isEmpty ? session.id : title
+}
+
+private func shortAppName(_ app: String) -> String {
+    switch app {
+    case "claude-code": return "Claude"
+    default: return appDisplayName(app)
+    }
+}
+
+private func formatTokens(_ value: Int) -> String {
+    if value <= 0 { return "—" }
+    if value >= 1_000_000 {
+        return String(format: "%.1fM", Double(value) / 1_000_000)
+    }
+    if value >= 1_000 {
+        return String(format: "%.1fK", Double(value) / 1_000)
+    }
+    return "\(value)"
+}
+
+private func relativeTime(_ raw: String) -> String {
+    guard let date = ACPDateParser.parse(raw) else { return raw }
+    return date.formatted(.relative(presentation: .named))
+}
+
 private struct AgentHubBottomBar: View {
     @Binding var selectedPage: AgentHubPage
 
-    private let pages: [AgentHubPage] = [.overview, .terminal, .projects, .tasks, .vnc, .settings]
+    private let pages: [AgentHubPage] = [.overview, .terminal, .projects, .usage, .vnc, .settings]
 
     var body: some View {
         HStack(spacing: 0) {
@@ -2310,7 +2639,7 @@ private struct AgentHubSidebar: View {
     let healthState: ACPHealthState
     let latency: String
 
-    private let pages: [AgentHubPage] = [.overview, .terminal, .projects, .tasks, .vnc, .settings]
+    private let pages: [AgentHubPage] = [.overview, .terminal, .projects, .usage, .vnc, .settings]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -2434,21 +2763,6 @@ private struct InfoPair: View {
                 .foregroundStyle(AgentHubPalette.text)
         }
         .font(.caption2)
-    }
-}
-
-private struct FilterPill: View {
-    let title: String
-    let isSelected: Bool
-
-    var body: some View {
-        Text(title)
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(isSelected ? Color.white : AgentHubPalette.secondaryText)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .background(isSelected ? AgentHubPalette.blue : Color.white)
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 }
 
@@ -2587,38 +2901,312 @@ private struct AgentEditorSheet: View {
     }
 }
 
-private struct ProjectEditorSheet: View {
+private struct ProfileEditorSheet: View {
     @Environment(\.dismiss) private var dismiss
-    @Binding var name: String
-    @Binding var path: String
-    let onSave: () -> Void
-    let onBrowse: () -> Void
+    let profile: ACPProfile?
+    let agents: [AgentHubAgent]
+    let onSave: (ACPProfileRequest) -> Void
+    var onDelete: (() -> Void)?
+
+    @State private var icon: String
+    @State private var name: String
+    @State private var agentID: String
+    @State private var description: String
+    @State private var systemPrompt: String
+
+    init(profile: ACPProfile?, agents: [AgentHubAgent], onSave: @escaping (ACPProfileRequest) -> Void, onDelete: (() -> Void)? = nil) {
+        self.profile = profile
+        self.agents = agents
+        self.onSave = onSave
+        self.onDelete = onDelete
+        _icon = State(initialValue: profile?.icon ?? "")
+        _name = State(initialValue: profile?.name ?? "")
+        _agentID = State(initialValue: profile?.agentId ?? agents.first?.agentID ?? "")
+        _description = State(initialValue: profile?.description ?? "")
+        _systemPrompt = State(initialValue: profile?.systemPrompt ?? "")
+    }
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("Project") {
-                    TextField("名称", text: $name)
-                    TextField("/Users/me/Code/my-app", text: $path)
+                Section("Profile") {
+                    TextField("Icon", text: $icon)
+                    TextField("Name", text: $name)
+                    Picker("Agent", selection: $agentID) {
+                        ForEach(agents) { agent in
+                            Text(agent.name).tag(agent.agentID)
+                        }
+                    }
+                    TextField("Description", text: $description)
+                }
+
+                Section("System Prompt") {
+                    TextEditor(text: $systemPrompt)
+                        .frame(minHeight: 180)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                 }
 
-                Section {
-                    Button("浏览远程目录", action: onBrowse)
+                if let onDelete {
+                    Section {
+                        Button("删除 Profile", role: .destructive, action: onDelete)
+                    }
                 }
             }
-            .navigationTitle("创建 Project")
+            .navigationTitle(profile == nil ? "New Profile" : "Edit Profile")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("保存", action: onSave)
-                        .disabled(path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button(profile == nil ? "创建" : "保存") {
+                        onSave(
+                            ACPProfileRequest(
+                                name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+                                agentId: agentID,
+                                systemPrompt: systemPrompt,
+                                description: description.trimmingCharacters(in: .whitespacesAndNewlines),
+                                icon: icon.trimmingCharacters(in: .whitespacesAndNewlines)
+                            )
+                        )
+                    }
+                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || agentID.isEmpty)
                 }
             }
         }
+    }
+}
+
+private struct SessionEditorSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let projects: [ACPProject]
+    let profiles: [ACPProfile]
+    let agents: [AgentHubAgent]
+    @Binding var projectID: String
+    @Binding var profileID: String
+    @Binding var agentID: String
+    @Binding var title: String
+    let onCreate: () -> Void
+
+    private var selectedProfile: ACPProfile? {
+        profiles.first { $0.id == profileID }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Session") {
+                    Picker("Project", selection: $projectID) {
+                        ForEach(projects) { project in
+                            Text(project.name).tag(project.id)
+                        }
+                    }
+                    Picker("Profile", selection: $profileID) {
+                        Text("No profile").tag("")
+                        ForEach(profiles) { profile in
+                            Text("\(profile.icon ?? "🤖") \(profile.name)").tag(profile.id)
+                        }
+                    }
+                    Picker("Agent", selection: $agentID) {
+                        ForEach(agents) { agent in
+                            Text(agent.name).tag(agent.agentID)
+                        }
+                    }
+                    .disabled(selectedProfile != nil)
+                    TextField("Title", text: $title)
+                }
+
+                if let selectedProfile {
+                    Section("Profile Prompt") {
+                        Text(selectedProfile.systemPrompt.isEmpty ? "(empty)" : selectedProfile.systemPrompt)
+                            .font(.caption)
+                            .foregroundStyle(AgentHubPalette.secondaryText)
+                    }
+                }
+            }
+            .onChange(of: profileID) { _, newValue in
+                if let profile = profiles.first(where: { $0.id == newValue }) {
+                    agentID = profile.agentId
+                }
+            }
+            .navigationTitle("New Session")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("创建", action: onCreate)
+                        .disabled(projectID.isEmpty || (selectedProfile == nil && agentID.isEmpty))
+                }
+            }
+        }
+    }
+}
+
+private struct ProjectEditorSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Binding var name: String
+    @Binding var path: String
+    let browser: ACPFilesResponse?
+    let isSaving: Bool
+    let errorMessage: String?
+    let onSave: () -> Void
+    let onBrowse: (String?) -> Void
+
+    private var trimmedPath: String {
+        path.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    AgentHubCard {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Project")
+                                .font(.headline.weight(.bold))
+                                .foregroundStyle(AgentHubPalette.text)
+
+                            TextField("名称，留空会从路径生成", text: $name)
+                                .textFieldStyle(.roundedBorder)
+
+                            TextField("/Users/me/Code/my-app", text: $path)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .textFieldStyle(.roundedBorder)
+
+                            HStack(spacing: 8) {
+                                Button {
+                                    onBrowse(trimmedPath.isEmpty ? nil : trimmedPath)
+                                } label: {
+                                    Label("打开路径", systemImage: "folder")
+                                }
+                                .buttonStyle(AgentHubMiniButtonStyle(tint: AgentHubPalette.blue))
+
+                                Button {
+                                    path = browser?.path ?? path
+                                    if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                        name = projectName(from: path)
+                                    }
+                                } label: {
+                                    Label("使用当前目录", systemImage: "checkmark.circle")
+                                }
+                                .buttonStyle(AgentHubMiniButtonStyle(tint: AgentHubPalette.green))
+                                .disabled(browser?.path == nil)
+                            }
+                        }
+                    }
+
+                    if let errorMessage, errorMessage.isEmpty == false {
+                        Text(errorMessage)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                            .padding(.horizontal, 4)
+                    }
+
+                    AgentHubCard {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("远程目录")
+                                        .font(.headline.weight(.bold))
+                                        .foregroundStyle(AgentHubPalette.text)
+                                    Text(browser?.path ?? "选择一个目录作为 Project 根目录")
+                                        .font(.caption)
+                                        .foregroundStyle(AgentHubPalette.secondaryText)
+                                        .lineLimit(1)
+                                }
+                                Spacer()
+                                Button {
+                                    onBrowse(nil)
+                                } label: {
+                                    Image(systemName: "house")
+                                }
+                                .buttonStyle(AgentHubMiniButtonStyle(tint: AgentHubPalette.gray))
+                            }
+
+                            if let parent = browser?.parent, parent.isEmpty == false {
+                                Button {
+                                    onBrowse(parent)
+                                } label: {
+                                    Label("上一级", systemImage: "arrow.up")
+                                }
+                                .buttonStyle(AgentHubMiniButtonStyle(tint: AgentHubPalette.blue))
+                            }
+
+                            if let browser {
+                                ForEach(browser.files.filter(\.isDir).prefix(40)) { file in
+                                    Button {
+                                        path = file.path
+                                        if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                            name = projectName(from: file.path)
+                                        }
+                                        onBrowse(file.path)
+                                    } label: {
+                                        HStack(spacing: 10) {
+                                            Image(systemName: path == file.path ? "checkmark.circle.fill" : "folder")
+                                                .foregroundStyle(path == file.path ? AgentHubPalette.green : AgentHubPalette.blue)
+                                                .frame(width: 22)
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(file.name)
+                                                    .font(.subheadline.weight(.semibold))
+                                                    .foregroundStyle(AgentHubPalette.text)
+                                                Text(file.path)
+                                                    .font(.caption2)
+                                                    .foregroundStyle(AgentHubPalette.secondaryText)
+                                                    .lineLimit(1)
+                                            }
+                                            Spacer()
+                                            Image(systemName: "chevron.right")
+                                                .font(.caption.weight(.bold))
+                                                .foregroundStyle(AgentHubPalette.secondaryText)
+                                        }
+                                        .padding(.vertical, 6)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            } else {
+                                ProgressView()
+                                    .frame(maxWidth: .infinity, alignment: .center)
+                                    .padding(.vertical, 20)
+                            }
+                        }
+                    }
+                }
+                .padding(20)
+            }
+            .navigationTitle("创建 Project")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                        .disabled(isSaving)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button {
+                        if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            name = projectName(from: path)
+                        }
+                        onSave()
+                    } label: {
+                        if isSaving {
+                            ProgressView()
+                        } else {
+                            Text("创建")
+                        }
+                    }
+                    .disabled(trimmedPath.isEmpty || isSaving)
+                }
+            }
+        }
+    }
+
+    private func projectName(from rawPath: String) -> String {
+        let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        let last = URL(fileURLWithPath: trimmed).lastPathComponent
+        return last.isEmpty ? "Home" : last
     }
 }
 

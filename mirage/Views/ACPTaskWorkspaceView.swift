@@ -472,7 +472,7 @@ private struct ACPEmptyActionCenterCard: View {
                 subtitle: "No human approvals required for this run"
             )
 
-            Text(detail.lastReason ?? "当前任务没有等待批准的工具调用，可以直接看结果或底层 trace。")
+            Text(detail.lastReason ?? "当前 Turn 没有等待批准的工具调用，可以直接看结果或底层 trace。")
                 .font(.footnote.monospaced())
                 .foregroundStyle(ACPTheme.softText)
                 .frame(maxWidth: .infinity, alignment: .leading)

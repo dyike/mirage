@@ -102,68 +102,6 @@ struct ACPTaskDetailState: Equatable {
     }
 }
 
-enum ACPTaskQueueFilter: String, CaseIterable, Identifiable {
-    case all
-    case running
-    case approval
-    case completed
-    case failed
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .all:
-            return "All"
-        case .running:
-            return "Running"
-        case .approval:
-            return "Approval"
-        case .completed:
-            return "Completed"
-        case .failed:
-            return "Failed"
-        }
-    }
-
-    func includes(task: ACPTask, detail: ACPTaskDetailState) -> Bool {
-        switch self {
-        case .all:
-            return true
-        case .running:
-            return task.status == "pending" || task.status == "running"
-        case .approval:
-            return detail.pendingPermissionCount > 0
-        case .completed:
-            return task.status == "completed"
-        case .failed:
-            return task.status == "failed" || task.status == "cancelled"
-        }
-    }
-}
-
-enum ACPTaskQueueSort: String, CaseIterable, Identifiable {
-    case newest
-    case oldest
-    case status
-    case agent
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .newest:
-            return "Newest"
-        case .oldest:
-            return "Oldest"
-        case .status:
-            return "Status"
-        case .agent:
-            return "Agent"
-        }
-    }
-}
-
 enum ACPWorkspaceTab: String, CaseIterable, Identifiable {
     case overview
     case answer

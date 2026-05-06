@@ -22,7 +22,7 @@ struct ACPHeaderSection: View {
                         .foregroundStyle(ACPTheme.text)
                         .lineLimit(2)
 
-                    Text("把家里的各种 agent 收进一个顺手的移动 TUI：同步、下发任务、查看进度、处理审批。")
+                    Text("把家里的各种 agent 收进一个顺手的移动 TUI：管理 Session、发送 Turn、查看进度、处理审批。")
                         .font(ACPFont.mono(11))
                         .foregroundStyle(ACPTheme.mutedText)
                         .fixedSize(horizontal: false, vertical: true)
@@ -42,8 +42,8 @@ struct ACPHeaderSection: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
                     ACPMetricPill(label: "agents", value: "\(viewModel.availableAgents.count)", tint: ACPTheme.good)
-                    ACPMetricPill(label: "tasks", value: "\(viewModel.tasks.count)", tint: ACPTheme.accent)
-                    ACPMetricPill(label: "active", value: "\(activeTaskCount)", tint: ACPTheme.cyan)
+                    ACPMetricPill(label: "sessions", value: "\(viewModel.sessions.count)", tint: ACPTheme.accent)
+                    ACPMetricPill(label: "active", value: "\(activeSessionCount)", tint: ACPTheme.cyan)
                     ACPMetricPill(label: "approval", value: "\(approvalCount)", tint: ACPTheme.warn)
                 }
                 .padding(.horizontal, 20)
@@ -55,8 +55,8 @@ struct ACPHeaderSection: View {
         .overlay(alignment: .bottom) { Rectangle().fill(ACPTheme.line).frame(height: 1) }
     }
 
-    private var activeTaskCount: Int {
-        viewModel.tasks.filter { $0.status == "pending" || $0.status == "running" }.count
+    private var activeSessionCount: Int {
+        viewModel.sessions.filter { $0.status == "running" }.count
     }
 
     private var approvalCount: Int {
@@ -217,7 +217,7 @@ struct ACPComposerSection: View {
                         .focused(focusedField, equals: .cwd)
                 }
 
-                ACPField(title: "任务描述") {
+                ACPField(title: "消息内容") {
                     TextEditor(text: $viewModel.prompt)
                         .frame(minHeight: 128)
                         .scrollContentBackground(.hidden)
@@ -252,175 +252,5 @@ struct ACPComposerSection: View {
             get: { viewModel.configuration[keyPath: keyPath] },
             set: { viewModel.configuration[keyPath: keyPath] = $0 }
         )
-    }
-}
-
-struct ACPTaskListSection: View {
-    @ObservedObject var viewModel: ACPConsoleViewModel
-    var focusedField: FocusState<ACPConsoleFocusField?>.Binding
-    var onSelectTask: (() -> Void)? = nil
-    @State private var selectedFilter: ACPTaskQueueFilter = .all
-    @State private var queueSearch = ""
-    @State private var selectedSort: ACPTaskQueueSort = .newest
-
-    var body: some View {
-        ACPModulePanel(module: .queue) {
-            VStack(spacing: 10) {
-                ACPQueueSearchField(text: $queueSearch, focusedField: focusedField)
-
-                HStack {
-                    ACPFilterRail(
-                        filters: ACPTaskQueueFilter.allCases,
-                        selectedFilter: $selectedFilter,
-                        countProvider: count(for:)
-                    )
-
-                    Menu {
-                        Picker("Sort", selection: $selectedSort) {
-                            ForEach(ACPTaskQueueSort.allCases) { option in
-                                Text(option.title).tag(option)
-                            }
-                        }
-                    } label: {
-                        Label(selectedSort.title, systemImage: "arrow.up.arrow.down")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(ACPTheme.text)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 7)
-                            .background(ACPTheme.panelElevated)
-                            .clipShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                if viewModel.tasks.isEmpty {
-                    Text("还没有任务，先发一个 prompt。")
-                        .font(.footnote)
-                        .foregroundStyle(ACPTheme.mutedText)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                } else if filteredTasks.isEmpty {
-                    Text(emptyStateText)
-                        .font(.footnote)
-                        .foregroundStyle(ACPTheme.mutedText)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                } else {
-                    ForEach(filteredTasks) { task in
-                        let detail = viewModel.detail(for: task)
-                        let insight = viewModel.insight(for: detail)
-                        Button {
-                            focusedField.wrappedValue = nil
-                            viewModel.selectTask(task.id)
-                            onSelectTask?()
-                            Task { await viewModel.refreshTask(taskID: task.id) }
-                        } label: {
-                            ACPTaskRow(
-                                task: task,
-                                detail: detail,
-                                insight: insight,
-                                isSelected: viewModel.selectedTaskID == task.id
-                            )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-        }
-    }
-
-    private var filteredTasks: [ACPTask] {
-        let search = queueSearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let filtered = viewModel.tasks.filter { task in
-            let detail = viewModel.detail(for: task)
-            let matchesFilter = selectedFilter.includes(task: task, detail: detail)
-            let matchesSearch: Bool
-            if search.isEmpty {
-                matchesSearch = true
-            } else {
-                matchesSearch = [
-                    task.prompt,
-                    task.agent,
-                    task.cwd,
-                    task.status,
-                    detail.lastActivityLine,
-                    detail.resultText
-                ]
-                .joined(separator: "\n")
-                .lowercased()
-                .contains(search)
-            }
-
-            return matchesFilter && matchesSearch
-        }
-
-        return filtered.sorted { lhs, rhs in
-            switch selectedSort {
-            case .newest:
-                return sortDate(lhs, rhs, newestFirst: true)
-            case .oldest:
-                return sortDate(lhs, rhs, newestFirst: false)
-            case .status:
-                let left = statusRank(lhs.status)
-                let right = statusRank(rhs.status)
-                if left == right {
-                    return sortDate(lhs, rhs, newestFirst: true)
-                }
-                return left < right
-            case .agent:
-                let left = lhs.agent.localizedLowercase
-                let right = rhs.agent.localizedLowercase
-                if left == right {
-                    return sortDate(lhs, rhs, newestFirst: true)
-                }
-                return left < right
-            }
-        }
-    }
-
-    private func count(for filter: ACPTaskQueueFilter) -> Int {
-        viewModel.tasks.reduce(into: 0) { result, task in
-            if filter.includes(task: task, detail: viewModel.detail(for: task)) {
-                result += 1
-            }
-        }
-    }
-
-    private var emptyStateText: String {
-        if queueSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false {
-            return "没有匹配当前搜索词和过滤条件的任务。"
-        }
-
-        switch selectedFilter {
-        case .all:
-            return "还没有任务，先发一个 prompt。"
-        case .running:
-            return "当前没有运行中或排队中的任务。"
-        case .approval:
-            return "当前没有等待人工批准的任务。"
-        case .completed:
-            return "当前没有已完成任务。"
-        case .failed:
-            return "当前没有失败任务。"
-        }
-    }
-
-    private func sortDate(_ lhs: ACPTask, _ rhs: ACPTask, newestFirst: Bool) -> Bool {
-        let left = lhs.updatedDate ?? lhs.createdDate ?? .distantPast
-        let right = rhs.updatedDate ?? rhs.createdDate ?? .distantPast
-        return newestFirst ? left > right : left < right
-    }
-
-    private func statusRank(_ status: String) -> Int {
-        switch status {
-        case "running":
-            return 0
-        case "pending":
-            return 1
-        case "completed":
-            return 2
-        case "failed", "cancelled":
-            return 3
-        default:
-            return 4
-        }
     }
 }

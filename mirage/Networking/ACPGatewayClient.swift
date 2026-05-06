@@ -19,6 +19,18 @@ struct ACPGatewayClient: ACPGatewayServicing {
         try await get("/api/system", config: config)
     }
 
+    func fetchTokenkitOverview(config: ACPGatewayConfiguration, days: Int) async throws -> ACPTokenkitOverview {
+        try await get(
+            "/api/tokenkit/overview",
+            config: config,
+            queryItems: [URLQueryItem(name: "days", value: "\(days)")]
+        )
+    }
+
+    func scanTokenkit(config: ACPGatewayConfiguration) async throws -> ACPTokenkitScanResponse {
+        try await sendEmpty("/api/tokenkit/scan", method: "POST", config: config)
+    }
+
     func fetchAgentDetails(config: ACPGatewayConfiguration) async throws -> [ACPAgentDetail] {
         let response: ACPAgentsResponse = try await get("/api/agents", config: config)
         return response.agents
@@ -97,6 +109,23 @@ struct ACPGatewayClient: ACPGatewayServicing {
         )
     }
 
+    func fetchProfiles(config: ACPGatewayConfiguration) async throws -> [ACPProfile] {
+        let response: ACPProfilesResponse = try await get("/api/profiles", config: config)
+        return response.profiles
+    }
+
+    func createProfile(_ request: ACPProfileRequest, config: ACPGatewayConfiguration) async throws -> ACPProfile {
+        try await send("/api/profiles", method: "POST", body: request, config: config)
+    }
+
+    func updateProfile(id: String, request: ACPProfileRequest, config: ACPGatewayConfiguration) async throws -> ACPProfile {
+        try await send("/api/profiles/\(id)", method: "PUT", body: request, config: config)
+    }
+
+    func deleteProfile(id: String, config: ACPGatewayConfiguration) async throws {
+        try await sendWithoutBody("/api/profiles/\(id)", method: "DELETE", config: config)
+    }
+
     func fetchSessions(projectID: String? = nil, config: ACPGatewayConfiguration) async throws -> [ACPSession] {
         let queryItems = projectID.map { [URLQueryItem(name: "projectId", value: $0)] } ?? []
         let response: ACPSessionsResponse = try await get("/api/sessions", config: config, queryItems: queryItems)
@@ -119,34 +148,18 @@ struct ACPGatewayClient: ACPGatewayServicing {
         try await sendEmpty("/api/sessions/\(id)/cancel", method: "POST", config: config)
     }
 
-    func fetchTurns(filter: ACPTurnFilter, config: ACPGatewayConfiguration) async throws -> [ACPTask] {
-        let response: ACPTurnsResponse = try await get("/api/turns", config: config, queryItems: filter.queryItems)
-        return response.turns
-    }
-
-    func fetchTasks(config: ACPGatewayConfiguration) async throws -> [ACPTask] {
-        do {
-            return try await fetchTurns(filter: ACPTurnFilter(limit: 100), config: config)
-        } catch {
-            let sessions = try await fetchSessions(config: config).sorted(by: sortSessionByUpdate)
-            var turns: [ACPTask] = []
-            for acpSession in sessions {
-                let detail = try await fetchSessionDetail(id: acpSession.id, config: config)
-                turns.append(contentsOf: detail.turns)
-            }
-            return sortedTurns(turns)
-        }
-    }
-
-    func createTask(config: ACPGatewayConfiguration, prompt: String) async throws -> ACPTask {
-        let project = try await resolveProject(config: config)
-        let acpSession = try await resolveSession(project: project, prompt: prompt, config: config)
-        return try await send(
-            "/api/sessions/\(acpSession.id)/turns",
+    func createTurn(sessionID: String, prompt: String, config: ACPGatewayConfiguration) async throws -> ACPTask {
+        try await send(
+            "/api/sessions/\(sessionID)/turns",
             method: "POST",
             body: ACPTurnRequest(prompt: prompt),
             config: config
         )
+    }
+
+    func fetchTurns(filter: ACPTurnFilter, config: ACPGatewayConfiguration) async throws -> [ACPTask] {
+        let response: ACPTurnsResponse = try await get("/api/turns", config: config, queryItems: filter.queryItems)
+        return response.turns
     }
 
     func fetchTask(id: String, config: ACPGatewayConfiguration) async throws -> ACPTask {
@@ -167,11 +180,6 @@ struct ACPGatewayClient: ACPGatewayServicing {
             body: ACPApproveRequest(toolCallId: toolCallID, optionId: optionID),
             config: config
         )
-    }
-
-    func cancelTask(taskID: String, config: ACPGatewayConfiguration) async throws -> ACPStatusResponse {
-        let (sessionID, _) = try await findTurn(id: taskID, config: config)
-        return try await sendEmpty("/api/sessions/\(sessionID)/turns/\(taskID)/cancel", method: "POST", config: config)
     }
 
     func fetchTaskEvents(taskID: String, config: ACPGatewayConfiguration) async throws -> [ACPBufferedEvent] {
@@ -289,48 +297,6 @@ struct ACPGatewayClient: ACPGatewayServicing {
         try validate(response: response, data: data)
     }
 
-    private func resolveProject(config: ACPGatewayConfiguration) async throws -> ACPProject {
-        let projectPath = try await resolvedProjectPath(config: config)
-        let projects = try await fetchProjects(config: config)
-        if let existing = projects.first(where: { $0.path == projectPath }) {
-            return existing
-        }
-
-        let name = URL(fileURLWithPath: projectPath).lastPathComponent
-        return try await createProject(
-            ACPProjectRequest(name: name.isEmpty ? "Home" : name, path: projectPath),
-            config: config
-        )
-    }
-
-    private func resolvedProjectPath(config: ACPGatewayConfiguration) async throws -> String {
-        let cwd = config.trimmedCWD
-        if cwd.isEmpty == false {
-            return cwd
-        }
-
-        return try await fetchWorkdir(config: config)
-    }
-
-    private func resolveSession(project: ACPProject, prompt: String, config: ACPGatewayConfiguration) async throws -> ACPSession {
-        let sessions = try await fetchSessions(projectID: project.id, config: config)
-        if let existing = sessions
-            .filter({ $0.agent == config.selectedAgent && $0.status != "cancelled" })
-            .sorted(by: sortSessionByUpdate)
-            .first {
-            return existing
-        }
-
-        return try await createSession(
-            ACPSessionRequest(
-                projectId: project.id,
-                agent: config.selectedAgent,
-                title: String(prompt.prefix(80))
-            ),
-            config: config
-        )
-    }
-
     private func findTurn(id: String, config: ACPGatewayConfiguration) async throws -> (sessionID: String, turn: ACPTask) {
         if let turn = try? await fetchTurns(filter: ACPTurnFilter(limit: 200), config: config).first(where: { $0.id == id }) {
             return (turn.sessionId, turn)
@@ -345,21 +311,6 @@ struct ACPGatewayClient: ACPGatewayServicing {
         }
 
         throw ACPGatewayError.message("找不到运行记录: \(id)")
-    }
-
-    private func sortedTurns(_ turns: [ACPTask]) -> [ACPTask] {
-        turns.sorted { lhs, rhs in
-            switch (lhs.updatedDate, rhs.updatedDate) {
-            case let (left?, right?):
-                return left > right
-            case (_?, nil):
-                return true
-            case (nil, _?):
-                return false
-            default:
-                return lhs.id > rhs.id
-            }
-        }
     }
 
     private func sortSessionByUpdate(_ lhs: ACPSession, _ rhs: ACPSession) -> Bool {

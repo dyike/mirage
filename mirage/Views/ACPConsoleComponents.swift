@@ -612,6 +612,235 @@ struct ACPTUIButton: View {
     }
 }
 
+enum ACPBubbleKind: Equatable {
+    case you
+    case agent
+    case system
+
+    var color: Color {
+        switch self {
+        case .you: return ACPTheme.accent
+        case .agent: return ACPTheme.good
+        case .system: return ACPTheme.warn
+        }
+    }
+
+    var glyph: String {
+        switch self {
+        case .you: return "▢"
+        case .agent: return "✦"
+        case .system: return "·"
+        }
+    }
+
+    var defaultLabel: String {
+        switch self {
+        case .you: return "You"
+        case .agent: return "Claude Code"
+        case .system: return "system"
+        }
+    }
+
+    var bodyMono: Bool {
+        switch self {
+        case .you, .system: return true
+        case .agent: return false
+        }
+    }
+
+    var rowAlignment: HorizontalAlignment {
+        switch self {
+        case .you: return .trailing
+        case .agent: return .leading
+        case .system: return .center
+        }
+    }
+}
+
+struct ACPBubble<Content: View>: View {
+    let kind: ACPBubbleKind
+    var label: String?
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if kind == .you || kind == .system {
+                Spacer(minLength: 0)
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Text(kind.glyph)
+                        .font(ACPFont.mono(12, weight: .bold))
+                        .foregroundStyle(kind.color)
+                    Text(label ?? kind.defaultLabel)
+                        .font(ACPFont.mono(12, weight: .bold))
+                        .foregroundStyle(kind.color)
+                }
+
+                content
+                    .font(kind.bodyMono ? ACPFont.mono(14) : .system(size: 14))
+                    .foregroundStyle(ACPTheme.text)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(14)
+            .frame(maxWidth: 540, alignment: .leading)
+            .background(kind.color.opacity(0.09))
+            .background(ACPTheme.panel.opacity(0.42))
+            .overlay(alignment: .top) {
+                Rectangle().fill(kind.color.opacity(0.38)).frame(height: 1)
+            }
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(ACPTheme.line).frame(height: 1)
+            }
+            if kind == .agent || kind == .system {
+                Spacer(minLength: 0)
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+struct ACPNotice<Content: View>: View {
+    let title: String?
+    let tone: ACPEventTone
+    @ViewBuilder let content: Content
+
+    init(title: String? = nil, tone: ACPEventTone = .thinking, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.tone = tone
+        self.content = content()
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text(">")
+                .font(ACPFont.mono(13, weight: .bold))
+                .foregroundStyle(ACPTheme.color(for: tone))
+            VStack(alignment: .leading, spacing: 5) {
+                if let title {
+                    Text(title)
+                        .font(ACPFont.mono(12, weight: .bold))
+                        .foregroundStyle(ACPTheme.text)
+                }
+                content
+                    .font(ACPFont.mono(11))
+                    .foregroundStyle(ACPTheme.mutedText)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(ACPTheme.color(for: tone).opacity(0.08))
+        .overlay(alignment: .leading) {
+            Rectangle().fill(ACPTheme.color(for: tone)).frame(width: 2)
+        }
+    }
+}
+
+struct ACPApprovalCard: View {
+    let title: String
+    let command: String
+    var onApprove: () -> Void
+    var onDeny: () -> Void
+    var onShowDiff: (() -> Void)? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: "hand.raised")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(ACPTheme.warn)
+                Text(title)
+                    .font(ACPFont.mono(12, weight: .bold))
+                    .foregroundStyle(ACPTheme.warn)
+            }
+
+            Text("$ \(command)")
+                .font(ACPFont.mono(13))
+                .foregroundStyle(ACPTheme.text)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(Color.black.opacity(0.04))
+                .overlay(alignment: .top) { Rectangle().fill(ACPTheme.line).frame(height: 1) }
+                .overlay(alignment: .bottom) { Rectangle().fill(ACPTheme.line).frame(height: 1) }
+
+            HStack(spacing: 14) {
+                ACPTUIButton(title: "approve", tone: .success, action: onApprove)
+                ACPTUIButton(title: "deny", tone: .error, action: onDeny)
+                if let onShowDiff {
+                    ACPTUIButton(title: "show diff", tone: .status, action: onShowDiff)
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(ACPTheme.warn.opacity(0.12))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(ACPTheme.warn.opacity(0.38), lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+}
+
+struct ACPCommandLine: View {
+    let agent: String
+    let cwd: String
+    var pulsing: Bool = true
+
+    @State private var pulse: Bool = false
+
+    var body: some View {
+        HStack(spacing: 9) {
+            Text(">")
+                .font(ACPFont.mono(13, weight: .bold))
+                .foregroundStyle(ACPTheme.accent)
+            Text("\(agent) @ \(cwd)")
+                .font(ACPFont.mono(12, weight: .medium))
+                .foregroundStyle(ACPTheme.text)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 8)
+            Circle()
+                .fill(ACPTheme.accentSoft)
+                .frame(width: 8, height: 8)
+                .shadow(color: ACPTheme.accentSoft.opacity(0.8), radius: 6)
+                .opacity(pulsing ? (pulse ? 1.0 : 0.45) : 1.0)
+                .onAppear {
+                    guard pulsing else { return }
+                    withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) {
+                        pulse = true
+                    }
+                }
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 10)
+        .background(ACPTheme.panel.opacity(0.5))
+        .overlay(alignment: .top) { Rectangle().fill(ACPTheme.line).frame(height: 1) }
+        .overlay(alignment: .bottom) { Rectangle().fill(ACPTheme.line).frame(height: 1) }
+    }
+}
+
+struct ACPRunHeader: View {
+    let runID: String
+    let status: String
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 10) {
+            Text("RUN \(runID)")
+                .font(ACPFont.mono(18, weight: .bold))
+                .tracking(0.04 * 18)
+                .foregroundStyle(ACPTheme.text)
+            Text("·")
+                .font(ACPFont.mono(13, weight: .bold))
+                .foregroundStyle(ACPTheme.softText)
+            ACPStatusPill(status: status)
+        }
+    }
+}
+
 private extension ACPModuleKind {
     var shortTitle: String {
         switch self {

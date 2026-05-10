@@ -53,18 +53,6 @@ private enum AgentHubPage: String, CaseIterable, Identifiable {
     }
 }
 
-private enum AgentHubPalette {
-    static let blue = Color(red: 0.00, green: 0.48, blue: 1.00)
-    static let green = Color(red: 0.20, green: 0.78, blue: 0.35)
-    static let orange = Color(red: 1.00, green: 0.58, blue: 0.00)
-    static let gray = Color(red: 0.56, green: 0.58, blue: 0.64)
-    static let text = Color(red: 0.11, green: 0.11, blue: 0.13)
-    static let secondaryText = Color(red: 0.45, green: 0.48, blue: 0.54)
-    static let background = Color(red: 0.965, green: 0.975, blue: 0.992)
-    static let card = Color.white
-    static let divider = Color.black.opacity(0.07)
-}
-
 private func agentStatusColor(_ status: String) -> Color {
     switch status {
     case "运行中":
@@ -256,8 +244,8 @@ struct ACPConsoleView: View {
 
     private var overviewPage: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                AgentHubTopBar(title: "Agent Hub", subtitle: "通过 ACP Gateway 管理你的 CLI Agents") {
+            VStack(alignment: .leading, spacing: 16) {
+                AgentHubTopBar(title: "Overview", subtitle: "Who is running, where it runs, and what was asked.") {
                     Task {
                         await viewModel.refreshHealth()
                         await viewModel.refreshGatewayInfo()
@@ -270,12 +258,16 @@ struct ACPConsoleView: View {
                     }
                 }
 
-                GatewaySummaryCard(
-                    healthState: viewModel.healthState,
-                    latency: gatewayLatency,
-                    version: viewModel.gatewayInfo?.version ?? "1.2.0",
-                    connectionCount: viewModel.gatewayInfo?.connections ?? max(1, displayedAgents.count)
-                )
+                HStack(alignment: .top, spacing: 16) {
+                    GatewayMetricsCard(
+                        healthState: viewModel.healthState,
+                        latency: gatewayLatency,
+                        version: viewModel.gatewayInfo?.version ?? "1.2.0",
+                        connectionCount: viewModel.gatewayInfo?.connections ?? max(1, displayedAgents.count),
+                        cwd: viewModel.sessions.first?.cwd ?? "—"
+                    )
+                    TodayRunsCard(sessions: viewModel.sessions, tokensSummary: tokensTotalLabel)
+                }
 
                 VStack(alignment: .leading, spacing: 12) {
                     AgentHubSectionTitle("Agents")
@@ -476,26 +468,31 @@ struct ACPConsoleView: View {
 
     private var terminalPage: some View {
         VStack(spacing: 0) {
-            HStack {
+            HStack(spacing: 12) {
                 Button {
                     selectedPage = .projects
                 } label: {
                     Image(systemName: "chevron.left")
-                        .font(.headline.weight(.semibold))
+                        .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(AgentHubPalette.text)
+                        .frame(width: 36, height: 36)
+                        .background(Color.white)
+                        .clipShape(Circle())
+                        .shadow(color: AgentHubPalette.cardShadow, radius: 12, x: 0, y: 5)
                 }
+                .buttonStyle(.plain)
 
-                Spacer()
-                VStack(spacing: 2) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text(viewModel.selectedSession.map(sessionTitle) ?? "选择 Session")
-                        .font(.headline.weight(.semibold))
+                        .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(AgentHubPalette.text)
                         .lineLimit(1)
                     Text(selectedSessionContext)
-                        .font(.caption2)
+                        .font(.system(size: 12))
                         .foregroundStyle(AgentHubPalette.secondaryText)
                         .lineLimit(1)
                 }
+
                 Spacer()
 
                 Menu {
@@ -518,19 +515,26 @@ struct ACPConsoleView: View {
                     }
                 } label: {
                     Image(systemName: "ellipsis")
-                        .font(.headline.weight(.semibold))
+                        .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(AgentHubPalette.text)
+                        .frame(width: 36, height: 36)
+                        .background(Color.white)
+                        .clipShape(Circle())
+                        .shadow(color: AgentHubPalette.cardShadow, radius: 12, x: 0, y: 5)
                 }
+                .buttonStyle(.plain)
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 12)
-            .background(AgentHubPalette.background)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
 
             AgentHubWorkspace(
                 selectedAgentName: selectedAgentName,
+                sessionAgent: viewModel.selectedSession?.agent ?? selectedAgentName,
+                sessionCwd: viewModel.selectedSession?.cwd ?? "—",
                 tasks: viewModel.selectedSessionTurns,
                 selectedTaskID: viewModel.selectedTaskID,
                 selectedDetail: selectedDetail,
+                metricCounts: workspaceMetricCounts,
                 text: $commandText,
                 isSubmitting: viewModel.isSubmitting,
                 onSelectTask: { taskID in
@@ -546,6 +550,18 @@ struct ACPConsoleView: View {
             )
         }
         .background(AgentHubPalette.background)
+    }
+
+    private var workspaceMetricCounts: WorkspaceMetricCounts {
+        let turns = viewModel.selectedSessionTurns
+        let active = turns.filter { $0.status == "running" || $0.status == "pending" }.count
+        let approval = selectedDetail?.pendingPermissionCount ?? 0
+        return WorkspaceMetricCounts(
+            agents: viewModel.availableAgents.count,
+            turns: turns.count,
+            active: active,
+            approval: approval
+        )
     }
 
     private var vncPage: some View {
@@ -1003,6 +1019,17 @@ struct ACPConsoleView: View {
         }
     }
 
+    private var tokensTotalLabel: String {
+        let total = viewModel.tokenkitOverview?.totals.values.reduce(0) { $0 + $1.totalTokens } ?? 0
+        if total >= 1_000_000 {
+            return String(format: "%.1fM", Double(total) / 1_000_000)
+        }
+        if total >= 1_000 {
+            return "\(total / 1_000)k"
+        }
+        return "\(total)"
+    }
+
     private var gatewayStatusLabel: String {
         switch viewModel.healthState {
         case .online:
@@ -1215,71 +1242,52 @@ private struct AgentHubSectionTitle: View {
     }
 }
 
-private struct GatewaySummaryCard: View {
+private struct GatewayMetricsCard: View {
     let healthState: ACPHealthState
     let latency: String
     let version: String
     let connectionCount: Int
+    let cwd: String
 
     var body: some View {
         AgentHubCard {
-            HStack(spacing: 16) {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("ACP Gateway")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(AgentHubPalette.text)
-                    Label(statusLabel, systemImage: "circle.fill")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(statusColor)
-                }
-
-                Spacer()
-
-                MetricColumn(title: "延迟", value: latency)
-                MetricColumn(title: "版本", value: version)
-                MetricColumn(title: "连接数", value: "\(connectionCount)")
+            VStack(alignment: .leading, spacing: 14) {
+                HubCardHeader(
+                    "ACP Gateway",
+                    action: AnyView(HubHealthBadge(healthState))
+                )
+                HubMetricGrid(items: [
+                    HubMetric(label: "延迟", value: latency),
+                    HubMetric(label: "版本", value: version),
+                    HubMetric(label: "连接数", value: "\(connectionCount)"),
+                    HubMetric(label: "cwd", value: cwd, tint: AgentHubPalette.secondaryText),
+                ])
             }
-        }
-    }
-
-    private var statusLabel: String {
-        switch healthState {
-        case .online:
-            return "在线"
-        case .idle:
-            return "检查中"
-        case .error:
-            return "离线"
-        }
-    }
-
-    private var statusColor: Color {
-        switch healthState {
-        case .online:
-            return AgentHubPalette.green
-        case .idle:
-            return AgentHubPalette.orange
-        case .error:
-            return .red
         }
     }
 }
 
-private struct MetricColumn: View {
-    let title: String
-    let value: String
+private struct TodayRunsCard: View {
+    let sessions: [ACPSession]
+    let tokensSummary: String
 
     var body: some View {
-        VStack(spacing: 4) {
-            Text(title)
-                .font(.caption2)
-                .foregroundStyle(AgentHubPalette.secondaryText)
-            Text(value)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(AgentHubPalette.text)
+        AgentHubCard {
+            VStack(alignment: .leading, spacing: 14) {
+                HubCardHeader("今日运行")
+                HubMetricGrid(items: [
+                    HubMetric(label: "已完成", value: "\(completed)", tint: AgentHubPalette.green),
+                    HubMetric(label: "运行中", value: "\(running)", tint: AgentHubPalette.blue),
+                    HubMetric(label: "失败", value: "\(failed)", tint: Color(red: 0.85, green: 0.18, blue: 0.14)),
+                    HubMetric(label: "tokens", value: tokensSummary, tint: AgentHubPalette.orange),
+                ])
+            }
         }
-        .frame(minWidth: 44)
     }
+
+    private var completed: Int { sessions.filter { $0.status == "completed" }.count }
+    private var running: Int { sessions.filter { $0.status == "running" }.count }
+    private var failed: Int { sessions.filter { $0.status == "failed" || $0.status == "cancelled" }.count }
 }
 
 private struct AgentStatusCard: View {
@@ -1325,26 +1333,34 @@ private struct AgentListRow: View {
     var body: some View {
         Button(action: onTap) {
             HStack(spacing: 12) {
-                AgentIcon(agent: agent, size: 28)
+                HubIconTile(icon: agent.icon, tint: agent.color, size: 32)
 
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text(agent.name)
-                        .font(.subheadline.weight(.semibold))
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(AgentHubPalette.text)
                     Text(agent.slug)
-                        .font(.caption)
+                        .font(.system(size: 12))
                         .foregroundStyle(AgentHubPalette.secondaryText)
+                        .lineLimit(1)
                 }
 
                 Spacer()
 
-                Text(agent.status)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(isSelected ? AgentHubPalette.blue : agentStatusColor(agent.status))
+                HubStatusPill(label: agent.status, tone: hubStatusTone(agent.status))
             }
-            .padding(.vertical, 12)
+            .padding(.vertical, 6)
         }
         .buttonStyle(.plain)
+    }
+}
+
+private func hubStatusTone(_ status: String) -> HubIconTone {
+    switch status {
+    case "运行中": return .green
+    case "待命", "空闲中": return .blue
+    case "未启动": return .gray
+    default: return .gray
     }
 }
 
@@ -1785,11 +1801,21 @@ private struct FileEntryRow: View {
     }
 }
 
+struct WorkspaceMetricCounts: Equatable {
+    let agents: Int
+    let turns: Int
+    let active: Int
+    let approval: Int
+}
+
 private struct AgentHubWorkspace: View {
     let selectedAgentName: String
+    let sessionAgent: String
+    let sessionCwd: String
     let tasks: [ACPTask]
     let selectedTaskID: String?
     let selectedDetail: ACPTaskDetailState?
+    let metricCounts: WorkspaceMetricCounts
     @Binding var text: String
     let isSubmitting: Bool
     let onSelectTask: (String) -> Void
@@ -1799,353 +1825,366 @@ private struct AgentHubWorkspace: View {
     @FocusState private var inputFocused: Bool
 
     var body: some View {
-        GeometryReader { proxy in
-            let wide = proxy.size.width >= 720
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    contextRow
 
-            VStack(spacing: 0) {
-                if wide {
-                    HStack(spacing: 14) {
-                        taskRail
-                            .frame(width: 230)
-                        conversationPanel
-                        actionPanel
-                            .frame(width: 260)
+                    if tasks.isEmpty == false {
+                        turnsRail
                     }
-                    .padding(16)
-                } else {
-                    VStack(spacing: 12) {
-                        compactTaskRail
-                        conversationPanel
-                    }
-                    .padding(14)
+
+                    conversationStream
                 }
+                .padding(.horizontal, 20)
+                .padding(.top, 4)
+                .padding(.bottom, 20)
+            }
 
-                composer
+            composer
+        }
+    }
+
+    private var contextRow: some View {
+        HStack(spacing: 8) {
+            HubIconTile(icon: "terminal", tone: .blue, size: 28)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(sessionAgent) @ \(sessionCwd)")
+                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(AgentHubPalette.text)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text(contextSubtitle)
+                    .font(.system(size: 11))
+                    .foregroundStyle(AgentHubPalette.secondaryText)
+            }
+            Spacer()
+            if metricCounts.approval > 0 {
+                HubStatusPill(label: "审批 \(metricCounts.approval)", tone: .orange)
+            } else if metricCounts.active > 0 {
+                HubStatusPill(label: "运行中 \(metricCounts.active)", tone: .blue)
             }
         }
     }
 
-    private var taskRail: some View {
-        AgentHubCard {
-            VStack(alignment: .leading, spacing: 12) {
-                AgentHubSectionTitle("Turns")
-                if tasks.isEmpty {
-                    Text("还没有 Turn")
-                        .font(.caption)
-                        .foregroundStyle(AgentHubPalette.secondaryText)
-                } else {
-                    ForEach(tasks.prefix(8)) { task in
-                        WorkspaceTaskButton(
-                            task: task,
-                            isSelected: task.id == selectedTaskID,
-                            onTap: { onSelectTask(task.id) }
-                        )
-                    }
-                }
-            }
+    private var contextSubtitle: String {
+        var parts: [String] = []
+        parts.append("\(metricCounts.turns) turns")
+        if metricCounts.active > 0 {
+            parts.append("\(metricCounts.active) active")
         }
+        return parts.joined(separator: " · ")
     }
 
-    private var compactTaskRail: some View {
+    private var turnsRail: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(tasks.prefix(8)) { task in
+                ForEach(tasks.prefix(12)) { task in
                     Button {
                         onSelectTask(task.id)
                     } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(task.id)
-                                .font(.caption2.monospaced())
-                                .foregroundStyle(task.id == selectedTaskID ? Color.white : AgentHubPalette.secondaryText)
-                                .lineLimit(1)
-                            Text(task.status)
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(task.id == selectedTaskID ? Color.white.opacity(0.85) : statusColor(task.status))
+                        let selected = task.id == selectedTaskID
+                        HStack(spacing: 7) {
+                            Circle()
+                                .fill(hubTurnStatusColor(task.status))
+                                .frame(width: 7, height: 7)
+                            Text(String(task.id.prefix(8)))
+                                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(selected ? Color.white : AgentHubPalette.text)
+                            Text(task.status.localizedTurnStatus)
+                                .font(.system(size: 11))
+                                .foregroundStyle(selected ? Color.white.opacity(0.78) : AgentHubPalette.secondaryText)
                         }
-                        .frame(width: 116, alignment: .leading)
-                        .padding(10)
-                        .background(task.id == selectedTaskID ? AgentHubPalette.blue : Color.white)
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(selected ? AgentHubPalette.blue : AgentHubPalette.card)
+                        .clipShape(Capsule())
+                        .shadow(color: AgentHubPalette.cardShadow, radius: 8, x: 0, y: 3)
                     }
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 2)
         }
     }
 
-    private var conversationPanel: some View {
-        AgentHubCard {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(selectedDetail?.task.prompt ?? "新建 Agent 会话")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(AgentHubPalette.text)
-                            .lineLimit(1)
-                        Text(sessionSubtitle)
-                            .font(.caption)
-                            .foregroundStyle(AgentHubPalette.secondaryText)
-                    }
-                    Spacer()
-                    StatusBadge(status: selectedDetail?.task.status ?? "ready")
-                }
+    @ViewBuilder
+    private var conversationStream: some View {
+        if let detail = selectedDetail {
+            HubMessageCard(
+                kind: .prompt,
+                title: "Prompt",
+                subtitle: "you · \(detail.task.agent)",
+                message: detail.task.prompt
+            )
 
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 10) {
-                        if let detail = selectedDetail {
-                            WorkspaceBubble(
-                                title: "Prompt",
-                                icon: "person.crop.circle",
-                                tint: AgentHubPalette.blue,
-                                text: detail.task.prompt
-                            )
-
-                            if detail.thinkingText.isEmpty == false {
-                                WorkspaceBubble(
-                                    title: "Thinking",
-                                    icon: "brain.head.profile",
-                                    tint: AgentHubPalette.orange,
-                                    text: detail.thinkingText
-                                )
-                            }
-
-                            ForEach(detail.eventLog.suffix(12)) { event in
-                                WorkspaceEventRow(event: event)
-                            }
-
-                            if detail.resultText.isEmpty == false {
-                                WorkspaceBubble(
-                                    title: detail.task.status == "failed" ? "Error" : "Result",
-                                    icon: detail.task.status == "failed" ? "xmark.octagon" : "checkmark.circle",
-                                    tint: detail.task.status == "failed" ? .red : AgentHubPalette.green,
-                                    text: detail.resultText
-                                )
-                            } else if detail.eventLog.isEmpty && detail.thinkingText.isEmpty {
-                                WorkspaceBubble(
-                                    title: "Status",
-                                    icon: "circle.dotted",
-                                    tint: AgentHubPalette.gray,
-                                    text: detail.statusSummary
-                                )
-                            }
-                        } else {
-                            WorkspaceEmptyState()
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
+            if detail.thinkingText.isEmpty == false {
+                HubReasoningCard(text: detail.thinkingText)
             }
-        }
-    }
 
-    private var actionPanel: some View {
-        AgentHubCard {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    AgentHubSectionTitle("权限确认")
-                    Spacer()
-                    Text("\(selectedDetail?.pendingPermissionCount ?? 0)")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(AgentHubPalette.blue)
-                }
-
-                if let detail = selectedDetail, detail.permissionPrompts.isEmpty == false {
-                    ForEach(detail.permissionPrompts) { permission in
-                        PermissionCard(
-                            permission: permission,
-                            taskID: detail.task.id,
-                            onApprove: onApprove
-                        )
-                    }
-                } else {
-                    Text("没有待处理的工具权限。Agent 需要写文件、执行命令或删除内容时，会在这里确认。")
-                        .font(.caption)
-                        .foregroundStyle(AgentHubPalette.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+            if detail.resultText.isEmpty == false {
+                HubMessageCard(
+                    kind: detail.task.status == "failed" ? .error : .answer,
+                    title: detail.task.status == "failed" ? "Error" : "Assistant",
+                    subtitle: detail.task.agent,
+                    message: detail.resultText
+                )
+            } else if detail.eventLog.isEmpty && detail.thinkingText.isEmpty {
+                HubStatusCard(summary: detail.statusSummary, status: detail.task.status)
             }
+
+            let pendingPermissions = detail.permissionPrompts.filter { $0.submittedOptionID == nil }
+            ForEach(pendingPermissions) { permission in
+                PermissionCard(
+                    permission: permission,
+                    taskID: detail.task.id,
+                    onApprove: onApprove
+                )
+            }
+
+            if detail.task.cwd.isEmpty == false || detail.eventLog.isEmpty == false {
+                HubToolsCard(cwd: detail.task.cwd, lastEvent: detail.eventLog.last?.title)
+            }
+        } else {
+            HubEmptyState()
         }
     }
 
     private var composer: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 10) {
-                TextField("让 \(selectedAgentName) 做什么...", text: $text, axis: .vertical)
-                    .lineLimit(1...4)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .font(.system(size: 14))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 11)
-                    .background(Color.white)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .focused($inputFocused)
-                    .onChange(of: text) { newValue in
-                        if newValue.isEmpty {
-                            inputFocused = true
-                        }
-                    }
-                    .onSubmit(onSubmit)
+        HStack(alignment: .bottom, spacing: 10) {
+            TextField("让 \(selectedAgentName) 做什么…", text: $text, axis: .vertical)
+                .lineLimit(1...4)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .font(.system(size: 14))
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .background(Color.white)
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .shadow(color: AgentHubPalette.cardShadow, radius: 8, x: 0, y: 3)
+                .focused($inputFocused)
+                .onSubmit(onSubmit)
 
-                Button(action: onSubmit) {
-                    Group {
-                        if isSubmitting {
-                            ProgressView()
-                                .controlSize(.small)
-                                .tint(.white)
-                        } else {
-                            Image(systemName: "paperplane.fill")
-                                .font(.body.weight(.semibold))
-                        }
+            Button(action: onSubmit) {
+                Group {
+                    if isSubmitting {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(.white)
+                    } else {
+                        Image(systemName: "paperplane.fill")
+                            .font(.system(size: 16, weight: .semibold))
                     }
-                    .foregroundStyle(Color.white)
-                    .frame(width: 42, height: 42)
-                    .background(AgentHubPalette.blue)
-                    .clipShape(Circle())
                 }
-                .buttonStyle(.plain)
-                .disabled(isSubmitting)
+                .foregroundStyle(.white)
+                .frame(width: 44, height: 44)
+                .background(submitDisabled ? AgentHubPalette.gray : AgentHubPalette.blue)
+                .clipShape(Circle())
             }
-            .padding(.horizontal, 14)
+            .buttonStyle(.plain)
+            .disabled(submitDisabled)
         }
-        .padding(.vertical, 12)
-        .background(.ultraThinMaterial)
+        .padding(.horizontal, 16)
+        .padding(.top, 10)
+        .padding(.bottom, 14)
+        .background(AgentHubPalette.background)
         .overlay(alignment: .top) {
             Rectangle().fill(AgentHubPalette.divider).frame(height: 1)
         }
     }
 
-    private var sessionSubtitle: String {
-        guard let task = selectedDetail?.task else {
-            return "\(selectedAgentName) · 准备创建 Turn"
+    private var submitDisabled: Bool {
+        isSubmitting || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+}
+
+private enum HubMessageKind {
+    case prompt
+    case answer
+    case error
+
+    var tone: Color {
+        switch self {
+        case .prompt: return AgentHubPalette.blue
+        case .answer: return AgentHubPalette.green
+        case .error: return Color(red: 0.85, green: 0.18, blue: 0.14)
         }
-        return "\(task.agent) · \(task.cwd)"
     }
 
-    private func statusColor(_ status: String) -> Color {
-        switch status {
-        case "completed":
-            return AgentHubPalette.green
-        case "failed", "cancelled":
-            return .red
-        case "running":
-            return AgentHubPalette.blue
-        case "pending":
-            return AgentHubPalette.orange
-        default:
-            return AgentHubPalette.gray
+    var icon: String {
+        switch self {
+        case .prompt: return "person.crop.circle.fill"
+        case .answer: return "sparkles"
+        case .error: return "xmark.octagon.fill"
         }
     }
 }
 
-private struct WorkspaceTaskButton: View {
-    let task: ACPTask
-    let isSelected: Bool
-    let onTap: () -> Void
+private struct HubMessageCard: View {
+    let kind: HubMessageKind
+    let title: String
+    let subtitle: String
+    let message: String
 
     var body: some View {
-        Button(action: onTap) {
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(statusColor)
-                    .frame(width: 7, height: 7)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(task.prompt)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(isSelected ? Color.white : AgentHubPalette.text)
-                        .lineLimit(1)
-                    Text("\(task.agent) · \(task.status)")
-                        .font(.caption2)
-                        .foregroundStyle(isSelected ? Color.white.opacity(0.78) : AgentHubPalette.secondaryText)
-                        .lineLimit(1)
+        AgentHubCard {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    Image(systemName: kind.icon)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(kind.tone)
+                        .frame(width: 28, height: 28)
+                        .background(kind.tone.opacity(0.14))
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(title)
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(AgentHubPalette.text)
+                        Text(subtitle)
+                            .font(.system(size: 12))
+                            .foregroundStyle(AgentHubPalette.secondaryText)
+                    }
+                    Spacer()
                 }
-                Spacer()
-            }
-            .padding(10)
-            .background(isSelected ? AgentHubPalette.blue : Color.black.opacity(0.035))
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        }
-        .buttonStyle(.plain)
-    }
 
-    private var statusColor: Color {
-        switch task.status {
-        case "completed":
-            return AgentHubPalette.green
-        case "failed", "cancelled":
-            return .red
-        case "running":
-            return AgentHubPalette.blue
-        case "pending":
-            return AgentHubPalette.orange
-        default:
-            return AgentHubPalette.gray
+                Text(message)
+                    .font(.system(size: 14))
+                    .foregroundStyle(AgentHubPalette.text)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
         }
     }
 }
 
-private struct WorkspaceBubble: View {
-    let title: String
-    let icon: String
-    let tint: Color
+private struct HubReasoningCard: View {
     let text: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label(title, systemImage: icon)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(tint)
-            Text(text)
-                .font(.system(size: 13))
-                .foregroundStyle(AgentHubPalette.text)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "brain")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(AgentHubPalette.orange)
+                .frame(width: 28, height: 28)
+                .background(AgentHubPalette.orange.opacity(0.14))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Reasoning")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(AgentHubPalette.text)
+                Text(text)
+                    .font(.system(size: 13))
+                    .foregroundStyle(AgentHubPalette.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(tint.opacity(0.08))
+        .background(AgentHubPalette.orange.opacity(0.08))
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 }
 
-private struct WorkspaceEventRow: View {
-    let event: ACPEventLogItem
+private struct HubStatusCard: View {
+    let summary: String
+    let status: String
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Circle()
-                .fill(tint)
-                .frame(width: 8, height: 8)
-                .padding(.top, 5)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(event.title)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(AgentHubPalette.text)
-                if event.body.isEmpty == false {
-                    Text(event.body)
-                        .font(.caption)
+        AgentHubCard {
+            HStack(spacing: 10) {
+                ProgressView()
+                    .controlSize(.small)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(summary)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(AgentHubPalette.text)
+                    Text(status.localizedTurnStatus)
+                        .font(.system(size: 12))
                         .foregroundStyle(AgentHubPalette.secondaryText)
-                        .lineLimit(3)
+                }
+                Spacer()
+            }
+        }
+    }
+}
+
+private struct HubToolsCard: View {
+    let cwd: String
+    let lastEvent: String?
+
+    var body: some View {
+        AgentHubCard {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Tools")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(AgentHubPalette.text)
+                metricRow(label: "cwd", value: cwd.isEmpty ? "—" : cwd)
+                if let lastEvent {
+                    Divider().padding(.leading, 0)
+                    metricRow(label: "last", value: lastEvent)
                 }
             }
-            Spacer()
         }
-        .padding(.vertical, 4)
     }
 
-    private var tint: Color {
-        switch event.tone {
-        case .success:
-            return AgentHubPalette.green
-        case .error:
-            return .red
-        case .thinking:
-            return AgentHubPalette.orange
-        case .tool:
-            return AgentHubPalette.blue
-        case .status:
-            return AgentHubPalette.gray
+    @ViewBuilder
+    private func metricRow(label: String, value: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text(label)
+                .font(.system(size: 11, weight: .semibold))
+                .tracking(0.66)
+                .textCase(.uppercase)
+                .foregroundStyle(AgentHubPalette.secondaryText)
+                .frame(width: 50, alignment: .leading)
+            Text(value)
+                .font(.system(size: 13, design: .monospaced))
+                .foregroundStyle(AgentHubPalette.text)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .lineLimit(2)
+        }
+    }
+}
+
+private struct HubEmptyState: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HubIconTile(icon: "bubble.left.and.bubble.right", tone: .blue, size: 36)
+            Text("选择一个 Turn，或在当前 Session 里发送下一条消息。")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(AgentHubPalette.text)
+            Text("这里会显示 Agent 的流式输出、思考过程、结果和权限确认。")
+                .font(.system(size: 12))
+                .foregroundStyle(AgentHubPalette.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(20)
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .shadow(color: AgentHubPalette.cardShadow, radius: 12, x: 0, y: 5)
+    }
+}
+
+private func hubTurnStatusColor(_ status: String) -> Color {
+    switch status {
+    case "completed": return AgentHubPalette.green
+    case "failed", "cancelled": return Color(red: 0.85, green: 0.18, blue: 0.14)
+    case "running": return AgentHubPalette.blue
+    case "pending": return AgentHubPalette.orange
+    default: return AgentHubPalette.gray
+    }
+}
+
+private extension String {
+    var localizedTurnStatus: String {
+        switch self {
+        case "pending": return "待执行"
+        case "running": return "运行中"
+        case "completed": return "已完成"
+        case "failed": return "失败"
+        case "cancelled": return "已取消"
+        default: return self
         }
     }
 }
@@ -2156,105 +2195,72 @@ private struct PermissionCard: View {
     let onApprove: (String, String, String) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(permission.prompt.title)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(AgentHubPalette.text)
-                .fixedSize(horizontal: false, vertical: true)
-
-            ForEach(permission.prompt.options) { option in
-                Button {
-                    onApprove(option.optionId, permission.id, taskID)
-                } label: {
-                    Text(option.name)
-                        .font(.caption.weight(.semibold))
-                        .frame(maxWidth: .infinity)
+        AgentHubCard {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    Image(systemName: "hand.raised.fill")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(AgentHubPalette.orange)
+                        .frame(width: 28, height: 28)
+                        .background(AgentHubPalette.orange.opacity(0.14))
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("权限确认")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(AgentHubPalette.text)
+                        Text("Agent 需要你确认一次工具操作")
+                            .font(.system(size: 12))
+                            .foregroundStyle(AgentHubPalette.secondaryText)
+                    }
+                    Spacer()
                 }
-                .buttonStyle(AgentHubActionButtonStyle(tint: option.kind.hasPrefix("reject") ? .red : AgentHubPalette.blue, filled: option.kind.hasPrefix("reject") == false))
-                .disabled(permission.isSubmitting || permission.submittedOptionID != nil)
+
+                Text(permission.prompt.title)
+                    .font(.system(size: 13, design: .monospaced))
+                    .foregroundStyle(AgentHubPalette.text)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(Color(red: 0.949, green: 0.957, blue: 0.973))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .fixedSize(horizontal: false, vertical: true)
+
+                HStack(spacing: 8) {
+                    ForEach(permission.prompt.options) { option in
+                        let isReject = option.kind.hasPrefix("reject")
+                        let isPrimary = option.kind.hasPrefix("allow")
+                        Button {
+                            onApprove(option.optionId, permission.id, taskID)
+                        } label: {
+                            Text(option.name)
+                                .font(.system(size: 13, weight: .semibold))
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(AgentHubActionButtonStyle(
+                            tint: isReject ? Color(red: 0.85, green: 0.18, blue: 0.14) : AgentHubPalette.blue,
+                            filled: isPrimary
+                        ))
+                        .disabled(permission.isSubmitting || permission.submittedOptionID != nil)
+                    }
+                }
+
+                if let submitted = permission.submittedOptionID {
+                    Label("已提交: \(submitted)", systemImage: "checkmark.circle.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(AgentHubPalette.green)
+                }
+
+                if let error = permission.errorMessage {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color(red: 0.85, green: 0.18, blue: 0.14))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-
-            if let submitted = permission.submittedOptionID {
-                Text("已提交: \(submitted)")
-                    .font(.caption2)
-                    .foregroundStyle(AgentHubPalette.green)
-            }
-
-            if let error = permission.errorMessage {
-                Text(error)
-                    .font(.caption2)
-                    .foregroundStyle(.red)
-            }
-        }
-        .padding(12)
-        .background(AgentHubPalette.orange.opacity(0.08))
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-    }
-}
-
-private struct StatusBadge: View {
-    let status: String
-
-    var body: some View {
-        Text(label)
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(color)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .background(color.opacity(0.12))
-            .clipShape(Capsule())
-    }
-
-    private var label: String {
-        switch status {
-        case "pending":
-            return "排队中"
-        case "running":
-            return "运行中"
-        case "completed":
-            return "完成"
-        case "failed":
-            return "失败"
-        case "cancelled":
-            return "已取消"
-        default:
-            return "就绪"
-        }
-    }
-
-    private var color: Color {
-        switch status {
-        case "completed":
-            return AgentHubPalette.green
-        case "failed", "cancelled":
-            return .red
-        case "running":
-            return AgentHubPalette.blue
-        case "pending":
-            return AgentHubPalette.orange
-        default:
-            return AgentHubPalette.gray
         }
     }
 }
 
-private struct WorkspaceEmptyState: View {
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Image(systemName: "bubble.left.and.bubble.right")
-                .font(.title2)
-                .foregroundStyle(AgentHubPalette.blue)
-            Text("选择一个 Turn，或在当前 Session 里发送下一条消息。")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(AgentHubPalette.text)
-            Text("这里会显示 Agent 的流式输出、工具调用、结果和权限确认，不再把移动端当作传统终端使用。")
-                .font(.caption)
-                .foregroundStyle(AgentHubPalette.secondaryText)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 30)
-    }
-}
 
 private struct TokenUsagePanel: View {
     let overview: ACPTokenkitOverview?
@@ -2643,14 +2649,11 @@ private struct AgentHubSidebar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 10) {
-                AppLogo(size: 34)
-                Text("Agent Hub")
-                    .font(.headline.weight(.bold))
-                    .foregroundStyle(AgentHubPalette.text)
+            VStack(alignment: .leading, spacing: 6) {
+                MirageWordmark()
             }
-            .padding(.top, 18)
-            .padding(.horizontal, 16)
+            .padding(.top, 20)
+            .padding(.leading, 14)
 
             VStack(spacing: 6) {
                 ForEach(pages) { page in
@@ -2658,18 +2661,18 @@ private struct AgentHubSidebar: View {
                         selectedPage = page
                     } label: {
                         Label(page.title, systemImage: page.icon)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(selectedPage == page ? Color.white : AgentHubPalette.text)
+                            .font(.system(size: 14, weight: selectedPage == page ? .semibold : .medium))
+                            .foregroundStyle(selectedPage == page ? AgentHubPalette.blue : AgentHubPalette.text)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 10)
-                            .background(selectedPage == page ? AgentHubPalette.blue : Color.clear)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 7)
+                            .background(selectedPage == page ? AgentHubPalette.blue.opacity(0.10) : Color.clear)
                             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 14)
 
             Spacer()
 
@@ -2679,12 +2682,7 @@ private struct AgentHubSidebar: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(AgentHubPalette.text)
                     HStack {
-                        Circle()
-                            .fill(statusColor)
-                            .frame(width: 6, height: 6)
-                        Text(statusText)
-                            .font(.caption2)
-                            .foregroundStyle(statusColor)
+                        HubHealthBadge(healthState)
                         Spacer()
                         Text(latency)
                             .font(.caption2.weight(.semibold))
@@ -2695,46 +2693,7 @@ private struct AgentHubSidebar: View {
             .padding(.horizontal, 12)
             .padding(.bottom, 18)
         }
-        .background(Color.white.opacity(0.72))
-    }
-
-    private var statusText: String {
-        switch healthState {
-        case .online:
-            return "在线"
-        case .idle:
-            return "检查中"
-        case .error:
-            return "离线"
-        }
-    }
-
-    private var statusColor: Color {
-        switch healthState {
-        case .online:
-            return AgentHubPalette.green
-        case .idle:
-            return AgentHubPalette.orange
-        case .error:
-            return .red
-        }
-    }
-}
-
-private struct AppLogo: View {
-    let size: CGFloat
-
-    var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: size * 0.22, style: .continuous)
-                .fill(LinearGradient(colors: [Color(red: 0.07, green: 0.08, blue: 0.10), Color(red: 0.17, green: 0.19, blue: 0.23)], startPoint: .topLeading, endPoint: .bottomTrailing))
-
-            Image(systemName: "chevron.up")
-                .font(.system(size: size * 0.48, weight: .black))
-                .foregroundStyle(AgentHubPalette.blue)
-                .offset(y: size * 0.06)
-        }
-        .frame(width: size, height: size)
+        .background(AgentHubPalette.card)
     }
 }
 

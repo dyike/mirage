@@ -103,27 +103,30 @@ final class ACPConsoleViewModel: ObservableObject {
     func refreshGatewayInfo() async {
         do {
             gatewayInfo = try await service.fetchGatewayInfo(config: configuration)
-            lastErrorMessage = nil
         } catch {
-            gatewayInfo = nil
+            if case .error = healthState {
+                gatewayInfo = nil
+            }
         }
     }
 
     func refreshSystemInfo() async {
         do {
             systemInfo = try await service.fetchSystemInfo(config: configuration)
-            lastErrorMessage = nil
         } catch {
-            systemInfo = nil
+            if case .error = healthState {
+                systemInfo = nil
+            }
         }
     }
 
     func refreshTokenkitOverview(showsError: Bool = true) async {
         do {
             tokenkitOverview = try await service.fetchTokenkitOverview(config: configuration, days: tokenUsageDays)
-            lastErrorMessage = nil
         } catch {
-            tokenkitOverview = nil
+            if case .error = healthState {
+                tokenkitOverview = nil
+            }
             if showsError {
                 lastErrorMessage = readableMessage(for: error)
             }
@@ -151,18 +154,20 @@ final class ACPConsoleViewModel: ObservableObject {
     func refreshProjects() async {
         do {
             projects = try await service.fetchProjects(config: configuration)
-            lastErrorMessage = nil
         } catch {
-            projects = []
+            if case .error = healthState {
+                projects = []
+            }
         }
     }
 
     func refreshProfiles() async {
         do {
             profiles = try await service.fetchProfiles(config: configuration)
-            lastErrorMessage = nil
         } catch {
-            profiles = []
+            if case .error = healthState {
+                profiles = []
+            }
         }
     }
 
@@ -244,9 +249,10 @@ final class ACPConsoleViewModel: ObservableObject {
     func refreshSessions(projectID: String? = nil) async {
         do {
             sessions = try await service.fetchSessions(projectID: projectID, config: configuration)
-            lastErrorMessage = nil
         } catch {
-            sessions = []
+            if case .error = healthState {
+                sessions = []
+            }
         }
     }
 

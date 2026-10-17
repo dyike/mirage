@@ -416,7 +416,7 @@ func TestUpdates(t *testing.T) {
 	const w, h = 300, 150
 	img := testImage(w, h)
 	updates := make(chan update, 8)
-	cfg := Config{OnUpdate: func(fb *Framebuffer, dirty []image.Rectangle) {
+	cfg := Config{InFlight: 2, OnUpdate: func(fb *Framebuffer, dirty []image.Rectangle) {
 		updates <- update{pix: bytes.Clone(fb.Pix), w: fb.W, h: fb.H, dirty: append([]image.Rectangle(nil), dirty...)}
 	}}
 	serverDone := make(chan struct{})
@@ -597,7 +597,7 @@ func TestCursor(t *testing.T) {
 // gets EnableContinuousUpdates, after which the client stops requesting.
 func TestContinuousUpdates(t *testing.T) {
 	updates := make(chan struct{}, 4)
-	cfg := Config{OnUpdate: func(*Framebuffer, []image.Rectangle) { updates <- struct{}{} }}
+	cfg := Config{InFlight: 2, OnUpdate: func(*Framebuffer, []image.Rectangle) { updates <- struct{}{} }}
 	done := make(chan struct{})
 	c, err := pipe(t, cfg, func(s *fakeServer) {
 		defer close(done)

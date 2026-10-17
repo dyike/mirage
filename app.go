@@ -88,6 +88,8 @@ func (a *app) dial() {
 		Trace:           traceWriter(),
 		Record:          recordWriter(),
 		Encodings:       a.encodings(),
+		InFlight:        envInt("MIRAGE_INFLIGHT"),
+		AppleScale:      envFloat("MIRAGE_SCALE"),
 		Username:        strings.TrimSpace(a.user.Value()),
 		Password:        a.pass.Value(),
 		// Runs on the reader goroutine.
@@ -281,4 +283,16 @@ func encodingsOverride() []int32 {
 		encs = append(encs, int32(n))
 	}
 	return encs
+}
+
+// envInt and envFloat read numeric experiment switches; unset or invalid
+// values are zero.
+func envInt(name string) int {
+	v, _ := strconv.Atoi(os.Getenv(name))
+	return v
+}
+
+func envFloat(name string) float64 {
+	v, _ := strconv.ParseFloat(os.Getenv(name), 64)
+	return v
 }

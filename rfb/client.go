@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"image"
 	"io"
+	"math"
 	"net"
 	"slices"
 	"sync"
@@ -57,6 +58,17 @@ type Config struct {
 	// Record, when set, receives every byte the server sends, for replaying
 	// a session offline (see cmd/replay). It contains the remote screen.
 	Record io.Writer
+
+	// InFlight is how many update requests the client keeps outstanding
+	// (default 4), so the server can start the next update early. macOS
+	// pipelines them: scrolling a 4K screen went from 15 fps with 2 to 27
+	// with 4.
+	InFlight int
+	// AppleScale, when positive, sends macOS Screen Sharing's ScaleFactor
+	// message (0x08) asking the server to scale before encoding.
+	// Experimental: its effect on sizes and pointer coordinates is being
+	// established from traces.
+	AppleScale float64
 }
 
 // DefaultEncodings is what the client asks for when Config.Encodings is nil.
@@ -94,7 +106,8 @@ type Client struct {
 	// (ContinuousUpdates extension); the client then stops requesting.
 	continuous      bool
 	continuousKnown bool // the server announced support
-	tmp             []byte
+
+	tmp []byte
 }
 
 // Dial connects to addr ("host:port"; port 5900 if omitted), authenticates
@@ -334,13 +347,24 @@ func (c *Client) Run() error {
 	if c.cfg.OnResize != nil {
 		c.cfg.OnResize(c.fb.W, c.fb.H)
 	}
+	if c.cfg.AppleScale > 0 {
+		if err := c.appleScale(c.cfg.AppleScale); err != nil {
+			return c.runErr(err)
+		}
+	}
 	if err := c.requestUpdate(false); err != nil {
 		return c.runErr(err)
 	}
-	// Keep a second request in flight, so the server can start the next
+	// Keep more requests in flight, so the server can start the next
 	// update without waiting a round trip for our request.
-	if err := c.requestUpdate(true); err != nil {
-		return c.runErr(err)
+	inFlight := c.cfg.InFlight
+	if inFlight <= 0 {
+		inFlight = 4
+	}
+	for range inFlight - 1 {
+		if err := c.requestUpdate(true); err != nil {
+			return c.runErr(err)
+		}
 	}
 	for {
 		t, err := c.r.ReadByte()
@@ -364,6 +388,9 @@ func (c *Client) Run() error {
 		case 150:
 			err = c.endOfContinuousUpdates()
 		default:
+			if b, _ := c.r.Peek(48); len(b) > 0 {
+				c.trace("unknown server message %d, next bytes % x", t, b)
+			}
 			err = protoErr("unknown server message %d", t)
 		}
 		if err != nil {
@@ -491,6 +518,17 @@ func (c *Client) endOfContinuousUpdates() error {
 	c.trace("continuous updates ended")
 	c.continuous = false
 	return c.requestUpdate(true)
+}
+
+// appleScale sends ScaleFactor: type 0x08, one pad byte, big-endian f64.
+func (c *Client) appleScale(scale float64) error {
+	c.trace("apple scale %v", scale)
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
+	b := c.wbuf[:10]
+	b[0], b[1] = 0x08, 0
+	be.PutUint64(b[2:], math.Float64bits(scale))
+	return c.send(b)
 }
 
 func (c *Client) enableContinuous(on bool) error {

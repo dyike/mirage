@@ -1,0 +1,655 @@
+package rfb
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"image"
+	"io"
+	"net"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+var be = binary.BigEndian
+
+// Config controls a connection. Callbacks run on the reader goroutine
+// started by Run; they must return quickly and must not call Run.
+type Config struct {
+	// Username selects ARD authentication on macOS. Empty means VNC
+	// password (or no) authentication.
+	Username string
+	Password string
+	// Exclusive asks the server to disconnect other viewers.
+	Exclusive bool
+	// Encodings in preference order. Nil uses DefaultEncodings.
+	Encodings []int32
+
+	// OnUpdate receives the framebuffer and the rectangles changed by one
+	// FramebufferUpdate. fb is only valid during the call.
+	OnUpdate func(fb *Framebuffer, dirty []image.Rectangle)
+	// OnResize runs after the remote desktop changed size, before the
+	// OnUpdate that repaints it.
+	OnResize  func(w, h int)
+	OnCutText func(text string)
+	// OnCursor receives the remote cursor shape when the server supports
+	// the Cursor pseudo-encoding; the viewer then draws the cursor itself,
+	// with no network round trip. img is premultiplied RGBA owned by the
+	// callee; an empty img hides the cursor.
+	OnCursor func(img *image.RGBA, hotspot image.Point)
+	OnBell   func()
+
+	// Trace, when set, receives one line per update rectangle and request,
+	// for diagnosing what the server sends.
+	Trace io.Writer
+
+	// FramebufferLock, when set, is held while the client writes framebuffer
+	// pixels or resizes it. Network reads happen outside it, so another
+	// goroutine can copy pixels out between rectangles without waiting on
+	// the connection.
+	FramebufferLock sync.Locker
+
+	// Record, when set, receives every byte the server sends, for replaying
+	// a session offline (see cmd/replay). It contains the remote screen.
+	Record io.Writer
+}
+
+// DefaultEncodings is what the client asks for when Config.Encodings is nil.
+var DefaultEncodings = []int32{
+	EncZRLE, EncCopyRect, EncRaw,
+	EncPseudoExtendedDesktopSize, EncPseudoDesktopSize, EncPseudoLastRect,
+	EncPseudoCursor, EncPseudoContinuousUpdates,
+}
+
+// Client is one RFB connection. Input methods are safe for concurrent use.
+type Client struct {
+	conn net.Conn
+	r    *bufio.Reader
+	cfg  Config
+
+	Version string // negotiated protocol, e.g. "003.008"
+	Name    string // desktop name from ServerInit
+	Server  PixelFormat
+
+	wmu  sync.Mutex
+	wbuf [20]byte
+
+	fb Framebuffer
+	// received counts bytes read from the connection, for tracing.
+	received atomic.Int64
+	// fbHeld and fbBusy time how long decoding holds the framebuffer: the
+	// CPU part of an update, apart from waiting on the network.
+	fbHeld time.Time
+	fbBusy time.Duration
+	size   atomic.Uint64 // fb.W<<32 | fb.H, for Refresh from other goroutines
+	dirty  []image.Rectangle
+	zrle   zrleState
+	a555   apple555State
+	// continuous is true while the server pushes updates by itself
+	// (ContinuousUpdates extension); the client then stops requesting.
+	continuous      bool
+	continuousKnown bool // the server announced support
+	tmp             []byte
+}
+
+// Dial connects to addr ("host:port"; port 5900 if omitted), authenticates
+// and completes initialisation. Call Run to start receiving updates.
+func Dial(ctx context.Context, addr string, cfg Config) (*Client, error) {
+	if _, _, err := net.SplitHostPort(addr); err != nil {
+		addr = net.JoinHostPort(addr, "5900")
+	}
+	var d net.Dialer
+	conn, err := d.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	c, err := NewClient(ctx, conn, cfg)
+	if err != nil {
+		conn.Close()
+		return nil, err
+	}
+	return c, nil
+}
+
+// NewClient runs the handshake over an established connection.
+func NewClient(ctx context.Context, conn net.Conn, cfg Config) (*Client, error) {
+	if cfg.Encodings == nil {
+		cfg.Encodings = DefaultEncodings
+	}
+	c := &Client{conn: conn, cfg: cfg}
+	c.r = bufio.NewReaderSize(&countingReader{r: conn, n: &c.received, rec: cfg.Record}, 256<<10)
+	if dl, ok := ctx.Deadline(); ok {
+		conn.SetDeadline(dl)
+		defer conn.SetDeadline(time.Time{})
+	}
+	stop := context.AfterFunc(ctx, func() { conn.SetDeadline(time.Unix(1, 0)) })
+	defer stop()
+	if err := c.handshake(); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, err
+	}
+	return c, nil
+}
+
+func (c *Client) handshake() error {
+	// Version. macOS answers "RFB 003.889"; treat anything ≥ 3.8 as 3.8.
+	var ver [12]byte
+	if _, err := io.ReadFull(c.r, ver[:]); err != nil {
+		return err
+	}
+	var major, minor int
+	if _, err := fmt.Sscanf(string(ver[:]), "RFB %03d.%03d\n", &major, &minor); err != nil || major != 3 {
+		return protoErr("unexpected greeting %q", ver[:])
+	}
+	switch {
+	case minor >= 8:
+		minor = 8
+	case minor == 7:
+	default:
+		minor = 3
+	}
+	c.Version = fmt.Sprintf("003.%03d", minor)
+	if _, err := fmt.Fprintf(c.conn, "RFB %s\n", c.Version); err != nil {
+		return err
+	}
+
+	// Security.
+	var offered []uint8
+	if minor == 3 {
+		var t [4]byte
+		if _, err := io.ReadFull(c.r, t[:]); err != nil {
+			return err
+		}
+		offered = []uint8{uint8(be.Uint32(t[:]))}
+	} else {
+		n, err := c.r.ReadByte()
+		if err != nil {
+			return err
+		}
+		offered = make([]uint8, n)
+		if _, err := io.ReadFull(c.r, offered); err != nil {
+			return err
+		}
+	}
+	if len(offered) == 0 || offered[0] == SecInvalid {
+		reason, _ := c.readReason()
+		return protoErr("server refused connection: %s", reason)
+	}
+	sec, err := c.chooseSecurity(offered)
+	if err != nil {
+		return err
+	}
+	if minor != 3 {
+		if _, err := c.conn.Write([]byte{sec}); err != nil {
+			return err
+		}
+	}
+	rw := struct {
+		io.Reader
+		io.Writer
+	}{c.r, c.conn}
+	switch sec {
+	case SecNone:
+	case SecVNC:
+		challenge := make([]byte, 16)
+		if _, err := io.ReadFull(c.r, challenge); err != nil {
+			return err
+		}
+		resp, err := vncAuthResponse(c.cfg.Password, challenge)
+		if err != nil {
+			return err
+		}
+		if _, err := c.conn.Write(resp); err != nil {
+			return err
+		}
+	case SecARD:
+		if err := ardAuth(rw, c.cfg.Username, c.cfg.Password); err != nil {
+			return err
+		}
+	}
+	// SecurityResult: always after authentication, and after None from 3.8.
+	if sec != SecNone || minor == 8 {
+		var res [4]byte
+		if _, err := io.ReadFull(c.r, res[:]); err != nil {
+			return err
+		}
+		if be.Uint32(res[:]) != 0 {
+			reason := ""
+			if minor == 8 {
+				reason, _ = c.readReason()
+			}
+			return &AuthError{Reason: reason}
+		}
+	}
+
+	// ClientInit / ServerInit.
+	if _, err := c.conn.Write([]byte{boolByte(!c.cfg.Exclusive)}); err != nil {
+		return err
+	}
+	var si [24]byte
+	if _, err := io.ReadFull(c.r, si[:]); err != nil {
+		return err
+	}
+	c.resizeFB(int(be.Uint16(si[0:])), int(be.Uint16(si[2:])))
+	c.Server = parsePixelFormat(si[4:20])
+	name, err := c.readString(be.Uint32(si[20:]))
+	if err != nil {
+		return err
+	}
+	c.Name = name
+
+	if err := c.setPixelFormat(rgbaFormat); err != nil {
+		return err
+	}
+	return c.setEncodings(c.cfg.Encodings)
+}
+
+// chooseSecurity picks ARD when a username is given, then VNC password,
+// then no authentication.
+func (c *Client) chooseSecurity(offered []uint8) (uint8, error) {
+	prefs := []uint8{SecVNC, SecNone}
+	if c.cfg.Username != "" {
+		prefs = []uint8{SecARD, SecVNC, SecNone}
+	}
+	for _, p := range prefs {
+		if slices.Contains(offered, p) {
+			return p, nil
+		}
+	}
+	if c.cfg.Username == "" && slices.Contains(offered, SecARD) {
+		return 0, &AuthError{Reason: "server requires a username (macOS account)"}
+	}
+	return 0, protoErr("no supported security type in %v", offered)
+}
+
+func (c *Client) readReason() (string, error) {
+	var n [4]byte
+	if _, err := io.ReadFull(c.r, n[:]); err != nil {
+		return "", err
+	}
+	return c.readString(be.Uint32(n[:]))
+}
+
+func (c *Client) readString(n uint32) (string, error) {
+	if n > 1<<20 {
+		return "", protoErr("string of %d bytes", n)
+	}
+	b := make([]byte, n)
+	_, err := io.ReadFull(c.r, b)
+	return string(b), err
+}
+
+// resizeFB changes the framebuffer size. Only the reader goroutine (or the
+// handshake) calls it.
+func (c *Client) resizeFB(w, h int) {
+	c.lockFB()
+	defer c.unlockFB()
+	c.fb.resize(w, h)
+	c.size.Store(uint64(w)<<32 | uint64(h))
+}
+
+func (c *Client) lockFB() {
+	if c.cfg.FramebufferLock != nil {
+		c.cfg.FramebufferLock.Lock()
+	}
+	if c.cfg.Trace != nil {
+		c.fbHeld = time.Now()
+	}
+}
+
+func (c *Client) unlockFB() {
+	if c.cfg.Trace != nil {
+		c.fbBusy += time.Since(c.fbHeld)
+	}
+	if c.cfg.FramebufferLock != nil {
+		c.cfg.FramebufferLock.Unlock()
+	}
+}
+
+func (c *Client) trace(format string, args ...any) {
+	if c.cfg.Trace != nil {
+		fmt.Fprintf(c.cfg.Trace, time.Now().Format("15:04:05.000 ")+format+"\n", args...)
+	}
+}
+
+// Width and Height of the remote desktop as of the last processed update.
+// Only meaningful from callbacks or before Run.
+func (c *Client) Width() int  { return c.fb.W }
+func (c *Client) Height() int { return c.fb.H }
+
+// Close ends the connection; Run returns.
+func (c *Client) Close() error { return c.conn.Close() }
+
+// Run requests updates and processes server messages until the connection
+// fails or is closed. It returns nil after Close.
+func (c *Client) Run() error {
+	defer c.zrle.stop()
+	if c.cfg.OnResize != nil {
+		c.cfg.OnResize(c.fb.W, c.fb.H)
+	}
+	if err := c.requestUpdate(false); err != nil {
+		return c.runErr(err)
+	}
+	// Keep a second request in flight, so the server can start the next
+	// update without waiting a round trip for our request.
+	if err := c.requestUpdate(true); err != nil {
+		return c.runErr(err)
+	}
+	for {
+		t, err := c.r.ReadByte()
+		if err != nil {
+			return c.runErr(err)
+		}
+		switch t {
+		case 0:
+			err = c.framebufferUpdate()
+			if err == nil && !c.continuous {
+				err = c.requestUpdate(true)
+			}
+		case 1:
+			err = c.colourMapEntries()
+		case 2:
+			if c.cfg.OnBell != nil {
+				c.cfg.OnBell()
+			}
+		case 3:
+			err = c.serverCutText()
+		case 150:
+			err = c.endOfContinuousUpdates()
+		default:
+			err = protoErr("unknown server message %d", t)
+		}
+		if err != nil {
+			return c.runErr(err)
+		}
+	}
+}
+
+func (c *Client) runErr(err error) error {
+	if errors.Is(err, net.ErrClosed) {
+		return nil
+	}
+	return err
+}
+
+func (c *Client) framebufferUpdate() error {
+	var hdr [3]byte
+	if _, err := io.ReadFull(c.r, hdr[:]); err != nil {
+		return err
+	}
+	n := int(be.Uint16(hdr[1:]))
+	start, rx := time.Now(), c.received.Load()
+	c.fbBusy = 0
+	c.dirty = c.dirty[:0]
+	resized := false
+	for i := 0; n == 0xFFFF || i < n; i++ {
+		var rh [12]byte
+		if _, err := io.ReadFull(c.r, rh[:]); err != nil {
+			return err
+		}
+		r := image.Rect(0, 0, int(be.Uint16(rh[4:])), int(be.Uint16(rh[6:]))).
+			Add(image.Pt(int(be.Uint16(rh[0:])), int(be.Uint16(rh[2:]))))
+		enc := int32(be.Uint32(rh[8:]))
+		c.trace("rect enc=%d %v", enc, r)
+		switch enc {
+		case EncPseudoCursor:
+			// x, y is the hotspot, not a framebuffer position.
+			if err := c.decodeCursor(r.Size(), r.Min); err != nil {
+				return err
+			}
+			continue
+		case EncPseudoLastRect:
+			n = 0
+			continue
+		case EncPseudoDesktopSize:
+			c.resizeFB(r.Dx(), r.Dy())
+			resized = true
+			continue
+		case EncPseudoExtendedDesktopSize:
+			if err := c.skipExtendedDesktopSize(); err != nil {
+				return err
+			}
+			// x is the change reason; y the result. Non-zero y means a
+			// rejected client request: the size did not change.
+			if r.Min.Y == 0 {
+				c.resizeFB(r.Dx(), r.Dy())
+				resized = true
+			}
+			continue
+		}
+		if !r.In(c.fb.Bounds()) {
+			return protoErr("rectangle %v outside %dx%d framebuffer", r, c.fb.W, c.fb.H)
+		}
+		var err error
+		switch enc {
+		case EncRaw:
+			err = c.decodeRaw(r)
+		case EncCopyRect:
+			err = c.decodeCopyRect(r)
+		case EncZRLE:
+			err = c.decodeZRLE(r)
+		case EncAppleRGB555:
+			err = c.decodeApple555(r)
+		default:
+			err = protoErr("unsupported encoding %d", enc)
+		}
+		if err != nil {
+			return err
+		}
+		if !r.Empty() {
+			c.dirty = append(c.dirty, r)
+		}
+	}
+	if resized {
+		if c.cfg.OnResize != nil {
+			c.cfg.OnResize(c.fb.W, c.fb.H)
+		}
+		// A new size invalidates everything the viewer holds.
+		c.dirty = append(c.dirty[:0], c.fb.Bounds())
+		if err := c.requestUpdate(false); err != nil {
+			return err
+		}
+		if c.continuous {
+			if err := c.enableContinuous(true); err != nil {
+				return err
+			}
+		}
+	}
+	if c.cfg.Trace != nil {
+		area := 0
+		for _, r := range c.dirty {
+			area += r.Dx() * r.Dy()
+		}
+		// Bytes are counted as the buffered reader pulls them from the
+		// socket, so a single update can be off by up to its buffer size.
+		c.trace("update rects=%d area=%d bytes=%d took=%v decode=%v", len(c.dirty), area,
+			c.received.Load()-rx, time.Since(start).Round(time.Microsecond), c.fbBusy.Round(time.Microsecond))
+	}
+	if len(c.dirty) > 0 && c.cfg.OnUpdate != nil {
+		c.cfg.OnUpdate(&c.fb, c.dirty)
+	}
+	return nil
+}
+
+// endOfContinuousUpdates handles message 150. The first one announces that
+// the server supports ContinuousUpdates, so the client turns them on; a
+// later one means the server stopped, so the client requests updates again.
+func (c *Client) endOfContinuousUpdates() error {
+	if !c.continuousKnown {
+		c.continuousKnown = true
+		c.trace("server supports continuous updates")
+		c.continuous = true
+		return c.enableContinuous(true)
+	}
+	c.trace("continuous updates ended")
+	c.continuous = false
+	return c.requestUpdate(true)
+}
+
+func (c *Client) enableContinuous(on bool) error {
+	size := c.size.Load()
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
+	b := c.wbuf[:10]
+	b[0], b[1] = 150, boolByte(on)
+	be.PutUint32(b[2:], 0)
+	be.PutUint16(b[6:], uint16(size>>32))
+	be.PutUint16(b[8:], uint16(size))
+	return c.send(b)
+}
+
+func (c *Client) skipExtendedDesktopSize() error {
+	var h [4]byte
+	if _, err := io.ReadFull(c.r, h[:]); err != nil {
+		return err
+	}
+	_, err := c.r.Discard(int(h[0]) * 16)
+	return err
+}
+
+func (c *Client) colourMapEntries() error {
+	var h [5]byte
+	if _, err := io.ReadFull(c.r, h[:]); err != nil {
+		return err
+	}
+	_, err := c.r.Discard(int(be.Uint16(h[3:])) * 6)
+	return err
+}
+
+func (c *Client) serverCutText() error {
+	var h [7]byte
+	if _, err := io.ReadFull(c.r, h[:]); err != nil {
+		return err
+	}
+	n := be.Uint32(h[3:])
+	if int32(n) < 0 { // Extended clipboard; not negotiated, skip it.
+		_, err := c.r.Discard(int(-int32(n)))
+		return err
+	}
+	text, err := c.readString(n)
+	if err != nil {
+		return err
+	}
+	if c.cfg.OnCutText != nil {
+		c.cfg.OnCutText(latin1ToUTF8(text))
+	}
+	return nil
+}
+
+func latin1ToUTF8(s string) string {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			var b bytes.Buffer
+			for j := 0; j < len(s); j++ {
+				b.WriteRune(rune(s[j]))
+			}
+			return b.String()
+		}
+	}
+	return s
+}
+
+// --- client-to-server messages ---
+
+func (c *Client) send(b []byte) error {
+	_, err := c.conn.Write(b)
+	return err
+}
+
+func (c *Client) setPixelFormat(pf PixelFormat) error {
+	var b [20]byte
+	pf.marshal(b[4:])
+	return c.send(b[:])
+}
+
+func (c *Client) setEncodings(encs []int32) error {
+	b := make([]byte, 4+4*len(encs))
+	b[0] = 2
+	be.PutUint16(b[2:], uint16(len(encs)))
+	for i, e := range encs {
+		be.PutUint32(b[4+4*i:], uint32(e))
+	}
+	return c.send(b)
+}
+
+// Refresh asks the server to resend the whole screen. Safe from any
+// goroutine.
+func (c *Client) Refresh() error { return c.requestUpdate(false) }
+
+// requestUpdate asks for the whole screen; incremental asks only for
+// changes.
+func (c *Client) requestUpdate(incremental bool) error {
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
+	size := c.size.Load()
+	c.trace("request incremental=%v %dx%d", incremental, size>>32, size&0xFFFFFFFF)
+	b := c.wbuf[:10]
+	b[0], b[1] = 3, boolByte(incremental)
+	be.PutUint32(b[2:], 0)
+	be.PutUint16(b[6:], uint16(size>>32))
+	be.PutUint16(b[8:], uint16(size))
+	return c.send(b)
+}
+
+// KeyEvent presses or releases an X11 keysym (see keysym.go).
+func (c *Client) KeyEvent(keysym uint32, down bool) error {
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
+	b := c.wbuf[:8]
+	b[0], b[1], b[2], b[3] = 4, boolByte(down), 0, 0
+	be.PutUint32(b[4:], keysym)
+	return c.send(b)
+}
+
+// PointerEvent moves the pointer to (x, y) with the given button mask.
+func (c *Client) PointerEvent(buttons uint8, x, y int) error {
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
+	if buttons&(ButtonWheelUp|ButtonWheelDown|ButtonWheelLeft|ButtonWheelRight) != 0 {
+		c.trace("wheel %#x at %d,%d", buttons, x, y)
+	}
+	b := c.wbuf[:6]
+	b[0], b[1] = 5, buttons
+	be.PutUint16(b[2:], uint16(max(x, 0)))
+	be.PutUint16(b[4:], uint16(max(y, 0)))
+	return c.send(b)
+}
+
+// CutText sends clipboard text. Classic RFB carries Latin-1 only; other
+// characters become '?'.
+func (c *Client) CutText(text string) error {
+	b := make([]byte, 8, 8+len(text))
+	b[0] = 6
+	for _, r := range text {
+		if r > 0xFF {
+			r = '?'
+		}
+		b = append(b, byte(r))
+	}
+	be.PutUint32(b[4:], uint32(len(b)-8))
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
+	return c.send(b)
+}
+
+type countingReader struct {
+	r   io.Reader
+	n   *atomic.Int64
+	rec io.Writer
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n.Add(int64(n))
+	if c.rec != nil && n > 0 {
+		c.rec.Write(p[:n]) // recording is best effort
+	}
+	return n, err
+}

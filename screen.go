@@ -1,0 +1,481 @@
+package main
+
+import (
+	"image"
+	"io"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/dyike/keel/gio/f32"
+	"github.com/dyike/keel/gio/io/clipboard"
+	"github.com/dyike/keel/gio/io/event"
+	"github.com/dyike/keel/gio/io/key"
+	"github.com/dyike/keel/gio/io/pointer"
+	"github.com/dyike/keel/gio/io/transfer"
+	"github.com/dyike/keel/gio/op"
+	"github.com/dyike/keel/gio/op/clip"
+	"github.com/dyike/keel/gio/op/paint"
+	"github.com/dyike/keel/gio/unit"
+	"github.com/dyike/keel/ui/core"
+
+	"github.com/dyike/mirage/rfb"
+)
+
+// tileSize is the side of one texture. Smaller tiles upload less when a
+// change touches a corner; larger ones mean fewer draw calls. 256² keeps a
+// 5K screen at ~240 tiles.
+const tileSize = 256
+
+// screen shows the remote framebuffer and turns local input into RFB events.
+//
+// Pixels live in three places, each once: the client's framebuffer, one
+// resident image per tile, and the texture Gio keeps for each tile. The
+// reader goroutine only records which tile areas changed (commit). At the
+// start of a frame, under the frame lock, drain copies those areas from the
+// framebuffer into the tile images and marks them changed; Gio then uploads
+// just those areas while rendering the same frame. Tile images are written
+// only in drain, before Gio reads them in that frame, so nothing races.
+type screen struct {
+	// fbLock is rfb.Config.FramebufferLock: held by the decoder while it
+	// writes pixels, and by drain while it copies them out.
+	fbLock sync.Mutex
+
+	mu     sync.Mutex
+	fb     *rfb.Framebuffer  // guarded by mu; pixels by fbLock
+	w, h   int               // remote size as of the last commit, guarded by mu
+	gen    int               // bumped on resize, guarded by mu
+	dirty  []image.Rectangle // per tile, framebuffer coordinates, guarded by mu
+	posted bool              // a drain is queued, guarded by mu
+	frames int               // updates committed, guarded by mu
+
+	// Frame-lock state.
+	uiGen    int
+	uiW, uiH int
+	cols     int
+	tiles    []tileImage
+	spare    []image.Rectangle // drain's copy of dirty, reused
+
+	input    *inputSender
+	keys     keyState
+	buttons  uint8
+	scroll   f32.Point
+	origin   f32.Point
+	scale    float32
+	lastSent image.Point
+
+	// Local cursor, from the Cursor pseudo-encoding.
+	cursor    paint.ImageOp
+	cursorHot image.Point
+	hasCursor bool
+	pointerIn bool
+	pointerAt f32.Point
+
+	// Clipboard. lastClip is the text most recently exchanged in either
+	// direction, so a value is not echoed back to where it came from.
+	clipOut  *string // remote text waiting to be written locally
+	lastClip string
+}
+
+type tileImage struct {
+	op  paint.ImageOp // mutable: updated in place, uploaded by area
+	img *image.RGBA
+	at  image.Point // framebuffer position of the image's top-left pixel
+}
+
+// newScreen makes a screen; connect it to a client with attach before Run.
+func newScreen() *screen { return &screen{} }
+
+func (s *screen) attach(c *rfb.Client) { s.input = newInputSender(c) }
+
+// commit runs on the RFB reader goroutine after each FramebufferUpdate. It
+// only records the changed areas per tile, so it is cheap and never waits
+// for the UI.
+func (s *screen) commit(fb *rfb.Framebuffer, dirty []image.Rectangle) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.fb = fb
+	cols := (fb.W + tileSize - 1) / tileSize
+	rows := (fb.H + tileSize - 1) / tileSize
+	if fb.W != s.w || fb.H != s.h {
+		s.w, s.h = fb.W, fb.H
+		s.gen++
+		s.dirty = make([]image.Rectangle, cols*rows) // drain copies everything on a new gen
+	}
+	bounds := fb.Bounds()
+	for _, d := range dirty {
+		// Tiles carry a one-pixel gutter of their neighbours (see draw), so
+		// a change next to a tile edge also stales the neighbour.
+		d = d.Inset(-1).Intersect(bounds)
+		for ty := d.Min.Y / tileSize; ty <= (d.Max.Y-1)/tileSize; ty++ {
+			for tx := d.Min.X / tileSize; tx <= (d.Max.X-1)/tileSize; tx++ {
+				idx := ty*cols + tx
+				s.dirty[idx] = s.dirty[idx].Union(d.Intersect(tileRect(idx, cols, bounds)))
+			}
+		}
+	}
+	s.frames++
+	if !s.posted {
+		s.posted = true
+		core.Update(s.drain)
+	}
+}
+
+// tileRect is tile idx's area plus a one-pixel gutter, clipped to bounds.
+func tileRect(idx, cols int, bounds image.Rectangle) image.Rectangle {
+	x, y := idx%cols*tileSize, idx/cols*tileSize
+	return image.Rect(x, y, x+tileSize, y+tileSize).Inset(-1).Intersect(bounds)
+}
+
+// drain runs under the frame lock at the start of a frame and copies changed
+// areas into the tile images.
+func (s *screen) drain() {
+	if !s.fbLock.TryLock() {
+		// The decoder is writing a rectangle: try again next frame rather
+		// than stall this one.
+		core.Update(s.drain)
+		return
+	}
+	defer s.fbLock.Unlock()
+	s.mu.Lock()
+	s.posted = false
+	fb, gen := s.fb, s.gen
+	if fb == nil || fb.W != s.w || fb.H != s.h {
+		// The decoder resized the framebuffer but has not committed yet;
+		// that commit queues another drain.
+		s.mu.Unlock()
+		return
+	}
+	n := len(s.dirty)
+	s.spare, s.dirty = s.dirty, s.spare
+	if cap(s.dirty) < n {
+		s.dirty = make([]image.Rectangle, n)
+	} else {
+		s.dirty = s.dirty[:n]
+		clear(s.dirty)
+	}
+	s.mu.Unlock()
+
+	if s.uiGen != gen {
+		s.uiGen, s.uiW, s.uiH = gen, fb.W, fb.H
+		s.cols = (fb.W + tileSize - 1) / tileSize
+		rows := (fb.H + tileSize - 1) / tileSize
+		s.tiles = make([]tileImage, s.cols*rows)
+		bounds := fb.Bounds()
+		for idx := range s.tiles {
+			r := tileRect(idx, s.cols, bounds)
+			img := image.NewRGBA(image.Rectangle{Max: r.Size()})
+			s.tiles[idx] = tileImage{op: paint.NewMutableImageOp(img), img: img, at: r.Min}
+			copyRect(img, fb, r, r.Min)
+		}
+		return
+	}
+	for idx, r := range s.spare {
+		if r.Empty() || idx >= len(s.tiles) {
+			continue
+		}
+		t := &s.tiles[idx]
+		copyRect(t.img, fb, r, t.at)
+		t.op.Invalidate(r.Sub(t.at))
+	}
+}
+
+// copyRect copies framebuffer area r into img, whose pixel (0,0) is
+// framebuffer pixel at.
+func copyRect(img *image.RGBA, fb *rfb.Framebuffer, r image.Rectangle, at image.Point) {
+	w := r.Dx() * 4
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		src := (y*fb.W + r.Min.X) * 4
+		dst := img.PixOffset(r.Min.X-at.X, y-at.Y)
+		copy(img.Pix[dst:dst+w], fb.Pix[src:src+w])
+	}
+}
+
+// setCursor runs under the frame lock.
+func (s *screen) setCursor(img *image.RGBA, hotspot image.Point) {
+	s.hasCursor = !img.Rect.Empty()
+	if s.hasCursor {
+		s.cursor = paint.NewImageOp(img)
+	}
+	s.cursorHot = hotspot
+}
+
+// remoteClipboard runs under the frame lock with text the server copied.
+func (s *screen) remoteClipboard(text string) {
+	if text == s.lastClip {
+		return
+	}
+	s.lastClip = text
+	s.clipOut = &text
+}
+
+// Layout draws the framebuffer fitted into the available space (never
+// enlarged, so a small remote screen stays sharp) and handles input.
+func (s *screen) Layout(gtx core.C) core.D {
+	size := gtx.Constraints.Max
+	s.scale = 0
+	if s.uiW > 0 && s.uiH > 0 {
+		s.scale = min(1, float32(size.X)/float32(s.uiW), float32(size.Y)/float32(s.uiH))
+		s.origin = f32.Pt(
+			float32(int((float32(size.X)-float32(s.uiW)*s.scale)/2)),
+			float32(int((float32(size.Y)-float32(s.uiH)*s.scale)/2)))
+	}
+	// el also calls Layout to measure, with input disabled: commands there
+	// are dropped, so wait for the painting pass.
+	if s.clipOut != nil && gtx.Source.Enabled() {
+		gtx.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(strings.NewReader(*s.clipOut))})
+		s.clipOut = nil
+	}
+
+	area := clip.Rect{Max: size}.Push(gtx.Ops)
+	paint.FillShape(gtx.Ops, black, clip.Rect{Max: size}.Op())
+	event.Op(gtx.Ops, s)
+	if s.hasCursor {
+		pointer.CursorNone.Add(gtx.Ops) // the remote cursor is drawn below
+	} else {
+		pointer.CursorCrosshair.Add(gtx.Ops)
+	}
+	s.handleInput(gtx)
+	s.draw(gtx)
+	s.drawCursor(gtx)
+	area.Pop()
+	return core.D{Size: size}
+}
+
+func (s *screen) draw(gtx core.C) {
+	if s.scale == 0 {
+		return
+	}
+	// Tiles change often: skip mipmaps unless the screen is shrunk enough
+	// to alias without them. Metal regenerates mipmaps on the GPU.
+	filter := paint.FilterLinearNoMipmap
+	switch {
+	case s.scale == 1:
+		filter = paint.FilterNearest
+	case s.scale < 0.5:
+		filter = paint.FilterLinear
+	}
+	for _, t := range s.tiles {
+		if t.img == nil {
+			continue
+		}
+		// Each tile includes its neighbours' edge pixels and is drawn
+		// overlapping them. Linear filtering then samples real neighbours at
+		// tile borders, and antialiased tile edges fall on pixels a
+		// neighbour paints with the same colours, so no seams appear.
+		pos := s.origin.Add(f32.Pt(float32(t.at.X), float32(t.at.Y)).Mul(s.scale))
+		s.paintImage(gtx, t.op, pos, filter)
+	}
+}
+
+// drawCursor paints the remote cursor at the local pointer, scaled like the
+// framebuffer, so it moves without waiting for the server.
+func (s *screen) drawCursor(gtx core.C) {
+	if !s.hasCursor || !s.pointerIn || s.scale == 0 {
+		return
+	}
+	hot := f32.Pt(float32(s.cursorHot.X), float32(s.cursorHot.Y)).Mul(s.scale)
+	filter := paint.FilterLinear
+	if s.scale == 1 {
+		filter = paint.FilterNearest
+	}
+	s.paintImage(gtx, s.cursor, s.pointerAt.Sub(hot), filter)
+}
+
+func (s *screen) paintImage(gtx core.C, img paint.ImageOp, pos f32.Point, filter paint.ImageFilter) {
+	tr := op.Affine(f32.AffineId().
+		Scale(f32.Point{}, f32.Pt(s.scale, s.scale)).
+		Offset(pos)).Push(gtx.Ops)
+	cl := clip.Rect{Max: img.Size()}.Push(gtx.Ops)
+	img.Filter = filter
+	img.Add(gtx.Ops)
+	paint.PaintOp{}.Add(gtx.Ops)
+	cl.Pop()
+	tr.Pop()
+}
+
+// remotePoint maps a widget-local position to framebuffer coordinates.
+func (s *screen) remotePoint(p f32.Point) image.Point {
+	if s.scale == 0 {
+		return image.Point{}
+	}
+	q := p.Sub(s.origin).Div(s.scale)
+	return image.Pt(
+		max(0, min(s.uiW-1, int(q.X))),
+		max(0, min(s.uiH-1, int(q.Y))))
+}
+
+func (s *screen) handleInput(gtx core.C) {
+	const allMods = key.ModCtrl | key.ModCommand | key.ModShift | key.ModAlt | key.ModSuper
+	for {
+		ev, ok := gtx.Event(
+			pointer.Filter{
+				Target:  s,
+				Kinds:   pointer.Press | pointer.Release | pointer.Move | pointer.Drag | pointer.Scroll | pointer.Enter | pointer.Leave,
+				ScrollX: pointer.ScrollRange{Min: -1e6, Max: 1e6},
+				ScrollY: pointer.ScrollRange{Min: -1e6, Max: 1e6},
+			},
+			key.FocusFilter{Target: s},
+			key.Filter{Focus: s, Optional: allMods},
+			// Tab and Shift-Tab move focus unless named explicitly.
+			key.Filter{Focus: s, Name: key.NameTab, Optional: allMods},
+			transfer.TargetFilter{Target: s, Type: "application/text"},
+		)
+		if !ok {
+			break
+		}
+		switch ev := ev.(type) {
+		case pointer.Event:
+			s.pointer(gtx, ev)
+		case key.FocusEvent:
+			if ev.Focus {
+				gtx.Execute(clipboard.ReadCmd{Tag: s})
+			} else {
+				s.releaseAll()
+			}
+		case key.Event:
+			s.key(ev)
+		case transfer.DataEvent:
+			s.localClipboard(ev)
+		}
+	}
+}
+
+// localClipboard sends text copied on this device to the server, unless it
+// is what the server itself last sent.
+func (s *screen) localClipboard(ev transfer.DataEvent) {
+	r := ev.Open()
+	defer r.Close()
+	b, err := io.ReadAll(io.LimitReader(r, 1<<20))
+	if err != nil {
+		return
+	}
+	text := string(b)
+	if text == "" || text == s.lastClip || !latin1(text) {
+		// Classic RFB clipboard is Latin-1: sending CJK text would replace
+		// the remote clipboard with question marks. UTF-8 needs the extended
+		// clipboard extension.
+		return
+	}
+	s.lastClip = text
+	s.input.cutText(text)
+}
+
+func latin1(s string) bool {
+	for _, r := range s {
+		if r > 0xFF {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *screen) pointer(gtx core.C, ev pointer.Event) {
+	switch ev.Kind {
+	case pointer.Enter, pointer.Move, pointer.Drag, pointer.Press, pointer.Release:
+		s.pointerIn, s.pointerAt = true, ev.Position
+	case pointer.Leave:
+		s.pointerIn = false
+		return
+	}
+	pos := s.remotePoint(ev.Position)
+	switch ev.Kind {
+	case pointer.Enter:
+		return
+	case pointer.Press:
+		// Clicking back into the window is when a viewer usually brings
+		// text copied elsewhere, so offer the local clipboard then.
+		gtx.Execute(key.FocusCmd{Tag: s})
+		gtx.Execute(clipboard.ReadCmd{Tag: s})
+		s.buttons = buttonMask(ev.Buttons)
+	case pointer.Release:
+		s.buttons = buttonMask(ev.Buttons)
+	case pointer.Scroll:
+		s.wheel(gtx, ev.Scroll, pos)
+		return
+	}
+	if ev.Kind == pointer.Move || ev.Kind == pointer.Drag {
+		if pos == s.lastSent {
+			return
+		}
+	}
+	s.lastSent = pos
+	s.input.pointer(s.buttons, pos, ev.Kind == pointer.Move || ev.Kind == pointer.Drag)
+}
+
+func buttonMask(b pointer.Buttons) uint8 {
+	var m uint8
+	if b.Contain(pointer.ButtonPrimary) {
+		m |= rfb.ButtonLeft
+	}
+	if b.Contain(pointer.ButtonSecondary) {
+		m |= rfb.ButtonRight
+	}
+	if b.Contain(pointer.ButtonTertiary) {
+		m |= rfb.ButtonMiddle
+	}
+	return m
+}
+
+// scrollStep is the local distance, in dp, that sends one RFB wheel click.
+// macOS Screen Sharing scrolls only a little per click, so smooth scrolling
+// needs many small clicks; MIRAGE_SCROLL_STEP overrides it for tuning.
+var scrollStep = func() float32 {
+	if v, err := strconv.ParseFloat(os.Getenv("MIRAGE_SCROLL_STEP"), 32); err == nil && v > 0 {
+		return float32(v)
+	}
+	return 4
+}()
+
+// wheel turns smooth scroll deltas into RFB wheel clicks: one click per
+// scrollStep of accumulated distance, keeping the remainder for later.
+func (s *screen) wheel(gtx core.C, d f32.Point, pos image.Point) {
+	step := float32(max(1, gtx.Dp(unit.Dp(scrollStep)))) // never 0: the loops below need progress
+	s.scroll = s.scroll.Add(d)
+	click := func(bit uint8) {
+		s.input.pointer(s.buttons|bit, pos, false)
+		s.input.pointer(s.buttons, pos, false)
+	}
+	for ; s.scroll.Y >= step; s.scroll.Y -= step {
+		click(rfb.ButtonWheelDown)
+	}
+	for ; s.scroll.Y <= -step; s.scroll.Y += step {
+		click(rfb.ButtonWheelUp)
+	}
+	for ; s.scroll.X >= step; s.scroll.X -= step {
+		click(rfb.ButtonWheelRight)
+	}
+	for ; s.scroll.X <= -step; s.scroll.X += step {
+		click(rfb.ButtonWheelLeft)
+	}
+}
+
+func (s *screen) key(ev key.Event) {
+	down := ev.State == key.Press
+	sym, ok := s.keys.keysym(ev, down)
+	if ok {
+		s.input.key(sym, down)
+	}
+}
+
+// releaseAll lifts every key we pressed, so losing focus mid-chord does not
+// leave a modifier stuck on the remote machine.
+func (s *screen) releaseAll() {
+	for _, sym := range s.keys.releaseAll() {
+		s.input.key(sym, false)
+	}
+}
+
+// stats returns committed update count; the toolbar shows it as a rate.
+func (s *screen) stats() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.frames
+}
+
+func (s *screen) close() {
+	if s.input != nil {
+		s.input.close()
+	}
+}

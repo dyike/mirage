@@ -107,7 +107,11 @@ type Client struct {
 	continuous      bool
 	continuousKnown bool // the server announced support
 
-	tmp []byte
+	// cov tracks painted areas (reader goroutine); holes hands the
+	// unpainted ones to a retry timer (see coverage.go).
+	cov   coverage
+	holes holes
+	tmp   []byte
 }
 
 // Dial connects to addr ("host:port"; port 5900 if omitted), authenticates
@@ -305,6 +309,7 @@ func (c *Client) resizeFB(w, h int) {
 	c.lockFB()
 	defer c.unlockFB()
 	c.fb.resize(w, h)
+	c.cov.reset(w, h)
 	c.size.Store(uint64(w)<<32 | uint64(h))
 }
 
@@ -472,6 +477,7 @@ func (c *Client) framebufferUpdate() error {
 		}
 		if !r.Empty() {
 			c.dirty = append(c.dirty, r)
+			c.cov.mark(r)
 		}
 	}
 	if resized {
@@ -499,6 +505,7 @@ func (c *Client) framebufferUpdate() error {
 		c.trace("update rects=%d area=%d bytes=%d took=%v decode=%v", len(c.dirty), area,
 			c.received.Load()-rx, time.Since(start).Round(time.Microsecond), c.fbBusy.Round(time.Microsecond))
 	}
+	c.noteCoverage(resized)
 	if len(c.dirty) > 0 && c.cfg.OnUpdate != nil {
 		c.cfg.OnUpdate(&c.fb, c.dirty)
 	}
@@ -624,15 +631,20 @@ func (c *Client) Refresh() error { return c.requestUpdate(false) }
 // requestUpdate asks for the whole screen; incremental asks only for
 // changes.
 func (c *Client) requestUpdate(incremental bool) error {
+	size := c.size.Load()
+	return c.requestRect(incremental, image.Rect(0, 0, int(size>>32), int(size&0xFFFFFFFF)))
+}
+
+func (c *Client) requestRect(incremental bool, r image.Rectangle) error {
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
-	size := c.size.Load()
-	c.trace("request incremental=%v %dx%d", incremental, size>>32, size&0xFFFFFFFF)
+	c.trace("request incremental=%v %v", incremental, r)
 	b := c.wbuf[:10]
 	b[0], b[1] = 3, boolByte(incremental)
-	be.PutUint32(b[2:], 0)
-	be.PutUint16(b[6:], uint16(size>>32))
-	be.PutUint16(b[8:], uint16(size))
+	be.PutUint16(b[2:], uint16(r.Min.X))
+	be.PutUint16(b[4:], uint16(r.Min.Y))
+	be.PutUint16(b[6:], uint16(r.Dx()))
+	be.PutUint16(b[8:], uint16(r.Dy()))
 	return c.send(b)
 }
 

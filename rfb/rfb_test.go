@@ -464,6 +464,10 @@ func TestUpdates(t *testing.T) {
 		s.write([]byte{0, 0}, u16(1), rectHeader(image.Rect(0, 0, 40, 30), EncPseudoDesktopSize))
 		s.expectRequest(false) // full refresh after resize
 		s.expectRequest(true)
+		// Answer it: the client stops re-requesting the full screen.
+		small := image.Rect(0, 0, 40, 30)
+		s.write([]byte{0, 0}, u16(1), rectHeader(small, EncRaw), rawBytes(testImage(40, 30), small))
+		s.expectRequest(true)
 
 		// Client messages.
 		if b := s.read(8); !bytes.Equal(b, []byte{4, 1, 0, 0, 0, 0, 0xff, 0x0d}) {
@@ -511,6 +515,13 @@ func TestUpdates(t *testing.T) {
 	u = <-updates
 	if u.w != 40 || u.h != 30 || len(u.dirty) != 1 || u.dirty[0] != image.Rect(0, 0, 40, 30) {
 		t.Errorf("after resize: %dx%d dirty %v", u.w, u.h, u.dirty)
+	}
+	<-updates // the full screen at the new size
+	c.holes.mu.Lock()
+	holes := len(c.holes.bands)
+	c.holes.mu.Unlock()
+	if holes != 0 {
+		t.Errorf("%d unpainted bands after a full update", holes)
 	}
 
 	c.KeyEvent(XKReturn, true)
@@ -701,5 +712,74 @@ func TestAppleRGB555(t *testing.T) {
 			go c.Run()
 			comparePix(t, <-updates, want555(img), img.Bounds())
 		})
+	}
+}
+
+// TestFullUpdateRetry: after a resize, a server that answers the full
+// request with only a small change gets asked again for the unpainted
+// area, like macOS after ScaleFactor.
+func TestFullUpdateRetry(t *testing.T) {
+	fulls := make(chan struct{}, 8)
+	c, err := pipe(t, Config{InFlight: 2}, func(s *fakeServer) {
+		s.write([]byte("RFB 003.008\n"))
+		s.read(12)
+		s.write([]byte{1, SecNone})
+		s.read(1)
+		s.write(u32(0))
+		s.init(8, 4)
+		s.expectRequest(false)
+		s.expectRequest(true)
+		s.write([]byte{0, 0}, u16(1), rectHeader(image.Rect(0, 0, 4, 2), EncPseudoDesktopSize))
+		// Ignore the full request; send only a corner, then wait for asks.
+		small := image.Rect(0, 0, 1, 1)
+		s.write([]byte{0, 0}, u16(1), rectHeader(small, EncRaw), []byte{1, 2, 3, 0})
+		for n := 0; n < 2; {
+			if b := s.read(10); b[0] == 3 && b[1] == 0 {
+				fulls <- struct{}{}
+				n++
+			}
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go c.Run()
+	deadline := time.After(3 * time.Second)
+	for got := 0; got < 2; got++ { // the resize's own request and a retry
+		select {
+		case <-fulls:
+		case <-deadline:
+			t.Fatal("no full-screen request repeated after the resize")
+		}
+	}
+}
+
+// TestCoverageBands reproduces macOS's adaptive full-screen answer, which
+// leaves out the menu bar and Dock bands.
+func TestCoverageBands(t *testing.T) {
+	var cv coverage
+	cv.reset(3840, 2160)
+	cv.mark(image.Rect(0, 60, 3840, 2058))
+	got := cv.missing()
+	want := []image.Rectangle{image.Rect(0, 0, 3840, 64), image.Rect(0, 2048, 3840, 2160)}
+	if len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("missing = %v, want %v", got, want)
+	}
+	// The menu bar arrives in pieces; one icon-sized hole remains.
+	cv.mark(image.Rect(0, 0, 2000, 64))
+	cv.mark(image.Rect(2100, 0, 3840, 64))
+	cv.mark(image.Rect(0, 2048, 3840, 2160))
+	if got := cv.missing(); len(got) != 1 || got[0] != image.Rect(2000, 0, 2112, 64) {
+		t.Fatalf("missing = %v, want the hole at x 2000..2112", got)
+	}
+	cv.mark(image.Rect(1990, 0, 2120, 70))
+	if got := cv.missing(); got != nil {
+		t.Fatalf("missing = %v after painting everything", got)
+	}
+	// Edges that are not multiples of the cell size count once reached.
+	cv.reset(100, 50)
+	cv.mark(image.Rect(0, 0, 100, 50))
+	if got := cv.missing(); got != nil {
+		t.Fatalf("odd-sized full paint left %v", got)
 	}
 }

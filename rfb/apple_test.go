@@ -287,3 +287,58 @@ func TestAppleSession(t *testing.T) {
 		t.Errorf("motion % x", m)
 	}
 }
+
+// TestAppleModifierCodes: Option must not reach the Mac as Command. Alt is
+// sent as Meta in the Apple dialect, and Meta is Option there.
+func TestAppleModifierCodes(t *testing.T) {
+	c := &Client{}
+	rand.Read(c.wrapKey[:])
+	for _, tc := range []struct {
+		keysym uint32
+		code   uint16
+		name   string
+	}{
+		{appleKeysym(0xffe9), 0x3a, "Alt_L"},
+		{appleKeysym(0xffea), 0x3d, "Alt_R"},
+		{0xffeb, 0x37, "Super_L"},
+		{0xffec, 0x36, "Super_R"},
+		{0xffe3, 0x3b, "Control_L"},
+		{0xffe1, 0x38, "Shift_L"},
+	} {
+		m, err := c.appleKeyMessage(tc.keysym, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		blk, _ := aes.NewCipher(c.wrapKey[:])
+		blk.Decrypt(m[2:], m[2:])
+		if got := binary.BigEndian.Uint16(m[16:]); got != tc.code || m[1] != keyFlagCodeValid|keyFlagPreferCode {
+			t.Errorf("%s: key code %#x flags %d, want %#x", tc.name, got, m[1], tc.code)
+		}
+	}
+}
+
+// TestCloseReleasesKeys: a key still down when the connection closes is
+// released first.
+func TestCloseReleasesKeys(t *testing.T) {
+	got := make(chan []byte, 4)
+	c, err := pipe(t, Config{InFlight: 2}, func(s *fakeServer) {
+		s.write([]byte("RFB 003.008\n"))
+		s.read(12)
+		s.write([]byte{1, SecNone})
+		s.read(1)
+		s.write(u32(0))
+		s.init(4, 4)
+		for range 2 {
+			got <- s.read(8)
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.KeyEvent(0xffeb, true)
+	c.Close()
+	down, up := <-got, <-got
+	if down[1] != 1 || up[1] != 0 || binary.BigEndian.Uint32(up[4:]) != 0xffeb {
+		t.Errorf("key messages % x, % x", down, up)
+	}
+}

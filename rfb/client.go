@@ -117,7 +117,8 @@ type Client struct {
 
 	wmu         sync.Mutex
 	wbuf        [20]byte
-	lastButtons uint8 // last mask sent; wmu
+	lastButtons uint8           // last mask sent; wmu
+	held        map[uint32]bool // keysyms pressed and not released (as sent); wmu
 
 	// pictureMu makes the reader goroutine and the media decoder thread
 	// take turns at the framebuffer, its bookkeeping and the picture
@@ -439,7 +440,22 @@ func (c *Client) Height() int { return c.fb.H }
 // Close ends the connection; Run returns.
 func (c *Client) Close() error {
 	c.stopMedia("closed", false)
+	c.releaseKeys()
 	return c.conn.Close()
+}
+
+// releaseKeys lifts every key still pressed, so closing the connection
+// mid-chord leaves no modifier held on the server.
+func (c *Client) releaseKeys() {
+	c.wmu.Lock()
+	held := make([]uint32, 0, len(c.held))
+	for k := range c.held {
+		held = append(held, k)
+	}
+	c.wmu.Unlock()
+	for _, k := range held {
+		c.KeyEvent(k, false)
+	}
 }
 
 // Run requests updates and processes server messages until the connection
@@ -840,6 +856,14 @@ func (c *Client) KeyEvent(keysym uint32, down bool) error {
 	defer c.wmu.Unlock()
 	if c.inputBlocked() {
 		return nil
+	}
+	if down {
+		if c.held == nil {
+			c.held = map[uint32]bool{}
+		}
+		c.held[keysym] = true
+	} else {
+		delete(c.held, keysym)
 	}
 	if c.apple && c.appleAccepts(msgApplePointer) && !c.cfg.PlainKeys {
 		m, err := c.appleKeyMessage(keysym, down)

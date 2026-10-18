@@ -90,8 +90,11 @@ func (a *app) dial() {
 		Encodings:       a.encodings(),
 		InFlight:        envInt("MIRAGE_INFLIGHT"),
 		AppleScale:      envFloat("MIRAGE_SCALE"),
-		Username:        strings.TrimSpace(a.user.Value()),
-		Password:        a.pass.Value(),
+		// Experimental until confirmed on real Macs: macOS's extended
+		// protocol, with encryption and server-pushed updates.
+		Apple:    os.Getenv("MIRAGE_APPLE") == "1",
+		Username: strings.TrimSpace(a.user.Value()),
+		Password: a.pass.Value(),
 		// Runs on the reader goroutine.
 		OnUpdate: func(fb *rfb.Framebuffer, dirty []image.Rectangle) { scr.commit(fb, dirty) },
 		OnResize: func(w, h int) { core.Update(func() { a.size = image.Pt(w, h) }) },

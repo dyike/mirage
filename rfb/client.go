@@ -66,9 +66,23 @@ type Config struct {
 	InFlight int
 	// AppleScale, when positive, sends macOS Screen Sharing's ScaleFactor
 	// message (0x08) asking the server to scale before encoding.
-	// Experimental: its effect on sizes and pointer coordinates is being
-	// established from traces.
+	// In the Apple dialect the server reports the scale in DisplayLayout
+	// and pointer positions follow it; otherwise the client infers it from
+	// the resize that answers the request.
 	AppleScale float64
+
+	// Apple speaks macOS Screen Sharing's extended protocol (see apple.go)
+	// when the server offers it and Username is set: encrypted transport,
+	// display layout, server-pushed updates.
+	Apple bool
+	// Security overrides the preference order of security types, e.g.
+	// []uint8{SecAppleSRP} to force SRP.
+	Security []uint8
+	// UpdateInterval is how often the server pushes updates in the Apple
+	// dialect; 0 means 1/60 s, negative turns pushing off.
+	UpdateInterval time.Duration
+	// OnDisplays receives the remote display layout (Apple dialect).
+	OnDisplays func(DisplayLayout)
 }
 
 // DefaultEncodings is what the client asks for when Config.Encodings is nil.
@@ -88,8 +102,9 @@ type Client struct {
 	Name    string // desktop name from ServerInit
 	Server  PixelFormat
 
-	wmu  sync.Mutex
-	wbuf [20]byte
+	wmu         sync.Mutex
+	wbuf        [20]byte
+	lastButtons uint8 // last mask sent; wmu
 
 	fb Framebuffer
 	// received counts bytes read from the connection, for tracing.
@@ -111,7 +126,28 @@ type Client struct {
 	// unpainted ones to a retry timer (see coverage.go).
 	cov   coverage
 	holes holes
-	tmp   []byte
+
+	// native is the desktop size at ServerInit. With AppleScale, macOS
+	// sends a scaled framebuffer but still takes pointer positions in
+	// native pixels; ptrScaleX/Y (float64 bits, 0 = 1) convert them.
+	native               atomic.Uint64 // w<<32 | h
+	ptrScaleX, ptrScaleY atomic.Uint64
+	tmp                  []byte
+
+	// Apple dialect state (apple.go). sealer and wrapKey change under wmu
+	// once, when the record layer starts.
+	apple       bool // answered 003.889
+	appleExt    bool // ServerInit carried the extension header
+	appleFlags  uint32
+	appleCmds   [16]byte
+	wrapKey     [16]byte
+	sealer      *recordSealer
+	recordsOn   bool // reader side; only the reader goroutine uses it
+	pushing     bool // the server pushes updates (message 9)
+	setUp       bool // the Apple setup messages went out
+	layout      atomic.Pointer[DisplayLayout]
+	layoutScale atomic.Uint64 // float64 bits of the scale in DisplayLayout
+	cursors     map[uint32]appleCursor
 }
 
 // Dial connects to addr ("host:port"; port 5900 if omitted), authenticates
@@ -166,6 +202,9 @@ func (c *Client) handshake() error {
 		return protoErr("unexpected greeting %q", ver[:])
 	}
 	switch {
+	case minor == 889 && c.cfg.Apple && c.cfg.Username != "":
+		c.apple = true
+		minor = 8
 	case minor >= 8:
 		minor = 8
 	case minor == 7:
@@ -173,6 +212,9 @@ func (c *Client) handshake() error {
 		minor = 3
 	}
 	c.Version = fmt.Sprintf("003.%03d", minor)
+	if c.apple {
+		c.Version = "003.889"
+	}
 	if _, err := fmt.Fprintf(c.conn, "RFB %s\n", c.Version); err != nil {
 		return err
 	}
@@ -227,10 +269,19 @@ func (c *Client) handshake() error {
 			return err
 		}
 	case SecARD:
-		if err := ardAuth(rw, c.cfg.Username, c.cfg.Password); err != nil {
+		key, err := ardAuth(rw, c.cfg.Username, c.cfg.Password)
+		if err != nil {
 			return err
 		}
+		copy(c.wrapKey[:], key)
+	case SecAppleSRP:
+		key, err := srpAuth(c.r, c.conn, c.cfg.Username, c.cfg.Password)
+		if err != nil {
+			return err
+		}
+		copy(c.wrapKey[:], key)
 	}
+	c.trace("security type %d", sec)
 	// SecurityResult: always after authentication, and after None from 3.8.
 	if sec != SecNone || minor == 8 {
 		var res [4]byte
@@ -246,8 +297,13 @@ func (c *Client) handshake() error {
 		}
 	}
 
-	// ClientInit / ServerInit.
-	if _, err := c.conn.Write([]byte{boolByte(!c.cfg.Exclusive)}); err != nil {
+	// ClientInit / ServerInit. Apple's client adds 0x80 for the extended
+	// ServerInit and 0x40 for session selection.
+	ci := boolByte(!c.cfg.Exclusive)
+	if c.apple {
+		ci |= 0xc0
+	}
+	if _, err := c.conn.Write([]byte{ci}); err != nil {
 		return err
 	}
 	var si [24]byte
@@ -255,12 +311,26 @@ func (c *Client) handshake() error {
 		return err
 	}
 	c.resizeFB(int(be.Uint16(si[0:])), int(be.Uint16(si[2:])))
+	c.native.Store(c.size.Load())
 	c.Server = parsePixelFormat(si[4:20])
 	name, err := c.readString(be.Uint32(si[20:]))
 	if err != nil {
 		return err
 	}
 	c.Name = name
+	if c.apple {
+		c.Name = c.appleServerInit(name)
+		c.trace("apple server flags=%#x commands=% x", c.appleFlags, c.appleCmds)
+		if c.appleExt && c.wrapKey != [16]byte{} {
+			if c.appleFlags&appleFlagSessionSelect != 0 {
+				if err := c.selectSession(); err != nil {
+					return err
+				}
+			}
+			return c.appleStart()
+		}
+		c.apple = false // plain RFB from here on
+	}
 
 	if err := c.setPixelFormat(rgbaFormat); err != nil {
 		return err
@@ -272,7 +342,12 @@ func (c *Client) handshake() error {
 // then no authentication.
 func (c *Client) chooseSecurity(offered []uint8) (uint8, error) {
 	prefs := []uint8{SecVNC, SecNone}
-	if c.cfg.Username != "" {
+	switch {
+	case c.cfg.Security != nil:
+		prefs = c.cfg.Security
+	case c.apple:
+		prefs = []uint8{SecARD, SecAppleSRP}
+	case c.cfg.Username != "":
 		prefs = []uint8{SecARD, SecVNC, SecNone}
 	}
 	for _, p := range prefs {
@@ -352,13 +427,45 @@ func (c *Client) Run() error {
 	if c.cfg.OnResize != nil {
 		c.cfg.OnResize(c.fb.W, c.fb.H)
 	}
-	if c.cfg.AppleScale > 0 {
-		if err := c.appleScale(c.cfg.AppleScale); err != nil {
+	if err := c.start(); err != nil {
+		return c.runErr(err)
+	}
+	for {
+		t, err := c.readMessage()
+		if err == nil && t == 0 && !c.continuous && !c.pushing {
+			err = c.requestUpdate(true)
+		}
+		if err != nil {
 			return c.runErr(err)
 		}
 	}
-	if err := c.requestUpdate(false); err != nil {
-		return c.runErr(err)
+}
+
+// start sends the first update requests. In the Apple dialect it first
+// waits for the record layer, which the server sets up in an update.
+func (c *Client) start() error {
+	if c.apple {
+		for !c.recordsOn {
+			if _, err := c.readMessage(); err != nil {
+				return err
+			}
+		}
+		if err := c.appleFirstMessages(); err != nil {
+			return err
+		}
+		c.setUp = true
+	} else {
+		if c.cfg.AppleScale > 0 {
+			if err := c.appleScale(c.cfg.AppleScale); err != nil {
+				return err
+			}
+		}
+		if err := c.requestUpdate(false); err != nil {
+			return err
+		}
+	}
+	if c.pushing {
+		return nil
 	}
 	// Keep more requests in flight, so the server can start the next
 	// update without waiting a round trip for our request.
@@ -368,40 +475,44 @@ func (c *Client) Run() error {
 	}
 	for range inFlight - 1 {
 		if err := c.requestUpdate(true); err != nil {
-			return c.runErr(err)
+			return err
 		}
 	}
-	for {
-		t, err := c.r.ReadByte()
-		if err != nil {
-			return c.runErr(err)
-		}
-		switch t {
-		case 0:
-			err = c.framebufferUpdate()
-			if err == nil && !c.continuous {
-				err = c.requestUpdate(true)
-			}
-		case 1:
-			err = c.colourMapEntries()
-		case 2:
-			if c.cfg.OnBell != nil {
-				c.cfg.OnBell()
-			}
-		case 3:
-			err = c.serverCutText()
-		case 150:
-			err = c.endOfContinuousUpdates()
-		default:
-			if b, _ := c.r.Peek(48); len(b) > 0 {
-				c.trace("unknown server message %d, next bytes % x", t, b)
-			}
-			err = protoErr("unknown server message %d", t)
-		}
-		if err != nil {
-			return c.runErr(err)
-		}
+	return nil
+}
+
+// readMessage reads and handles one server message, returning its type.
+func (c *Client) readMessage() (byte, error) {
+	t, err := c.r.ReadByte()
+	if err != nil {
+		return 0, err
 	}
+	switch t {
+	case 0:
+		err = c.framebufferUpdate()
+	case 1:
+		err = c.colourMapEntries()
+	case 2:
+		if c.cfg.OnBell != nil {
+			c.cfg.OnBell()
+		}
+	case 3:
+		err = c.serverCutText()
+	case 150:
+		err = c.endOfContinuousUpdates()
+	default:
+		if c.apple {
+			var ok bool
+			if ok, err = c.appleMessage(t); ok {
+				break
+			}
+		}
+		if b, _ := c.r.Peek(48); len(b) > 0 {
+			c.trace("unknown server message %d, next bytes % x", t, b)
+		}
+		err = protoErr("unknown server message %d", t)
+	}
+	return t, err
 }
 
 func (c *Client) runErr(err error) error {
@@ -430,6 +541,16 @@ func (c *Client) framebufferUpdate() error {
 			Add(image.Pt(int(be.Uint16(rh[0:])), int(be.Uint16(rh[2:]))))
 		enc := int32(be.Uint32(rh[8:]))
 		c.trace("rect enc=%d %v", enc, r)
+		if c.apple {
+			ok, rs, err := c.applePseudo(enc, r)
+			if err != nil {
+				return err
+			}
+			if ok {
+				resized = resized || rs
+				continue
+			}
+		}
 		switch enc {
 		case EncPseudoCursor:
 			// x, y is the hotspot, not a framebuffer position.
@@ -484,13 +605,23 @@ func (c *Client) framebufferUpdate() error {
 		if c.cfg.OnResize != nil {
 			c.cfg.OnResize(c.fb.W, c.fb.H)
 		}
+		c.updatePointerScale()
 		// A new size invalidates everything the viewer holds.
 		c.dirty = append(c.dirty[:0], c.fb.Bounds())
+	}
+	// Before the Apple setup is sent, the requests it makes cover the new
+	// size already.
+	if resized && (!c.apple || c.setUp) {
 		if err := c.requestUpdate(false); err != nil {
 			return err
 		}
 		if c.continuous {
 			if err := c.enableContinuous(true); err != nil {
+				return err
+			}
+		}
+		if c.pushing {
+			if err := c.armAutoUpdate(); err != nil {
 				return err
 			}
 		}
@@ -525,6 +656,23 @@ func (c *Client) endOfContinuousUpdates() error {
 	c.trace("continuous updates ended")
 	c.continuous = false
 	return c.requestUpdate(true)
+}
+
+// updatePointerScale sets the factors from framebuffer to native pixels
+// after a resize. Only server-side scaling makes them differ from 1: a
+// resize the server makes by itself changes the native size too.
+func (c *Client) updatePointerScale() {
+	if c.cfg.AppleScale <= 0 || c.fb.W == 0 || c.fb.H == 0 {
+		c.native.Store(c.size.Load())
+		c.ptrScaleX.Store(0)
+		c.ptrScaleY.Store(0)
+		return
+	}
+	native := c.native.Load()
+	sx, sy := float64(native>>32)/float64(c.fb.W), float64(native&0xFFFFFFFF)/float64(c.fb.H)
+	c.trace("pointer scale %.3f x %.3f (native %dx%d)", sx, sy, native>>32, native&0xFFFFFFFF)
+	c.ptrScaleX.Store(math.Float64bits(sx))
+	c.ptrScaleY.Store(math.Float64bits(sy))
 }
 
 // appleScale sends ScaleFactor: type 0x08, one pad byte, big-endian f64.
@@ -603,14 +751,25 @@ func latin1ToUTF8(s string) string {
 
 // --- client-to-server messages ---
 
+// send writes one or more messages, as records once the Apple record
+// layer is on. Callers hold wmu, except during the handshake.
 func (c *Client) send(b []byte) error {
+	if c.sealer != nil {
+		b = c.sealer.seal(b)
+	}
 	_, err := c.conn.Write(b)
 	return err
 }
 
+// inputBlocked reports whether input must wait: in the Apple dialect
+// nothing goes out between the handshake and the record layer. wmu held.
+func (c *Client) inputBlocked() bool { return c.apple && c.sealer == nil }
+
 func (c *Client) setPixelFormat(pf PixelFormat) error {
 	var b [20]byte
 	pf.marshal(b[4:])
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
 	return c.send(b[:])
 }
 
@@ -621,6 +780,8 @@ func (c *Client) setEncodings(encs []int32) error {
 	for i, e := range encs {
 		be.PutUint32(b[4+4*i:], uint32(e))
 	}
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
 	return c.send(b)
 }
 
@@ -650,8 +811,14 @@ func (c *Client) requestRect(incremental bool, r image.Rectangle) error {
 
 // KeyEvent presses or releases an X11 keysym (see keysym.go).
 func (c *Client) KeyEvent(keysym uint32, down bool) error {
+	if c.apple {
+		keysym = appleKeysym(keysym)
+	}
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
+	if c.inputBlocked() {
+		return nil
+	}
 	b := c.wbuf[:8]
 	b[0], b[1], b[2], b[3] = 4, boolByte(down), 0, 0
 	be.PutUint32(b[4:], keysym)
@@ -659,12 +826,53 @@ func (c *Client) KeyEvent(keysym uint32, down bool) error {
 }
 
 // PointerEvent moves the pointer to (x, y) with the given button mask.
+// Coordinates are framebuffer pixels; under AppleScale they are converted
+// to the server's native pixels, aiming at the middle of the pixel.
 func (c *Client) PointerEvent(buttons uint8, x, y int) error {
+	const wheel = ButtonWheelUp | ButtonWheelDown | ButtonWheelLeft | ButtonWheelRight
+	if ax, ay, ok := c.applePointer(x, y); ok {
+		x, y = ax, ay
+	} else {
+		native := c.native.Load()
+		if sx := math.Float64frombits(c.ptrScaleX.Load()); sx > 0 {
+			x = min(int((float64(x)+0.5)*sx), int(native>>32)-1)
+		}
+		if sy := math.Float64frombits(c.ptrScaleY.Load()); sy > 0 {
+			y = min(int((float64(y)+0.5)*sy), int(native&0xFFFFFFFF)-1)
+		}
+	}
+	if c.apple {
+		// macOS reads mask bits as CGMouseButton numbers: right is 1,
+		// middle 2. It scrolls only for a mask of exactly one wheel bit.
+		b := buttons &^ (ButtonMiddle | ButtonRight)
+		if buttons&ButtonMiddle != 0 {
+			b |= ButtonRight
+		}
+		if buttons&ButtonRight != 0 {
+			b |= ButtonMiddle
+		}
+		if buttons&wheel != 0 {
+			b = buttons & wheel
+		}
+		buttons = b
+	}
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
-	if buttons&(ButtonWheelUp|ButtonWheelDown|ButtonWheelLeft|ButtonWheelRight) != 0 {
+	if c.inputBlocked() {
+		return nil
+	}
+	if buttons&wheel != 0 {
 		c.trace("wheel %#x at %d,%d", buttons, x, y)
 	}
+	if c.apple && buttons != c.lastButtons && c.appleAccepts(msgApplePointer) {
+		c.lastButtons = buttons
+		m, err := c.encryptedPointer(buttons, x, y)
+		if err != nil {
+			return err
+		}
+		return c.send(m)
+	}
+	c.lastButtons = buttons
 	b := c.wbuf[:6]
 	b[0], b[1] = 5, buttons
 	be.PutUint16(b[2:], uint16(max(x, 0)))
@@ -686,7 +894,21 @@ func (c *Client) CutText(text string) error {
 	be.PutUint32(b[4:], uint32(len(b)-8))
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
+	if c.inputBlocked() {
+		return nil
+	}
 	return c.send(b)
+}
+
+// appleKeysym maps keys for macOS, which reads Meta as Option.
+func appleKeysym(k uint32) uint32 {
+	switch k {
+	case 0xffe9: // Alt_L
+		return 0xffe7 // Meta_L
+	case 0xffea: // Alt_R
+		return 0xffe8 // Meta_R
+	}
+	return k
 }
 
 type countingReader struct {

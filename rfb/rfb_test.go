@@ -11,6 +11,7 @@ import (
 	"encoding/binary"
 	"image"
 	"io"
+	"math"
 	"math/big"
 	"math/bits"
 	"net"
@@ -781,5 +782,52 @@ func TestCoverageBands(t *testing.T) {
 	cv.mark(image.Rect(0, 0, 100, 50))
 	if got := cv.missing(); got != nil {
 		t.Fatalf("odd-sized full paint left %v", got)
+	}
+}
+
+// TestPointerScaling: after ScaleFactor, macOS sends a half-size
+// framebuffer but wants pointer positions in native pixels.
+func TestPointerScaling(t *testing.T) {
+	resized := make(chan struct{}, 1)
+	cfg := Config{InFlight: 2, AppleScale: 0.5, OnResize: func(w, h int) {
+		if w == 4 {
+			resized <- struct{}{}
+		}
+	}}
+	got := make(chan []byte, 4)
+	c, err := pipe(t, cfg, func(s *fakeServer) {
+		s.write([]byte("RFB 003.008\n"))
+		s.read(12)
+		s.write([]byte{1, SecNone})
+		s.read(1)
+		s.write(u32(0))
+		s.init(8, 4)
+		if b := s.read(10); b[0] != 0x08 || math.Float64frombits(binary.BigEndian.Uint64(b[2:])) != 0.5 {
+			t.Errorf("ScaleFactor = %v", b)
+		}
+		s.expectRequest(false)
+		s.expectRequest(true)
+		s.write([]byte{0, 0}, u16(1), rectHeader(image.Rect(0, 0, 4, 2), EncPseudoDesktopSize))
+		for n := 0; n < 2; {
+			switch b := s.read(1); b[0] {
+			case 3: // update requests, including retries for unpainted bands
+				s.read(9)
+			case 5:
+				got <- append(b, s.read(5)...)
+				n++
+			}
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go c.Run()
+	<-resized
+	c.PointerEvent(ButtonLeft, 3, 1) // last column, second row of the 4×2 framebuffer
+	c.PointerEvent(0, 0, 0)
+	for _, want := range [][]byte{{5, 1, 0, 7, 0, 3}, {5, 0, 0, 1, 0, 1}} {
+		if b := <-got; !bytes.Equal(b, want) {
+			t.Errorf("PointerEvent = %v, want %v", b, want)
+		}
 	}
 }

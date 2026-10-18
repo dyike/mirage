@@ -36,27 +36,28 @@ func vncAuthResponse(password string, challenge []byte) ([]byte, error) {
 // sides derive a Diffie-Hellman secret; its MD5 is an AES-128 key that
 // encrypts a 128-byte block holding the NUL-terminated username and password
 // in two 64-byte fields. The client replies with the ciphertext followed by
-// its own public key.
-func ardAuth(rw io.ReadWriter, username, password string) error {
+// its own public key. The AES key is returned: the Apple dialect wraps its
+// record-layer keys in it.
+func ardAuth(rw io.ReadWriter, username, password string) ([]byte, error) {
 	var hdr [4]byte
 	if _, err := io.ReadFull(rw, hdr[:]); err != nil {
-		return err
+		return nil, err
 	}
 	gen := be.Uint16(hdr[0:])
 	keyLen := int(be.Uint16(hdr[2:]))
 	if keyLen == 0 || keyLen > 1024 {
-		return protoErr("ARD key length %d", keyLen)
+		return nil, protoErr("ARD key length %d", keyLen)
 	}
 	buf := make([]byte, 2*keyLen)
 	if _, err := io.ReadFull(rw, buf); err != nil {
-		return err
+		return nil, err
 	}
 	prime := new(big.Int).SetBytes(buf[:keyLen])
 	serverPub := new(big.Int).SetBytes(buf[keyLen:])
 
 	privBytes := make([]byte, keyLen)
 	if _, err := rand.Read(privBytes); err != nil {
-		return err
+		return nil, err
 	}
 	priv := new(big.Int).SetBytes(privBytes)
 	clientPub := new(big.Int).Exp(big.NewInt(int64(gen)), priv, prime)
@@ -68,14 +69,14 @@ func ardAuth(rw io.ReadWriter, username, password string) error {
 	// predictable plaintext after the terminator.
 	creds := make([]byte, 128)
 	if _, err := rand.Read(creds); err != nil {
-		return err
+		return nil, err
 	}
 	putCString(creds[:64], username)
 	putCString(creds[64:], password)
 
 	block, err := aes.NewCipher(key[:])
 	if err != nil {
-		return err
+		return nil, err
 	}
 	out := make([]byte, 128+keyLen)
 	for i := 0; i < 128; i += aes.BlockSize { // ECB
@@ -83,7 +84,7 @@ func ardAuth(rw io.ReadWriter, username, password string) error {
 	}
 	clientPub.FillBytes(out[128:])
 	_, err = rw.Write(out)
-	return err
+	return nil, err
 }
 
 // putCString writes s NUL-terminated into a fixed field, truncating so the

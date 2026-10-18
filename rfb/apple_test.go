@@ -13,8 +13,10 @@ import (
 	"io"
 	"math"
 	"math/big"
+	"net"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRecordLayer(t *testing.T) {
@@ -365,6 +367,55 @@ func TestApplePointerMapping(t *testing.T) {
 		x, y, _ := c.applePointer(tc.in.X, tc.in.Y)
 		if image.Pt(x, y) != tc.want {
 			t.Errorf("%s: %v -> (%d,%d), want %v", tc.name, tc.in, x, y, tc.want)
+		}
+	}
+}
+
+// TestAppleScroll: scrolling sends one native gesture per event, began then
+// changed, and an ended phase once it stops; deltas become the Mac's
+// points, positive upward.
+func TestAppleScroll(t *testing.T) {
+	a, b := net.Pipe()
+	defer a.Close()
+	defer b.Close()
+	var k recordKeys
+	rand.Read(k.key[:])
+	rand.Read(k.iv[:])
+	c := &Client{conn: a, apple: true, appleExt: true, sealer: newRecordSealer(k)}
+	c.appleCmds[msgAppleEvent/8] |= 0x80 >> (msgAppleEvent % 8)
+	c.size.Store(3840<<32 | 2160)
+	c.layout.Store(&DisplayLayout{Framebuffer: image.Pt(3840, 2160),
+		Displays: []Display{{Scale: 1, Logical: image.Rect(0, 0, 1920, 1080)}}})
+	in := newRecordReader(b, k)
+	type ev struct {
+		phase uint32
+		dy    float32
+	}
+	got := make(chan ev, 8)
+	go func() {
+		for range 6 { // three scroll-wheel and gesture pairs
+			h := make([]byte, 8)
+			if _, err := io.ReadFull(in, h); err != nil {
+				return
+			}
+			body := make([]byte, int(binary.BigEndian.Uint16(h[2:]))-4)
+			io.ReadFull(in, body)
+			if binary.BigEndian.Uint16(h[6:]) == eventGestureScroll {
+				got <- ev{binary.BigEndian.Uint32(body[16:]), math.Float32frombits(binary.BigEndian.Uint32(body[4:]))}
+			}
+		}
+	}()
+	c.Scroll(100, 100, 0, 10) // 10 picture pixels down = 5 points
+	c.Scroll(100, 100, 0, 4)
+	want := []ev{{phaseBegan, -5}, {phaseChanged, -2}, {phaseEnded, 0}}
+	for i, w := range want {
+		select {
+		case e := <-got:
+			if e != w {
+				t.Errorf("event %d = %+v, want %+v", i, e, w)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("event %d missing", i)
 		}
 	}
 }

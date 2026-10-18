@@ -129,6 +129,7 @@ type Client struct {
 	wbuf        [20]byte
 	lastButtons uint8           // last mask sent; wmu
 	held        map[uint32]bool // keysyms pressed and not released (as sent); wmu
+	scroll      scrollGesture
 
 	// pictureMu makes the reader goroutine and the media decoder thread
 	// take turns at the framebuffer, its bookkeeping and the picture

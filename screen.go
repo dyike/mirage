@@ -484,6 +484,11 @@ var scrollStep = func() float32 {
 // wheel turns smooth scroll deltas into RFB wheel clicks: one click per
 // scrollStep of accumulated distance, keeping the remainder for later.
 func (s *screen) wheel(gtx core.C, d f32.Point, pos image.Point) {
+	if s.input.c.SmoothScroll() && s.scale > 0 {
+		// One native scroll gesture per event, in remote pixels.
+		s.input.scroll(pos, d.Mul(1/s.scale))
+		return
+	}
 	step := float32(max(1, gtx.Dp(unit.Dp(scrollStep)))) // never 0: the loops below need progress
 	s.scroll = s.scroll.Add(d)
 	click := func(bit uint8) {

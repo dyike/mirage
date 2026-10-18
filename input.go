@@ -7,6 +7,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/dyike/keel/gio/f32"
 	"github.com/dyike/keel/gio/io/key"
 
 	"github.com/dyike/mirage/rfb"
@@ -24,14 +25,16 @@ type inputSender struct {
 }
 
 type inputEvent struct {
-	isKey   bool
-	isText  bool
-	text    string
-	move    bool
-	sym     uint32
-	down    bool
-	buttons uint8
-	pos     image.Point
+	isScroll bool
+	delta    f32.Point // scroll, in pixels of the remote picture
+	isKey    bool
+	isText   bool
+	text     string
+	move     bool
+	sym      uint32
+	down     bool
+	buttons  uint8
+	pos      image.Point
 }
 
 func newInputSender(c *rfb.Client) *inputSender {
@@ -45,6 +48,10 @@ func (s *inputSender) push(e inputEvent) {
 	s.mu.Lock()
 	if n := len(s.q); e.move && n > 0 && s.q[n-1].move {
 		s.q[n-1] = e
+	} else if n > 0 && e.isScroll && s.q[n-1].isScroll {
+		// Scrolling faster than the network takes adds up into one event.
+		s.q[n-1].delta = s.q[n-1].delta.Add(e.delta)
+		s.q[n-1].pos = e.pos
 	} else {
 		s.q = append(s.q, e)
 	}
@@ -54,6 +61,10 @@ func (s *inputSender) push(e inputEvent) {
 
 func (s *inputSender) pointer(buttons uint8, pos image.Point, move bool) {
 	s.push(inputEvent{buttons: buttons, pos: pos, move: move})
+}
+
+func (s *inputSender) scroll(pos image.Point, d f32.Point) {
+	s.push(inputEvent{isScroll: true, pos: pos, delta: d})
 }
 
 func (s *inputSender) key(sym uint32, down bool) {
@@ -87,6 +98,8 @@ func (s *inputSender) run() {
 		for _, e := range batch {
 			var err error
 			switch {
+			case e.isScroll:
+				err = s.c.Scroll(e.pos.X, e.pos.Y, float64(e.delta.X), float64(e.delta.Y))
 			case e.isText:
 				err = s.c.CutText(e.text)
 			case e.isKey:

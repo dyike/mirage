@@ -21,6 +21,7 @@ import (
 	"github.com/dyike/keel/ui/core"
 
 	"github.com/dyike/mirage/rfb"
+	"github.com/dyike/mirage/video"
 )
 
 // tileSize is the side of one texture. Smaller tiles upload less when a
@@ -49,6 +50,16 @@ type screen struct {
 	dirty  []image.Rectangle // per tile, framebuffer coordinates, guarded by mu
 	posted bool              // a drain is queued, guarded by mu
 	frames int               // updates committed, guarded by mu
+
+	// The media stream's pictures, drawn from the decoder's IOSurface. The
+	// last three buffers stay retained, as paint.Surface requires; vids and
+	// the size are guarded by mu.
+	surf       paint.Surface
+	surfOp     paint.ImageOp
+	vids       [3]uintptr
+	vidW, vidH int
+	vidPosted  bool
+	video      bool // frame lock: draw the surface instead of the tiles
 
 	// Frame-lock state.
 	uiGen    int
@@ -85,7 +96,38 @@ type tileImage struct {
 }
 
 // newScreen makes a screen; connect it to a client with attach before Run.
-func newScreen() *screen { return &screen{} }
+func newScreen() *screen {
+	s := &screen{}
+	s.surfOp = paint.NewSurfaceOp(&s.surf)
+	return s
+}
+
+// videoFrame runs on the decoder's thread for each media picture.
+func (s *screen) videoFrame(f video.Frame) {
+	video.RetainBuffer(f.Buffer)
+	s.mu.Lock()
+	old := s.vids[2]
+	s.vids = [3]uintptr{f.Buffer, s.vids[0], s.vids[1]}
+	s.surf.Set(f.Surface, image.Pt(f.W, f.H))
+	s.vidW, s.vidH = f.W, f.H
+	s.frames++
+	post := !s.vidPosted
+	s.vidPosted = true
+	s.mu.Unlock()
+	video.ReleaseBuffer(old) // three pictures ago: no frame samples it now
+	if post {
+		core.Update(s.showVideo)
+	}
+}
+
+// showVideo runs under the frame lock and switches drawing to the surface.
+func (s *screen) showVideo() {
+	s.mu.Lock()
+	s.vidPosted = false
+	w, h := s.vidW, s.vidH
+	s.mu.Unlock()
+	s.video, s.uiW, s.uiH = true, w, h
+}
 
 func (s *screen) attach(c *rfb.Client) { s.input = newInputSender(c) }
 
@@ -157,6 +199,9 @@ func (s *screen) drain() {
 	}
 	s.mu.Unlock()
 
+	if s.video { // RFB pictures again: rebuild the tiles at their size
+		s.video, s.uiGen = false, -1
+	}
 	if s.uiGen != gen {
 		s.uiGen, s.uiW, s.uiH = gen, fb.W, fb.H
 		s.cols = (fb.W + tileSize - 1) / tileSize
@@ -255,6 +300,14 @@ func (s *screen) draw(gtx core.C) {
 		filter = paint.FilterNearest
 	case s.scale < 0.5:
 		filter = paint.FilterLinear
+	}
+	if s.video {
+		f := paint.FilterLinearNoMipmap
+		if s.scale == 1 {
+			f = paint.FilterNearest
+		}
+		s.paintImage(gtx, s.surfOp, s.origin, f)
+		return
 	}
 	for _, t := range s.tiles {
 		if t.img == nil {
@@ -478,4 +531,15 @@ func (s *screen) close() {
 	if s.input != nil {
 		s.input.close()
 	}
+	// The client has stopped, so no more pictures arrive; the surface goes
+	// unused once the UI stops drawing this screen.
+	s.mu.Lock()
+	vids := s.vids
+	s.vids = [3]uintptr{}
+	s.mu.Unlock()
+	core.Update(func() {
+		for _, b := range vids {
+			video.ReleaseBuffer(b)
+		}
+	})
 }

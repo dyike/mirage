@@ -100,7 +100,10 @@ func (a *app) dial() {
 		Password: a.pass.Value(),
 		// Runs on the reader goroutine.
 		OnUpdate: func(fb *rfb.Framebuffer, dirty []image.Rectangle) { scr.commit(fb, dirty) },
-		OnResize: func(w, h int) { core.Update(func() { a.size = image.Pt(w, h) }) },
+		// Media pictures are drawn from the decoder's IOSurface, which
+		// keel's Metal renderer samples without a copy.
+		OnVideoFrame: scr.videoFrame,
+		OnResize:     func(w, h int) { core.Update(func() { a.size = image.Pt(w, h) }) },
 		OnCursor: func(img *image.RGBA, hot image.Point) {
 			core.Update(func() { scr.setCursor(img, hot) })
 		},

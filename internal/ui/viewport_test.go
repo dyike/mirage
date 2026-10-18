@@ -35,6 +35,7 @@ func TestViewportModesAndPointerCoordinates(t *testing.T) {
 func keyboardViewportScreen() *screen {
 	s := touchScreen()
 	s.keyboardPanning = true
+	s.touchPointer = true
 	s.uiW, s.uiH = 2048, 1536
 	s.transform(image.Pt(1024, 768))
 	s.touch.cursor, s.touch.cursorSet = f32.Pt(1000, 1200), true
@@ -119,7 +120,7 @@ func TestKeyboardTrackpadRevealsPointerWithoutRemoteScroll(t *testing.T) {
 	s.transform(s.viewSize)
 	s.touch.cursor.Y = 1500
 	s.showCursor()
-	if s.pointerAt.Y != 330 || s.scale != 0.5 {
+	if s.pointerAt.Y != 329 || s.scale != 0.5 {
 		t.Fatalf("trackpad pointer is obscured: %v scale=%v", s.pointerAt, s.scale)
 	}
 	if len(s.input.(*recordedInput).q) != 0 {

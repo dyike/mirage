@@ -47,6 +47,10 @@ type sessionView struct {
 
 func (s *sessionView) Render(cx *el.Context) el.Element {
 	s.screen.keyboardInset = 0
+	s.screen.keyboardTopInset = 0
+	if !s.hideBar {
+		s.screen.keyboardTopInset = int(80 * cx.PixelScale())
+	}
 	if s.screen.keyboard {
 		inset := float32(58 + 12) // special-key bar and a little caret clearance
 		if s.showFn {

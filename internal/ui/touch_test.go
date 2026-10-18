@@ -110,6 +110,7 @@ func TestTwoFingerKeyboardViewportScrollIsLocal(t *testing.T) {
 		before := s.keyboardOffset
 		// A preceding tap must not turn the first finger into a remote drag.
 		s.touch.lastTapAt = time.Unix(0, int64(time.Second-time.Millisecond*50))
+		s.touch.lastTapFinger = f32.Pt(200, 100)
 		sendTouch(s, pointer.Press, 1, 200, 100, time.Second)
 		sendTouch(s, pointer.Press, 2, 400, 100, time.Second+10*time.Millisecond)
 		// iOS delivers the two fingers sequentially: a large intermediate

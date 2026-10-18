@@ -31,13 +31,21 @@ const (
 )
 
 const (
-	tapTime      = 250 * time.Millisecond
-	doubleTap    = 300 * time.Millisecond
-	longPress    = 500 * time.Millisecond
-	trackpadGain = 1.6 // remote pixels per local pixel, before scaling
+	twoFingerTapTime = 500 * time.Millisecond
+	doubleTap        = 300 * time.Millisecond
+	longPress        = 500 * time.Millisecond
+	trackpadTapTime  = 500 * time.Millisecond
+	trackpadDragHold = 180 * time.Millisecond
+	trackpadGain     = 1.6 // remote pixels per local pixel, before scaling
+	trackpadTapSlop  = 10  // dp; tolerates tap drift without delaying movement
+	doubleTapSlop    = 40  // dp; a new touch elsewhere must not arm a drag
 )
 
-type finger struct{ start, last f32.Point }
+type finger struct {
+	start, last f32.Point
+	travelFrom  f32.Point
+	travel      float32
+}
 
 type touchState struct {
 	fingers       map[pointer.ID]finger
@@ -45,6 +53,9 @@ type touchState struct {
 	moved         bool
 	startAt       time.Time
 	lastTapAt     time.Time
+	lastTapFinger f32.Point
+	tapCursor     f32.Point // click at touch-down, not at the end of finger drift
+	dragArmed     bool      // second contact; no remote button is down yet
 	dragging      bool      // left button held by the gesture
 	cursor        f32.Point // trackpad pointer, remote pixels
 	cursorSet     bool
@@ -58,6 +69,10 @@ type touchState struct {
 func (s *screen) setMode(m pointerMode) {
 	s.cancelTouch()
 	s.mode = m
+	s.touchPointer = m == modeTrackpad
+	if m == modeTrackpad && s.touch.cursorSet && !s.touchCursorVisible() {
+		s.touch.cursorSet = false // do not resurrect a pointer outside the viewport
+	}
 	s.pointerIn = m == modeTrackpad && s.touch.cursorSet
 	s.showCursor()
 }
@@ -68,6 +83,7 @@ func (s *screen) cancelTouch() {
 		s.input.Pointer(0, imagePt(ptOf(s.touch.cursor)), false)
 	}
 	s.touch.dragging = false
+	s.touch.dragArmed = false
 	s.touch.lastTapAt = time.Time{}
 	clear(s.touch.fingers)
 }
@@ -209,6 +225,10 @@ func (s *screen) touchEvent(gtx core.C, ev pointer.Event) {
 	at := time.Unix(0, int64(now))
 	switch ev.Kind {
 	case pointer.Press:
+		s.touchPointer = true
+		if s.mode == modeTouch {
+			s.pointerIn = false
+		}
 		// el's background clears focus before our press reclaims it. The
 		// transient FocusEvent must not cancel the gesture we just started.
 		s.refocusing = s.keyboard
@@ -219,15 +239,20 @@ func (s *screen) touchEvent(gtx core.C, ev pointer.Event) {
 			if !t.cursorSet {
 				t.cursor, t.cursorSet = s.clampRemote(s.remoteF(ev.Position)), true
 			}
-			if s.mode == modeTrackpad && at.Sub(t.lastTapAt) < doubleTap && !s.keyboardViewportActive() {
-				t.dragging = true // tap, then hold: drag
-				x, y := ptOf(t.cursor)
-				s.input.Pointer(rfb.ButtonLeft, imagePt(x, y), false)
-			}
+			t.tapCursor = t.cursor
+			sinceTap := at.Sub(t.lastTapAt)
+			near := ev.Position.Sub(t.lastTapFinger)
+			limit := float32(gtx.Dp(doubleTapSlop))
+			t.dragArmed = s.mode == modeTrackpad && !t.lastTapAt.IsZero() &&
+				sinceTap >= 0 && sinceTap < doubleTap && near.X*near.X+near.Y*near.Y <= limit*limit
+			// A double tap is two complete clicks, never a button held from
+			// the second press. Only deliberate movement can start a drag.
+			t.lastTapAt = time.Time{}
 		}
-		t.fingers[ev.PointerID] = finger{start: ev.Position, last: ev.Position}
+		t.fingers[ev.PointerID] = finger{start: ev.Position, last: ev.Position, travelFrom: ev.Position}
 		t.most = max(t.most, len(t.fingers))
 		if len(t.fingers) == 2 {
+			t.dragArmed = false
 			if t.dragging {
 				s.input.Pointer(0, imagePt(ptOf(t.cursor)), false)
 				t.dragging = false
@@ -247,19 +272,52 @@ func (s *screen) touchEvent(gtx core.C, ev pointer.Event) {
 			return
 		}
 		d := ev.Position.Sub(f.last)
+		// Ignore sub-2dp sensor noise in gesture classification, but not in
+		// pointer motion. Otherwise a stationary, jittery tap can accumulate
+		// enough path length to look like a back-and-forth swipe.
+		segment := ev.Position.Sub(f.travelFrom)
+		if length := float32(math.Hypot(float64(segment.X), float64(segment.Y))); length >= float32(gtx.Dp(2)) {
+			f.travel += length
+			f.travelFrom = ev.Position
+		}
 		f.last = ev.Position
 		t.fingers[ev.PointerID] = f
-		if ev.Position.Sub(f.start).X*ev.Position.Sub(f.start).X+ev.Position.Sub(f.start).Y*ev.Position.Sub(f.start).Y > slop*slop {
+		tapSlop := slop
+		if s.mode == modeTrackpad && t.most == 1 {
+			tapSlop = float32(gtx.Dp(trackpadTapSlop))
+		}
+		distance := ev.Position.Sub(f.start)
+		if distance.X*distance.X+distance.Y*distance.Y > tapSlop*tapSlop ||
+			s.mode == modeTrackpad && t.most == 1 && f.travel > tapSlop {
 			t.moved = true
 		}
 		switch len(t.fingers) {
 		case 1:
-			if !t.moved || t.most > 1 {
+			if t.most > 1 {
 				return
 			}
 			if s.mode == modeTrackpad {
+				// A trackpad moves the pointer from the first sample. Waiting
+				// for the direct-touch drag threshold caused a dead zone and
+				// discarded every small displacement before that threshold.
+				if d == (f32.Point{}) {
+					return
+				}
+				if t.dragArmed && t.moved && at.Sub(t.startAt) < trackpadDragHold {
+					// A quick swipe after clicking is still ordinary pointer
+					// movement, not an accidental click-and-drag.
+					t.dragArmed = false
+				}
+				if t.dragArmed && at.Sub(t.startAt) >= trackpadDragHold {
+					t.dragArmed, t.dragging = false, true
+					s.input.Pointer(0, imagePt(ptOf(t.tapCursor)), true)
+					s.input.Pointer(rfb.ButtonLeft, imagePt(ptOf(t.tapCursor)), false)
+				}
 				t.cursor = s.clampRemote(t.cursor.Add(d.Mul(trackpadGain / max(s.scale, 0.01))))
 			} else {
+				if !t.moved {
+					return
+				}
 				if !t.dragging { // a drag starts where the finger went down
 					t.dragging = true
 					x, y := ptOf(s.clampRemote(s.remoteF(f.start)))
@@ -278,12 +336,16 @@ func (s *screen) touchEvent(gtx core.C, ev pointer.Event) {
 		case 2:
 			c := s.centroid()
 			d := c.Sub(t.scrollFrom)
-			t.scrollFrom = c
 			if s.keyboardViewportActive() {
 				// With the keyboard covering part of the desktop, two fingers
 				// always move the local viewport, in either input mode. Do not
 				// interpret sequential finger events as a pinch or remote wheel.
-				t.moved = true
+				// UIKit can send tiny move samples even during a tap. Wait
+				// for scroll intent before consuming the right-click gesture.
+				if !t.moved {
+					return
+				}
+				t.scrollFrom = c
 				s.keyboardOffset += d.Y
 				s.transform(s.viewSize)
 				return
@@ -294,6 +356,15 @@ func (s *screen) touchEvent(gtx core.C, ev pointer.Event) {
 					t.pinching = true
 					t.moved = true
 				}
+			}
+			// Until movement wins, this can still be a two-finger tap.
+			// Never send a wheel/pan first and a right click on release.
+			if !t.moved {
+				return
+			}
+			t.scrollFrom = c
+			if s.mode == modeTouch {
+				distance := s.fingerDistance()
 				if t.pinching {
 					s.zoom = max(0.5, min(4, t.pinchZoom*distance/t.pinchDistance))
 					s.transform(s.viewSize)
@@ -316,8 +387,19 @@ func (s *screen) touchEvent(gtx core.C, ev pointer.Event) {
 			s.cancelTouch()
 			return
 		}
-		if _, ok := t.fingers[ev.PointerID]; !ok {
+		f, ok := t.fingers[ev.PointerID]
+		if !ok {
 			return
+		}
+		if ev.Position != f.last {
+			// UIKit's final sample can arrive only with the lift. Apply it
+			// before classifying the gesture or releasing a dragged button.
+			move := ev
+			move.Kind = pointer.Drag
+			// Lifting cannot start a new held-button gesture. An existing
+			// drag still receives its final sample before the button goes up.
+			t.dragArmed = false
+			s.touchEvent(gtx, move)
 		}
 		delete(t.fingers, ev.PointerID)
 		if len(t.fingers) > 0 {
@@ -335,13 +417,18 @@ func (s *screen) touchEvent(gtx core.C, ev pointer.Event) {
 		case t.dragging:
 			s.input.Pointer(0, imagePt(x, y), false)
 		case t.moved:
-		case t.most == 2 && held < tapTime:
+		case t.most == 2 && held < twoFingerTapTime:
+			if s.mode == modeTrackpad {
+				t.cursor = t.tapCursor
+			}
 			s.click(rfb.ButtonRight, t.cursor)
-		case t.most == 1 && s.mode == modeTrackpad && held < tapTime:
+		case t.most == 1 && s.mode == modeTrackpad && held < trackpadTapTime:
+			t.cursor = t.tapCursor
 			s.click(rfb.ButtonLeft, t.cursor)
 			t.lastTapAt = at
+			t.lastTapFinger = f.start
 		case t.most == 1 && s.mode == modeTouch:
-			p := s.clampRemote(s.remoteF(ev.Position))
+			p := s.clampRemote(s.remoteF(f.start))
 			t.cursor = p
 			if held >= longPress {
 				s.click(rfb.ButtonRight, p)
@@ -350,6 +437,7 @@ func (s *screen) touchEvent(gtx core.C, ev pointer.Event) {
 			}
 		}
 		t.dragging = false
+		t.dragArmed = false
 	}
 }
 
@@ -364,7 +452,12 @@ func (s *screen) click(b uint8, p f32.Point) {
 // showCursor draws the remote cursor at the trackpad pointer.
 func (s *screen) showCursor() {
 	if s.mode == modeTrackpad {
-		s.revealKeyboardPoint(s.touch.cursor)
+		s.touchPointer = true
+		s.ensureTouchCursor()
+		if !s.touch.cursorSet {
+			return
+		}
+		s.revealTouchPointer(s.touch.cursor)
 		s.pointerIn, s.pointerAt = true, s.localPoint(s.touch.cursor)
 	}
 }

@@ -70,13 +70,28 @@ func (s *screen) transform(size image.Point) {
 			// Reveal the bottom of the desktop predictably rather than
 			// assuming the last pointer position is the active input field.
 			s.keyboardOffset = minimum
+			if s.mode == modeTrackpad && s.touchPointer && s.touch.cursorSet {
+				// Keep the last input point visible as well. Bottom alignment
+				// alone can scroll a focused text field above the viewport.
+				y := s.origin.Y + s.touch.cursor.Y*s.scale + s.keyboardOffset
+				top := min(max(float32(24), float32(s.keyboardTopInset)), bottom/2)
+				clearance := min(float32(24), bottom/4)
+				if y < top {
+					s.keyboardOffset += top - y
+				} else if y > bottom-clearance {
+					s.keyboardOffset -= y - (bottom - clearance)
+				}
+			}
 		}
 		s.keyboardOffset = max(minimum, min(0, s.keyboardOffset))
 		s.origin.Y += s.keyboardOffset
 	}
 	s.keyboardVisible, s.keyboardLastInset = size, s.keyboardInset
-	if s.mode == modeTrackpad && s.touch.cursorSet {
-		s.pointerAt = s.localPoint(s.touch.cursor)
+	if s.mode == modeTrackpad && s.touchPointer {
+		s.ensureTouchCursor()
+		if s.touch.cursorSet {
+			s.pointerIn, s.pointerAt = true, s.localPoint(s.touch.cursor)
+		}
 	}
 }
 
@@ -84,20 +99,38 @@ func (s *screen) keyboardViewportActive() bool {
 	return s.keyboardView.X == s.viewSize.X && s.keyboardView.Y > s.viewSize.Y
 }
 
-// Moving the trackpad pointer toward an obscured part of the desktop scrolls
-// that part into view, without sending a remote scroll or changing the scale.
-func (s *screen) revealKeyboardPoint(p f32.Point) {
-	if !s.keyboardViewportActive() || s.scale <= 0 {
+// Reveal a trackpad pointer that reaches an obscured part of the desktop,
+// without moving its input hotspot, scrolling the remote app, or rescaling.
+func (s *screen) revealTouchPointer(p f32.Point) {
+	if s.scale <= 0 || s.viewSize.X <= 0 || s.viewSize.Y <= 0 {
 		return
 	}
-	y := s.localPoint(p).Y
-	bottom := float32(max(1, s.viewSize.Y-s.keyboardInset))
-	if y > bottom {
-		s.keyboardOffset -= y - bottom
-	} else if y < 0 {
-		s.keyboardOffset -= y
-	} else {
+	at := s.localPoint(p)
+	var d f32.Point
+	right := float32(max(1, s.viewSize.X-1))
+	bottom := float32(max(1, s.viewSize.Y-s.keyboardInset-1))
+	top := float32(0)
+	if s.keyboardViewportActive() {
+		top = min(float32(s.keyboardTopInset), bottom/2)
+	}
+	if at.X > right {
+		d.X = right - at.X
+	} else if at.X < 0 {
+		d.X = -at.X
+	}
+	if at.Y > bottom {
+		d.Y = bottom - at.Y
+	} else if at.Y < top {
+		d.Y = top - at.Y
+	}
+	if d == (f32.Point{}) {
 		return
+	}
+	s.pan.X += d.X
+	if s.keyboardViewportActive() {
+		s.keyboardOffset += d.Y
+	} else {
+		s.pan.Y += d.Y
 	}
 	s.transform(s.viewSize)
 }

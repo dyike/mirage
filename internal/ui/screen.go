@@ -84,11 +84,12 @@ type screen struct {
 	lastSent image.Point
 
 	// Local cursor, from the Cursor pseudo-encoding.
-	cursor    paint.ImageOp
-	cursorHot image.Point
-	hasCursor bool
-	pointerIn bool
-	pointerAt f32.Point
+	cursor       paint.ImageOp
+	cursorHot    image.Point
+	hasCursor    bool
+	pointerIn    bool
+	pointerAt    f32.Point
+	touchPointer bool // the visible pointer is controlled by a touch gesture
 
 	// Touch input and the on-screen keyboard (touch.go).
 	mode            pointerMode
@@ -110,6 +111,7 @@ type screen struct {
 	keyboardInset     int
 	keyboardLastInset int
 	keyboardScroll    keyboardScrollDrag
+	keyboardTopInset  int // keep the input point below the floating toolbar
 
 	// Clipboard. lastClip is the text most recently exchanged in either
 	// direction, so a value is not echoed back to where it came from.
@@ -126,7 +128,8 @@ type tileImage struct {
 
 // newScreen makes a screen; connect it to a client with attach before Run.
 func newScreen() *screen {
-	s := &screen{clipboard: true, textEvents: runtime.GOOS == "ios" || runtime.GOOS == "android", keyboardPanning: runtime.GOOS == "ios"}
+	mobile := runtime.GOOS == "ios" || runtime.GOOS == "android"
+	s := &screen{clipboard: true, textEvents: mobile, touchPointer: mobile, keyboardPanning: runtime.GOOS == "ios"}
 	s.surfOp = paint.NewSurfaceOp(&s.surf)
 	return s
 }
@@ -270,11 +273,18 @@ func copyRect(img *image.RGBA, fb *rfb.Framebuffer, r image.Rectangle, at image.
 
 // setCursor runs under the frame lock.
 func (s *screen) setCursor(img *image.RGBA, hotspot image.Point) {
-	s.hasCursor = !img.Rect.Empty()
-	if s.hasCursor {
-		s.cursor = paint.NewImageOp(img)
+	bounds := cursorOpaqueBounds(img)
+	s.hasCursor = !bounds.Empty()
+	if !s.hasCursor {
+		s.cursor, s.cursorHot = paint.ImageOp{}, image.Point{}
+		return
 	}
-	s.cursorHot = hotspot
+	// Drop transparent padding before choosing the pointer's readable size.
+	// Normalize the subimage coordinates, preserving the original hotspot.
+	cropped := *img.SubImage(bounds).(*image.RGBA)
+	cropped.Rect = image.Rectangle{Max: bounds.Size()}
+	s.cursor = paint.NewImageOp(&cropped)
+	s.cursorHot = hotspot.Sub(bounds.Min)
 }
 
 // remoteClipboard runs under the frame lock with text the server copied.
@@ -301,7 +311,7 @@ func (s *screen) Layout(gtx core.C) core.D {
 	area := clip.Rect{Max: size}.Push(gtx.Ops)
 	paint.FillShape(gtx.Ops, black, clip.Rect{Max: size}.Op())
 	event.Op(gtx.Ops, s)
-	if s.hasCursor {
+	if s.hasCursor || s.usingTouchPointer() {
 		pointer.CursorNone.Add(gtx.Ops) // the remote cursor is drawn below
 	} else {
 		pointer.CursorCrosshair.Add(gtx.Ops)
@@ -352,23 +362,33 @@ func (s *screen) draw(gtx core.C) {
 	}
 }
 
-// drawCursor paints the remote cursor at the local pointer, scaled like the
-// framebuffer, so it moves without waiting for the server.
+// drawCursor paints at the actual input hotspot, without a server round trip.
 func (s *screen) drawCursor(gtx core.C) {
-	if !s.hasCursor || !s.pointerIn || s.scale == 0 {
+	if !s.pointerIn || s.scale == 0 {
 		return
 	}
-	hot := f32.Pt(float32(s.cursorHot.X), float32(s.cursorHot.Y)).Mul(s.scale)
+	if !s.hasCursor {
+		if s.usingTouchPointer() {
+			s.drawTouchPointer(gtx)
+		}
+		return
+	}
+	scale := s.cursorScale(gtx)
+	hot := f32.Pt(float32(s.cursorHot.X), float32(s.cursorHot.Y)).Mul(scale)
 	filter := paint.FilterLinear
-	if s.scale == 1 {
+	if scale == 1 {
 		filter = paint.FilterNearest
 	}
-	s.paintImage(gtx, s.cursor, s.pointerAt.Sub(hot), filter)
+	s.paintImageScale(gtx, s.cursor, s.pointerAt.Sub(hot), scale, filter)
 }
 
 func (s *screen) paintImage(gtx core.C, img paint.ImageOp, pos f32.Point, filter paint.ImageFilter) {
+	s.paintImageScale(gtx, img, pos, s.scale, filter)
+}
+
+func (s *screen) paintImageScale(gtx core.C, img paint.ImageOp, pos f32.Point, scale float32, filter paint.ImageFilter) {
 	tr := op.Affine(f32.AffineId().
-		Scale(f32.Point{}, f32.Pt(s.scale, s.scale)).
+		Scale(f32.Point{}, f32.Pt(scale, scale)).
 		Offset(pos)).Push(gtx.Ops)
 	cl := clip.Rect{Max: img.Size()}.Push(gtx.Ops)
 	img.Filter = filter
@@ -484,6 +504,7 @@ func latin1(s string) bool {
 func (s *screen) pointer(gtx core.C, ev pointer.Event) {
 	switch ev.Kind {
 	case pointer.Enter, pointer.Move, pointer.Drag, pointer.Press, pointer.Release:
+		s.touchPointer = false // a physical mouse owns the pointer until the next touch
 		s.pointerIn, s.pointerAt = true, ev.Position
 	case pointer.Leave:
 		s.pointerIn = false

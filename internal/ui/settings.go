@@ -20,7 +20,7 @@ func (a *App) openSettings() {
 	if prefs.Quality == "" {
 		prefs.Quality = connection.QualityAuto
 	}
-	a.settings = &settings{a: a, prefs: prefs, clip: kit.Switch("", prefs.Clipboard).Color(colOnline)}
+	a.settings = &settings{a: a, prefs: prefs, clip: kit.Switch("", prefs.Clipboard).Color(colOnline).FocusRing(false)}
 }
 
 func (settings *settings) Render(cx *el.Context) el.Element {
@@ -33,7 +33,7 @@ func (settings *settings) Render(cx *el.Context) el.Element {
 		el.Div().Gap(8).Child(el.Text("Local Storage").TextSize(13).TextColor(colMuted), el.Text(settings.a.store.Directory()).TextSize(12).Mono(), el.Text("Connections are stored on this device. Enable Remember password to store passwords securely in Keychain.").TextSize(13).TextColor(colMuted)),
 		el.Text(settings.err).TextSize(13),
 		el.Div().Row().Justify(el.End).Gap(10).Child(
-			kit.Button("Cancel", func() { settings.a.settings = nil }).Variant(kit.ButtonSecondary).Render(cx),
+			kit.Button("Cancel", func() { settings.a.settings = nil }).Variant(kit.ButtonSecondary).Appearance(quietButtonAppearance).Render(cx),
 			kit.Button("Save", func() {
 				settings.prefs.Clipboard = settings.clip.Value()
 				if err := settings.a.store.SetPreferences(settings.prefs); err != nil {
@@ -41,7 +41,7 @@ func (settings *settings) Render(cx *el.Context) el.Element {
 					return
 				}
 				settings.a.settings = nil
-			}).Render(cx),
+			}).Appearance(quietButtonAppearance).Render(cx),
 		),
 	)
 }
@@ -49,7 +49,7 @@ func (settings *settings) Render(cx *el.Context) el.Element {
 func (settings *settings) quality() el.Element {
 	row := el.Div().Row().MinH(el.Dp(50)).Px(16).Child(el.Text("Quality").TextSize(16).Grow())
 	for _, choice := range []struct{ id, label string }{{connection.QualityAuto, "Auto"}, {connection.QualitySmooth, "Fast"}, {connection.QualityClear, "Lossless"}} {
-		button := el.Div().ID("default-quality-" + choice.id).H(el.Dp(40)).Px(12).Rounded(8).Center().CursorPointer().Name(choice.label).Selected(settings.prefs.Quality == choice.id).OnClick(func() { settings.prefs.Quality = choice.id }).Child(el.Text(choice.label).TextSize(14))
+		button := control().ID("default-quality-" + choice.id).H(el.Dp(40)).Px(12).Rounded(8).Center().CursorPointer().Name(choice.label).Selected(settings.prefs.Quality == choice.id).OnClick(func() { settings.prefs.Quality = choice.id }).Child(el.Text(choice.label).TextSize(14))
 		if settings.prefs.Quality == choice.id {
 			button.Bg(colField)
 		}
@@ -65,7 +65,7 @@ func (a *App) deleteDialog(cx *el.Context) el.Element {
 		el.Text("Delete Connection?").TextSize(20).Bold(),
 		el.Text("Remove “"+profile.Title()+"” and its preview from Mirage? The remote computer won't be affected.").TextSize(15),
 		el.Div().Row().Justify(el.End).Gap(10).Child(
-			kit.Button("Cancel", func() { a.deleting = nil }).Variant(kit.ButtonSecondary).Render(cx),
+			kit.Button("Cancel", func() { a.deleting = nil }).Variant(kit.ButtonSecondary).Appearance(quietButtonAppearance).Render(cx),
 			kit.Button("Delete", func() {
 				if profile.Remember && a.vault != nil {
 					if err := a.vault.Delete(profile.ID); err != nil {
@@ -78,7 +78,7 @@ func (a *App) deleteDialog(cx *el.Context) el.Element {
 					a.status = "Couldn't delete this connection: " + err.Error()
 				}
 				a.deleting = nil
-			}).Render(cx),
+			}).Appearance(quietButtonAppearance).Render(cx),
 		),
 	)
 }

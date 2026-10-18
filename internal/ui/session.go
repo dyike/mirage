@@ -59,7 +59,7 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 		return root.Center().Gap(16).Child(
 			kit.Spinner().Render(cx),
 			el.Text("Connecting to "+s.conn.Title()+"…").TextSize(15),
-			el.Div().ID("cancel-connect").Px(18).H(el.Dp(40)).Rounded(10).Bg(colChromeKey).Center().CursorPointer().
+			control().ID("cancel-connect").Px(18).H(el.Dp(40)).Rounded(10).Bg(colChromeKey).Center().CursorPointer().
 				Name("Cancel").OnClick(s.a.disconnect).Child(el.Text("Cancel").TextSize(15)),
 		)
 	}
@@ -71,7 +71,7 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 	root.Child(el.Widget(s.screen).Grow())
 	if s.hideBar {
 		root.Child(el.Div().Absolute().Top(6).Left(0).Right(0).Row().Justify(el.Center).Child(
-			el.Div().ID("show-bar").W(el.Dp(64)).H(el.Dp(20)).Center().CursorPointer().Name("Show toolbar").
+			control().ID("show-bar").W(el.Dp(64)).H(el.Dp(20)).Center().CursorPointer().Name("Show toolbar").
 				OnClick(func() { s.hideBar = false }).
 				Child(el.Div().W(el.Dp(40)).H(el.Dp(5)).Rounded(3).Bg(theme.RGB(0x8A8D93)))))
 	} else {
@@ -85,7 +85,7 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 	if s.notice != "" {
 		width, _ := cx.ViewportSize()
 		root.Child(el.Div().Absolute().Top(80).Left(0).Right(0).Row().Justify(el.Center).Child(
-			el.Div().Row().MaxW(el.Dp(width-24)).P(12).Gap(12).Rounded(10).Bg(colChrome).Child(el.Text(s.notice).TextSize(13), el.Div().Size(el.Dp(24)).Center().CursorPointer().Name("Dismiss session message").OnClick(func() { s.notice = "" }).Child(icon(cx, "close", 14, colOnChrome))),
+			el.Div().Row().MaxW(el.Dp(width-24)).P(12).Gap(12).Rounded(10).Bg(colChrome).Child(el.Text(s.notice).TextSize(13), control().Size(el.Dp(24)).Center().CursorPointer().Name("Dismiss session message").OnClick(func() { s.notice = "" }).Child(icon(cx, "close", 14, colOnChrome))),
 		))
 	}
 	switch s.panel {
@@ -101,7 +101,7 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 
 // tool is a 44 dp toolbar button.
 func (s *sessionView) tool(cx *el.Context, id, name, ic string, on bool, fn func()) el.Element {
-	b := el.Div().ID(id).Size(el.Dp(44)).Rounded(11).Center().CursorPointer().Name(name).Selected(on).OnClick(fn).
+	b := control().ID(id).Size(el.Dp(44)).Rounded(11).Center().CursorPointer().Name(name).Selected(on).OnClick(fn).
 		Child(icon(cx, ic, 22, colOnChrome))
 	if on {
 		b.Bg(colChromeHi)
@@ -156,7 +156,7 @@ func (s *sessionView) displayPanel(cx *el.Context) el.Element {
 	choices := func(title string, options [][2]string, selected string, change func(string)) el.Element {
 		row := el.Div().Grid(len(options)).Gap(3).P(3).Rounded(10).Bg(colChromeKey)
 		for _, option := range options {
-			button := el.Div().ID("display-" + title + "-" + option[0]).H(el.Dp(38)).Rounded(8).Center().CursorPointer().Name(option[1]).Selected(selected == option[0]).Disabled(s.next != nil).OnClick(func() { change(option[0]) }).Child(el.Text(option[1]).TextSize(14))
+			button := control().ID("display-" + title + "-" + option[0]).H(el.Dp(38)).Rounded(8).Center().CursorPointer().Name(option[1]).Selected(selected == option[0]).Disabled(s.next != nil).OnClick(func() { change(option[0]) }).Child(el.Text(option[1]).TextSize(14))
 			if selected == option[0] {
 				button.Bg(colChromeHi)
 			}
@@ -178,7 +178,7 @@ func (s *sessionView) displayPanel(cx *el.Context) el.Element {
 		}),
 	)
 	if s.client != nil && s.conn.Proto == connection.ProtocolMac {
-		sw := kit.Switch("", s.serverScale).Color(colOnline).OnChange(func(on bool) {
+		sw := kit.Switch("", s.serverScale).Color(colOnline).FocusRing(false).OnChange(func(on bool) {
 			s.serverScale = on
 			f := 1.0
 			if on {
@@ -208,7 +208,7 @@ func (s *sessionView) displayPanel(cx *el.Context) el.Element {
 		chips := el.Div().Row().Wrap().Gap(8)
 		chip := func(id uint32, name string) {
 			on := l.Current == id
-			b := el.Div().ID(fmt.Sprint("disp-", id)).H(el.Dp(40)).Px(12).Rounded(10).Center().CursorPointer().
+			b := control().ID(fmt.Sprint("disp-", id)).H(el.Dp(40)).Px(12).Rounded(10).Center().CursorPointer().
 				Border(1, theme.RGB(0x3A3D44)).Name(name).Selected(on).
 				OnClick(func() {
 					if c := s.client; c != nil {
@@ -220,7 +220,7 @@ func (s *sessionView) displayPanel(cx *el.Context) el.Element {
 					}
 				}).Child(el.Text(name).TextSize(13))
 			if on {
-				b.Bg(theme.RGB(0x3A3D44)).Border(1, theme.RGB(0x8DB8FF))
+				b.Bg(theme.RGB(0x3A3D44))
 			}
 			chips.Child(b)
 		}
@@ -246,7 +246,7 @@ func (s *sessionView) displayPanel(cx *el.Context) el.Element {
 
 func (s *sessionView) moreMenu() el.Element {
 	row := func(id, label string, fn func()) el.Element {
-		return el.Div().ID(id).H(el.Dp(44)).Px(16).Row().CursorPointer().Name(label).
+		return control().ID(id).H(el.Dp(44)).Px(16).Row().CursorPointer().Name(label).
 			Hover(func(st *el.Style) { st.Bg(theme.RGB(0x2A2C30)) }).
 			OnClick(func() { s.panel = ""; fn() }).Child(el.Text(label).TextSize(15))
 	}
@@ -311,7 +311,7 @@ func (s *sessionView) keyBar(cx *el.Context) el.Element {
 	sep()
 	bar.Child(el.Div().ID("k-fn").Focusable(false).NoShrink().MinW(el.Dp(48)).H(el.Dp(44)).Rounded(9).Bg(colChromeKey).Center().CursorPointer().Name("Function keys").Selected(s.showFn).OnClick(func() { s.screen.focusKeyboard(); s.showFn = !s.showFn }).Child(el.Text("fn").TextSize(14)))
 	bar.Child(el.Div().Grow())
-	bar.Child(el.Div().ID("k-hide").NoShrink().Size(el.Dp(44)).Center().CursorPointer().Name("Hide keyboard").
+	bar.Child(control().ID("k-hide").NoShrink().Size(el.Dp(44)).Center().CursorPointer().Name("Hide keyboard").
 		OnClick(func() { s.screen.setKeyboard(false) }).Child(icon(cx, "hidekbd", 22, colOnChrome)))
 	column := el.Div()
 	if s.showFn {

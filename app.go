@@ -90,6 +90,9 @@ func (a *app) dial() {
 		Encodings:       a.encodings(),
 		InFlight:        envInt("MIRAGE_INFLIGHT"),
 		AppleScale:      envFloat("MIRAGE_SCALE"),
+		// Experimental: macOS's high-performance mode, HEVC over SRTP
+		// decoded by VideoToolbox.
+		MediaStream: os.Getenv("MIRAGE_MEDIA") == "1",
 		// macOS's extended protocol: encryption, display layout and
 		// server-pushed updates. MIRAGE_APPLE=0 falls back to plain RFB.
 		Apple:    os.Getenv("MIRAGE_APPLE") != "0",

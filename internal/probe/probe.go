@@ -44,6 +44,7 @@ func Run(args []string, out io.Writer) error {
 	scale := flag.Float64("scale", 0, "ask the server to scale (ScaleFactor)")
 	interval := flag.Duration("interval", 0, "Apple push interval (0 default, <0 off)")
 	dur := flag.Duration("t", 5*time.Second, "how long to receive updates")
+	mediaStream := flag.Bool("media", false, "negotiate the high-performance mode")
 	trace := flag.String("trace", "", "trace file")
 	outPath := flag.String("out", "", "write the report here instead")
 	if err := flag.Parse(args); err != nil {
@@ -68,6 +69,7 @@ func Run(args []string, out io.Writer) error {
 		Apple:          *apple,
 		AppleScale:     *scale,
 		UpdateInterval: *interval,
+		MediaStream:    *mediaStream,
 		OnUpdate: func(_ *rfb.Framebuffer, dirty []image.Rectangle) {
 			updates.Add(1)
 			for _, r := range dirty {

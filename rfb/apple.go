@@ -259,6 +259,11 @@ func (c *Client) appleFirstMessages() error {
 			encs = append(encs, e)
 		}
 	}
+	c.appleEncs = encs
+	if c.cfg.MediaStream && c.appleAccepts(msgAppleMediaStream) {
+		c.media.Store(&mediaState{offer: newMediaOffer(negotiatorNearby, []int{payloadHEVC, payloadH264}, true)})
+		encs = append([]int32{EncAppleMediaStream}, encs...)
+	}
 	if err := c.setEncodings(append(encs, appleMeta...)); err != nil {
 		return err
 	}
@@ -681,6 +686,8 @@ func (c *Client) applePseudo(enc int32, r image.Rectangle) (ok bool, resized boo
 		return true, false, nil
 	case EncAppleCursorImage:
 		return true, false, c.appleCursor(r)
+	case EncAppleMediaStream:
+		return true, false, c.mediaReply()
 	case EncAppleCursorPosition:
 		// The viewer draws the pointer where the user puts it; the
 		// server's idea of it is only traced.

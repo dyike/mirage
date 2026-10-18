@@ -20,7 +20,9 @@ import (
 var be = binary.BigEndian
 
 // Config controls a connection. Callbacks run on the reader goroutine
-// started by Run; they must return quickly and must not call Run.
+// started by Run, or for the media stream's pictures on the decoder's
+// thread, never two at once; they must return quickly and must not call
+// Run.
 type Config struct {
 	// Username selects ARD authentication on macOS. Empty means VNC
 	// password (or no) authentication.
@@ -83,6 +85,11 @@ type Config struct {
 	UpdateInterval time.Duration
 	// OnDisplays receives the remote display layout (Apple dialect).
 	OnDisplays func(DisplayLayout)
+	// MediaStream asks macOS for its high-performance mode (HEVC over
+	// SRTP) in the Apple dialect. Experimental: negotiation only.
+	MediaStream bool
+	// OnMediaAnswer receives the server's answer to the media offer.
+	OnMediaAnswer func(body []byte)
 	// PlainKeys sends KeyEvents in the Apple dialect too, instead of the
 	// encrypted key messages macOS needs for password fields. For tests.
 	PlainKeys bool
@@ -112,7 +119,11 @@ type Client struct {
 	wbuf        [20]byte
 	lastButtons uint8 // last mask sent; wmu
 
-	fb Framebuffer
+	// pictureMu makes the reader goroutine and the media decoder thread
+	// take turns at the framebuffer, its bookkeeping and the picture
+	// callbacks (OnUpdate, OnResize), which therefore never overlap.
+	pictureMu sync.Mutex
+	fb        Framebuffer
 	// received counts bytes read from the connection, for tracing.
 	received atomic.Int64
 	// fbHeld and fbBusy time how long decoding holds the framebuffer: the
@@ -154,6 +165,8 @@ type Client struct {
 	layout      atomic.Pointer[DisplayLayout]
 	layoutScale atomic.Uint64 // float64 bits of the scale in DisplayLayout
 	cursors     map[uint32]appleCursor
+	media       atomic.Pointer[mediaState]
+	appleEncs   []int32 // picture encodings sent in the Apple dialect
 }
 
 // Dial connects to addr ("host:port"; port 5900 if omitted), authenticates
@@ -424,7 +437,10 @@ func (c *Client) Width() int  { return c.fb.W }
 func (c *Client) Height() int { return c.fb.H }
 
 // Close ends the connection; Run returns.
-func (c *Client) Close() error { return c.conn.Close() }
+func (c *Client) Close() error {
+	c.stopMedia("closed", false)
+	return c.conn.Close()
+}
 
 // Run requests updates and processes server messages until the connection
 // fails or is closed. It returns nil after Close.
@@ -529,6 +545,8 @@ func (c *Client) runErr(err error) error {
 }
 
 func (c *Client) framebufferUpdate() error {
+	c.pictureMu.Lock()
+	defer c.pictureMu.Unlock()
 	var hdr [3]byte
 	if _, err := io.ReadFull(c.r, hdr[:]); err != nil {
 		return err

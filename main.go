@@ -4,12 +4,34 @@ package main
 import (
 	"flag"
 	"os"
+	"os/exec"
 
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/keel/ui/window"
+
+	"github.com/dyike/mirage/internal/probe"
 )
 
 func main() {
+	// Probe mode runs inside the app bundle so it has the app's local
+	// network permission (see internal/probe).
+	// Development: -exec runs a freshly built tool (cmd/probe) as a child,
+	// under the permission granted to this app once, instead of
+	// re-signing the app (which resets the permission) for every build.
+	if len(os.Args) > 2 && os.Args[1] == "-exec" {
+		cmd := exec.Command(os.Args[2], os.Args[3:]...)
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		if err := cmd.Run(); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "-probe" {
+		if err := probe.Run(os.Args[2:], os.Stdout); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	host := flag.String("host", "", "prefill the host field")
 	user := flag.String("user", "", "prefill the username field")
 	flag.Parse()

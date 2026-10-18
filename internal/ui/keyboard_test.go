@@ -123,6 +123,65 @@ func TestMobileKeyboardTypesText(t *testing.T) {
 	}
 }
 
+func TestMacQuitShortcutFromSoftwareKeyBar(t *testing.T) {
+	screen, harness := keyboardHarness(t)
+	screen.textEvents = true
+	harness.click(t, "⌘", semantic.Button)
+	harness.router.Queue(key.EditEvent{Text: "q"})
+	harness.frame()
+	want := []inputEvent{
+		{isKey: true, sym: rfb.XKSuperL, down: true},
+		{isKey: true, sym: 'q', down: true},
+		{isKey: true, sym: 'q'},
+		{isKey: true, sym: rfb.XKSuperL},
+	}
+	if got := screen.input.(*recordedInput).q; !reflect.DeepEqual(got, want) {
+		t.Fatalf("Command-Q shortcut was not forwarded once: %+v", got)
+	}
+	if screen.latched(rfb.XKSuperL) || !screen.keyboard || !harness.router.Source().Focused(screen) {
+		t.Fatal("shortcut left Command latched or dismissed the remote keyboard")
+	}
+}
+
+func TestMacModifierIconsKeepKeyMappingAndFocus(t *testing.T) {
+	for _, test := range []struct {
+		label string
+		sym   uint32
+	}{{"Control", rfb.XKControlL}, {"Option", rfb.XKAltL}} {
+		t.Run(test.label, func(t *testing.T) {
+			screen, h := keyboardHarness(t)
+			screen.textEvents = true
+			bounds := h.control(t, test.label, semantic.Button)
+			if bounds.Dx() < 44 || bounds.Dy() < 44 {
+				t.Fatalf("modifier touch target became too small: %v", bounds)
+			}
+			h.click(t, test.label, semantic.Button)
+			if !screen.latched(test.sym) || !h.router.Source().Focused(screen) {
+				t.Fatal("modifier icon did not latch its key or stole keyboard focus")
+			}
+			h.router.Queue(key.EditEvent{Text: "a"})
+			h.frame()
+			want := []inputEvent{
+				{isKey: true, sym: test.sym, down: true},
+				{isKey: true, sym: 'a', down: true},
+				{isKey: true, sym: 'a'},
+				{isKey: true, sym: test.sym},
+			}
+			if got := screen.input.(*recordedInput).q; !reflect.DeepEqual(got, want) {
+				t.Fatalf("modifier icon changed its remote key mapping: %+v", got)
+			}
+			if screen.latched(test.sym) || !screen.keyboard || !h.router.Source().Focused(screen) {
+				t.Fatal("modifier was not released or keyboard focus was lost")
+			}
+			h.click(t, test.label, semantic.Button)
+			h.click(t, test.label, semantic.Button)
+			if screen.latched(test.sym) {
+				t.Fatal("tapping the modifier again did not release it")
+			}
+		})
+	}
+}
+
 func TestIPadKeyboardLayoutScrollsInsteadOfRescaling(t *testing.T) {
 	a := testApp(t)
 	screen := touchScreen()

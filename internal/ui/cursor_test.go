@@ -8,7 +8,6 @@ import (
 
 	"github.com/dyike/keel/gio/f32"
 	"github.com/dyike/keel/gio/io/pointer"
-	"github.com/dyike/keel/gio/io/semantic"
 	"github.com/dyike/keel/gio/unit"
 	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/el"
@@ -23,7 +22,8 @@ func TestTrackpadDrawsDefaultPointerWithoutServerBitmap(t *testing.T) {
 			a.sess = &sessionView{a: a, screen: s, size: remote, rateAt: time.Now()}
 			h := &appHarness{root: el.Root(a)}
 			h.frame()
-			h.click(t, "Trackpad mode", semantic.Button)
+			tapToolbarControl(t, h, "Input mode")
+			tapToolbarControl(t, h, "Trackpad mode")
 			if s.hasCursor || !s.usingTouchPointer() || !s.touchCursorVisible() {
 				t.Fatalf("trackpad did not initialize a visible default pointer: at=%v remote=%v", s.pointerAt, s.touch.cursor)
 			}
@@ -36,7 +36,8 @@ func TestTrackpadDrawsDefaultPointerWithoutServerBitmap(t *testing.T) {
 			if pixel := pixels.RGBAAt(at.X, int(s.pointerAt.Y)+30); pixel.R != 0 || pixel.G != 0 || pixel.B != 0 {
 				t.Fatalf("default arrow grew with the framebuffer: %v", pixel)
 			}
-			h.click(t, "Touch mode", semantic.Button)
+			tapToolbarControl(t, h, "Input mode")
+			tapToolbarControl(t, h, "Touch mode")
 			pixels = snapshotHarness(t, h)
 			if s.usingTouchPointer() || pixels.RGBAAt(at.X, at.Y).R != 0 {
 				t.Fatal("direct-touch mode left the trackpad pointer on screen")

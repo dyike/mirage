@@ -1,0 +1,116 @@
+package ui
+
+import (
+	"fmt"
+	"image"
+	"testing"
+
+	"github.com/dyike/keel/gio/f32"
+	"github.com/dyike/keel/gio/io/key"
+	"github.com/dyike/keel/gio/io/semantic"
+)
+
+func TestKeyboardButtonStaysOutsideToolbarAcrossViewportChanges(t *testing.T) {
+	for _, density := range []int{1, 2} {
+		for _, size := range []image.Point{{1194, 834}, {834, 1194}, {600, 400}, {390, 600}, {600, 280}} {
+			t.Run(fmt.Sprintf("%v@%dx", size, density), func(t *testing.T) {
+				s, h := toolbarHarness(t, density)
+				h.size = size.Mul(density)
+				for _, hidden := range []bool{false, true} {
+					s.hideBar = hidden
+					h.frame()
+					button := h.control(t, "Keyboard", semantic.Button)
+					want := image.Rect(size.X-60, size.Y-60, size.X-12, size.Y-12)
+					want.Min, want.Max = want.Min.Mul(density), want.Max.Mul(density)
+					if button != want {
+						t.Fatalf("hidden=%v: keyboard button moved: got=%v want=%v", hidden, button, want)
+					}
+					name, class := "Session toolbar", semantic.Unknown
+					if hidden {
+						name, class = "Show toolbar", semantic.Button
+					}
+					bar := h.control(t, name, class)
+					info := h.control(t, "Show connection information", semantic.Button)
+					if button.Overlaps(bar) || button.Overlaps(info) {
+						t.Fatalf("keyboard button overlaps default chrome: button=%v bar=%v info=%v", button, bar, info)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestIndependentKeyboardButtonTogglesWhileToolbarHidden(t *testing.T) {
+	for _, density := range []int{1, 2} {
+		t.Run(fmt.Sprint(density), func(t *testing.T) {
+			s, h := retentionHarness(t, density)
+			tapToolbarControl(t, h, "Hide toolbar")
+			assertRemoteKeyboardOpen(t, s, h)
+			if hasSessionControl(h, "Keyboard") {
+				t.Fatal("expanded keyboard still has a duplicate floating collapse button")
+			}
+			tapToolbarControl(t, h, "Hide keyboard")
+			if s.screen.keyboard || !s.hideBar || s.a.softwareKeyboardActive {
+				t.Fatal("collapse button did not hide keyboard without expanding toolbar")
+			}
+			before := h.control(t, "Keyboard", semantic.Button)
+			// Moving the hidden toolbar must not move the keyboard shortcut.
+			s.barPlaced, s.barPosition = true, f32.Pt(200, 120)
+			h.frame()
+			if after := h.control(t, "Keyboard", semantic.Button); after != before {
+				t.Fatalf("keyboard button followed the toolbar: %v != %v", after, before)
+			}
+			tapToolbarControl(t, h, "Keyboard")
+			assertRemoteKeyboardOpen(t, s, h)
+			if !s.hideBar || !s.a.softwareKeyboardActive {
+				t.Fatal("independent button did not restore keyboard while toolbar remained hidden")
+			}
+			if q := s.screen.input.(*recordedInput).q; len(q) != 0 {
+				t.Fatalf("keyboard button sent remote input: %+v", q)
+			}
+			h.router.Queue(key.EditEvent{Text: "中文abc123"})
+			h.frame()
+			if len(s.screen.input.(*recordedInput).q) == 0 {
+				t.Fatal("independent keyboard button lost text input")
+			}
+			tapToolbarControl(t, h, "Hide keyboard")
+			if s.screen.keyboard || !s.hideBar {
+				t.Fatal("special-key bar hide button changed toolbar visibility or failed to close keyboard")
+			}
+			if hasSessionControl(h, "Hide keyboard") || hasSessionControl(h, "Function keys") || !hasSessionControl(h, "Keyboard") {
+				t.Fatal("collapsed key bar did not leave just its keyboard launcher")
+			}
+		})
+	}
+}
+
+func TestExpandedKeyboardDockKeepsSingleHideControlVisible(t *testing.T) {
+	for _, density := range []int{1, 2} {
+		for _, size := range []image.Point{{1194, 430}, {834, 600}, {390, 400}, {600, 280}} {
+			for _, fn := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%v@%dx/fn=%v", size, density, fn), func(t *testing.T) {
+					s, h := retentionHarness(t, density)
+					h.size = size.Mul(density)
+					s.showFn = fn
+					h.frame()
+					if hasSessionControl(h, "Keyboard") {
+						t.Fatal("expanded keyboard still shows its collapsed launcher")
+					}
+					hide := h.control(t, "Hide keyboard", semantic.Button)
+					row := image.Rect(0, size.Y-58, size.X, size.Y)
+					row.Min, row.Max = row.Min.Mul(density), row.Max.Mul(density)
+					if !hide.In(row) || hide.Dx() < 44*density || hide.Dy() < 44*density || hide.Max.X < (size.X-12)*density {
+						t.Fatalf("collapse button scrolled off the right edge: hide=%v row=%v", hide, row)
+					}
+					tapToolbarControl(t, h, "Hide keyboard")
+					if s.screen.keyboard || !hasSessionControl(h, "Keyboard") || hasSessionControl(h, "Hide keyboard") {
+						t.Fatal("collapse did not replace the key bar with one launcher")
+					}
+					if q := s.screen.input.(*recordedInput).q; len(q) != 0 {
+						t.Fatalf("collapsing keyboard sent remote input: %+v", q)
+					}
+				})
+			}
+		}
+	}
+}

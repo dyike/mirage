@@ -1,8 +1,10 @@
 package ui
 
 import (
+	"image"
 	"strings"
 
+	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/keel/ui/kit"
 	"github.com/dyike/keel/ui/theme"
@@ -13,12 +15,14 @@ import (
 // editor adds or edits a connection in a modal sheet. The password typed
 // here is used for this connection only; it is not saved.
 type editor struct {
-	a        *App
-	c        connection.Profile
-	password string
-	clip     *kit.SwitchView
-	remember *kit.SwitchView
-	err      string
+	a            *App
+	c            connection.Profile
+	password     string
+	clip         *kit.SwitchView
+	remember     *kit.SwitchView
+	err          string
+	focusedField string
+	bodySize     image.Point
 }
 
 func newEditor(a *App, c connection.Profile) *editor {
@@ -45,16 +49,22 @@ func (e *editor) Render(cx *el.Context) el.Element {
 		el.Div().ID("ed-save").W(el.Dp(64)).H(el.Dp(44)).Center().TextColor(colAccent).CursorPointer().Name("Save").
 			FocusStyle(noFocusOutline).OnClick(func() { e.save(false) }).Child(el.Text("Save").TextSize(16).Bold()),
 	)
-	body := el.Div().H(el.Dp(0)).Grow().ScrollY().P(24).Pt(20).Gap(22)
-	body.Child(e.protocols(), e.group("Computer", e.field("Name", "Optional, e.g. Studio Mac", &e.c.Name, false),
-		e.field("Host", e.hostHint(), &e.c.Host, false)))
+	body := el.Div().ID("editor-body").Name("Connection form").H(el.Dp(0)).Grow().ScrollY().P(24).Pt(20).Gap(22)
+	var fields []editorField
+	field := func(label, hint string, value *string, password bool) el.Element {
+		row := e.field(label, hint, value, password)
+		fields = append(fields, editorField{id: "ed-" + label, row: row})
+		return row
+	}
+	body.Child(e.protocols(), e.group("Computer", field("Name", "Optional, e.g. Studio Mac", &e.c.Name, false),
+		field("Host", e.hostHint(), &e.c.Host, false)))
 	login := []el.Element{}
 	if e.c.Proto != connection.ProtocolVNC {
 		hint := "Mac account name"
 		if e.c.Proto == connection.ProtocolRDP {
 			hint = "Windows username or email"
 		}
-		login = append(login, e.field("Username", hint, &e.c.User, false))
+		login = append(login, field("Username", hint, &e.c.User, false))
 	}
 	passwordHint := "Not saved"
 	if e.remember.Value() {
@@ -63,7 +73,7 @@ func (e *editor) Render(cx *el.Context) el.Element {
 			passwordHint = "Leave blank to keep saved password"
 		}
 	}
-	login = append(login, e.field("Password", passwordHint, &e.password, true))
+	login = append(login, field("Password", passwordHint, &e.password, true))
 	if e.a.vault != nil {
 		login = append(login, e.row("Remember password", e.remember.Render(cx)))
 	}
@@ -78,7 +88,11 @@ func (e *editor) Render(cx *el.Context) el.Element {
 	if e.c.Proto != connection.ProtocolRDP {
 		body.Child(e.group("Display", e.quality(), e.row("Share clipboard", e.clip.Render(cx))))
 	}
-	body.Child(e.group("Organization", e.field("Group", "Optional, e.g. Home", &e.c.Group, false)))
+	body.Child(e.group("Organization", field("Group", "Optional, e.g. Home", &e.c.Group, false)))
+	body.Decorate(func(gtx core.C, draw func()) {
+		e.revealFocusedField(cx, gtx, body, fields)
+		draw()
+	})
 	if e.err != "" {
 		body.Child(el.Text(e.err).TextSize(14).TextColor(theme.RGB(0xB3261E)))
 	}
@@ -87,8 +101,50 @@ func (e *editor) Render(cx *el.Context) el.Element {
 			CursorPointer().Name("Save & Connect").FocusStyle(noFocusOutline).OnClick(func() { e.save(true) }).
 			Child(el.Text("Save & Connect").TextSize(16).Medium()),
 	)
-	return el.Div().W(el.Dp(min(580, width-32))).H(el.Dp(min(760, height-32))).Rounded(16).Bg(theme.RGB(0xF7F6F3)).TextColor(colInk).
+	return el.Div().ID("connection-editor").Name("Connection editor").W(el.Dp(min(580, width-32))).H(el.Dp(min(760, height-32))).Rounded(16).Bg(theme.RGB(0xF7F6F3)).TextColor(colInk).
 		Shadow(theme.ElevationLg).Child(header, body, footer)
+}
+
+type editorField struct {
+	id  string
+	row el.Element
+}
+
+func (e *editor) revealFocusedField(cx *el.Context, gtx core.C, body el.Element, fields []editorField) {
+	if !gtx.Enabled() {
+		return
+	}
+	focused := ""
+	for _, field := range fields {
+		if !cx.Focused(field.id) {
+			continue
+		}
+		focused = field.id
+		if focused == e.focusedField && e.bodySize == gtx.Constraints.Max {
+			break // keep ordinary, user-initiated scrolling under their control
+		}
+		if bounds, ok := el.ElementBounds(body, field.row); ok {
+			offset, _, _ := cx.ScrollState("editor-body")
+			px := cx.PixelScale()
+			top, bottom := float32(bounds.Min.Y)/px-8, float32(bounds.Max.Y)/px+8
+			view := float32(gtx.Constraints.Max.Y) / px
+			wanted := offset
+			if bottom > offset+view {
+				wanted = bottom - view
+			}
+			if top < wanted {
+				wanted = top
+			}
+			if wanted != offset {
+				// Apply before paintScroll draws/culls its children. Waiting
+				// until the next frame lets Gio drop an offscreen focused
+				// editor and send a spurious keyboard-close request.
+				cx.ScrollTo("editor-body", max(0, wanted))
+			}
+		}
+		break
+	}
+	e.focusedField, e.bodySize = focused, gtx.Constraints.Max
 }
 
 func (e *editor) hostHint() string {

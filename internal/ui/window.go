@@ -1,0 +1,112 @@
+package ui
+
+import (
+	"image"
+
+	"github.com/dyike/keel/gio/io/event"
+	"github.com/dyike/keel/gio/io/pointer"
+	"github.com/dyike/keel/gio/op"
+	"github.com/dyike/keel/gio/op/clip"
+	"github.com/dyike/keel/gio/op/paint"
+	"github.com/dyike/keel/gio/unit"
+	"github.com/dyike/keel/ui/core"
+	"github.com/dyike/keel/ui/el"
+	"github.com/dyike/keel/ui/theme"
+)
+
+// WindowContent paints outside el.Root's safe-area clip as well as inside it.
+// Controls keep their safe insets; the status/home-indicator regions use the
+// current page background instead of the window framework's default colour.
+func (a *App) WindowContent() core.Widget {
+	return &appWindow{app: a, content: el.Root(a)}
+}
+
+type appWindow struct {
+	app           *App
+	content       core.Widget
+	appearanceSet bool
+	dark          bool
+	keyboardPress struct{}
+}
+
+func (*appWindow) FillsWindow() bool { return true }
+
+func (w *appWindow) Layout(gtx core.C) core.D {
+	// Routing can change while processing input inside el.Root. Record its
+	// drawing first so the backdrop uses the destination page in this frame.
+	recording := op.Record(gtx.Ops)
+	inputArea := clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops)
+	event.Op(gtx.Ops, &w.keyboardPress)
+	dims := w.content.Layout(gtx)
+	inputArea.Pop()
+	content := recording.Stop()
+	w.keepRemoteKeyboard(gtx)
+	dark := w.app.sess != nil
+	bg := colGround
+	if dark {
+		bg = black
+	}
+	paint.Fill(gtx.Ops, bg)
+	width := float32(gtx.Metric.PxToDp(gtx.Constraints.Max.X))
+	if !dark && w.app.lib.sidebarVisible(width) {
+		// The drawing origin is already shifted into the safe area. Extend
+		// this background strip beyond it on the left, top and bottom; the
+		// framebuffer clips it to the physical screen. Its right edge uses
+		// exactly the same width/rounding as the sidebar's actual layout.
+		const extent = 1 << 20
+		strip := clip.Rect(image.Rect(-extent, -extent, gtx.Dp(unit.Dp(sidebarWidth)), extent)).Push(gtx.Ops)
+		paint.Fill(gtx.Ops, colSidebar)
+		strip.Pop()
+	}
+	// el.Modal dims only the safe content rectangle. Paint the same scrims
+	// behind that content too, so the exposed status/home-indicator regions
+	// match it. The opaque page then replaces this underlay inside el.Root;
+	// it is not dimmed twice and the dialog itself keeps its normal colour.
+	// These correspond to the modal layers declared by App.Render.
+	for _, open := range [...]bool{w.app.editor != nil, w.app.prompt != nil, w.app.settings != nil, w.app.deleting != nil} {
+		if open {
+			paint.Fill(gtx.Ops, theme.Scrim)
+		}
+	}
+	content.Add(gtx.Ops)
+	if !w.appearanceSet || w.dark != dark {
+		w.appearanceSet, w.dark = true, dark
+		if w.app.appearance != nil {
+			w.app.appearance(dark)
+		}
+	}
+	return dims
+}
+
+// el.Root clears focus on background presses and local buttons can take it.
+// Reclaim only the remote keyboard, after all root/overlay focus commands have
+// been applied. A parent hit area observes presses without grabbing gestures.
+func (w *appWindow) keepRemoteKeyboard(gtx core.C) {
+	if !gtx.Enabled() {
+		return
+	}
+	pressed := false
+	for {
+		ev, ok := gtx.Event(pointer.Filter{Target: &w.keyboardPress, Kinds: pointer.Press | pointer.Release})
+		if !ok {
+			break
+		}
+		if ev, ok := ev.(pointer.Event); ok && ev.Kind == pointer.Press {
+			pressed = true
+		}
+	}
+	a := w.app
+	s := a.sess
+	keep := s != nil && !s.connecting && s.screen.textEvents && s.screen.keyboard &&
+		a.editor == nil && a.prompt == nil && a.settings == nil && a.deleting == nil
+	if a.softwareKeyboardActive != keep {
+		a.softwareKeyboardActive = keep
+		if a.softwareKeyboard != nil {
+			a.softwareKeyboard(keep)
+		}
+	}
+	if keep && (pressed || !gtx.Source.Focused(s.screen)) {
+		s.screen.focusKeyboard()
+		s.screen.applyKeyboard(gtx)
+	}
+}

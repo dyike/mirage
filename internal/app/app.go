@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 
-	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/keel/ui/window"
 
 	"github.com/dyike/mirage/internal/credentials"
@@ -39,13 +38,13 @@ func Run() {
 	user := flag.String("user", "", "prefill the username field")
 	flag.Parse()
 	keyboardCapture := newKeyboardCapture()
-	a := ui.New(ui.Options{Host: *host, User: *user, Password: os.Getenv("MIRAGE_PASSWORD"), KeyboardCapture: keyboardCapture.setActive}, store.Open(), credentials.New())
+	a := ui.New(ui.Options{Host: *host, User: *user, Password: os.Getenv("MIRAGE_PASSWORD"), KeyboardCapture: keyboardCapture.setActive, Appearance: setAppearance, SoftwareKeyboard: setSoftwareKeyboard}, store.Open(), credentials.New())
 	a.Start()
 	window.Open(window.Options{
 		Title:   "Mirage",
 		Width:   1280,
 		Height:  840,
-		Content: el.Root(a),
+		Content: a.WindowContent(),
 		OnClose: a.Close,
 	})
 	window.Main()

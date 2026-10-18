@@ -13,6 +13,7 @@ import (
 	"github.com/dyike/keel/gio/layout"
 	"github.com/dyike/keel/gio/op"
 	"github.com/dyike/keel/gio/unit"
+	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/el"
 
 	"github.com/dyike/mirage/internal/connection"
@@ -20,11 +21,12 @@ import (
 )
 
 type appHarness struct {
-	root   *el.RootWidget
-	router input.Router
-	ops    op.Ops
-	size   image.Point
-	metric unit.Metric
+	root       core.Widget
+	router     input.Router
+	ops        op.Ops
+	size       image.Point
+	metric     unit.Metric
+	afterFrame func()
 }
 
 func (harness *appHarness) frame() {
@@ -40,6 +42,9 @@ func (harness *appHarness) frame() {
 		harness.ops.Reset()
 		harness.root.Layout(layout.Context{Ops: &harness.ops, Source: harness.router.Source(), Now: time.Now(), Constraints: layout.Exact(size), Metric: metric})
 		harness.router.Frame(&harness.ops)
+		if harness.afterFrame != nil {
+			harness.afterFrame()
+		}
 	}
 }
 

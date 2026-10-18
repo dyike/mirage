@@ -42,6 +42,12 @@ func init() {
 		}
 	}
 	editor.Send(marked, iosInputString("ni"), nsRange{Location: 2})
+	remoteSoftwareKeyboard.active.Store(true)
+	defer remoteSoftwareKeyboard.active.Store(false)
+	for range 5 {
+		check(v.preserveOnShow(true), "remote focus refresh reset composition")
+		check(editor.Send(iosInputSel("markedTextRange")) != 0, "remote focus refresh lost marked Pinyin")
+	}
 	v.commit()
 	check(received.Len() == 0, "unconfirmed Pinyin escaped the native editor")
 	editor.Send(marked, iosInputString("你"), nsRange{Location: 1})
@@ -58,5 +64,9 @@ func init() {
 	check(deletes == 1, "composition backspace deleted committed text")
 	v.reset()
 	check(received.String() == "你abc123🙂", "cancelled composition was committed")
-	fmt.Println("MIRAGE_IME_CHECK: PASS (Pinyin, Chinese commit, no duplicate, Latin, emoji, backspace, cancellation)")
+	remoteSoftwareKeyboard.active.Store(false)
+	editor.Send(marked, iosInputString("library"), nsRange{Location: 7})
+	check(!v.preserveOnShow(true), "library field change incorrectly kept a remote composition")
+	check(editor.Send(iosInputSel("markedTextRange")) == 0, "library field change did not reset composition")
+	fmt.Println("MIRAGE_IME_CHECK: PASS (Pinyin survives remote refocus, Chinese commit, no duplicate, Latin, emoji, backspace, cancellation, library isolation)")
 }

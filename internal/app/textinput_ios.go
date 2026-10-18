@@ -68,6 +68,16 @@ func iosInputState(editor objc.ID) *iosInputView {
 	return nil
 }
 
+// Returns true when an already-active remote responder needs no reset or
+// becomeFirstResponder call. Configuration fields retain their original reset.
+func (v *iosInputView) preserveOnShow(alreadyFirstResponder bool) bool {
+	if remoteSoftwareKeyboard.preserveComposition(alreadyFirstResponder) {
+		return true
+	}
+	v.reset()
+	return false
+}
+
 func init() {
 	gio := objc.GetClass("GioView")
 	if gio == 0 {
@@ -148,8 +158,11 @@ func init() {
 			editor.Send(iosInputSel("release"))
 		}
 		// Focus may have moved to another Gio field while UIKit's responder
-		// stayed the same. Discard its old, unconfirmed composition.
-		v.reset()
+		// stayed the same. Clear configuration-field composition, but not
+		// Pinyin being composed while the remote keyboard regains focus.
+		if v.preserveOnShow(byte(v.editor.Send(iosInputSel("isFirstResponder"))) != 0) {
+			return true
+		}
 		return byte(v.editor.Send(iosInputSel("becomeFirstResponder"))) != 0
 	})
 	hide := objc.NewIMP(func(owner objc.ID, _ objc.SEL) bool {

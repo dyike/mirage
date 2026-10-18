@@ -1,0 +1,174 @@
+package ui
+
+import (
+	"fmt"
+	"os"
+
+	"github.com/dyike/keel/ui/el"
+	"github.com/dyike/keel/ui/theme"
+)
+
+// Connection details live independently of the movable toolbar. Expanding or
+// collapsing this local HUD must not dismiss an active software keyboard.
+func (s *sessionView) connectionInfo(cx *el.Context) el.Element {
+	name, ic := "Show connection information", "info"
+	if s.showInfo {
+		name, ic = "Hide connection information", "close"
+	}
+	toggle := control().ID("session-info-toggle").Name(name).Size(el.Dp(48)).Rounded(14).
+		Center().Bg(colChrome).Border(1, theme.RGB(0x2E3034)).CursorPointer().Selected(s.showInfo).
+		OnClick(func() {
+			s.showInfo = !s.showInfo
+			if s.screen.keyboard {
+				s.screen.focusKeyboard()
+			}
+		}).Child(icon(cx, ic, 22, colOnChrome))
+	root := el.Div().Absolute().Left(12).Top(12).Gap(12).Child(toggle)
+	if !s.showInfo {
+		return root
+	}
+	width, height := cx.ViewportSize()
+	if s.screen.keyboard {
+		height -= 58
+		if s.showFn {
+			height -= 64
+		}
+	}
+	stream := "RFB"
+	if s.screen.video {
+		stream = "VideoToolbox (codec pending)"
+		if s.media.Video.Codec != "" {
+			stream = "VideoToolbox / " + s.media.Video.Codec
+		}
+	}
+	card := el.Div().ID("session-info").Name("Connection information").W(el.Dp(min(300, width-24))).
+		MaxH(el.Dp(max(44, height-88))).ScrollY().P(16).Gap(12).Rounded(14).Bg(colChrome).
+		Border(1, theme.RGB(0x2E3034)).Shadow(theme.ElevationLg).Child(
+		el.Div().Row().Gap(8).Child(
+			el.Div().Size(el.Dp(7)).Rounded(4).Bg(theme.RGB(0x4CC27A)),
+			el.Text(s.conn.Title()).TextSize(15).Medium().MaxLines(1),
+		),
+	)
+	row := func(label, value string) el.Element {
+		return el.Div().Gap(3).Child(
+			el.Text(label).TextSize(11).TextColor(colChromeDim),
+			el.Text(value).TextSize(13).MaxLines(2),
+		)
+	}
+	if s.conn.Host != "" {
+		card.Child(row("Computer", s.conn.Host))
+	}
+	card.Child(
+		row("Resolution", fmt.Sprintf("%d × %d", s.size.X, s.size.Y)),
+		row("Frame rate", fmt.Sprintf("%.0f fps", s.rate)),
+		row("Stream", stream),
+	)
+	if os.Getenv("MIRAGE_DIAGNOSTICS") == "1" {
+		d := s.media
+		hardware := "Unknown (awaiting decoder query)"
+		if !s.screen.video {
+			hardware = "Not applicable (RFB)"
+		}
+		if s.screen.video && d.Video.HardwareKnown {
+			hardware = "No — software decoder"
+			if d.Video.Hardware {
+				hardware = "Yes — confirmed by VideoToolbox"
+			}
+		}
+		card.Child(el.Div().H(el.Dp(1)).Bg(theme.RGB(0x34363B)),
+			row("Hardware decode", hardware),
+			row("Video frames / packets / bad", fmt.Sprintf("%d / %d / %d", d.VideoUnits, d.VideoPackets, d.VideoBad)),
+			row("Media state", d.State),
+			row("Audio stream", fmt.Sprintf("%s (port %d)", d.AudioState, d.AudioPort)),
+			row("Audio packets / bytes / bad", fmt.Sprintf("%d / %d / %d", d.AudioPackets, d.AudioBytes, d.AudioBad)),
+			row("Audio enqueued / completed / dropped", fmt.Sprintf("%d / %d / %d", d.Playback.Enqueued, d.Playback.Completed, d.Playback.Dropped)),
+			row("Audio queue", fmt.Sprintf("start=%v, running=%v (known=%v)", d.Playback.StartRequested, d.Playback.Running, d.Playback.RunningKnown)),
+		)
+		if d.Output.Available {
+			card.Child(row("Audio output / volume", fmt.Sprintf("%s / %.0f%%", d.Output.Route, d.Output.Volume*100)), row("Audio session", d.Output.Category+" / "+d.Output.Mode))
+		}
+		for _, err := range []string{d.Video.Error, d.VideoError, d.AudioError, d.Playback.Error, d.Output.Error} {
+			if err != "" {
+				card.Child(row("Diagnostic error", err))
+			}
+		}
+	}
+	return root.Child(card)
+}
+
+func (s *sessionView) choices(title string, options [][2]string, selected string, change func(string)) el.Element {
+	row := el.Div().Grid(len(options)).Gap(3).P(3).Rounded(10).Bg(colChromeKey)
+	for _, option := range options {
+		button := control().ID("display-" + title + "-" + option[0]).H(el.Dp(44)).Rounded(8).Center().CursorPointer().
+			Name(option[1]).Selected(selected == option[0]).Disabled(s.next != nil).
+			OnClick(func() { change(option[0]) }).Child(el.Text(option[1]).TextSize(14))
+		if selected == option[0] {
+			button.Bg(colChromeHi)
+		}
+		row.Child(button)
+	}
+	return el.Div().Gap(8).Child(el.Text(title).TextSize(12).TextColor(colChromeDim), row)
+}
+
+func (s *sessionView) inputPanel(cx *el.Context) el.Element {
+	width, height := cx.ViewportSize()
+	panel := el.Div().W(el.Dp(min(320, width-24))).MaxH(el.Dp(height-100)).ScrollY().P(12).Gap(8).
+		Rounded(14).Bg(colChrome).Border(1, theme.RGB(0x34363B)).TextColor(colOnChrome).Shadow(theme.ElevationLg).
+		Child(el.Text("Input mode").TextSize(16).Bold().P(4))
+	for _, option := range []struct {
+		mode               pointerMode
+		id, name, ic, hint string
+	}{
+		{modeTrackpad, "tb-trackpad", "Trackpad mode", "trackpad", "One finger moves the pointer; two fingers scroll."},
+		{modeTouch, "tb-touch", "Touch mode", "hand", "Tap where you want to click; two fingers pan or scroll."},
+	} {
+		on := s.screen.mode == option.mode
+		button := control().ID(option.id).Name(option.name).Row().MinH(el.Dp(64)).P(12).Gap(12).Rounded(10).
+			CursorPointer().Selected(on).OnClick(func() {
+			s.screen.setMode(option.mode)
+			s.panel = ""
+		}).Child(icon(cx, option.ic, 24, colOnChrome),
+			el.Div().Grow().Gap(4).Child(el.Text(option.name).TextSize(14).Medium(), el.Text(option.hint).TextSize(12).TextColor(colChromeDim)))
+		if on {
+			button.Bg(colChromeHi)
+		}
+		panel.Child(button)
+	}
+	return panel
+}
+
+func (s *sessionView) zoomPanel(cx *el.Context) el.Element {
+	width, height := cx.ViewportSize()
+	zoom := s.screen.zoom
+	if zoom == 0 {
+		zoom = 1
+	}
+	adjust := func(value float32) {
+		s.screen.cancelTouch()
+		s.screen.zoom = max(0.5, min(4, value))
+		s.screen.transform(s.screen.viewSize)
+	}
+	button := func(id, name, label string, disabled bool, fn func()) el.Element {
+		return control().ID(id).Name(name).H(el.Dp(44)).MinW(el.Dp(44)).Px(12).Rounded(10).Center().
+			Bg(colChromeKey).CursorPointer().Disabled(disabled).OnClick(fn).Child(el.Text(label).TextSize(15))
+	}
+	return el.Div().W(el.Dp(min(340, width-24))).MaxH(el.Dp(height-100)).ScrollY().P(16).Gap(16).
+		Rounded(14).Bg(colChrome).Border(1, theme.RGB(0x34363B)).TextColor(colOnChrome).Shadow(theme.ElevationLg).Child(
+		el.Text("Zoom").TextSize(16).Bold(),
+		s.choices("Scaling", [][2]string{{"0", "Fit"}, {"1", "Fill"}, {"2", "Actual Size"}}, fmt.Sprint(s.screen.viewMode), func(value string) {
+			mode := displayFit
+			if value == "1" {
+				mode = displayFill
+			} else if value == "2" {
+				mode = displayPixels
+			}
+			s.screen.setDisplayMode(mode)
+		}),
+		el.Div().Row().Gap(8).Child(
+			button("zoom-out", "Zoom out", "−", zoom <= 0.5, func() { adjust(zoom - 0.25) }),
+			el.Div().Grow().Center().Child(el.Text(fmt.Sprintf("%.0f%%", zoom*100)).TextSize(15).Mono()),
+			button("zoom-in", "Zoom in", "+", zoom >= 4, func() { adjust(zoom + 0.25) }),
+			button("zoom-reset", "Reset zoom", "Reset", zoom == 1, func() { adjust(1) }),
+		),
+	)
+}

@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/dyike/keel/gio/f32"
+	"github.com/dyike/keel/gio/io/pointer"
 	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/keel/ui/kit"
@@ -36,9 +38,14 @@ type sessionView struct {
 	rateAt     time.Time
 	rate       float64
 
-	panel       string // "", "display", "more"
+	panel       string // "", "input", "display", "zoom"
+	showInfo    bool
+	media       rfb.MediaDiagnostics
 	serverScale bool
 	hideBar     bool
+	barPosition f32.Point // horizontal centre and top edge, in dp
+	barPlaced   bool
+	barDrag     toolbarDrag
 	showFn      bool
 	password    string
 	next        *connection.Profile
@@ -48,8 +55,9 @@ type sessionView struct {
 func (s *sessionView) Render(cx *el.Context) el.Element {
 	s.screen.keyboardInset = 0
 	s.screen.keyboardTopInset = 0
-	if !s.hideBar {
-		s.screen.keyboardTopInset = int(80 * cx.PixelScale())
+	bar := s.toolbarGeometry(cx)
+	if !s.hideBar && bar.at.Y <= 56 {
+		s.screen.keyboardTopInset = int((bar.at.Y + bar.size.Y + 12) * cx.PixelScale())
 	}
 	if s.screen.keyboard {
 		inset := float32(58 + 12) // special-key bar and a little caret clearance
@@ -73,18 +81,15 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 		s.rateFrames, s.rateAt = n, now
 	}
 	root.Child(el.Widget(s.screen).Grow())
-	if s.hideBar {
-		root.Child(el.Div().Absolute().Top(6).Left(0).Right(0).Row().Justify(el.Center).Child(
-			control().ID("show-bar").W(el.Dp(64)).H(el.Dp(20)).Center().CursorPointer().Name("Show toolbar").
-				OnClick(func() { s.hideBar = false }).
-				Child(el.Div().W(el.Dp(40)).H(el.Dp(5)).Rounded(3).Bg(theme.RGB(0x8A8D93)))))
-	} else {
-		root.Child(el.Div().Absolute().Top(12).Left(0).Right(0).Row().Justify(el.Center).Child(s.toolbar(cx)))
-	}
+	root.Child(s.connectionInfo(cx))
+	root.Child(s.floatingToolbar(cx, bar))
 	if s.screen.keyboard {
 		root.Child(el.Div().Absolute().Bottom(0).Left(0).Right(0).Child(s.keyBar(cx)))
-	} else if s.hintVisible() {
-		root.Child(el.Div().Absolute().Bottom(28).Left(0).Right(0).Row().Justify(el.Center).Child(s.hint()))
+	} else {
+		if s.hintVisible() {
+			root.Child(el.Div().Absolute().Bottom(80).Left(0).Right(0).Row().Justify(el.Center).Child(s.hint()))
+		}
+		root.Child(s.keyboardButton(cx))
 	}
 	if s.notice != "" {
 		width, _ := cx.ViewportSize()
@@ -96,8 +101,11 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 	case "display":
 		cx.Overlay("display", el.Anchored("tb-display", s.displayPanel(cx)).Placement(el.Bottom, el.Center).
 			Offset(10).OnDismiss(func() { s.panel = "" }))
-	case "more":
-		cx.Overlay("more", el.Anchored("tb-more", s.moreMenu()).Placement(el.Bottom, el.End).
+	case "input":
+		cx.Overlay("input", el.Anchored("tb-input", s.inputPanel(cx)).Placement(el.Bottom, el.Center).
+			Offset(10).OnDismiss(func() { s.panel = "" }))
+	case "zoom":
+		cx.Overlay("zoom", el.Anchored("tb-zoom", s.zoomPanel(cx)).Placement(el.Bottom, el.Center).
 			Offset(10).OnDismiss(func() { s.panel = "" }))
 	}
 	return root
@@ -105,7 +113,7 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 
 // tool is a 44 dp toolbar button.
 func (s *sessionView) tool(cx *el.Context, id, name, ic string, on bool, fn func()) el.Element {
-	b := control().ID(id).Size(el.Dp(44)).Rounded(11).Center().CursorPointer().Name(name).Selected(on).OnClick(fn).
+	b := control().ID(id).Size(el.Dp(44)).NoShrink().Rounded(11).Center().CursorPointer().Name(name).Selected(on).OnClick(fn).
 		Child(icon(cx, ic, 22, colOnChrome))
 	if on {
 		b.Bg(colChromeHi)
@@ -113,31 +121,22 @@ func (s *sessionView) tool(cx *el.Context, id, name, ic string, on bool, fn func
 	return b
 }
 
-func (s *sessionView) toolbar(cx *el.Context) el.Element {
-	divider := func() el.Element { return el.Div().W(el.Dp(1)).H(el.Dp(26)).Mx(6).Bg(theme.RGB(0x3A3C41)) }
-	stats := fmt.Sprintf("%d×%d · %.0f fps", s.size.X, s.size.Y, s.rate)
-	trackpad := s.screen.mode == modeTrackpad
-	bar := el.Div().Row().H(el.Dp(56)).Px(6).Gap(2).Rounded(16).Bg(colChrome).Border(1, theme.RGB(0x2E3034)).Shadow(theme.ElevationLg).Child(
-		s.tool(cx, "tb-close", "Disconnect", "close", false, s.a.disconnect),
-	)
-	width, _ := cx.ViewportSize()
-	if width >= 620 {
-		bar.Child(divider(), el.Div().Px(8).W(el.Dp(180)).Gap(1).Child(
-			el.Text(s.conn.Title()).TextSize(14).Medium().MaxLines(1),
-			el.Div().Row().Gap(5).Child(
-				el.Div().Size(el.Dp(6)).Rounded(3).Bg(theme.RGB(0x4CC27A)),
-				el.Text(stats).TextSize(11).Mono().TextColor(colChromeDim),
-			),
-		), divider())
+func (s *sessionView) toolbar(cx *el.Context, box toolbarBox) el.Element {
+	modeIcon := "trackpad"
+	if s.screen.mode == modeTouch {
+		modeIcon = "hand"
 	}
+	bar := el.Div().ID("session-toolbar").Name("Session toolbar").Row().W(el.Dp(box.size.X)).H(el.Dp(56)).Px(6).Gap(2).ScrollX().Rounded(16).Bg(colChrome).Border(1, theme.RGB(0x2E3034)).Shadow(theme.ElevationLg).Child(
+		control().ID("tb-drag").Name("Move toolbar").Size(el.Dp(44)).NoShrink().Rounded(11).Center().Cursor(pointer.CursorGrab).
+			DragAccept(acceptToolbarDrag).OnDrag(s.dragToolbar(cx, box)).Child(el.Div().Disabled(true).Child(icon(cx, "grip", 22, colChromeDim))),
+	)
 	return bar.Child(
-		s.tool(cx, "tb-keyboard", "Keyboard", "keyboard", s.screen.keyboard, func() { s.panel = ""; s.screen.setKeyboard(!s.screen.keyboard) }),
-		el.Div().Row().P(2).Mx(4).Rounded(11).Bg(theme.RGB(0x26282C)).Child(
-			s.tool(cx, "tb-trackpad", "Trackpad mode", "trackpad", trackpad, func() { s.screen.setMode(modeTrackpad) }),
-			s.tool(cx, "tb-touch", "Touch mode", "hand", !trackpad, func() { s.screen.setMode(modeTouch) }),
-		),
+		s.tool(cx, "tb-input", "Input mode", modeIcon, s.panel == "input", func() { s.toggle("input") }),
 		s.tool(cx, "tb-display", "Display settings", "monitor", s.panel == "display", func() { s.toggle("display") }),
-		s.tool(cx, "tb-more", "More options", "more", s.panel == "more", func() { s.toggle("more") }),
+		s.tool(cx, "tb-zoom", "Zoom", "zoom", s.panel == "zoom", func() { s.toggle("zoom") }),
+		s.tool(cx, "tb-refresh", "Refresh screen", "refresh", false, s.refresh),
+		s.tool(cx, "tb-close", "Disconnect", "disconnect", false, s.a.disconnect),
+		s.tool(cx, "tb-hide", "Hide toolbar", "hide-toolbar", false, func() { s.setToolbarHidden(true) }),
 	)
 }
 
@@ -145,10 +144,10 @@ func (s *sessionView) toggle(p string) {
 	if s.panel == p {
 		s.panel = ""
 	} else {
-		if s.screen.keyboard {
-			s.screen.setKeyboard(false)
-		}
 		s.panel = p
+	}
+	if s.screen.keyboard {
+		s.screen.focusKeyboard()
 	}
 }
 
@@ -157,29 +156,8 @@ func (s *sessionView) displayPanel(cx *el.Context) el.Element {
 	width, height := cx.ViewportSize()
 	panel := el.Div().W(el.Dp(min(380, width-24))).MaxH(el.Dp(height-100)).ScrollY().P(18).Gap(18).Rounded(16).Bg(theme.RGB(0x1E1F23)).Border(1, theme.RGB(0x34363B)).
 		TextColor(colOnChrome).Shadow(theme.ElevationLg).Child(el.Text("Display").TextSize(16).Bold())
-	choices := func(title string, options [][2]string, selected string, change func(string)) el.Element {
-		row := el.Div().Grid(len(options)).Gap(3).P(3).Rounded(10).Bg(colChromeKey)
-		for _, option := range options {
-			button := control().ID("display-" + title + "-" + option[0]).H(el.Dp(38)).Rounded(8).Center().CursorPointer().Name(option[1]).Selected(selected == option[0]).Disabled(s.next != nil).OnClick(func() { change(option[0]) }).Child(el.Text(option[1]).TextSize(14))
-			if selected == option[0] {
-				button.Bg(colChromeHi)
-			}
-			row.Child(button)
-		}
-		return el.Div().Gap(8).Child(label(title), row)
-	}
-	panel.Child(choices("Quality", [][2]string{{connection.QualityAuto, "Auto"}, {connection.QualitySmooth, "Fast"}, {connection.QualityClear, "Lossless"}}, s.conn.Quality, s.changeQuality),
+	panel.Child(s.choices("Quality", [][2]string{{connection.QualityAuto, "Auto"}, {connection.QualitySmooth, "Fast"}, {connection.QualityClear, "Lossless"}}, s.conn.Quality, s.changeQuality),
 		el.Text("Changing quality reconnects the session. Auto uses high-performance streaming when available. Fast reduces color depth; Lossless preserves image detail.").TextSize(12).TextColor(colChromeDim).LineHeight(1.5),
-		choices("Scaling", [][2]string{{"0", "Fit"}, {"1", "Fill"}, {"2", "Actual Size"}}, fmt.Sprint(s.screen.viewMode), func(value string) {
-			mode := displayFit
-			if value == "1" {
-				mode = displayFill
-			}
-			if value == "2" {
-				mode = displayPixels
-			}
-			s.screen.setDisplayMode(mode)
-		}),
 	)
 	if s.client != nil && s.conn.Proto == connection.ProtocolMac {
 		sw := kit.Switch("", s.serverScale).Color(colOnline).FocusRing(false).OnChange(func(on bool) {
@@ -238,49 +216,46 @@ func (s *sessionView) displayPanel(cx *el.Context) el.Element {
 		chip(rfb.AllDisplays, "All Displays")
 		panel.Child(el.Div().Gap(8).Child(label("Remote Displays"), chips))
 	}
-	mode := "RFB"
-	if s.screen.video {
-		mode = "High Performance (HEVC)"
-	}
-	return panel.Child(el.Div().Gap(4).Pt(4).Child(
-		el.Div().H(el.Dp(1)).Bg(theme.RGB(0x2E3034)),
-		el.Text(fmt.Sprintf("%d×%d · %s · %.0f fps", s.size.X, s.size.Y, mode, s.rate)).TextSize(11).Mono().TextColor(colChromeDim).Pt(8),
-	))
+	return panel
 }
 
-func (s *sessionView) moreMenu() el.Element {
-	row := func(id, label string, fn func()) el.Element {
-		return control().ID(id).H(el.Dp(44)).Px(16).Row().CursorPointer().Name(label).
-			Hover(func(st *el.Style) { st.Bg(theme.RGB(0x2A2C30)) }).
-			OnClick(func() { s.panel = ""; fn() }).Child(el.Text(label).TextSize(15))
+func (s *sessionView) refresh() {
+	s.panel = ""
+	if s.screen.keyboard {
+		s.screen.focusKeyboard()
 	}
-	return el.Div().W(el.Dp(220)).Py(6).Rounded(12).Bg(theme.RGB(0x1E1F23)).Border(1, theme.RGB(0x34363B)).
-		TextColor(colOnChrome).Shadow(theme.ElevationLg).Child(
-		row("more-refresh", "Refresh Screen", func() {
-			if c := s.client; c != nil {
-				go func() {
-					if err := c.Refresh(); err != nil {
-						s.report("Couldn't refresh the screen: " + err.Error())
-					}
-				}()
+	if c := s.client; c != nil {
+		go func() {
+			if err := c.Refresh(); err != nil {
+				s.report("Couldn't refresh the screen: " + err.Error())
 			}
-		}),
-		row("more-hide", "Hide Toolbar", func() { s.hideBar = true }),
-		row("more-disconnect", "Disconnect", s.a.disconnect),
-	)
+		}()
+	}
 }
 
 // keyBar is the row of keys a touch keyboard lacks. Modifiers latch until
 // the next key.
 func (s *sessionView) keyBar(cx *el.Context) el.Element {
-	bar := el.Div().Row().H(el.Dp(58)).Px(10).Gap(6).Bg(colChrome).Border(1, theme.RGB(0x2E3034))
+	keys := el.Div().Row().H(el.Dp(58)).Gap(6)
+	mac := s.conn.Proto == connection.ProtocolMac
 	key := func(id, label string, sym uint32, mod bool) {
 		latched := mod && s.screen.latched(sym)
 		bg, fg, border := colChromeKey, colOnChrome, theme.RGB(0x34363B)
 		if latched {
 			bg, fg, border = theme.RGB(0xE9EEF8), theme.RGB(0x14305E), theme.RGB(0xE9EEF8)
 		}
-		bar.Child(el.Div().ID(id).Focusable(false).NoShrink().MinW(el.Dp(48)).H(el.Dp(44)).Px(10).Rounded(9).Bg(bg).Border(1, border).
+		var face el.Element = el.Text(label).TextSize(14).Medium()
+		if mac {
+			// iOS's portable font fallback lacks these modifier glyphs.
+			// Draw their shapes directly, rather than showing missing-glyph boxes.
+			switch sym {
+			case rfb.XKControlL:
+				face = icon(cx, "key-control", 22, fg)
+			case rfb.XKAltL:
+				face = icon(cx, "key-option", 22, fg)
+			}
+		}
+		keys.Child(el.Div().ID(id).Focusable(false).NoShrink().MinW(el.Dp(48)).H(el.Dp(44)).Px(10).Rounded(9).Bg(bg).Border(1, border).
 			TextColor(fg).Center().CursorPointer().Name(label).Selected(latched).
 			OnClick(func() {
 				s.screen.focusKeyboard()
@@ -289,16 +264,15 @@ func (s *sessionView) keyBar(cx *el.Context) el.Element {
 				} else {
 					s.screen.tap(sym)
 				}
-			}).Child(el.Text(label).TextSize(14).Medium()))
+			}).Child(face))
 	}
-	sep := func() { bar.Child(el.Div().W(el.Dp(1)).H(el.Dp(26)).Mx(4).Bg(theme.RGB(0x3A3C41))) }
-	mac := s.conn.Proto == connection.ProtocolMac
+	sep := func() { keys.Child(el.Div().W(el.Dp(1)).H(el.Dp(26)).Mx(4).Bg(theme.RGB(0x3A3C41))) }
 	key("k-esc", "esc", rfb.XKEscape, false)
 	key("k-tab", "tab", rfb.XKTab, false)
 	sep()
 	if mac {
-		key("k-ctrl", "⌃", rfb.XKControlL, true)
-		key("k-alt", "⌥", rfb.XKAltL, true)
+		key("k-ctrl", "Control", rfb.XKControlL, true)
+		key("k-alt", "Option", rfb.XKAltL, true)
 		key("k-cmd", "⌘", rfb.XKSuperL, true)
 		key("k-shift", "⇧", rfb.XKShiftL, true)
 	} else {
@@ -313,10 +287,14 @@ func (s *sessionView) keyBar(cx *el.Context) el.Element {
 	key("k-down", "↓", rfb.XKDown, false)
 	key("k-right", "→", rfb.XKRight, false)
 	sep()
-	bar.Child(el.Div().ID("k-fn").Focusable(false).NoShrink().MinW(el.Dp(48)).H(el.Dp(44)).Rounded(9).Bg(colChromeKey).Center().CursorPointer().Name("Function keys").Selected(s.showFn).OnClick(func() { s.screen.focusKeyboard(); s.showFn = !s.showFn }).Child(el.Text("fn").TextSize(14)))
-	bar.Child(el.Div().Grow())
-	bar.Child(control().ID("k-hide").NoShrink().Size(el.Dp(44)).Center().CursorPointer().Name("Hide keyboard").
-		OnClick(func() { s.screen.setKeyboard(false) }).Child(icon(cx, "hidekbd", 22, colOnChrome)))
+	keys.Child(el.Div().ID("k-fn").Focusable(false).NoShrink().MinW(el.Dp(48)).H(el.Dp(44)).Rounded(9).Bg(colChromeKey).Center().CursorPointer().Name("Function keys").Selected(s.showFn).OnClick(func() { s.screen.focusKeyboard(); s.showFn = !s.showFn }).Child(el.Text("fn").TextSize(14)))
+	// Only the keys scroll. Keep the single collapse control reachable even
+	// in a narrow viewport or after the function-key row is expanded.
+	bar := el.Div().Row().H(el.Dp(58)).Px(10).Gap(6).Bg(colChrome).Border(1, theme.RGB(0x2E3034)).Child(
+		el.Div().Grow().ScrollX().Child(keys),
+		control().ID("k-hide").NoShrink().Size(el.Dp(48)).Rounded(12).Bg(colChromeKey).Center().CursorPointer().Name("Hide keyboard").
+			OnClick(func() { s.screen.setKeyboard(false) }).Child(icon(cx, "hidekbd", 24, colOnChrome)),
+	)
 	column := el.Div()
 	if s.showFn {
 		functions := el.Div().Row().Gap(6).P(10).Bg(colChrome)
@@ -325,7 +303,7 @@ func (s *sessionView) keyBar(cx *el.Context) el.Element {
 		}
 		column.Child(el.Div().ScrollX().Child(functions))
 	}
-	return column.Child(el.Div().ScrollX().Child(bar))
+	return column.Child(bar)
 }
 
 // hintVisible shows the gesture hint for the first seconds of a session on

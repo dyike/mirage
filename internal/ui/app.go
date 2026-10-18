@@ -5,6 +5,7 @@ import (
 	"errors"
 	"image"
 	"image/color"
+	"os"
 	"time"
 
 	"github.com/dyike/keel/ui/core"
@@ -22,28 +23,34 @@ var black = color.NRGBA{A: 255}
 
 // app routes between the library and a session, and owns the dialogs.
 type App struct {
-	store           *store.Store
-	lib             *library
-	editor          *editor
-	prompt          *prompt
-	sess            *sessionView
-	status          string // error or notice shown on the library
-	settings        *settings
-	found           []discovery.Service
-	scanning        bool
-	scanCancel      context.CancelFunc
-	deleting        *connection.Profile
-	vault           credentials.Vault
-	keyboardCapture func(bool)
+	store                  *store.Store
+	lib                    *library
+	editor                 *editor
+	prompt                 *prompt
+	sess                   *sessionView
+	status                 string // error or notice shown on the library
+	settings               *settings
+	found                  []discovery.Service
+	scanning               bool
+	scanCancel             context.CancelFunc
+	deleting               *connection.Profile
+	vault                  credentials.Vault
+	keyboardCapture        func(bool)
+	appearance             func(bool)
+	softwareKeyboard       func(bool)
+	softwareKeyboardActive bool
 }
 
 type Options struct {
 	Host, User, Password string
 	KeyboardCapture      func(bool)
+	Appearance           func(dark bool)
+	// SoftwareKeyboard scopes native composition retention to a remote session.
+	SoftwareKeyboard func(keepOpen bool)
 }
 
 func New(options Options, storage *store.Store, vault credentials.Vault) *App {
-	a := &App{store: storage, vault: vault, keyboardCapture: options.KeyboardCapture}
+	a := &App{store: storage, vault: vault, keyboardCapture: options.KeyboardCapture, appearance: options.Appearance, softwareKeyboard: options.SoftwareKeyboard}
 	a.lib = &library{a: a}
 	if options.Host != "" || options.User != "" {
 		protocol := connection.ProtocolVNC
@@ -61,6 +68,9 @@ func (a *App) Start() {
 }
 
 func (a *App) Close() {
+	if a.softwareKeyboard != nil {
+		a.softwareKeyboard(false)
+	}
 	if a.scanCancel != nil {
 		a.scanCancel()
 	}
@@ -135,13 +145,20 @@ func (a *App) dial(c connection.Profile, password string) {
 	scr := newScreen()
 	scr.keyboardCapture = a.keyboardCapture
 	scr.clipboard = c.Clip
-	s := &sessionView{a: a, conn: c, password: password, screen: scr, cancel: cancel, connecting: true, started: time.Now(), rateAt: time.Now()}
+	s := &sessionView{a: a, conn: c, password: password, screen: scr, cancel: cancel, connecting: true, started: time.Now(), rateAt: time.Now(), showInfo: os.Getenv("MIRAGE_DIAGNOSTICS") == "1"}
 	a.sess = s
 	callbacks := session.Callbacks{
 		FramebufferLock: &scr.fbLock,
 		OnUpdate:        func(fb *rfb.Framebuffer, dirty []image.Rectangle) { scr.commit(fb, dirty) },
 		OnVideoFrame:    scr.videoFrame,
-		OnResize:        func(w, h int) { core.Update(func() { s.size = image.Pt(w, h) }) },
+		OnMediaDiagnostics: func(d rfb.MediaDiagnostics) {
+			core.Update(func() {
+				if a.sess == s {
+					s.media = d
+				}
+			})
+		},
+		OnResize: func(w, h int) { core.Update(func() { s.size = image.Pt(w, h) }) },
 		OnDisplays: func(l rfb.DisplayLayout) {
 			core.Update(func() { s.layout = &l })
 		},

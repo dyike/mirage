@@ -29,10 +29,7 @@ func (s *sessionView) connectionInfo(cx *el.Context) el.Element {
 	}
 	width, height := cx.ViewportSize()
 	if s.screen.keyboard {
-		height -= 58
-		if s.showFn {
-			height -= 64
-		}
+		height -= s.keyBarHeight()
 	}
 	stream := "RFB"
 	if s.screen.video {

@@ -46,6 +46,7 @@ func (s *sessionView) keyboardButton(cx *el.Context) el.Element {
 		Center().Bg(colChrome).Border(1, theme.RGB(0x2E3034)).Shadow(theme.ElevationLg).
 		CursorPointer().OnClick(func() {
 		s.panel = ""
+		s.showNumbers, s.showSymbols, s.showFn = false, false, false
 		s.screen.setKeyboard(true)
 	}).Child(icon(cx, "keyboard", 24, colOnChrome))
 	return el.Div().Absolute().Right(12).Bottom(12).Child(button)
@@ -54,10 +55,7 @@ func (s *sessionView) keyboardButton(cx *el.Context) el.Element {
 func (s *sessionView) clampToolbar(cx *el.Context, box toolbarBox) toolbarBox {
 	width, height := cx.ViewportSize()
 	if s.screen.keyboard {
-		height -= 58
-		if s.showFn {
-			height -= 64
-		}
+		height -= s.keyBarHeight()
 	} else {
 		height -= 60 // leave the collapsed keyboard launcher unobstructed
 	}

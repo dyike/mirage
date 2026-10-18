@@ -47,6 +47,8 @@ type sessionView struct {
 	barPlaced   bool
 	barDrag     toolbarDrag
 	showFn      bool
+	showNumbers bool
+	showSymbols bool
 	password    string
 	next        *connection.Profile
 	notice      string
@@ -60,10 +62,7 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 		s.screen.keyboardTopInset = int((bar.at.Y + bar.size.Y + 12) * cx.PixelScale())
 	}
 	if s.screen.keyboard {
-		inset := float32(58 + 12) // special-key bar and a little caret clearance
-		if s.showFn {
-			inset += 64
-		}
+		inset := s.keyBarHeight() + 12 // extension rows and a little caret clearance
 		s.screen.keyboardInset = int(inset * cx.PixelScale())
 	}
 	root := el.Div().Grow().Bg(color.NRGBA{A: 255}).TextColor(colOnChrome)
@@ -231,79 +230,6 @@ func (s *sessionView) refresh() {
 			}
 		}()
 	}
-}
-
-// keyBar is the row of keys a touch keyboard lacks. Modifiers latch until
-// the next key.
-func (s *sessionView) keyBar(cx *el.Context) el.Element {
-	keys := el.Div().Row().H(el.Dp(58)).Gap(6)
-	mac := s.conn.Proto == connection.ProtocolMac
-	key := func(id, label string, sym uint32, mod bool) {
-		latched := mod && s.screen.latched(sym)
-		bg, fg, border := colChromeKey, colOnChrome, theme.RGB(0x34363B)
-		if latched {
-			bg, fg, border = theme.RGB(0xE9EEF8), theme.RGB(0x14305E), theme.RGB(0xE9EEF8)
-		}
-		var face el.Element = el.Text(label).TextSize(14).Medium()
-		if mac {
-			// iOS's portable font fallback lacks these modifier glyphs.
-			// Draw their shapes directly, rather than showing missing-glyph boxes.
-			switch sym {
-			case rfb.XKControlL:
-				face = icon(cx, "key-control", 22, fg)
-			case rfb.XKAltL:
-				face = icon(cx, "key-option", 22, fg)
-			}
-		}
-		keys.Child(el.Div().ID(id).Focusable(false).NoShrink().MinW(el.Dp(48)).H(el.Dp(44)).Px(10).Rounded(9).Bg(bg).Border(1, border).
-			TextColor(fg).Center().CursorPointer().Name(label).Selected(latched).
-			OnClick(func() {
-				s.screen.focusKeyboard()
-				if mod {
-					s.screen.toggleLatch(sym)
-				} else {
-					s.screen.tap(sym)
-				}
-			}).Child(face))
-	}
-	sep := func() { keys.Child(el.Div().W(el.Dp(1)).H(el.Dp(26)).Mx(4).Bg(theme.RGB(0x3A3C41))) }
-	key("k-esc", "esc", rfb.XKEscape, false)
-	key("k-tab", "tab", rfb.XKTab, false)
-	sep()
-	if mac {
-		key("k-ctrl", "Control", rfb.XKControlL, true)
-		key("k-alt", "Option", rfb.XKAltL, true)
-		key("k-cmd", "⌘", rfb.XKSuperL, true)
-		key("k-shift", "⇧", rfb.XKShiftL, true)
-	} else {
-		key("k-ctrl", "Ctrl", rfb.XKControlL, true)
-		key("k-alt", "Alt", rfb.XKAltL, true)
-		key("k-cmd", "Super", rfb.XKSuperL, true)
-		key("k-shift", "Shift", rfb.XKShiftL, true)
-	}
-	sep()
-	key("k-left", "←", rfb.XKLeft, false)
-	key("k-up", "↑", rfb.XKUp, false)
-	key("k-down", "↓", rfb.XKDown, false)
-	key("k-right", "→", rfb.XKRight, false)
-	sep()
-	keys.Child(el.Div().ID("k-fn").Focusable(false).NoShrink().MinW(el.Dp(48)).H(el.Dp(44)).Rounded(9).Bg(colChromeKey).Center().CursorPointer().Name("Function keys").Selected(s.showFn).OnClick(func() { s.screen.focusKeyboard(); s.showFn = !s.showFn }).Child(el.Text("fn").TextSize(14)))
-	// Only the keys scroll. Keep the single collapse control reachable even
-	// in a narrow viewport or after the function-key row is expanded.
-	bar := el.Div().Row().H(el.Dp(58)).Px(10).Gap(6).Bg(colChrome).Border(1, theme.RGB(0x2E3034)).Child(
-		el.Div().Grow().ScrollX().Child(keys),
-		control().ID("k-hide").NoShrink().Size(el.Dp(48)).Rounded(12).Bg(colChromeKey).Center().CursorPointer().Name("Hide keyboard").
-			OnClick(func() { s.screen.setKeyboard(false) }).Child(icon(cx, "hidekbd", 24, colOnChrome)),
-	)
-	column := el.Div()
-	if s.showFn {
-		functions := el.Div().Row().Gap(6).P(10).Bg(colChrome)
-		for index := range 12 {
-			functions.Child(el.Div().ID(fmt.Sprint("function-", index)).Focusable(false).NoShrink().MinW(el.Dp(48)).H(el.Dp(44)).Rounded(9).Bg(colChromeKey).Center().CursorPointer().Name(fmt.Sprint("F", index+1)).OnClick(func() { s.screen.focusKeyboard(); s.screen.tap(rfb.XKF1 + uint32(index)) }).Child(el.Text(fmt.Sprint("F", index+1)).TextSize(14)))
-		}
-		column.Child(el.Div().ScrollX().Child(functions))
-	}
-	return column.Child(bar)
 }
 
 // hintVisible shows the gesture hint for the first seconds of a session on

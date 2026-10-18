@@ -1,0 +1,156 @@
+package ui
+
+import (
+	"fmt"
+	"image"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/dyike/keel/gio/io/key"
+	"github.com/dyike/keel/gio/io/semantic"
+	"github.com/dyike/mirage/internal/connection"
+	"github.com/dyike/mirage/internal/rfb"
+)
+
+func TestExtensionSymbolsCoverASCIIPunctuationExactlyOnce(t *testing.T) {
+	seen := map[rune]bool{}
+	for _, ch := range commonKeyboardSymbols + moreKeyboardSymbols {
+		if seen[ch] || ch < '!' || ch > '~' || ch >= '0' && ch <= '9' || ch >= 'A' && ch <= 'Z' || ch >= 'a' && ch <= 'z' {
+			t.Fatalf("duplicate or non-punctuation extension key: %q", ch)
+		}
+		seen[ch] = true
+	}
+	for ch := '!'; ch <= '~'; ch++ {
+		if ch >= '0' && ch <= '9' || ch >= 'A' && ch <= 'Z' || ch >= 'a' && ch <= 'z' {
+			continue
+		}
+		if !seen[ch] {
+			t.Errorf("missing ASCII symbol %q", ch)
+		}
+	}
+}
+
+func TestExtensionCharactersSendRemoteKeysExactlyOnceAndKeepKeyboard(t *testing.T) {
+	s, h := retentionHarness(t, 1)
+	tapToolbarControl(t, h, "Numbers")
+	input := s.screen.input.(*recordedInput)
+	for _, row := range []string{"1234567890" + commonKeyboardSymbols, moreKeyboardSymbols} {
+		if row == moreKeyboardSymbols {
+			tapToolbarControl(t, h, "Symbols")
+		}
+		for _, ch := range row {
+			input.q = nil
+			tapToolbarControl(t, h, string(ch))
+			want := []inputEvent{{isKey: true, sym: uint32(ch), down: true}, {isKey: true, sym: uint32(ch)}}
+			if strings.ContainsRune("~!@#$%^&*()_+{}|:\"<>?", ch) {
+				want = append([]inputEvent{{isKey: true, sym: rfb.XKShiftL, down: true}}, want...)
+				want = append(want, inputEvent{isKey: true, sym: rfb.XKShiftL})
+			}
+			if !reflect.DeepEqual(input.q, want) {
+				t.Fatalf("%q sent incorrect/duplicate keys or a remote click: got=%+v want=%+v", ch, input.q, want)
+			}
+			assertRemoteKeyboardOpen(t, s, h)
+		}
+	}
+	input.q = nil
+	h.router.Queue(key.EditEvent{Text: "中文"})
+	h.frame()
+	if len(input.q) != 4 || input.q[0].sym != rfb.RuneKeysym('中') || input.q[2].sym != rfb.RuneKeysym('文') {
+		t.Fatalf("extension controls prevented subsequent Chinese text: %+v", input.q)
+	}
+}
+
+func TestExtensionDigitConsumesCommandModifier(t *testing.T) {
+	s, h := retentionHarness(t, 1)
+	s.conn.Proto = connection.ProtocolMac
+	h.frame()
+	tapToolbarControl(t, h, "Numbers")
+	input := s.screen.input.(*recordedInput)
+	input.q = nil
+	tapToolbarControl(t, h, "⌘")
+	tapToolbarControl(t, h, "1")
+	want := []inputEvent{
+		{isKey: true, sym: rfb.XKSuperL, down: true},
+		{isKey: true, sym: '1', down: true}, {isKey: true, sym: '1'},
+		{isKey: true, sym: rfb.XKSuperL},
+	}
+	if !reflect.DeepEqual(input.q, want) || s.screen.latched(rfb.XKSuperL) {
+		t.Fatalf("Command+1 mapping or latch consumption changed: %+v", input.q)
+	}
+	assertRemoteKeyboardOpen(t, s, h)
+}
+
+func TestKeyboardExtensionRowsShareGeometryAndKeepDigitsReachable(t *testing.T) {
+	for _, density := range []int{1, 2} {
+		for _, size := range []image.Point{{1194, 430}, {834, 600}, {600, 280}} {
+			t.Run(fmt.Sprintf("%v@%dx", size, density), func(t *testing.T) {
+				s, h := retentionHarness(t, density)
+				h.size = size.Mul(density)
+				h.frame()
+				scale := s.screen.scale
+				check := func(rows int) {
+					t.Helper()
+					dock := h.control(t, "Keyboard extensions", semantic.Unknown)
+					wantHeight := rows * keyRowHeight * density
+					if dock.Dy() != wantHeight || dock.Max.Y != h.size.Y || s.screen.keyboardInset != wantHeight+12*density || s.screen.scale != scale {
+						t.Fatalf("dock/pan geometry diverged or remote image rescaled: dock=%v inset=%v scale=%v", dock, s.screen.keyboardInset, s.screen.scale)
+					}
+					if s.showNumbers {
+						numbers := h.control(t, "Numbers and symbols", semantic.Unknown)
+						for _, ch := range "1234567890" {
+							if button := h.control(t, string(ch), semantic.Button); !button.In(numbers) || button.Dx() < 44*density || button.Dy() < 44*density {
+								t.Fatalf("digit %c is unreachable or too small: button=%v row=%v", ch, button, numbers)
+							}
+						}
+					} else if hasSessionControl(h, "Numbers and symbols") || hasSessionControl(h, "More symbols") {
+						t.Fatal("collapsed number row or its symbols remained visible")
+					}
+					for _, label := range []string{"Numbers", "Function keys", "Hide keyboard"} {
+						if button := h.control(t, label, semantic.Button); !button.In(dock) {
+							t.Fatalf("pinned control %s outside dock: %v in %v", label, button, dock)
+						}
+					}
+					assertRemoteKeyboardOpen(t, s, h)
+				}
+				check(1)
+				tapToolbarControl(t, h, "Numbers")
+				check(2)
+				tapToolbarControl(t, h, "Symbols")
+				if !s.showSymbols || s.showFn {
+					t.Fatal("symbol panel did not open exclusively")
+				}
+				check(3)
+				tapToolbarControl(t, h, "Function keys")
+				if s.showSymbols || !s.showFn {
+					t.Fatal("Fn did not replace symbol panel")
+				}
+				check(3)
+				tapToolbarControl(t, h, "Function keys")
+				check(2)
+				tapToolbarControl(t, h, "Symbols")
+				tapToolbarControl(t, h, "Numbers")
+				if s.showNumbers || s.showSymbols {
+					t.Fatal("collapsing digits left their symbol panel open")
+				}
+				check(1)
+				if q := s.screen.input.(*recordedInput).q; len(q) != 0 {
+					t.Fatalf("local row toggles sent remote input: %+v", q)
+				}
+				// Closing the entire keyboard while expanded must not make the
+				// next keyboard opening start with all those rows again.
+				tapToolbarControl(t, h, "Numbers")
+				tapToolbarControl(t, h, "Symbols")
+				tapToolbarControl(t, h, "Hide keyboard")
+				if !hasSessionControl(h, "Keyboard") || hasSessionControl(h, "Keyboard extensions") {
+					t.Fatal("collapse did not leave a single launcher")
+				}
+				tapToolbarControl(t, h, "Keyboard")
+				if s.showNumbers || s.showSymbols || s.showFn {
+					t.Fatal("reopening keyboard retained expanded rows")
+				}
+				check(1)
+			})
+		}
+	}
+}

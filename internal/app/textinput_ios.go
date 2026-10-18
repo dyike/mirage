@@ -4,6 +4,7 @@ package app
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/ebitengine/purego"
@@ -78,12 +79,39 @@ func (v *iosInputView) preserveOnShow(alreadyFirstResponder bool) bool {
 	return false
 }
 
+// UIResponder's public textInputMode override selects the initial keyboard;
+// UIKit still lets the user switch languages while this responder is active.
+// Keep UIKeyboardTypeDefault so Chinese composition is never ASCII-restricted.
+func preferredEnglishInputMode() objc.ID {
+	modes := objc.ID(objc.GetClass("UITextInputMode")).Send(iosInputSel("activeInputModes"))
+	for i, count := uintptr(0), uintptr(modes.Send(iosInputSel("count"))); i < count; i++ {
+		mode := modes.Send(iosInputSel("objectAtIndex:"), i)
+		language := mode.Send(iosInputSel("primaryLanguage"))
+		if language == 0 {
+			continue
+		}
+		name := objc.Send[string](language, iosInputSel("UTF8String"))
+		if name == "en" || strings.HasPrefix(name, "en-") {
+			return mode
+		}
+	}
+	return 0 // English isn't installed: respect the available system keyboards.
+}
+
 func init() {
 	gio := objc.GetClass("GioView")
 	if gio == 0 {
 		panic("mirage: Keel iOS text input view is unavailable")
 	}
 	methods := []objc.MethodDef{
+		{Cmd: iosInputSel("textInputMode"), Fn: func(self objc.ID, cmd objc.SEL) objc.ID {
+			if remoteSoftwareKeyboard.active.Load() {
+				if mode := preferredEnglishInputMode(); mode != 0 {
+					return mode
+				}
+			}
+			return self.SendSuper(cmd)
+		}},
 		{Cmd: iosInputSel("textViewDidChange:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) {
 			if v := iosInputState(self); v != nil {
 				v.commit()

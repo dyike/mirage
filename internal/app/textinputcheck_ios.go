@@ -44,6 +44,11 @@ func init() {
 	editor.Send(marked, iosInputString("ni"), nsRange{Location: 2})
 	remoteSoftwareKeyboard.active.Store(true)
 	defer remoteSoftwareKeyboard.active.Store(false)
+	if english := preferredEnglishInputMode(); english != 0 {
+		mode := editor.Send(iosInputSel("textInputMode"))
+		check(mode == english, "remote keyboard did not prefer installed English input mode")
+	}
+	check(editor.Send(iosInputSel("keyboardType")) == 0, "keyboard type blocks switching to Chinese")
 	for range 5 {
 		check(v.preserveOnShow(true), "remote focus refresh reset composition")
 		check(editor.Send(iosInputSel("markedTextRange")) != 0, "remote focus refresh lost marked Pinyin")
@@ -68,5 +73,5 @@ func init() {
 	editor.Send(marked, iosInputString("library"), nsRange{Location: 7})
 	check(!v.preserveOnShow(true), "library field change incorrectly kept a remote composition")
 	check(editor.Send(iosInputSel("markedTextRange")) == 0, "library field change did not reset composition")
-	fmt.Println("MIRAGE_IME_CHECK: PASS (Pinyin survives remote refocus, Chinese commit, no duplicate, Latin, emoji, backspace, cancellation, library isolation)")
+	fmt.Println("MIRAGE_IME_CHECK: PASS (English preferred with default keyboard type, Pinyin survives remote refocus, Chinese commit, no duplicate, Latin, emoji, backspace, cancellation, library isolation)")
 }

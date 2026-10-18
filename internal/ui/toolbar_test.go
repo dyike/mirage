@@ -123,7 +123,7 @@ func TestToolbarStaysVisibleAcrossRotationKeyboardAndHide(t *testing.T) {
 			bounds := h.control(t, name, class)
 			bottom := size.Y
 			if s.screen.keyboard {
-				bottom -= 122
+				bottom -= int(s.keyBarHeight())
 			}
 			if !bounds.In(image.Rect(12, 12, size.X-12, bottom-12)) {
 				t.Fatalf("hidden=%v size=%v: toolbar became unreachable: %v bottom=%v", hidden, size, bounds, bottom)

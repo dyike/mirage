@@ -38,7 +38,8 @@ func Run() {
 	host := flag.String("host", "", "prefill the host field")
 	user := flag.String("user", "", "prefill the username field")
 	flag.Parse()
-	a := ui.New(ui.Options{Host: *host, User: *user, Password: os.Getenv("MIRAGE_PASSWORD")}, store.Open(), credentials.New())
+	keyboardCapture := newKeyboardCapture()
+	a := ui.New(ui.Options{Host: *host, User: *user, Password: os.Getenv("MIRAGE_PASSWORD"), KeyboardCapture: keyboardCapture.setActive}, store.Open(), credentials.New())
 	a.Start()
 	window.Open(window.Options{
 		Title:   "Mirage",

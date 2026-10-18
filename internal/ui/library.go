@@ -179,8 +179,8 @@ func (l *library) main(cx *el.Context, conns []connection.Profile, width float32
 	if width >= 700 {
 		available -= 264
 	}
-	cols := max(1, min(3, int((available+18)/258)))
-	grid := el.Div().Grid(cols).Gap(18)
+	cols := max(1, int((available+18)/258))
+	grid := el.Div().Grid(cols).Gap(18).MaxW(el.Dp(float32(cols*360 + (cols-1)*18)))
 	for _, c := range shown {
 		grid.Child(l.card(cx, c))
 	}
@@ -190,7 +190,7 @@ func (l *library) main(cx *el.Context, conns []connection.Profile, width float32
 func (l *library) card(cx *el.Context, c connection.Profile) el.Element {
 	thumb := el.Div().H(el.Dp(158)).Rounded(12).Bg(theme.RGB(0x3E5C6E)).Border(1, theme.RGB(0xD6D3CB)).CursorPointer().Name("Connect to " + c.Title()).OnClick(func() { l.a.connect(c) })
 	if img := l.a.store.Thumbnail(c.ID); img != nil {
-		thumb.Child(kit.Image(img, c.Title()).Size(2000, 158).Fit(kit.ImageCover).Rounded(12).Render(cx))
+		thumb.Child(kit.Image(img, "Preview of "+c.Title()).Size(0, 158).Fit(kit.ImageContain).Rounded(12).Render(cx))
 	} else {
 		thumb.Child(el.Div().Grow().Center().Gap(8).Child(icon(cx, "monitor", 28, theme.RGB(0xD0DCE3)), el.Text("Connect to see a preview").TextSize(12).TextColor(theme.RGB(0xD0DCE3))))
 	}

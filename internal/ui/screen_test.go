@@ -18,8 +18,11 @@ func testFramebuffer(w, h int) *rfb.Framebuffer {
 
 // tilePixel returns tile idx's pixel showing framebuffer point p.
 func tilePixel(s *screen, idx int, p image.Point) []byte {
-	t := s.tiles[idx]
-	return t.img.Pix[t.img.PixOffset(p.X-t.at.X, p.Y-t.at.Y):][:4]
+	img := s.tiles[idx].img // framebuffer coordinates
+	if !p.In(img.Rect) {
+		return nil
+	}
+	return img.Pix[img.PixOffset(p.X, p.Y):][:4]
 }
 
 func fbPixel(fb *rfb.Framebuffer, p image.Point) []byte {
@@ -28,52 +31,89 @@ func fbPixel(fb *rfb.Framebuffer, p image.Point) []byte {
 }
 
 func TestTilesAndGutters(t *testing.T) {
+	const T = tileSize
 	s := newScreen()
-	fb := testFramebuffer(600, 300)
+	fb := testFramebuffer(2*T+88, T+44)
 	s.commit(fb, []image.Rectangle{fb.Bounds()})
 	s.drain()
 	if s.cols != 3 || len(s.tiles) != 6 {
 		t.Fatalf("cols %d tiles %d", s.cols, len(s.tiles))
 	}
-	// Tile 1 covers x 256..512 plus a one-pixel gutter on each side.
-	if t1 := s.tiles[1]; t1.at != image.Pt(255, 0) || t1.img.Rect.Size() != image.Pt(258, 257) {
+	// Tile 1 covers x T..2T plus a one-pixel gutter on each side.
+	if t1 := s.tiles[1]; t1.at != image.Pt(T-1, 0) || t1.img.Rect.Size() != image.Pt(T+2, T+1) {
 		t.Fatalf("tile 1 at %v size %v", t1.at, t1.img.Rect.Size())
 	}
-	for _, p := range []image.Point{{255, 0}, {512, 256}, {300, 30}} {
+	for _, p := range []image.Point{{T - 1, 0}, {2 * T, T}, {T + 44, 30}} {
 		if got := tilePixel(s, 1, p); !bytes.Equal(got, fbPixel(fb, p)) {
 			t.Errorf("tile 1 pixel %v = %v, want %v", p, got, fbPixel(fb, p))
 		}
 	}
-	first := s.tiles[1].img
 
-	// A change at x=256, the first column of tile 1, is also tile 0's
-	// right gutter; tile 2 is untouched.
-	p := image.Pt(256, 10)
+	// Tiles are views of the framebuffer: a decoder write shows through
+	// without a copy.
+	p := image.Pt(T, 10)
 	copy(fbPixel(fb, p), []byte{1, 2, 3, 255})
-	s.commit(fb, []image.Rectangle{image.Rect(256, 10, 257, 11)})
-	s.mu.Lock()
-	d0, d1, d2 := s.dirty[0], s.dirty[1], s.dirty[2]
-	s.mu.Unlock()
-	if d0.Empty() || d1.Empty() || !d2.Empty() {
-		t.Fatalf("dirty tiles 0,1,2 = %v %v %v", d0, d1, d2)
-	}
-	if !d1.In(image.Rect(255, 9, 258, 12)) {
-		t.Errorf("tile 1 dirty area %v is larger than the change plus gutter", d1)
-	}
-	s.drain()
 	for _, idx := range []int{0, 1} {
 		if got := tilePixel(s, idx, p); !bytes.Equal(got, []byte{1, 2, 3, 255}) {
 			t.Errorf("tile %d pixel %v = %v after update", idx, p, got)
 		}
 	}
-	if s.tiles[1].img != first {
-		t.Error("update replaced the tile image instead of updating it")
+	s.mu.Lock()
+	gen := s.gen
+	s.mu.Unlock()
+	s.fbLock.Lock()
+	s.pixels(fb, image.Rect(T, 10, T+1, 11))
+	s.fbLock.Unlock()
+	s.commit(fb, []image.Rectangle{image.Rect(T, 10, T+1, 11)})
+	s.drain()
+	if s.uiGen != gen || len(s.tiles) != 6 {
+		t.Error("an update without a resize recut the tiles")
 	}
+}
+
+func TestTileSpan(t *testing.T) {
+	const T = tileSize
+	bounds := image.Rect(0, 0, 2*T+88, T+44)
+	for _, test := range []struct {
+		r, want image.Rectangle
+	}{
+		// x=T is tile 1's first column and tile 0's right gutter.
+		{image.Rect(T, 10, T+1, 11), image.Rect(0, 0, 2, 1)},
+		// x=T-1 is tile 0's last column and tile 1's left gutter.
+		{image.Rect(T-1, 10, T, 11), image.Rect(0, 0, 2, 1)},
+		{image.Rect(T+5, 10, T+6, 11), image.Rect(1, 0, 2, 1)},
+		{image.Rect(T+5, T-1, T+6, T), image.Rect(1, 0, 2, 2)},
+		{bounds, image.Rect(0, 0, 3, 2)},
+	} {
+		if got := tileSpan(test.r, bounds); got != test.want {
+			t.Errorf("tileSpan(%v) = %v, want %v", test.r, got, test.want)
+		}
+	}
+}
+
+func TestPixelsIgnoresStaleTiles(t *testing.T) {
+	s := newScreen()
+	fb := testFramebuffer(300, 200)
+	s.commit(fb, []image.Rectangle{fb.Bounds()})
+	s.drain()
+	// The decoder grew the framebuffer; drain has not recut the tiles.
+	*fb = *testFramebuffer(3*tileSize, 2*tileSize)
+	s.fbLock.Lock()
+	s.pixels(fb, fb.Bounds()) // must not index past the old tiles
+	s.fbLock.Unlock()
+	s.commit(fb, []image.Rectangle{fb.Bounds()})
+	s.drain()
+	if len(s.tiles) != 6 || s.tilesFB != image.Pt(3*tileSize, 2*tileSize) {
+		t.Fatalf("after resize: %d tiles cut from %v", len(s.tiles), s.tilesFB)
+	}
+	s.fbLock.Lock()
+	s.pixels(fb, fb.Bounds())
+	s.fbLock.Unlock()
 }
 
 func TestDrainWaitsForDecoder(t *testing.T) {
 	s := newScreen()
-	fb := testFramebuffer(300, 300)
+	fb := testFramebuffer(tileSize+44, tileSize+44)
 	s.commit(fb, []image.Rectangle{fb.Bounds()})
 	s.fbLock.Lock() // the decoder is mid-rectangle
 	s.drain()
@@ -89,13 +129,13 @@ func TestDrainWaitsForDecoder(t *testing.T) {
 
 func TestDrainSkipsUncommittedResize(t *testing.T) {
 	s := newScreen()
-	fb := testFramebuffer(300, 300)
+	fb := testFramebuffer(tileSize+44, tileSize+44)
 	s.commit(fb, []image.Rectangle{fb.Bounds()})
 	s.drain()
 	// The decoder resized the framebuffer; its commit has not run yet.
 	*fb = *testFramebuffer(100, 50)
 	s.drain()
-	if s.uiW != 300 || len(s.tiles) != 4 {
+	if s.uiW != tileSize+44 || len(s.tiles) != 4 {
 		t.Fatalf("drain used a framebuffer of the wrong size: %dx tiles %d", s.uiW, len(s.tiles))
 	}
 	s.commit(fb, []image.Rectangle{fb.Bounds()})
@@ -112,6 +152,9 @@ func TestSteadyStateAllocations(t *testing.T) {
 	s.drain()
 	dirty := []image.Rectangle{fb.Bounds()}
 	allocs := testing.AllocsPerRun(50, func() {
+		s.fbLock.Lock()
+		s.pixels(fb, dirty[0])
+		s.fbLock.Unlock()
 		s.commit(fb, dirty)
 		s.drain()
 	})
@@ -147,7 +190,28 @@ func BenchmarkFullScreenUpdate(b *testing.B) {
 	b.SetBytes(int64(len(fb.Pix)))
 	b.ReportAllocs()
 	for b.Loop() {
+		s.fbLock.Lock()
+		s.pixels(fb, dirty[0])
+		s.fbLock.Unlock()
 		s.commit(fb, dirty)
 		s.drain()
+	}
+}
+
+func TestVideoReleasesTiles(t *testing.T) {
+	s := newScreen()
+	fb := testFramebuffer(300, 200)
+	s.commit(fb, []image.Rectangle{fb.Bounds()})
+	s.drain()
+	s.vidW, s.vidH = 1920, 1080
+	s.showVideo()
+	if s.tiles != nil {
+		t.Fatal("tiles kept while the media stream is drawn")
+	}
+	// RFB pictures again: the tiles come back with the framebuffer's pixels.
+	s.commit(fb, []image.Rectangle{image.Rect(0, 0, 1, 1)})
+	s.drain()
+	if s.video || len(s.tiles) != 1 || !bytes.Equal(tilePixel(s, 0, image.Pt(299, 199)), fbPixel(fb, image.Pt(299, 199))) {
+		t.Fatalf("after RFB update: video %v tiles %d", s.video, len(s.tiles))
 	}
 }

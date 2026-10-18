@@ -45,6 +45,7 @@ func (c *Client) decodeRaw(r image.Rectangle) error {
 				row[i] |= opaque // the server sends a zero padding byte
 			}
 		}
+		c.wrote(image.Rect(r.Min.X, y0, r.Max.X, y0+n))
 		c.unlockFB()
 	}
 	return nil
@@ -83,6 +84,7 @@ func (c *Client) decodeCopyRect(r image.Rectangle) error {
 			rowCopy(y)
 		}
 	}
+	c.wrote(r)
 	return nil
 }
 
@@ -201,6 +203,7 @@ func (c *Client) decodeZRLE(r image.Rectangle) error {
 			}
 		}
 	}
+	c.wrote(r)
 	return nil
 }
 

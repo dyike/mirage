@@ -154,6 +154,7 @@ func (c *Client) showFrame(f video.Frame) {
 		c.size.Store(uint64(f.W)<<32 | uint64(f.H))
 	}
 	bgraToRGBA(c.pix32(), f)
+	c.wrote(c.fb.Bounds())
 	c.unlockFB()
 	if resized {
 		c.cov.reset(f.W, f.H)

@@ -121,6 +121,7 @@ func (c *Client) decodeApple555(r image.Rectangle) error {
 	c.lockFB()
 	defer c.unlockFB()
 	convert555(c.pix32(), c.fb.W, r, a.out)
+	c.wrote(r)
 	return nil
 }
 

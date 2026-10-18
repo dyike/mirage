@@ -14,6 +14,7 @@ import (
 
 type Callbacks struct {
 	FramebufferLock    sync.Locker
+	OnPixels           func(*rfb.Framebuffer, image.Rectangle)
 	OnUpdate           func(*rfb.Framebuffer, []image.Rectangle)
 	OnVideoFrame       func(video.Frame)
 	OnResize           func(int, int)
@@ -59,6 +60,7 @@ func sessionConfig(profile connection.Profile, password string, callbacks Callba
 		Apple:              profile.Proto == connection.ProtocolMac && os.Getenv("MIRAGE_APPLE") != "0",
 		MediaStream:        profile.Proto == connection.ProtocolMac && profile.Quality == connection.QualityAuto && os.Getenv("MIRAGE_MEDIA") != "0",
 		Password:           password,
+		OnPixels:           callbacks.OnPixels,
 		OnUpdate:           callbacks.OnUpdate,
 		OnVideoFrame:       callbacks.OnVideoFrame,
 		OnResize:           callbacks.OnResize,

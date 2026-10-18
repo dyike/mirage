@@ -15,6 +15,7 @@ import (
 	"math/big"
 	"math/bits"
 	"net"
+	"sync"
 	"testing"
 	"time"
 
@@ -392,9 +393,35 @@ func rawBytes(img *image.RGBA, r image.Rectangle) []byte {
 }
 
 type update struct {
-	pix   []byte
-	w, h  int
-	dirty []image.Rectangle
+	pix     []byte
+	w, h    int
+	dirty   []image.Rectangle
+	written []image.Rectangle // OnPixels since the previous update
+}
+
+// heldLock is a framebuffer lock that reports whether it is held.
+type heldLock struct {
+	sync.Mutex
+	held bool
+}
+
+func (l *heldLock) Lock()   { l.Mutex.Lock(); l.held = true }
+func (l *heldLock) Unlock() { l.held = false; l.Mutex.Unlock() }
+
+// covered reports whether every pixel of r lies in one of rs.
+func covered(r image.Rectangle, rs []image.Rectangle) bool {
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+	next:
+		for x := r.Min.X; x < r.Max.X; x++ {
+			for _, w := range rs {
+				if image.Pt(x, y).In(w) {
+					continue next
+				}
+			}
+			return false
+		}
+	}
+	return true
 }
 
 func runClient(t *testing.T, c *Client, updates chan update) {
@@ -423,8 +450,16 @@ func TestUpdates(t *testing.T) {
 	const w, h = 300, 150
 	img := testImage(w, h)
 	updates := make(chan update, 8)
-	cfg := Config{InFlight: 2, OnUpdate: func(fb *Framebuffer, dirty []image.Rectangle) {
-		updates <- update{pix: bytes.Clone(fb.Pix), w: fb.W, h: fb.H, dirty: append([]image.Rectangle(nil), dirty...)}
+	lock := new(heldLock)
+	var written []image.Rectangle
+	cfg := Config{InFlight: 2, FramebufferLock: lock, OnPixels: func(fb *Framebuffer, r image.Rectangle) {
+		if !lock.held {
+			t.Errorf("OnPixels(%v) without the framebuffer lock", r)
+		}
+		written = append(written, r)
+	}, OnUpdate: func(fb *Framebuffer, dirty []image.Rectangle) {
+		updates <- update{pix: bytes.Clone(fb.Pix), w: fb.W, h: fb.H, dirty: append([]image.Rectangle(nil), dirty...), written: written}
+		written = nil
 	}}
 	serverDone := make(chan struct{})
 	c, err := pipe(t, cfg, func(s *fakeServer) {
@@ -497,11 +532,20 @@ func TestUpdates(t *testing.T) {
 	c.cfg.OnBell = func() { bell <- struct{}{} }
 	runClient(t, c, updates)
 
+	checkWritten := func(u update) {
+		t.Helper()
+		for _, d := range u.dirty {
+			if !covered(d, u.written) {
+				t.Errorf("dirty %v not reported to OnPixels %v", d, u.written)
+			}
+		}
+	}
 	u := <-updates
 	comparePix(t, u.pix, img, img.Bounds())
 	if len(u.dirty) != 3 {
 		t.Errorf("dirty = %v", u.dirty)
 	}
+	checkWritten(u)
 
 	// Apply the same CopyRect and ZRLE to the reference image.
 	want := image.NewRGBA(img.Bounds())
@@ -518,11 +562,14 @@ func TestUpdates(t *testing.T) {
 	if len(u.dirty) != 2 {
 		t.Errorf("dirty = %v", u.dirty)
 	}
+	checkWritten(u)
 
 	u = <-updates
 	if u.w != 40 || u.h != 30 || len(u.dirty) != 1 || u.dirty[0] != image.Rect(0, 0, 40, 30) {
 		t.Errorf("after resize: %dx%d dirty %v", u.w, u.h, u.dirty)
 	}
+	checkWritten(u) // the resize clears every pixel
+
 	<-updates // the full screen at the new size
 	c.holes.mu.Lock()
 	holes := len(c.holes.bands)

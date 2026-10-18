@@ -59,6 +59,11 @@ type Config struct {
 	// goroutine can copy pixels out between rectangles without waiting on
 	// the connection.
 	FramebufferLock sync.Locker
+	// OnPixels, when set, runs on the reader goroutine with FramebufferLock
+	// held, right after the client wrote the pixels in r and before it
+	// releases the lock. A viewer that renders straight from the
+	// framebuffer marks r changed here, one rectangle at a time.
+	OnPixels func(fb *Framebuffer, r image.Rectangle)
 
 	// Record, when set, receives every byte the server sends, for replaying
 	// a session offline (see cmd/replay). It contains the remote screen.
@@ -434,6 +439,14 @@ func (c *Client) resizeFB(w, h int) {
 	c.fb.resize(w, h)
 	c.cov.reset(w, h)
 	c.size.Store(uint64(w)<<32 | uint64(h))
+	c.wrote(c.fb.Bounds()) // resize clears the pixels
+}
+
+// wrote reports pixels in r changed; the caller holds the framebuffer lock.
+func (c *Client) wrote(r image.Rectangle) {
+	if c.cfg.OnPixels != nil && !r.Empty() {
+		c.cfg.OnPixels(&c.fb, r)
+	}
 }
 
 func (c *Client) lockFB() {

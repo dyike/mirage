@@ -149,6 +149,7 @@ func (a *App) dial(c connection.Profile, password string) {
 	a.sess = s
 	callbacks := session.Callbacks{
 		FramebufferLock: &scr.fbLock,
+		OnPixels:        scr.pixels,
 		OnUpdate:        func(fb *rfb.Framebuffer, dirty []image.Rectangle) { scr.commit(fb, dirty) },
 		OnVideoFrame:    scr.videoFrame,
 		OnMediaDiagnostics: func(d rfb.MediaDiagnostics) {

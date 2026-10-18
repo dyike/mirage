@@ -34,6 +34,8 @@ func Run() {
 		}
 		return
 	}
+	startProfiler()
+	tuneGC()
 	host := flag.String("host", "", "prefill the host field")
 	user := flag.String("user", "", "prefill the username field")
 	flag.Parse()

@@ -54,6 +54,14 @@ go vet ./...
 go build -o bin/mirage ./cmd/mirage
 ```
 
+分析内存和 CPU：加 `pprof` 构建标签，再用 `MIRAGE_PPROF` 指定监听地址；`cmd/fakevnc` 可以提供 5K 等大尺寸的测试桌面。
+
+```sh
+go run ./cmd/fakevnc -size 5120x2880
+MIRAGE_PPROF=127.0.0.1:6060 go run -tags pprof ./cmd/mirage -host 127.0.0.1:5901
+go tool pprof http://127.0.0.1:6060/debug/pprof/heap
+```
+
 不引入 UI 的核心包可以单独构建：
 
 ```sh
@@ -62,7 +70,7 @@ CGO_ENABLED=0 go build ./internal/connection ./internal/session ./internal/store
 
 以上无 UI 构建已在 macOS 验证。现有媒体传输使用 Darwin 的 `syscall.SO_REUSEPORT`，Windows 和 Linux 交叉编译仍有兼容问题；此次整理不修改这部分协议行为。
 
-当前使用已发布的 Keel v0.3.5，不依赖相邻目录中的本地源码。更新依赖版本后运行 `go mod tidy`，并一并提交 `go.mod` 和 `go.sum`；打包使用 `keel build`。
+当前使用已发布的 Keel v0.3.6，不依赖相邻目录中的本地源码。更新依赖版本后运行 `go mod tidy`，并一并提交 `go.mod` 和 `go.sum`；打包使用 `keel build`。
 
 ## 数据兼容
 

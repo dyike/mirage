@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,32 +27,33 @@ import (
 	"github.com/dyike/mirage/internal/video"
 )
 
-// tileSize is the side of one texture. Smaller tiles upload less when a
-// change touches a corner; larger ones mean fewer draw calls. 256² keeps a
-// 5K screen at ~240 tiles.
-const tileSize = 256
+// tileSize is the side of one texture. Gio uploads only the changed area of
+// a tile, so small tiles save little upload; each tile costs a draw call
+// every frame, and Metal pads small textures heavily (a 258² tile takes
+// 416 KB). 1024² keeps a 5K screen at 15 tiles while two distant changes in
+// one tile still upload at most 4 MB.
+const tileSize = 1024
 
 // screen shows the remote framebuffer and turns local input into RFB events.
 //
-// Pixels live in three places, each once: the client's framebuffer, one
-// resident image per tile, and the texture Gio keeps for each tile. The
-// reader goroutine only records which tile areas changed (commit). At the
-// start of a frame, under the frame lock, drain copies those areas from the
-// framebuffer into the tile images and marks them changed; Gio then uploads
-// just those areas while rendering the same frame. Tile images are written
-// only in drain, before Gio reads them in that frame, so nothing races.
+// Pixels live in two places, each once: the client's framebuffer and the
+// texture Gio keeps for each tile. Tiles are views into the framebuffer
+// (shared image ops), not copies. The decoder writes a rectangle and marks
+// the tiles it touches changed (pixels) while holding fbLock; Gio takes the
+// same lock while it uploads changed areas during a frame, so it never reads
+// a rectangle half written. commit then only queues a frame.
 type screen struct {
 	// fbLock is session.Callbacks.FramebufferLock: held by the decoder while it
-	// writes pixels, and by drain while it copies them out.
+	// writes pixels and marks them changed, by Gio while it uploads tiles,
+	// and by drain while it cuts tiles from the framebuffer.
 	fbLock sync.Mutex
 
 	mu        sync.Mutex
-	fb        *rfb.Framebuffer  // guarded by mu; pixels by fbLock
-	w, h      int               // remote size as of the last commit, guarded by mu
-	gen       int               // bumped on resize, guarded by mu
-	dirty     []image.Rectangle // per tile, framebuffer coordinates, guarded by mu
-	posted    bool              // a drain is queued, guarded by mu
-	frames    int               // updates committed, guarded by mu
+	fb        *rfb.Framebuffer // guarded by mu; pixels by fbLock
+	w, h      int              // remote size as of the last commit, guarded by mu
+	gen       int              // bumped on resize, guarded by mu
+	posted    bool             // a drain is queued, guarded by mu
+	frames    int              // updates committed, guarded by mu
 	lastVideo bool
 
 	// The media stream's pictures, drawn from the decoder's IOSurface. The
@@ -64,12 +66,13 @@ type screen struct {
 	vidPosted  bool
 	video      bool // frame lock: draw the surface instead of the tiles
 
-	// Frame-lock state.
+	// Frame-lock state. tiles and tilesFB are also guarded by fbLock: the
+	// decoder reads them in pixels.
 	uiGen    int
 	uiW, uiH int
 	cols     int
 	tiles    []tileImage
-	spare    []image.Rectangle // drain's copy of dirty, reused
+	tilesFB  image.Point // framebuffer size the tiles were cut from
 
 	input    inputSink
 	keys     keyState
@@ -121,9 +124,9 @@ type screen struct {
 }
 
 type tileImage struct {
-	op  paint.ImageOp // mutable: updated in place, uploaded by area
-	img *image.RGBA
-	at  image.Point // framebuffer position of the image's top-left pixel
+	op  paint.ImageOp // shared: Gio reads img under fbLock
+	img *image.RGBA   // a view into the framebuffer, not a copy
+	at  image.Point   // framebuffer position of the tile's top-left pixel
 }
 
 // newScreen makes a screen; connect it to a client with attach before Run.
@@ -154,42 +157,59 @@ func (s *screen) videoFrame(f video.Frame) {
 }
 
 // showVideo runs under the frame lock and switches drawing to the surface.
+// The tiles go: undrawn, Gio drops their textures, and drain rebuilds them
+// if RFB pictures come back.
 func (s *screen) showVideo() {
 	s.mu.Lock()
 	s.vidPosted = false
 	w, h := s.vidW, s.vidH
 	s.mu.Unlock()
 	s.video, s.uiW, s.uiH = true, w, h
+	s.fbLock.Lock() // the decoder reads the tiles
+	s.tiles, s.tilesFB = nil, image.Point{}
+	s.fbLock.Unlock()
 }
 
 func (s *screen) attach(c *session.Client) { s.input = c.Input }
 
-// commit runs on the RFB reader goroutine after each FramebufferUpdate. It
-// only records the changed areas per tile, so it is cheap and never waits
-// for the UI.
-func (s *screen) commit(fb *rfb.Framebuffer, dirty []image.Rectangle) {
+// pixels runs on the RFB reader goroutine with fbLock held, right after the
+// decoder wrote rectangle r, and marks r changed in every tile showing it.
+func (s *screen) pixels(fb *rfb.Framebuffer, r image.Rectangle) {
+	if s.tilesFB != image.Pt(fb.W, fb.H) {
+		// No tiles, or tiles of an older size: drain cuts new ones, and
+		// their textures start from the pixels as they are then.
+		return
+	}
+	span := tileSpan(r, fb.Bounds())
+	for ty := span.Min.Y; ty < span.Max.Y; ty++ {
+		for tx := span.Min.X; tx < span.Max.X; tx++ {
+			s.tiles[ty*s.cols+tx].op.Invalidate(r) // clips r to the tile
+		}
+	}
+}
+
+// tileSpan returns, in tile units, the tiles whose pixels include part of r.
+// Tiles carry a one-pixel gutter of their neighbours (see draw), so a change
+// next to a tile edge also stales the neighbour.
+func tileSpan(r, bounds image.Rectangle) image.Rectangle {
+	d := r.Inset(-1).Intersect(bounds)
+	if d.Empty() {
+		return image.Rectangle{}
+	}
+	return image.Rect(d.Min.X/tileSize, d.Min.Y/tileSize, (d.Max.X-1)/tileSize+1, (d.Max.Y-1)/tileSize+1)
+}
+
+// commit runs on the RFB reader goroutine after each FramebufferUpdate. The
+// changed areas were already marked in pixels; commit notes a resize and
+// queues a frame, so it is cheap and never waits for the UI.
+func (s *screen) commit(fb *rfb.Framebuffer, _ []image.Rectangle) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.fb = fb
 	s.lastVideo = false
-	cols := (fb.W + tileSize - 1) / tileSize
-	rows := (fb.H + tileSize - 1) / tileSize
 	if fb.W != s.w || fb.H != s.h {
 		s.w, s.h = fb.W, fb.H
 		s.gen++
-		s.dirty = make([]image.Rectangle, cols*rows) // drain copies everything on a new gen
-	}
-	bounds := fb.Bounds()
-	for _, d := range dirty {
-		// Tiles carry a one-pixel gutter of their neighbours (see draw), so
-		// a change next to a tile edge also stales the neighbour.
-		d = d.Inset(-1).Intersect(bounds)
-		for ty := d.Min.Y / tileSize; ty <= (d.Max.Y-1)/tileSize; ty++ {
-			for tx := d.Min.X / tileSize; tx <= (d.Max.X-1)/tileSize; tx++ {
-				idx := ty*cols + tx
-				s.dirty[idx] = s.dirty[idx].Union(d.Intersect(tileRect(idx, cols, bounds)))
-			}
-		}
 	}
 	s.frames++
 	if !s.posted {
@@ -204,8 +224,9 @@ func tileRect(idx, cols int, bounds image.Rectangle) image.Rectangle {
 	return image.Rect(x, y, x+tileSize, y+tileSize).Inset(-1).Intersect(bounds)
 }
 
-// drain runs under the frame lock at the start of a frame and copies changed
-// areas into the tile images.
+// drain runs under the frame lock at the start of a frame. Changed pixels
+// need nothing here: Gio uploads them while drawing. drain only cuts new
+// tiles from the framebuffer after a resize or a media stream.
 func (s *screen) drain() {
 	if !s.fbLock.TryLock() {
 		// The decoder is writing a rectangle: try again next frame rather
@@ -217,58 +238,32 @@ func (s *screen) drain() {
 	s.mu.Lock()
 	s.posted = false
 	fb, gen := s.fb, s.gen
-	if fb == nil || fb.W != s.w || fb.H != s.h {
+	stale := fb == nil || fb.W != s.w || fb.H != s.h
+	s.mu.Unlock()
+	if stale {
 		// The decoder resized the framebuffer but has not committed yet;
 		// that commit queues another drain.
-		s.mu.Unlock()
 		return
 	}
-	n := len(s.dirty)
-	s.spare, s.dirty = s.dirty, s.spare
-	if cap(s.dirty) < n {
-		s.dirty = make([]image.Rectangle, n)
-	} else {
-		s.dirty = s.dirty[:n]
-		clear(s.dirty)
-	}
-	s.mu.Unlock()
 
 	if s.video { // RFB pictures again: rebuild the tiles at their size
 		s.video, s.uiGen = false, -1
 	}
-	if s.uiGen != gen {
-		s.uiGen, s.uiW, s.uiH = gen, fb.W, fb.H
-		s.cols = (fb.W + tileSize - 1) / tileSize
-		rows := (fb.H + tileSize - 1) / tileSize
-		s.tiles = make([]tileImage, s.cols*rows)
-		bounds := fb.Bounds()
-		for idx := range s.tiles {
-			r := tileRect(idx, s.cols, bounds)
-			img := image.NewRGBA(image.Rectangle{Max: r.Size()})
-			s.tiles[idx] = tileImage{op: paint.NewMutableImageOp(img), img: img, at: r.Min}
-			copyRect(img, fb, r, r.Min)
-		}
+	if s.uiGen == gen {
 		return
 	}
-	for idx, r := range s.spare {
-		if r.Empty() || idx >= len(s.tiles) {
-			continue
-		}
-		t := &s.tiles[idx]
-		copyRect(t.img, fb, r, t.at)
-		t.op.Invalidate(r.Sub(t.at))
+	s.uiGen, s.uiW, s.uiH = gen, fb.W, fb.H
+	s.cols = (fb.W + tileSize - 1) / tileSize
+	rows := (fb.H + tileSize - 1) / tileSize
+	s.tiles = make([]tileImage, s.cols*rows)
+	bounds := fb.Bounds()
+	whole := &image.RGBA{Pix: fb.Pix, Stride: fb.W * 4, Rect: bounds}
+	for idx := range s.tiles {
+		r := tileRect(idx, s.cols, bounds)
+		img := whole.SubImage(r).(*image.RGBA)
+		s.tiles[idx] = tileImage{op: paint.NewSharedImageOp(img, &s.fbLock), img: img, at: r.Min}
 	}
-}
-
-// copyRect copies framebuffer area r into img, whose pixel (0,0) is
-// framebuffer pixel at.
-func copyRect(img *image.RGBA, fb *rfb.Framebuffer, r image.Rectangle, at image.Point) {
-	w := r.Dx() * 4
-	for y := r.Min.Y; y < r.Max.Y; y++ {
-		src := (y*fb.W + r.Min.X) * 4
-		dst := img.PixOffset(r.Min.X-at.X, y-at.Y)
-		copy(img.Pix[dst:dst+w], fb.Pix[src:src+w])
-	}
+	s.tilesFB = bounds.Size()
 }
 
 // setCursor runs under the frame lock.
@@ -350,9 +345,6 @@ func (s *screen) draw(gtx core.C) {
 		return
 	}
 	for _, t := range s.tiles {
-		if t.img == nil {
-			continue
-		}
 		// Each tile includes its neighbours' edge pixels and is drawn
 		// overlapping them. Linear filtering then samples real neighbours at
 		// tile borders, and antialiased tile edges fall on pixels a
@@ -642,9 +634,7 @@ func (s *screen) snapshot() image.Image {
 	if s.fb == nil || s.fb.Bounds().Empty() {
 		return nil
 	}
-	img := image.NewRGBA(s.fb.Bounds())
-	copyRect(img, s.fb, img.Bounds(), img.Bounds().Min)
-	return img
+	return &image.RGBA{Pix: slices.Clone(s.fb.Pix), Stride: s.fb.W * 4, Rect: s.fb.Bounds()}
 }
 
 // stats returns committed update count; the toolbar shows it as a rate.

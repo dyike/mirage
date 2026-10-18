@@ -75,6 +75,15 @@ func noFocusOutline(style *el.Style) {
 	style.BorderColor(color.NRGBA{})
 }
 
+func control() *el.DivEl {
+	return el.Div().FocusStyle(noFocusOutline)
+}
+
+func quietButtonAppearance(appearance kit.ButtonAppearance) kit.ButtonAppearance {
+	appearance.Focus = color.NRGBA{}
+	return appearance
+}
+
 // icon renders a design icon at size dp in colour c. Each icon and colour
 // has its own IconView, parsed once.
 func icon(cx *el.Context, name string, size float32, c color.NRGBA) el.Element {

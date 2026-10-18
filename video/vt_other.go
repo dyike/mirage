@@ -1,0 +1,15 @@
+//go:build !(darwin && arm64)
+
+package video
+
+import "errors"
+
+// Decoder is unavailable here; NewDecoder always fails.
+type Decoder struct{}
+
+// ErrNoParameterSets means a picture came before the stream's SPS/PPS.
+var ErrNoParameterSets = errors.New("video: no parameter sets yet")
+
+func NewDecoder(Codec, func(Frame)) (*Decoder, error) { return nil, ErrUnsupported }
+func (*Decoder) Decode([][]byte) error                { return ErrUnsupported }
+func (*Decoder) Close()                               {}

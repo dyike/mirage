@@ -1,0 +1,157 @@
+package video
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"testing"
+)
+
+// encode makes a short test clip with ffmpeg and returns its Annex B
+// stream (with access unit delimiters) and ffmpeg's own BGRA decoding.
+func encode(t *testing.T, c Codec, w, h, frames int) (stream, ref []byte) {
+	t.Helper()
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg not installed")
+	}
+	dir := t.TempDir()
+	es := filepath.Join(dir, "clip.es")
+	args := []string{"-hide_banner", "-loglevel", "error", "-f", "lavfi",
+		"-i", "testsrc2=size=" + itoa(w) + "x" + itoa(h) + ":rate=30", "-frames:v", itoa(frames), "-pix_fmt", "yuv420p"}
+	if c == HEVC {
+		args = append(args, "-c:v", "libx265", "-x265-params", "aud=1:bframes=0:log-level=error", "-f", "hevc")
+	} else {
+		args = append(args, "-c:v", "libx264", "-bf", "0", "-x264-params", "aud=1", "-f", "h264")
+	}
+	run(t, append(args, es)...)
+	raw := filepath.Join(dir, "clip.bgra")
+	run(t, "-hide_banner", "-loglevel", "error", "-i", es, "-f", "rawvideo", "-pix_fmt", "bgra", raw)
+	stream, _ = os.ReadFile(es)
+	ref, _ = os.ReadFile(raw)
+	return stream, ref
+}
+
+func run(t *testing.T, args ...string) {
+	t.Helper()
+	if out, err := exec.Command("ffmpeg", args...).CombinedOutput(); err != nil {
+		t.Fatalf("ffmpeg %v: %v\n%s", args, err, out)
+	}
+}
+
+func itoa(n int) string { return strconv.Itoa(n) }
+
+// accessUnits groups NAL units at access unit delimiters.
+func accessUnits(c Codec, nals [][]byte) [][][]byte {
+	aud := 9
+	if c == HEVC {
+		aud = 35
+	}
+	var aus [][][]byte
+	for _, n := range nals {
+		if NALType(c, n) == aud || len(aus) == 0 {
+			aus = append(aus, nil)
+			if NALType(c, n) == aud {
+				continue
+			}
+		}
+		aus[len(aus)-1] = append(aus[len(aus)-1], n)
+	}
+	return aus
+}
+
+func testDecode(t *testing.T, c Codec) {
+	const w, h, frames = 320, 240, 5
+	stream, ref := encode(t, c, w, h, frames)
+	var got [][]byte
+	d, err := NewDecoder(c, func(f Frame) {
+		if f.W != w || f.H != h {
+			t.Errorf("frame %dx%d", f.W, f.H)
+			return
+		}
+		pix := make([]byte, 0, w*h*4)
+		for y := range h {
+			pix = append(pix, f.Pix[y*f.Stride:y*f.Stride+w*4]...)
+		}
+		got = append(got, pix)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	for _, au := range accessUnits(c, SplitAnnexB(stream)) {
+		if err := d.Decode(au); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(got) != frames {
+		t.Fatalf("%d frames decoded, want %d", len(got), frames)
+	}
+	// YUV to RGB conversion differs slightly between decoders.
+	for i, pix := range got {
+		want := ref[i*w*h*4 : (i+1)*w*h*4]
+		var sum int
+		for j := range pix {
+			if j%4 == 3 {
+				continue
+			}
+			d := int(pix[j]) - int(want[j])
+			sum += max(d, -d)
+		}
+		if avg := float64(sum) / float64(w*h*3); avg > 6 {
+			t.Errorf("frame %d differs from ffmpeg by %.1f on average", i, avg)
+		}
+	}
+}
+
+func TestDecodeH264(t *testing.T) { testDecode(t, H264) }
+func TestDecodeHEVC(t *testing.T) { testDecode(t, HEVC) }
+
+func TestSplitAnnexB(t *testing.T) {
+	got := SplitAnnexB([]byte{0, 0, 0, 1, 0x67, 1, 2, 0, 0, 1, 0x68, 3, 0, 0, 0, 1, 0x65})
+	want := [][]byte{{0x67, 1, 2}, {0x68, 3}, {0x65}}
+	if len(got) != len(want) {
+		t.Fatalf("got %v", got)
+	}
+	for i := range want {
+		if !bytes.Equal(got[i], want[i]) {
+			t.Errorf("NAL %d = %v, want %v", i, got[i], want[i])
+		}
+	}
+}
+
+// BenchmarkDecode4K decodes a 4K HEVC clip; each op is one frame, with the
+// BGRA rows read the way a viewer would copy them out.
+func BenchmarkDecode4K(b *testing.B) {
+	stream, _ := encodeOnly(b, HEVC, 3840, 2160, 30)
+	aus := accessUnits(HEVC, SplitAnnexB(stream))
+	var sink byte
+	d, err := NewDecoder(HEVC, func(f Frame) { sink ^= f.Pix[len(f.Pix)-1] })
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer d.Close()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if i%len(aus) == 0 && i > 0 {
+			d.Close()
+			d, _ = NewDecoder(HEVC, func(f Frame) { sink ^= f.Pix[len(f.Pix)-1] })
+		}
+		if err := d.Decode(aus[i%len(aus)]); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func encodeOnly(b *testing.B, c Codec, w, h, frames int) ([]byte, error) {
+	dir := b.TempDir()
+	es := filepath.Join(dir, "clip.es")
+	out, err := exec.Command("ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+		"-i", "testsrc2=size="+itoa(w)+"x"+itoa(h)+":rate=30", "-frames:v", itoa(frames), "-pix_fmt", "yuv420p",
+		"-c:v", "libx265", "-x265-params", "aud=1:bframes=0:log-level=error", "-preset", "ultrafast", "-f", "hevc", es).CombinedOutput()
+	if err != nil {
+		b.Skipf("ffmpeg: %v %s", err, out)
+	}
+	return os.ReadFile(es)
+}

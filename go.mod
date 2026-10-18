@@ -4,13 +4,13 @@ go 1.27.1
 
 require (
 	github.com/dyike/keel v0.3.4
+	github.com/ebitengine/purego v0.11.1
 	github.com/klauspost/compress v1.20.3
 	golang.org/x/image v0.46.0
 )
 
 require (
 	gioui.org/shader v1.0.9 // indirect
-	github.com/ebitengine/purego v0.11.1 // indirect
 	github.com/godbus/dbus/v5 v5.2.2 // indirect
 	github.com/jezek/xgb v1.3.1 // indirect
 	github.com/srwiley/oksvg v0.0.0-20221011165216-be6e8873101c // indirect

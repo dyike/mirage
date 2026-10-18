@@ -1,0 +1,312 @@
+//go:build darwin && arm64
+
+package video
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"runtime"
+	"sync"
+	"unsafe"
+
+	"github.com/ebitengine/purego"
+)
+
+// VideoToolbox through purego, without cgo, as keel does for AppKit.
+//
+// The decoder's output callback takes two CMTime structs by value. CMTime
+// is 24 bytes, and arm64 passes composites over 16 bytes as pointers, so
+// the callback is an ordinary seven-argument function there. amd64 passes
+// them on the stack, which purego callbacks cannot express: Intel Macs are
+// not supported.
+
+var vt struct {
+	once sync.Once
+	err  error
+
+	cfRelease          func(uintptr)
+	cfDictionaryCreate func(alloc uintptr, keys, values *uintptr, n int, kcb, vcb uintptr) uintptr
+	cfNumberCreate     func(alloc uintptr, typ int, v *int32) uintptr
+	keyCallBacks       uintptr
+	valueCallBacks     uintptr
+
+	fmtH264     func(alloc uintptr, n uint, sets *uintptr, sizes *uint, nalLen int32, out *uintptr) int32
+	fmtHEVC     func(alloc uintptr, n uint, sets *uintptr, sizes *uint, nalLen int32, ext uintptr, out *uintptr) int32
+	blockCreate func(alloc, mem uintptr, size uint, blockAlloc, src uintptr, off, length uint, flags uint32, out *uintptr) int32
+	blockFill   func(src unsafe.Pointer, bb uintptr, off, length uint) int32
+	sampleReady func(alloc, bb, desc uintptr, n, nTiming int, timing uintptr, nSizes int, sizes *uint, out *uintptr) int32
+
+	sessionCreate func(alloc, desc, spec, attrs uintptr, cb *outputCallback, out *uintptr) int32
+	decodeFrame   func(s, sample uintptr, flags uint32, ref uintptr, info *uint32) int32
+	canAccept     func(s, desc uintptr) bool
+	invalidate    func(s uintptr)
+
+	lock     func(pb uintptr, flags uint64) int32
+	unlock   func(pb uintptr, flags uint64) int32
+	base     func(pb uintptr) uintptr
+	rowBytes func(pb uintptr) uint
+	width    func(pb uintptr) uint
+	height   func(pb uintptr) uint
+	fmtKey   uintptr // kCVPixelBufferPixelFormatTypeKey
+
+	callback uintptr
+}
+
+type outputCallback struct{ fn, refcon uintptr }
+
+func load() error {
+	vt.once.Do(func() {
+		open := func(name string) uintptr {
+			h, err := purego.Dlopen("/System/Library/Frameworks/"+name+".framework/"+name, purego.RTLD_NOW|purego.RTLD_LOCAL)
+			if err != nil && vt.err == nil {
+				vt.err = err
+			}
+			return h
+		}
+		sym := func(lib uintptr, name string) uintptr {
+			p, err := purego.Dlsym(lib, name)
+			if err != nil && vt.err == nil {
+				vt.err = err
+			}
+			return p
+		}
+		cf, cm, cv, vtb := open("CoreFoundation"), open("CoreMedia"), open("CoreVideo"), open("VideoToolbox")
+		if vt.err != nil {
+			return
+		}
+		purego.RegisterLibFunc(&vt.cfRelease, cf, "CFRelease")
+		purego.RegisterLibFunc(&vt.cfDictionaryCreate, cf, "CFDictionaryCreate")
+		purego.RegisterLibFunc(&vt.cfNumberCreate, cf, "CFNumberCreate")
+		vt.keyCallBacks = sym(cf, "kCFTypeDictionaryKeyCallBacks")
+		vt.valueCallBacks = sym(cf, "kCFTypeDictionaryValueCallBacks")
+
+		purego.RegisterLibFunc(&vt.fmtH264, cm, "CMVideoFormatDescriptionCreateFromH264ParameterSets")
+		purego.RegisterLibFunc(&vt.fmtHEVC, cm, "CMVideoFormatDescriptionCreateFromHEVCParameterSets")
+		purego.RegisterLibFunc(&vt.blockCreate, cm, "CMBlockBufferCreateWithMemoryBlock")
+		purego.RegisterLibFunc(&vt.blockFill, cm, "CMBlockBufferReplaceDataBytes")
+		purego.RegisterLibFunc(&vt.sampleReady, cm, "CMSampleBufferCreateReady")
+
+		purego.RegisterLibFunc(&vt.sessionCreate, vtb, "VTDecompressionSessionCreate")
+		purego.RegisterLibFunc(&vt.decodeFrame, vtb, "VTDecompressionSessionDecodeFrame")
+		purego.RegisterLibFunc(&vt.canAccept, vtb, "VTDecompressionSessionCanAcceptFormatDescription")
+		purego.RegisterLibFunc(&vt.invalidate, vtb, "VTDecompressionSessionInvalidate")
+
+		purego.RegisterLibFunc(&vt.lock, cv, "CVPixelBufferLockBaseAddress")
+		purego.RegisterLibFunc(&vt.unlock, cv, "CVPixelBufferUnlockBaseAddress")
+		purego.RegisterLibFunc(&vt.base, cv, "CVPixelBufferGetBaseAddress")
+		purego.RegisterLibFunc(&vt.rowBytes, cv, "CVPixelBufferGetBytesPerRow")
+		purego.RegisterLibFunc(&vt.width, cv, "CVPixelBufferGetWidth")
+		purego.RegisterLibFunc(&vt.height, cv, "CVPixelBufferGetHeight")
+		if p := sym(cv, "kCVPixelBufferPixelFormatTypeKey"); p != 0 {
+			vt.fmtKey = **(**uintptr)(unsafe.Pointer(&p)) // the variable holds a CFStringRef
+		}
+		vt.callback = purego.NewCallback(decoded)
+	})
+	return vt.err
+}
+
+// Decoders by callback refcon: the callback runs on a VideoToolbox thread
+// and must not hold Go pointers across the C boundary.
+var (
+	decodersMu sync.Mutex
+	decoders   = map[uintptr]*Decoder{}
+	nextID     uintptr
+)
+
+// Decoder is a hardware decoder session. Decode and Close must not be
+// called concurrently.
+type Decoder struct {
+	codec   Codec
+	onFrame func(Frame)
+	id      uintptr
+	sets    [][]byte // parameter sets of the current format
+	desc    uintptr  // CMVideoFormatDescription
+	session uintptr
+	attrs   uintptr // destination image buffer attributes
+	err     error   // last decode error from the callback
+	frame   []byte
+}
+
+// NewDecoder returns a decoder that calls onFrame, on a decoder thread,
+// for each picture. The session starts at the first parameter sets.
+func NewDecoder(c Codec, onFrame func(Frame)) (*Decoder, error) {
+	if err := load(); err != nil {
+		return nil, fmt.Errorf("video: VideoToolbox: %w", err)
+	}
+	d := &Decoder{codec: c, onFrame: onFrame}
+	decodersMu.Lock()
+	nextID++
+	d.id = nextID
+	decoders[d.id] = d
+	decodersMu.Unlock()
+
+	const kCFNumberSInt32Type = 3
+	bgra := int32(0x42475241) // kCVPixelFormatType_32BGRA
+	num := vt.cfNumberCreate(0, kCFNumberSInt32Type, &bgra)
+	defer vt.cfRelease(num)
+	keys, values := []uintptr{vt.fmtKey}, []uintptr{num}
+	d.attrs = vt.cfDictionaryCreate(0, &keys[0], &values[0], 1, vt.keyCallBacks, vt.valueCallBacks)
+	return d, nil
+}
+
+// ErrNoParameterSets means a picture came before the stream's SPS/PPS.
+var ErrNoParameterSets = errors.New("video: no parameter sets yet")
+
+// Decode decodes one access unit, given as NAL units without start codes.
+// Parameter sets in it (re)configure the session.
+func (d *Decoder) Decode(nals [][]byte) error {
+	var sets [][]byte
+	size := 0
+	for _, n := range nals {
+		if IsParameterSet(d.codec, n) {
+			sets = append(sets, n)
+		} else {
+			size += 4 + len(n)
+		}
+	}
+	if len(sets) > 0 && !sameSets(sets, d.sets) {
+		if err := d.configure(sets); err != nil {
+			return err
+		}
+	}
+	if size == 0 {
+		return nil
+	}
+	if d.session == 0 {
+		return ErrNoParameterSets
+	}
+	// Length-prefixed sample, as CMSampleBuffer wants.
+	buf := make([]byte, 0, size)
+	for _, n := range nals {
+		if !IsParameterSet(d.codec, n) {
+			buf = append(buf, byte(len(n)>>24), byte(len(n)>>16), byte(len(n)>>8), byte(len(n)))
+			buf = append(buf, n...)
+		}
+	}
+	var bb, sample uintptr
+	if st := vt.blockCreate(0, 0, uint(size), 0, 0, 0, uint(size), 0, &bb); st != 0 {
+		return fmt.Errorf("video: CMBlockBufferCreate: %d", st)
+	}
+	defer vt.cfRelease(bb)
+	if st := vt.blockFill(unsafe.Pointer(&buf[0]), bb, 0, uint(size)); st != 0 {
+		return fmt.Errorf("video: CMBlockBufferReplaceDataBytes: %d", st)
+	}
+	sz := uint(size)
+	if st := vt.sampleReady(0, bb, d.desc, 1, 0, 0, 1, &sz, &sample); st != 0 {
+		return fmt.Errorf("video: CMSampleBufferCreateReady: %d", st)
+	}
+	defer vt.cfRelease(sample)
+	d.err = nil
+	var info uint32
+	if st := vt.decodeFrame(d.session, sample, 0, 0, &info); st != 0 {
+		return fmt.Errorf("video: decode: %d", st)
+	}
+	return d.err
+}
+
+func sameSets(a, b [][]byte) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if !bytes.Equal(a[i], b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// configure builds a format description from the parameter sets and keeps
+// the session if it accepts the new format.
+func (d *Decoder) configure(sets [][]byte) error {
+	var pin runtime.Pinner
+	defer pin.Unpin()
+	ptrs := make([]uintptr, len(sets))
+	sizes := make([]uint, len(sets))
+	for i, s := range sets {
+		pin.Pin(&s[0])
+		ptrs[i] = uintptr(unsafe.Pointer(&s[0]))
+		sizes[i] = uint(len(s))
+	}
+	var desc uintptr
+	var st int32
+	if d.codec == HEVC {
+		st = vt.fmtHEVC(0, uint(len(sets)), &ptrs[0], &sizes[0], 4, 0, &desc)
+	} else {
+		st = vt.fmtH264(0, uint(len(sets)), &ptrs[0], &sizes[0], 4, &desc)
+	}
+	if st != 0 {
+		return fmt.Errorf("video: %v parameter sets rejected: %d", d.codec, st)
+	}
+	d.sets = make([][]byte, len(sets))
+	for i, s := range sets {
+		d.sets[i] = bytes.Clone(s)
+	}
+	if d.session != 0 && vt.canAccept(d.session, desc) {
+		vt.cfRelease(d.desc)
+		d.desc = desc
+		return nil
+	}
+	d.closeSession()
+	d.desc = desc
+	cb := outputCallback{fn: vt.callback, refcon: d.id}
+	if st := vt.sessionCreate(0, desc, 0, d.attrs, &cb, &d.session); st != 0 {
+		d.session = 0
+		return fmt.Errorf("video: VTDecompressionSessionCreate: %d", st)
+	}
+	return nil
+}
+
+func (d *Decoder) closeSession() {
+	if d.session != 0 {
+		vt.invalidate(d.session)
+		vt.cfRelease(d.session)
+		d.session = 0
+	}
+	if d.desc != 0 {
+		vt.cfRelease(d.desc)
+		d.desc = 0
+	}
+}
+
+// Close ends the session.
+func (d *Decoder) Close() {
+	d.closeSession()
+	if d.attrs != 0 {
+		vt.cfRelease(d.attrs)
+		d.attrs = 0
+	}
+	decodersMu.Lock()
+	delete(decoders, d.id)
+	decodersMu.Unlock()
+}
+
+// decoded is VTDecompressionOutputCallback. pts and duration are pointers
+// to CMTime (see the note at the top).
+func decoded(refcon, _ uintptr, status, _ uint32, img, _, _ uintptr) {
+	decodersMu.Lock()
+	d := decoders[refcon]
+	decodersMu.Unlock()
+	if d == nil {
+		return
+	}
+	if int32(status) != 0 || img == 0 {
+		if int32(status) != 0 {
+			d.err = fmt.Errorf("video: decoder status %d", int32(status))
+		}
+		return
+	}
+	const readOnly = 1
+	if vt.lock(img, readOnly) != 0 {
+		return
+	}
+	defer vt.unlock(img, readOnly)
+	w, h, stride := int(vt.width(img)), int(vt.height(img)), int(vt.rowBytes(img))
+	base := vt.base(img)
+	if base == 0 || w == 0 || h == 0 {
+		return
+	}
+	pix := unsafe.Slice((*byte)(*(*unsafe.Pointer)(unsafe.Pointer(&base))), stride*h) // C memory
+	d.onFrame(Frame{W: w, H: h, Stride: stride, Pix: pix})
+}

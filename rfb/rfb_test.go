@@ -164,6 +164,7 @@ func TestVNCAuthFailure(t *testing.T) {
 // TestARDAuth plays a macOS server: version 003.889 and security type 30.
 func TestARDAuth(t *testing.T) {
 	const user, pass = "dyike", "p@ss wörd"
+	ardKey := make(chan [16]byte, 1)
 	c, err := pipe(t, Config{Username: user, Password: pass}, func(s *fakeServer) {
 		s.write([]byte("RFB 003.889\n"))
 		if v := s.read(12); string(v) != "RFB 003.008\n" {
@@ -184,6 +185,7 @@ func TestARDAuth(t *testing.T) {
 		clientPub := new(big.Int).SetBytes(msg[128:])
 		shared := new(big.Int).Exp(clientPub, priv, prime)
 		key := md5.Sum(shared.FillBytes(make([]byte, keyLen)))
+		ardKey <- key
 		blk, _ := aes.NewCipher(key[:])
 		plain := make([]byte, 128)
 		for i := 0; i < 128; i += 16 {
@@ -201,6 +203,10 @@ func TestARDAuth(t *testing.T) {
 	}
 	if c.Version != "003.008" {
 		t.Errorf("Version = %s", c.Version)
+	}
+	// The Apple dialect wraps its record keys in this key.
+	if k := <-ardKey; c.wrapKey != k {
+		t.Errorf("wrap key %x, want %x", c.wrapKey, k)
 	}
 }
 

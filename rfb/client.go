@@ -142,9 +142,9 @@ type Client struct {
 	appleCmds   [16]byte
 	wrapKey     [16]byte
 	sealer      *recordSealer
-	recordsOn   bool // reader side; only the reader goroutine uses it
-	pushing     bool // the server pushes updates (message 9)
-	setUp       bool // the Apple setup messages went out
+	recordsOn   bool        // reader side; only the reader goroutine uses it
+	pushing     atomic.Bool // the server pushes updates (message 9)
+	setUp       bool        // the Apple setup messages went out
 	layout      atomic.Pointer[DisplayLayout]
 	layoutScale atomic.Uint64 // float64 bits of the scale in DisplayLayout
 	cursors     map[uint32]appleCursor
@@ -320,7 +320,7 @@ func (c *Client) handshake() error {
 	c.Name = name
 	if c.apple {
 		c.Name = c.appleServerInit(name)
-		c.trace("apple server flags=%#x commands=% x", c.appleFlags, c.appleCmds)
+		c.trace("apple server flags=%#x commands=% x ext=%v key=%v", c.appleFlags, c.appleCmds, c.appleExt, c.wrapKey != [16]byte{})
 		if c.appleExt && c.wrapKey != [16]byte{} {
 			if c.appleFlags&appleFlagSessionSelect != 0 {
 				if err := c.selectSession(); err != nil {
@@ -346,7 +346,7 @@ func (c *Client) chooseSecurity(offered []uint8) (uint8, error) {
 	case c.cfg.Security != nil:
 		prefs = c.cfg.Security
 	case c.apple:
-		prefs = []uint8{SecARD, SecAppleSRP}
+		prefs = []uint8{SecAppleSRP, SecARD} // SRP: what current macOS prefers
 	case c.cfg.Username != "":
 		prefs = []uint8{SecARD, SecVNC, SecNone}
 	}
@@ -432,7 +432,7 @@ func (c *Client) Run() error {
 	}
 	for {
 		t, err := c.readMessage()
-		if err == nil && t == 0 && !c.continuous && !c.pushing {
+		if err == nil && t == 0 && !c.continuous && !c.pushing.Load() {
 			err = c.requestUpdate(true)
 		}
 		if err != nil {
@@ -464,7 +464,7 @@ func (c *Client) start() error {
 			return err
 		}
 	}
-	if c.pushing {
+	if c.pushing.Load() {
 		return nil
 	}
 	// Keep more requests in flight, so the server can start the next
@@ -617,11 +617,6 @@ func (c *Client) framebufferUpdate() error {
 		}
 		if c.continuous {
 			if err := c.enableContinuous(true); err != nil {
-				return err
-			}
-		}
-		if c.pushing {
-			if err := c.armAutoUpdate(); err != nil {
 				return err
 			}
 		}
@@ -806,6 +801,9 @@ func (c *Client) requestRect(incremental bool, r image.Rectangle) error {
 	be.PutUint16(b[4:], uint16(r.Min.Y))
 	be.PutUint16(b[6:], uint16(r.Dx()))
 	be.PutUint16(b[8:], uint16(r.Dy()))
+	if c.pushing.Load() {
+		return c.send(c.appendArm(b))
+	}
 	return c.send(b)
 }
 

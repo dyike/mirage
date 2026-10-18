@@ -84,7 +84,7 @@ func ardAuth(rw io.ReadWriter, username, password string) ([]byte, error) {
 	}
 	clientPub.FillBytes(out[128:])
 	_, err = rw.Write(out)
-	return nil, err
+	return key[:], err
 }
 
 // putCString writes s NUL-terminated into a fixed field, truncating so the

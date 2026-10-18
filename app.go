@@ -90,9 +90,9 @@ func (a *app) dial() {
 		Encodings:       a.encodings(),
 		InFlight:        envInt("MIRAGE_INFLIGHT"),
 		AppleScale:      envFloat("MIRAGE_SCALE"),
-		// Experimental until confirmed on real Macs: macOS's extended
-		// protocol, with encryption and server-pushed updates.
-		Apple:    os.Getenv("MIRAGE_APPLE") == "1",
+		// macOS's extended protocol: encryption, display layout and
+		// server-pushed updates. MIRAGE_APPLE=0 falls back to plain RFB.
+		Apple:    os.Getenv("MIRAGE_APPLE") != "0",
 		Username: strings.TrimSpace(a.user.Value()),
 		Password: a.pass.Value(),
 		// Runs on the reader goroutine.

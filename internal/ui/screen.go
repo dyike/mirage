@@ -91,13 +91,15 @@ type screen struct {
 	pointerAt f32.Point
 
 	// Touch input and the on-screen keyboard (touch.go).
-	mode       pointerMode
-	touch      touchState
-	keyboard   bool // the on-screen keyboard should be up
-	kbdPending bool // keyboard state changed; applied in Layout
-	refocusing bool
-	textEvents bool
-	latch      map[uint32]bool
+	mode            pointerMode
+	touch           touchState
+	keyboard        bool // the on-screen keyboard should be up
+	kbdPending      bool // keyboard state changed; applied in Layout
+	refocusing      bool
+	textEvents      bool
+	focused         bool
+	keyboardCapture func(bool)
+	latch           map[uint32]bool
 
 	// Clipboard. lastClip is the text most recently exchanged in either
 	// direction, so a value is not echoed back to where it came from.
@@ -296,6 +298,9 @@ func (s *screen) Layout(gtx core.C) core.D {
 	}
 	s.handleInput(gtx)
 	s.applyKeyboard(gtx)
+	if s.keyboardCapture != nil && gtx.Source.Enabled() {
+		s.keyboardCapture(!s.textEvents && (s.focused || s.refocusing))
+	}
 	s.draw(gtx)
 	s.drawCursor(gtx)
 	area.Pop()
@@ -375,6 +380,7 @@ func (s *screen) remotePoint(p f32.Point) image.Point {
 
 func (s *screen) handleInput(gtx core.C) {
 	const allMods = key.ModCtrl | key.ModCommand | key.ModShift | key.ModAlt | key.ModSuper
+	lostFocus := false
 	for {
 		ev, ok := gtx.Event(
 			pointer.Filter{
@@ -405,18 +411,24 @@ func (s *screen) handleInput(gtx core.C) {
 			}
 		case key.FocusEvent:
 			if ev.Focus {
+				lostFocus = false
+				s.focused = true
 				s.refocusing = false
 				if s.clipboard {
 					gtx.Execute(clipboard.ReadCmd{Tag: s})
 				}
-			} else if !s.refocusing {
-				s.releaseAll()
+			} else {
+				lostFocus = true
 			}
 		case key.Event:
 			s.key(ev)
 		case transfer.DataEvent:
 			s.localClipboard(ev)
 		}
+	}
+	if lostFocus && !s.refocusing {
+		s.focused = false
+		s.releaseAll()
 	}
 }
 
@@ -459,6 +471,13 @@ func (s *screen) pointer(gtx core.C, ev pointer.Event) {
 	case pointer.Leave:
 		s.pointerIn = false
 		return
+	case pointer.Cancel:
+		s.pointerIn = false
+		if s.buttons != 0 {
+			s.buttons = 0
+			s.input.Pointer(0, s.lastSent, false)
+		}
+		return
 	}
 	pos := s.remotePoint(ev.Position)
 	switch ev.Kind {
@@ -467,7 +486,9 @@ func (s *screen) pointer(gtx core.C, ev pointer.Event) {
 	case pointer.Press:
 		// Clicking back into the window is when a viewer usually brings
 		// text copied elsewhere, so offer the local clipboard then.
+		s.refocusing = true
 		gtx.Execute(key.FocusCmd{Tag: s})
+		gtx.Execute(pointer.GrabCmd{Tag: s, ID: ev.PointerID})
 		if s.clipboard {
 			gtx.Execute(clipboard.ReadCmd{Tag: s})
 		}

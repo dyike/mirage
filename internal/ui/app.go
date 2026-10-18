@@ -22,26 +22,28 @@ var black = color.NRGBA{A: 255}
 
 // app routes between the library and a session, and owns the dialogs.
 type App struct {
-	store      *store.Store
-	lib        *library
-	editor     *editor
-	prompt     *prompt
-	sess       *sessionView
-	status     string // error or notice shown on the library
-	settings   *settings
-	found      []discovery.Service
-	scanning   bool
-	scanCancel context.CancelFunc
-	deleting   *connection.Profile
-	vault      credentials.Vault
+	store           *store.Store
+	lib             *library
+	editor          *editor
+	prompt          *prompt
+	sess            *sessionView
+	status          string // error or notice shown on the library
+	settings        *settings
+	found           []discovery.Service
+	scanning        bool
+	scanCancel      context.CancelFunc
+	deleting        *connection.Profile
+	vault           credentials.Vault
+	keyboardCapture func(bool)
 }
 
 type Options struct {
 	Host, User, Password string
+	KeyboardCapture      func(bool)
 }
 
 func New(options Options, storage *store.Store, vault credentials.Vault) *App {
-	a := &App{store: storage, vault: vault}
+	a := &App{store: storage, vault: vault, keyboardCapture: options.KeyboardCapture}
 	a.lib = &library{a: a}
 	if options.Host != "" || options.User != "" {
 		protocol := connection.ProtocolVNC
@@ -63,9 +65,15 @@ func (a *App) Close() {
 		a.scanCancel()
 	}
 	a.disconnect()
+	if a.keyboardCapture != nil {
+		a.keyboardCapture(false)
+	}
 }
 
 func (a *App) Render(cx *el.Context) el.Element {
+	if a.keyboardCapture != nil && (a.sess == nil || a.sess.connecting) {
+		a.keyboardCapture(false)
+	}
 	var root el.Element
 	if a.sess != nil {
 		root = a.sess.Render(cx)
@@ -125,6 +133,7 @@ func (a *App) dial(c connection.Profile, password string) {
 	a.status = ""
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	scr := newScreen()
+	scr.keyboardCapture = a.keyboardCapture
 	scr.clipboard = c.Clip
 	s := &sessionView{a: a, conn: c, password: password, screen: scr, cancel: cancel, connecting: true, started: time.Now(), rateAt: time.Now()}
 	a.sess = s
@@ -210,6 +219,9 @@ func (a *App) disconnect() {
 		return
 	}
 	s.next = nil
+	if s.screen.keyboardCapture != nil {
+		s.screen.keyboardCapture(false)
+	}
 	a.sess = nil
 	if s.connecting {
 		s.cancel()

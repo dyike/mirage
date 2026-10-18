@@ -64,7 +64,7 @@ const (
 
 // appleMeta are the pseudo-encodings requested in the Apple dialect.
 var appleMeta = []int32{
-	EncAppleCursorImage, EncPseudoDesktopSize, EncAppleDisplayInfo, EncAppleDisplayLayout,
+	EncAppleCursorImage, EncAppleCursorPosition, EncPseudoDesktopSize, EncAppleDisplayInfo, EncAppleDisplayLayout,
 }
 
 // ServerInit flag bits in the Apple dialect.
@@ -682,7 +682,13 @@ func (c *Client) applePseudo(enc int32, r image.Rectangle) (ok bool, resized boo
 	case EncAppleCursorImage:
 		return true, false, c.appleCursor(r)
 	case EncAppleCursorPosition:
-		return true, false, nil // the viewer draws the pointer where the user puts it
+		// The viewer draws the pointer where the user puts it; the
+		// server's idea of it is only traced.
+		c.trace("cursor at %d,%d", r.Min.X, r.Min.Y)
+		if c.cfg.OnCursorPosition != nil {
+			c.cfg.OnCursorPosition(r.Min)
+		}
+		return true, false, nil
 	case EncAppleUserInfo, EncAppleVendorKeysyms, EncAppleKeyboardSource, EncAppleDeviceInfo:
 		_, err := c.readU16Block()
 		return true, false, err
@@ -710,6 +716,7 @@ func (c *Client) appleCursor(r image.Rectangle) error {
 		return err
 	}
 	id := be.Uint32(h[:])
+	c.trace("cursor image id %d", id)
 	if id <= 999 {
 		return nil
 	}

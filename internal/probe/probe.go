@@ -1,13 +1,14 @@
 // Package probe connects to a real server without a window, for testing
 // protocol changes: it reports the handshake, the display layout and the
-// update rate over a few seconds, optionally clicking to check pointer
-// mapping.
+// update rate over a few seconds.
 //
 // Credentials come from flags or from ~/.config/mirage/test.env
 // (MIRAGE_HOST, MIRAGE_USER, MIRAGE_PASS), which is never committed.
 //
-// It runs as cmd/probe, or inside Mirage.app (mirage -probe ...), whose
-// local network permission a bare binary started from a terminal lacks:
+// It only watches: it sends no keys or clicks, since the server may be
+// someone's working Mac. It runs as cmd/probe, or inside Mirage.app
+// (mirage -probe ...), whose local network permission a bare binary
+// started from a terminal lacks:
 //
 //	go run ./cmd/probe -apple -t 10s -trace /tmp/probe.log
 //	open -W -n dist/Mirage.app --args -probe -out /tmp/probe.txt -apple
@@ -45,7 +46,6 @@ func Run(args []string, out io.Writer) error {
 	dur := flag.Duration("t", 5*time.Second, "how long to receive updates")
 	trace := flag.String("trace", "", "trace file")
 	outPath := flag.String("out", "", "write the report here instead")
-	click := flag.String("click", "", "x,y: click there (framebuffer pixels) after 2 s")
 	if err := flag.Parse(args); err != nil {
 		return err
 	}
@@ -81,6 +81,9 @@ func Run(args []string, out io.Writer) error {
 			}
 		},
 		OnResize: func(w, h int) { fmt.Fprintf(out, "size %dx%d\n", w, h) },
+		OnCursorPosition: func(p image.Point) {
+			fmt.Fprintf(out, "server cursor at %d,%d\n", p.X, p.Y)
+		},
 	}
 	if *smooth {
 		cfg.Encodings = append([]int32{rfb.EncAppleRGB555}, rfb.DefaultEncodings...)
@@ -110,19 +113,9 @@ func Run(args []string, out io.Writer) error {
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
 	end := time.After(*dur)
-	var clickAt <-chan time.Time
-	if *click != "" {
-		clickAt = time.After(2 * time.Second)
-	}
 	var lastU, lastP int64
 	for {
 		select {
-		case <-clickAt:
-			var x, y int
-			fmt.Sscanf(*click, "%d,%d", &x, &y)
-			fmt.Fprintf(out, "click %d,%d\n", x, y)
-			c.PointerEvent(rfb.ButtonLeft, x, y)
-			c.PointerEvent(0, x, y)
 		case err := <-done:
 			fmt.Fprintf(out, "run: %v\n", err)
 			return err

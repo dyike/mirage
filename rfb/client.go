@@ -83,6 +83,12 @@ type Config struct {
 	UpdateInterval time.Duration
 	// OnDisplays receives the remote display layout (Apple dialect).
 	OnDisplays func(DisplayLayout)
+	// PlainKeys sends KeyEvents in the Apple dialect too, instead of the
+	// encrypted key messages macOS needs for password fields. For tests.
+	PlainKeys bool
+	// OnCursorPosition receives the pointer position the server reports,
+	// in framebuffer pixels (Apple dialect).
+	OnCursorPosition func(image.Point)
 }
 
 // DefaultEncodings is what the client asks for when Config.Encodings is nil.
@@ -816,6 +822,13 @@ func (c *Client) KeyEvent(keysym uint32, down bool) error {
 	defer c.wmu.Unlock()
 	if c.inputBlocked() {
 		return nil
+	}
+	if c.apple && c.appleAccepts(msgApplePointer) && !c.cfg.PlainKeys {
+		m, err := c.appleKeyMessage(keysym, down)
+		if err != nil {
+			return err
+		}
+		return c.send(m)
 	}
 	b := c.wbuf[:8]
 	b[0], b[1], b[2], b[3] = 4, boolByte(down), 0, 0

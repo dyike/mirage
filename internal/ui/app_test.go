@@ -24,6 +24,7 @@ type appHarness struct {
 	router input.Router
 	ops    op.Ops
 	size   image.Point
+	metric unit.Metric
 }
 
 func (harness *appHarness) frame() {
@@ -31,9 +32,13 @@ func (harness *appHarness) frame() {
 	if size == (image.Point{}) {
 		size = image.Pt(1194, 834)
 	}
+	metric := harness.metric
+	if metric == (unit.Metric{}) {
+		metric = unit.Metric{PxPerDp: 1, PxPerSp: 1}
+	}
 	for range 3 {
 		harness.ops.Reset()
-		harness.root.Layout(layout.Context{Ops: &harness.ops, Source: harness.router.Source(), Now: time.Now(), Constraints: layout.Exact(size), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}})
+		harness.root.Layout(layout.Context{Ops: &harness.ops, Source: harness.router.Source(), Now: time.Now(), Constraints: layout.Exact(size), Metric: metric})
 		harness.router.Frame(&harness.ops)
 	}
 }

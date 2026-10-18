@@ -819,14 +819,27 @@ func (c *Client) appleMessage(t byte) (ok bool, err error) {
 	return true, err
 }
 
-// applePointer converts a framebuffer position to the server's desktop
-// pixels: macOS scales the framebuffer but not pointer positions.
+// applePointer converts a position in the shown picture to the server's
+// desktop pixels. macOS scales the RFB framebuffer (DisplayLayout's scale)
+// but not pointer positions, and the media stream's video may differ in
+// size from the framebuffer DisplayLayout describes.
 func (c *Client) applePointer(x, y int) (int, int, bool) {
 	s := math.Float64frombits(c.layoutScale.Load())
-	if !(s > 0 && s < 1) {
+	if !(s > 0 && s <= 1) {
+		s = 1
+	}
+	fx, fy := 1/s, 1/s
+	if l := c.layout.Load(); l != nil && l.Framebuffer.X > 0 && l.Framebuffer.Y > 0 {
+		size := c.size.Load()
+		if w, h := float64(size>>32), float64(size&0xFFFFFFFF); w > 0 && h > 0 {
+			fx *= float64(l.Framebuffer.X) / w
+			fy *= float64(l.Framebuffer.Y) / h
+		}
+	}
+	if fx == 1 && fy == 1 {
 		return x, y, false
 	}
-	return int((float64(x) + 0.5) / s), int((float64(y) + 0.5) / s), true
+	return int((float64(x) + 0.5) * fx), int((float64(y) + 0.5) * fy), true
 }
 
 // encryptedPointer builds message 0x10, which macOS wants for button

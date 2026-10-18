@@ -131,6 +131,22 @@ func isKeyframe(c video.Codec, au [][]byte) bool {
 func (c *Client) showFrame(f video.Frame) {
 	c.pictureMu.Lock()
 	defer c.pictureMu.Unlock()
+	if c.cfg.OnVideoFrame != nil && f.Surface != 0 {
+		// The viewer draws the decoder's surface: only the bookkeeping that
+		// sizes and pointer mapping depend on.
+		resized := c.size.Load() != uint64(f.W)<<32|uint64(f.H)
+		if resized {
+			c.size.Store(uint64(f.W)<<32 | uint64(f.H))
+			c.cov.reset(f.W, f.H)
+		}
+		c.cov.mark(image.Rect(0, 0, f.W, f.H))
+		c.noteCoverage(resized)
+		if resized && c.cfg.OnResize != nil {
+			c.cfg.OnResize(f.W, f.H)
+		}
+		c.cfg.OnVideoFrame(f)
+		return
+	}
 	c.lockFB()
 	resized := f.W != c.fb.W || f.H != c.fb.H
 	if resized {

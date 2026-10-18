@@ -33,8 +33,9 @@ const (
 	mediaFlag60FPS    = 1 << 0
 	mediaFlagNoCursor = 1 << 2
 
-	payloadHEVC = 100
-	payloadH264 = 123
+	payloadHEVC  = 100
+	payloadAudio = 101 // AAC-ELD
+	payloadH264  = 123
 
 	maxVideoBitrate = 60_000_000
 	nearbyBitrate   = 40_000_000

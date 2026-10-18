@@ -15,6 +15,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/dyike/mirage/video"
 )
 
 var be = binary.BigEndian
@@ -88,6 +90,14 @@ type Config struct {
 	// MediaStream asks macOS for its high-performance mode (HEVC over
 	// SRTP) in the Apple dialect. Experimental: negotiation only.
 	MediaStream bool
+	// NoAudio leaves the media stream's sound alone; MuteAudio receives it
+	// without playing it, for tests.
+	NoAudio, MuteAudio bool
+	// OnVideoFrame, when set, receives the media stream's pictures to draw
+	// from their IOSurface without a copy (see video.Frame); the client
+	// then leaves its framebuffer alone and calls no OnUpdate for them. It
+	// runs on the decoder's thread.
+	OnVideoFrame func(f video.Frame)
 	// OnMediaAnswer receives the server's answer to the media offer.
 	OnMediaAnswer func(body []byte)
 	// PlainKeys sends KeyEvents in the Apple dialect too, instead of the

@@ -342,3 +342,29 @@ func TestCloseReleasesKeys(t *testing.T) {
 		t.Errorf("key messages % x, % x", down, up)
 	}
 }
+
+// TestApplePointerMapping covers server scaling and a video of another
+// size than the framebuffer.
+func TestApplePointerMapping(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		scale    float64
+		layoutFB image.Point
+		shown    image.Point
+		in, want image.Point
+	}{
+		{"native", 1, image.Pt(3840, 2160), image.Pt(3840, 2160), image.Pt(100, 50), image.Pt(100, 50)},
+		{"scale 0.5", 0.5, image.Pt(1920, 1080), image.Pt(1920, 1080), image.Pt(100, 50), image.Pt(201, 101)},
+		{"half-size video", 1, image.Pt(3840, 2160), image.Pt(1920, 1080), image.Pt(100, 50), image.Pt(201, 101)},
+		{"native video, scaled RFB", 0.5, image.Pt(1920, 1080), image.Pt(3840, 2160), image.Pt(100, 50), image.Pt(100, 50)},
+	} {
+		c := &Client{}
+		c.layoutScale.Store(math.Float64bits(tc.scale))
+		c.layout.Store(&DisplayLayout{Framebuffer: tc.layoutFB})
+		c.size.Store(uint64(tc.shown.X)<<32 | uint64(tc.shown.Y))
+		x, y, _ := c.applePointer(tc.in.X, tc.in.Y)
+		if image.Pt(x, y) != tc.want {
+			t.Errorf("%s: %v -> (%d,%d), want %v", tc.name, tc.in, x, y, tc.want)
+		}
+	}
+}

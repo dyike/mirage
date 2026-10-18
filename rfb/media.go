@@ -4,12 +4,14 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/pion/rtp"
 
+	"github.com/dyike/mirage/audio"
 	"github.com/dyike/mirage/video"
 )
 
@@ -22,6 +24,8 @@ type mediaState struct {
 	portVideo uint16
 	portAudio uint16
 	video     *mediaLeg
+	audio     *mediaLeg // nil without sound
+	audioOn   bool      // the server enabled its audio port
 	done      chan struct{}
 	exited    chan struct{} // closed when the leg's reader returns
 	units     atomic.Int64  // access units decoded
@@ -46,6 +50,9 @@ func (c *Client) stopMedia(why string, resume bool) {
 		if m.done != nil {
 			close(m.done)
 			m.video.close()
+			if m.audio != nil {
+				m.audio.close()
+			}
 			<-m.exited
 			if m.closeDecoder != nil {
 				m.closeDecoder()
@@ -97,6 +104,7 @@ func (c *Client) openVideo(m *mediaState) error {
 				c.trace("media decoder: %v", err)
 				return
 			}
+			d.SetCPUFrames(c.cfg.OnVideoFrame == nil)
 			asm, dec = &auAssembler{codec: codec}, d
 			c.trace("media video codec %v", codec)
 		}
@@ -122,6 +130,7 @@ func (c *Client) openVideo(m *mediaState) error {
 			return
 		}
 		asm.synced = true
+		leg.arrived.Store(true)
 		if n := m.units.Add(1); n <= 3 {
 			c.trace("media decoded access unit %d (%d NAL units)", n, len(au))
 		}
@@ -131,8 +140,18 @@ func (c *Client) openVideo(m *mediaState) error {
 			dec.Close()
 		}
 	}
+	audioExited := make(chan struct{})
+	close(audioExited)
+	if m.audioOn && !c.cfg.NoAudio {
+		if a, err := c.openAudio(m, local, remote); err != nil {
+			c.trace("media audio: %v", err)
+		} else {
+			audioExited = a
+		}
+	}
 	go func() {
 		leg.run(m.done)
+		<-audioExited
 		close(m.exited)
 	}()
 	go func() {
@@ -149,6 +168,54 @@ func (c *Client) openVideo(m *mediaState) error {
 		}
 	}()
 	return nil
+}
+
+// openAudio starts the audio leg: AAC-ELD, 48 kHz stereo, 480-sample
+// packets, played by AudioQueue. It returns a channel closed when the leg's
+// reader and the player are done.
+func (c *Client) openAudio(m *mediaState, local, remote netip.Addr) (chan struct{}, error) {
+	leg, err := openMediaLeg(local, remote, m.portAudio, m.offer.audioRecv[:], m.offer.audioSend[:], m.offer.audioSSRC)
+	if err != nil {
+		return nil, err
+	}
+	var player *audio.Player
+	if !c.cfg.MuteAudio {
+		player, err = audio.NewAACELD(audio.Format{SampleRate: 48000, Channels: 2, FramesPerPacket: 480,
+			Cookie: audio.AACELDCookie(audio.RemoteDesktopELD)})
+		if err != nil {
+			leg.close()
+			return nil, err
+		}
+	}
+	m.audio = leg
+	var seen int
+	leg.onPacket = func(h *rtp.Header, p []byte) {
+		if h.PayloadType != payloadAudio {
+			return
+		}
+		if seen < 3 {
+			seen++
+			c.trace("media audio rtp seq=%d ts=%d len=%d head % x", h.SequenceNumber, h.Timestamp, len(p), p[:min(len(p), 8)])
+		}
+		// An RFC 3640 AU header section (16 bits of headers: a 13-bit size
+		// and a 3-bit index) precedes the frame in our own uplink format;
+		// strip it when the size matches.
+		if len(p) > 4 && be.Uint16(p) == 16 && int(be.Uint16(p[2:])>>3) == len(p)-4 {
+			p = p[4:]
+		}
+		if player != nil {
+			player.Push(p)
+		}
+	}
+	exited := make(chan struct{})
+	go func() {
+		leg.run(m.done)
+		if player != nil {
+			player.Close()
+		}
+		close(exited)
+	}()
+	return exited, nil
 }
 
 // mediaReply handles a MediaStream pseudo-rectangle: a u16 length, then a
@@ -178,6 +245,7 @@ func (c *Client) mediaReply() error {
 		v2p, v2f := leg(20)
 		c.trace("media ports audio %d (%#x) video %d (%#x) video2 %d (%#x)", ap, af, vp, vf, v2p, v2f)
 		m.portAudio, m.portVideo = ap, vp
+		m.audioOn = af&1 != 0 && ap != 0
 		if m.offered {
 			return nil
 		}
@@ -197,7 +265,13 @@ func (c *Client) mediaReply() error {
 		defer c.wmu.Unlock()
 		return c.send(msg)
 	case 2:
-		c.trace("media answer, %d bytes: % x", len(body), body[:min(len(body), 64)])
+		if a, err := parseMediaAnswer(body); err != nil {
+			c.trace("media answer: %v", err)
+		} else {
+			// LTRP acknowledgments only apply when frames come in several
+			// bands; this offer asks for one.
+			c.trace("media answer: video %dx%d, %d band(s), LTRP %v, SSRC %#x", a.width, a.height, a.tiles, a.ltrp, a.ssrc)
+		}
 		if c.cfg.OnMediaAnswer != nil {
 			c.cfg.OnMediaAnswer(body)
 		}
@@ -205,6 +279,9 @@ func (c *Client) mediaReply() error {
 		why := "refused"
 		if len(body) >= 16 {
 			why = fmt.Sprintf("refused: type %d sub-code %d", be.Uint32(body[8:]), be.Uint32(body[12:]))
+			if be.Uint32(body[8:]) == 1 && be.Uint32(body[12:]) == 1 {
+				why += " (busy: another viewer has the media stream)"
+			}
 		}
 		go c.stopMedia(why, true)
 	default:

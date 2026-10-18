@@ -1,0 +1,124 @@
+//go:build darwin
+
+package audio
+
+import (
+	"bytes"
+	"encoding/binary"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"testing"
+	"time"
+)
+
+// eldClip writes one second of stereo silence, encodes it to AAC-ELD with
+// afconvert, and returns the CAF file's packets and magic cookie.
+func eldClip(t *testing.T) (packets [][]byte, cookie []byte, framesPerPacket uint32) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("AudioToolbox only")
+	}
+	if _, err := exec.LookPath("afconvert"); err != nil {
+		t.Skip("afconvert not available")
+	}
+	dir := t.TempDir()
+	wav := filepath.Join(dir, "silence.wav")
+	const rate, frames = 48000, 48000
+	var w bytes.Buffer
+	data := make([]byte, frames*4) // 16-bit stereo zeros
+	w.WriteString("RIFF")
+	binary.Write(&w, binary.LittleEndian, uint32(36+len(data)))
+	w.WriteString("WAVEfmt ")
+	for _, v := range []any{uint32(16), uint16(1), uint16(2), uint32(rate), uint32(rate * 4), uint16(4), uint16(16)} {
+		binary.Write(&w, binary.LittleEndian, v)
+	}
+	w.WriteString("data")
+	binary.Write(&w, binary.LittleEndian, uint32(len(data)))
+	w.Write(data)
+	os.WriteFile(wav, w.Bytes(), 0o600)
+	caf := filepath.Join(dir, "eld.caf")
+	if out, err := exec.Command("afconvert", "-f", "caff", "-d", "aace@48000", "-c", "2", wav, caf).CombinedOutput(); err != nil {
+		t.Skipf("afconvert: %v %s", err, out)
+	}
+	b, _ := os.ReadFile(caf)
+	var sizes []int
+	var body []byte
+	for p := b[8:]; len(p) >= 12; {
+		kind, n := string(p[:4]), int(binary.BigEndian.Uint64(p[4:]))
+		chunk := p[12:min(len(p), 12+n)]
+		switch kind {
+		case "desc":
+			framesPerPacket = binary.BigEndian.Uint32(chunk[20:])
+		case "kuki":
+			cookie = chunk
+		case "pakt":
+			count := int(binary.BigEndian.Uint64(chunk))
+			q := chunk[24:]
+			for range count {
+				v := 0
+				for len(q) > 0 {
+					c := q[0]
+					q = q[1:]
+					v = v<<7 | int(c&0x7f)
+					if c < 0x80 {
+						break
+					}
+				}
+				sizes = append(sizes, v)
+			}
+		case "data":
+			body = chunk[4:] // after the edit count
+		}
+		if n < 0 || 12+n > len(p) {
+			break
+		}
+		p = p[12+n:]
+	}
+	for _, n := range sizes {
+		if n > len(body) {
+			break
+		}
+		packets = append(packets, body[:n])
+		body = body[n:]
+	}
+	if len(packets) == 0 || cookie == nil {
+		t.Fatalf("CAF parse: %d packets, cookie %d bytes", len(packets), len(cookie))
+	}
+	return packets, cookie, framesPerPacket
+}
+
+func TestPlayAACELD(t *testing.T) {
+	packets, cookie, fpp := eldClip(t)
+	t.Logf("%d packets of %d frames, cookie % x", len(packets), fpp, cookie)
+	p, err := NewAACELD(Format{SampleRate: 48000, Channels: 2, FramesPerPacket: int(fpp), Cookie: cookie})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	// Push in real time; the queue hands buffers back as it plays them,
+	// so nothing is dropped once playback runs.
+	tick := time.Duration(fpp) * time.Second / 48000
+	for _, pkt := range packets {
+		if err := p.Push(pkt); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(tick)
+	}
+	if d := p.Dropped(); d > int64(bufferCount) {
+		t.Errorf("%d of %d packets dropped: the queue is not playing", d, len(packets))
+	}
+}
+
+// TestRemoteDesktopCookie: the queue accepts the cookie built for macOS's
+// system audio stream (480-sample AAC-ELD frames).
+func TestRemoteDesktopCookie(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("AudioToolbox only")
+	}
+	p, err := NewAACELD(Format{SampleRate: 48000, Channels: 2, FramesPerPacket: 480, Cookie: AACELDCookie(RemoteDesktopELD)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Close()
+}

@@ -2,6 +2,7 @@ package rfb
 
 import (
 	"bytes"
+	"compress/zlib"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -45,5 +46,41 @@ func TestMediaOfferMessage(t *testing.T) {
 	}
 	if !bytes.HasPrefix(m[0x80:], []byte("bplist00")) || !bytes.HasPrefix(m[0x80+audio+2*mediaKeyLen:], []byte("bplist00")) {
 		t.Error("offers are not binary plists")
+	}
+}
+
+func TestPlistDataRoundTrip(t *testing.T) {
+	blob := bytes.Repeat([]byte{9}, 300)
+	b := binaryPlist([]plistEntry{{"a", int64(5)}, {"avcMediaStreamNegotiatorMediaBlob", blob}, {"z", "x"}})
+	got, ok := plistData(b, "avcMediaStreamNegotiatorMediaBlob")
+	if !ok || !bytes.Equal(got, blob) {
+		t.Fatalf("plistData = %v, %d bytes", ok, len(got))
+	}
+	if _, ok := plistData(b, "missing"); ok {
+		t.Error("found a missing key")
+	}
+}
+
+func TestParseMediaAnswer(t *testing.T) {
+	var s pbuf
+	s.uint(1, 0x1234)
+	s.uint(4, 3840)
+	s.uint(5, 2160)
+	s.uint(6, 1)
+	s.uint(7, 1)
+	var blob pbuf
+	blob.uint(1, 1)
+	blob.bytes(5, s)
+	var z bytes.Buffer
+	w := zlib.NewWriter(&z)
+	w.Write(blob)
+	w.Close()
+	video := binaryPlist([]plistEntry{{"avcMediaStreamNegotiatorMediaBlob", z.Bytes()}})
+	body := make([]byte, 18)
+	be.PutUint16(body, 2)
+	be.PutUint16(body[10:], uint16(len(video)))
+	a, err := parseMediaAnswer(append(body, video...))
+	if err != nil || a.ssrc != 0x1234 || a.width != 3840 || a.height != 2160 || a.tiles != 1 || !a.ltrp {
+		t.Fatalf("answer %+v, %v", a, err)
 	}
 }

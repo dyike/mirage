@@ -27,8 +27,13 @@ type mediaLeg struct {
 
 	packets, bytes, rtcpIn, bad atomic.Int64
 	refused, sendErrs           atomic.Int64
-	err                         atomic.Value // string: why run stopped
-	onPacket                    func(h *rtp.Header, payload []byte)
+	arrived                     atomic.Bool // a picture was decoded
+
+	statsMu  sync.Mutex // the reader records, the feedback loop reports
+	sources  map[uint32]*reception
+	rate     rateFeedback
+	err      atomic.Value // string: why run stopped
+	onPacket func(h *rtp.Header, payload []byte)
 }
 
 func newSRTP(key []byte) (*srtp.Context, error) {
@@ -100,22 +105,11 @@ func (l *mediaLeg) sendRaw(raw []byte) error {
 	return err
 }
 
-// run reads until the socket closes, reporting every second.
+// run reads until the socket closes; a second goroutine sends feedback.
 func (l *mediaLeg) run(done <-chan struct{}) {
-	go func() {
-		t := time.NewTicker(time.Second)
-		defer t.Stop()
-		for {
-			if l.sendRTCP(&rtcp.ReceiverReport{SSRC: l.ssrc}) != nil {
-				l.sendErrs.Add(1)
-			}
-			select {
-			case <-done:
-				return
-			case <-t.C:
-			}
-		}
-	}()
+	l.sources = map[uint32]*reception{}
+	l.rate.epoch = time.Now()
+	go l.feedback(done)
 	buf := make([]byte, 65536)
 	var h rtp.Header
 	for {
@@ -139,8 +133,10 @@ func (l *mediaLeg) run(done <-chan struct{}) {
 			return
 		}
 		pkt := buf[:n]
-		if n >= 2 && pkt[1] >= 192 && pkt[1] <= 223 { // RTCP
+		now := time.Now()
+		if n >= 2 && pkt[1] >= 192 && pkt[1] <= 223 {
 			l.rtcpIn.Add(1)
+			l.senderReports(pkt, now)
 			continue
 		}
 		plain, err := l.rx.DecryptRTP(nil, pkt, &h)
@@ -150,8 +146,82 @@ func (l *mediaLeg) run(done <-chan struct{}) {
 		}
 		l.packets.Add(1)
 		l.bytes.Add(int64(n))
+		l.statsMu.Lock()
+		src := l.sources[h.SSRC]
+		if src == nil {
+			if len(l.sources) >= 16 {
+				clear(l.sources)
+			}
+			src = &reception{}
+			l.sources[h.SSRC] = src
+		}
+		src.record(h.SequenceNumber, h.Timestamp, now)
+		l.rate.record(h.SequenceNumber, h.Timestamp, now)
+		l.statsMu.Unlock()
 		if l.onPacket != nil {
-			l.onPacket(&h, plain[h.MarshalSize():])
+			payload := plain[h.MarshalSize():]
+			if h.Padding && len(payload) > 0 {
+				payload = payload[:max(0, len(payload)-int(payload[len(payload)-1]))]
+			}
+			l.onPacket(&h, payload)
+		}
+	}
+}
+
+// senderReports notes each sender report's time, which the next receiver
+// report echoes so the server can measure the round trip.
+func (l *mediaLeg) senderReports(pkt []byte, now time.Time) {
+	plain, err := l.rx.DecryptRTCP(nil, pkt, nil)
+	if err != nil {
+		return
+	}
+	pkts, err := rtcp.Unmarshal(plain)
+	if err != nil {
+		return
+	}
+	l.statsMu.Lock()
+	defer l.statsMu.Unlock()
+	for _, p := range pkts {
+		if sr, ok := p.(*rtcp.SenderReport); ok {
+			if src := l.sources[sr.SSRC]; src != nil {
+				src.lastSR, src.lastSRAt = uint32(sr.NTPTime>>16), now
+			}
+		}
+	}
+}
+
+// feedback sends the rate feedback every 50 ms and a receiver report every
+// second.
+func (l *mediaLeg) feedback(done <-chan struct{}) {
+	t := time.NewTicker(feedbackInterval)
+	defer t.Stop()
+	var lastReport time.Time
+	for {
+		now := time.Now()
+		l.statsMu.Lock()
+		l.rate.videoArrived = l.arrived.Load()
+		rctl := l.rate.packet(l.ssrc, now)
+		var rr *rtcp.ReceiverReport
+		if now.Sub(lastReport) >= time.Second {
+			lastReport = now
+			rr = &rtcp.ReceiverReport{SSRC: l.ssrc}
+			for ssrc, src := range l.sources {
+				if now.Sub(src.lastPacketAt) <= 5*time.Second && len(rr.Reports) < 8 {
+					rr.Reports = append(rr.Reports, src.report(ssrc, now))
+				}
+			}
+		}
+		l.statsMu.Unlock()
+		if rctl != nil && l.sendRaw(rctl) != nil {
+			l.sendErrs.Add(1)
+		}
+		if rr != nil && l.sendRTCP(rr) != nil {
+			l.sendErrs.Add(1)
+		}
+		select {
+		case <-done:
+			return
+		case <-t.C:
 		}
 	}
 }

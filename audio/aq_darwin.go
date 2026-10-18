@@ -1,0 +1,198 @@
+//go:build darwin
+
+package audio
+
+import (
+	"fmt"
+	"sync"
+	"sync/atomic"
+	"unsafe"
+
+	"github.com/ebitengine/purego"
+)
+
+// AudioQueue through purego, without cgo. The queue decodes AAC-ELD
+// itself, given the stream format and the magic cookie; the client hands it
+// one packet per buffer.
+
+var aq struct {
+	once sync.Once
+	err  error
+
+	newOutput   func(format unsafe.Pointer, cb, user, runLoop, mode uintptr, flags uint32, out *uintptr) int32
+	setProperty func(q uintptr, id uint32, data unsafe.Pointer, size uint32) int32
+	allocBuffer func(q uintptr, size, descs uint32, out *uintptr) int32
+	enqueue     func(q, buf uintptr, descs uint32, desc uintptr) int32
+	start       func(q, at uintptr) int32
+	stop        func(q uintptr, immediate bool) int32
+	dispose     func(q uintptr, immediate bool) int32
+
+	callback uintptr
+}
+
+func load() error {
+	aq.once.Do(func() {
+		h, err := purego.Dlopen("/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox", purego.RTLD_NOW|purego.RTLD_LOCAL)
+		if err != nil {
+			aq.err = err
+			return
+		}
+		purego.RegisterLibFunc(&aq.newOutput, h, "AudioQueueNewOutput")
+		purego.RegisterLibFunc(&aq.setProperty, h, "AudioQueueSetProperty")
+		purego.RegisterLibFunc(&aq.allocBuffer, h, "AudioQueueAllocateBufferWithPacketDescriptions")
+		purego.RegisterLibFunc(&aq.enqueue, h, "AudioQueueEnqueueBuffer")
+		purego.RegisterLibFunc(&aq.start, h, "AudioQueueStart")
+		purego.RegisterLibFunc(&aq.stop, h, "AudioQueueStop")
+		purego.RegisterLibFunc(&aq.dispose, h, "AudioQueueDispose")
+		aq.callback = purego.NewCallback(bufferDone)
+	})
+	return aq.err
+}
+
+const (
+	formatAACELD  = 0x61616365 // 'aace'
+	propCookie    = 0x61716d63 // 'aqmc', kAudioQueueProperty_MagicCookie
+	bufferCount   = 16
+	bufferSize    = 4096
+	primePackets  = 3 // queued before playback starts: 30 ms at 480 frames
+	descSize      = 16
+	offData       = 8  // AudioQueueBuffer.mAudioData
+	offByteSize   = 16 // .mAudioDataByteSize
+	offDescs      = 40 // .mPacketDescriptions
+	offDescsCount = 48 // .mPacketDescriptionCount
+)
+
+// streamDescription is AudioStreamBasicDescription.
+type streamDescription struct {
+	SampleRate       float64
+	FormatID         uint32
+	FormatFlags      uint32
+	BytesPerPacket   uint32
+	FramesPerPacket  uint32
+	BytesPerFrame    uint32
+	ChannelsPerFrame uint32
+	BitsPerChannel   uint32
+	Reserved         uint32
+}
+
+var (
+	playersMu sync.Mutex
+	players   = map[uintptr]*Player{}
+	nextID    uintptr
+)
+
+// Player plays one stream. Push and Close must not run concurrently.
+type Player struct {
+	id      uintptr
+	queue   uintptr
+	free    chan uintptr // buffers back from the queue
+	queued  int
+	started bool
+	dropped atomic.Int64
+}
+
+// NewAACELD returns a player for an AAC-ELD stream.
+func NewAACELD(f Format) (*Player, error) {
+	if err := load(); err != nil {
+		return nil, fmt.Errorf("audio: AudioToolbox: %w", err)
+	}
+	p := &Player{free: make(chan uintptr, bufferCount)}
+	playersMu.Lock()
+	nextID++
+	p.id = nextID
+	players[p.id] = p
+	playersMu.Unlock()
+	asbd := streamDescription{
+		SampleRate: f.SampleRate, FormatID: formatAACELD,
+		FramesPerPacket: uint32(f.FramesPerPacket), ChannelsPerFrame: uint32(f.Channels),
+	}
+	if st := aq.newOutput(unsafe.Pointer(&asbd), aq.callback, p.id, 0, 0, 0, &p.queue); st != 0 {
+		p.unregister()
+		return nil, fmt.Errorf("audio: AudioQueueNewOutput: %d", st)
+	}
+	if len(f.Cookie) > 0 {
+		if st := aq.setProperty(p.queue, propCookie, unsafe.Pointer(&f.Cookie[0]), uint32(len(f.Cookie))); st != 0 {
+			p.Close()
+			return nil, fmt.Errorf("audio: magic cookie rejected: %d", st)
+		}
+	}
+	for range bufferCount {
+		var b uintptr
+		if st := aq.allocBuffer(p.queue, bufferSize, 1, &b); st != 0 {
+			p.Close()
+			return nil, fmt.Errorf("audio: AudioQueueAllocateBuffer: %d", st)
+		}
+		p.free <- b
+	}
+	return p, nil
+}
+
+func ptr(u uintptr) unsafe.Pointer { return *(*unsafe.Pointer)(unsafe.Pointer(&u)) } // C memory
+
+// Push queues one compressed packet. When every buffer is still queued the
+// packet is dropped, which bounds the latency at 16 packets.
+func (p *Player) Push(pkt []byte) error {
+	if len(pkt) == 0 || len(pkt) > bufferSize {
+		return nil
+	}
+	var b uintptr
+	select {
+	case b = <-p.free:
+	default:
+		p.dropped.Add(1)
+		return nil
+	}
+	buf := ptr(b)
+	copy(unsafe.Slice((*byte)(*(*unsafe.Pointer)(unsafe.Add(buf, offData))), bufferSize), pkt)
+	*(*uint32)(unsafe.Add(buf, offByteSize)) = uint32(len(pkt))
+	desc := *(*unsafe.Pointer)(unsafe.Add(buf, offDescs))
+	*(*int64)(desc) = 0                                 // mStartOffset
+	*(*uint32)(unsafe.Add(desc, 8)) = 0                 // mVariableFramesInPacket
+	*(*uint32)(unsafe.Add(desc, 12)) = uint32(len(pkt)) // mDataByteSize
+	*(*uint32)(unsafe.Add(buf, offDescsCount)) = 1
+	if st := aq.enqueue(p.queue, b, 0, 0); st != 0 {
+		p.free <- b
+		return fmt.Errorf("audio: AudioQueueEnqueueBuffer: %d", st)
+	}
+	p.queued++
+	if !p.started && p.queued >= primePackets {
+		p.started = true
+		if st := aq.start(p.queue, 0); st != 0 {
+			return fmt.Errorf("audio: AudioQueueStart: %d", st)
+		}
+	}
+	return nil
+}
+
+// Dropped counts packets dropped because the queue was full.
+func (p *Player) Dropped() int64 { return p.dropped.Load() }
+
+// Close stops playback and frees the queue.
+func (p *Player) Close() {
+	if p.queue != 0 {
+		aq.stop(p.queue, true)
+		aq.dispose(p.queue, true)
+		p.queue = 0
+	}
+	p.unregister()
+}
+
+func (p *Player) unregister() {
+	playersMu.Lock()
+	delete(players, p.id)
+	playersMu.Unlock()
+}
+
+// bufferDone is AudioQueueOutputCallback: the queue has played a buffer.
+func bufferDone(user, _, buf uintptr) {
+	playersMu.Lock()
+	p := players[user]
+	playersMu.Unlock()
+	if p == nil {
+		return
+	}
+	select {
+	case p.free <- buf:
+	default:
+	}
+}

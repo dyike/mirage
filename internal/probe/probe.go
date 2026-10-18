@@ -70,6 +70,7 @@ func Run(args []string, out io.Writer) error {
 		AppleScale:     *scale,
 		UpdateInterval: *interval,
 		MediaStream:    *mediaStream,
+		MuteAudio:      true, // receive the sound, but not out of this Mac's speakers
 		OnUpdate: func(_ *rfb.Framebuffer, dirty []image.Rectangle) {
 			updates.Add(1)
 			for _, r := range dirty {

@@ -155,3 +155,33 @@ func encodeOnly(b *testing.B, c Codec, w, h, frames int) ([]byte, error) {
 	}
 	return os.ReadFile(es)
 }
+
+// TestSurfaceFrames: frames carry an IOSurface a renderer can draw, and
+// without CPU frames no pixels are mapped.
+func TestSurfaceFrames(t *testing.T) {
+	stream, _ := encode(t, HEVC, 320, 240, 2)
+	var held []uintptr
+	d, err := NewDecoder(HEVC, func(f Frame) {
+		if f.Surface == 0 || f.Buffer == 0 || f.Pix != nil {
+			t.Errorf("frame: surface %#x buffer %#x pix %d bytes", f.Surface, f.Buffer, len(f.Pix))
+		}
+		RetainBuffer(f.Buffer)
+		held = append(held, f.Buffer)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	d.SetCPUFrames(false)
+	for _, au := range accessUnits(HEVC, SplitAnnexB(stream)) {
+		if err := d.Decode(au); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(held) != 2 {
+		t.Fatalf("%d frames", len(held))
+	}
+	for _, b := range held {
+		ReleaseBuffer(b)
+	}
+}

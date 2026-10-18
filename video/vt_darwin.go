@@ -49,6 +49,11 @@ var vt struct {
 	width    func(pb uintptr) uint
 	height   func(pb uintptr) uint
 	fmtKey   uintptr // kCVPixelBufferPixelFormatTypeKey
+	surfKey  uintptr // kCVPixelBufferIOSurfacePropertiesKey
+	metalKey uintptr // kCVPixelBufferMetalCompatibilityKey
+	cfTrue   uintptr // kCFBooleanTrue
+	surface  func(pb uintptr) uintptr
+	retain   func(cf uintptr) uintptr
 
 	callback uintptr
 }
@@ -98,9 +103,18 @@ func load() error {
 		purego.RegisterLibFunc(&vt.rowBytes, cv, "CVPixelBufferGetBytesPerRow")
 		purego.RegisterLibFunc(&vt.width, cv, "CVPixelBufferGetWidth")
 		purego.RegisterLibFunc(&vt.height, cv, "CVPixelBufferGetHeight")
-		if p := sym(cv, "kCVPixelBufferPixelFormatTypeKey"); p != 0 {
-			vt.fmtKey = **(**uintptr)(unsafe.Pointer(&p)) // the variable holds a CFStringRef
+		global := func(lib uintptr, name string) uintptr {
+			if p := sym(lib, name); p != 0 {
+				return **(**uintptr)(unsafe.Pointer(&p)) // the variable holds a CF object
+			}
+			return 0
 		}
+		vt.fmtKey = global(cv, "kCVPixelBufferPixelFormatTypeKey")
+		vt.surfKey = global(cv, "kCVPixelBufferIOSurfacePropertiesKey")
+		vt.metalKey = global(cv, "kCVPixelBufferMetalCompatibilityKey")
+		vt.cfTrue = global(cf, "kCFBooleanTrue")
+		purego.RegisterLibFunc(&vt.surface, cv, "CVPixelBufferGetIOSurface")
+		purego.RegisterLibFunc(&vt.retain, cf, "CFRetain")
 		vt.callback = purego.NewCallback(decoded)
 	})
 	return vt.err
@@ -125,7 +139,7 @@ type Decoder struct {
 	session uintptr
 	attrs   uintptr // destination image buffer attributes
 	err     error   // last decode error from the callback
-	frame   []byte
+	noCPU   bool    // frames without Pix
 }
 
 // NewDecoder returns a decoder that calls onFrame, on a decoder thread,
@@ -145,9 +159,33 @@ func NewDecoder(c Codec, onFrame func(Frame)) (*Decoder, error) {
 	bgra := int32(0x42475241) // kCVPixelFormatType_32BGRA
 	num := vt.cfNumberCreate(0, kCFNumberSInt32Type, &bgra)
 	defer vt.cfRelease(num)
-	keys, values := []uintptr{vt.fmtKey}, []uintptr{num}
-	d.attrs = vt.cfDictionaryCreate(0, &keys[0], &values[0], 1, vt.keyCallBacks, vt.valueCallBacks)
+	// IOSurface-backed and Metal-compatible, so a renderer can sample the
+	// decoder's output in place.
+	empty := vt.cfDictionaryCreate(0, nil, nil, 0, vt.keyCallBacks, vt.valueCallBacks)
+	defer vt.cfRelease(empty)
+	keys := []uintptr{vt.fmtKey, vt.surfKey, vt.metalKey}
+	values := []uintptr{num, empty, vt.cfTrue}
+	d.attrs = vt.cfDictionaryCreate(0, &keys[0], &values[0], len(keys), vt.keyCallBacks, vt.valueCallBacks)
 	return d, nil
+}
+
+// SetCPUFrames chooses whether frames carry Pix (default true). Locking a
+// picture's memory for the CPU costs time a renderer drawing Surface does
+// not need.
+func (d *Decoder) SetCPUFrames(on bool) { d.noCPU = !on }
+
+// RetainBuffer keeps a frame's Buffer and Surface valid past the callback.
+func RetainBuffer(b uintptr) {
+	if b != 0 {
+		vt.retain(b)
+	}
+}
+
+// ReleaseBuffer undoes RetainBuffer.
+func ReleaseBuffer(b uintptr) {
+	if b != 0 {
+		vt.cfRelease(b)
+	}
 }
 
 // ErrNoParameterSets means a picture came before the stream's SPS/PPS.
@@ -297,16 +335,23 @@ func decoded(refcon, _ uintptr, status, _ uint32, img, _, _ uintptr) {
 		}
 		return
 	}
+	f := Frame{W: int(vt.width(img)), H: int(vt.height(img)), Stride: int(vt.rowBytes(img)), Buffer: img, Surface: vt.surface(img)}
+	if f.W == 0 || f.H == 0 {
+		return
+	}
+	if d.noCPU {
+		d.onFrame(f)
+		return
+	}
 	const readOnly = 1
 	if vt.lock(img, readOnly) != 0 {
 		return
 	}
 	defer vt.unlock(img, readOnly)
-	w, h, stride := int(vt.width(img)), int(vt.height(img)), int(vt.rowBytes(img))
 	base := vt.base(img)
-	if base == 0 || w == 0 || h == 0 {
+	if base == 0 {
 		return
 	}
-	pix := unsafe.Slice((*byte)(*(*unsafe.Pointer)(unsafe.Pointer(&base))), stride*h) // C memory
-	d.onFrame(Frame{W: w, H: h, Stride: stride, Pix: pix})
+	f.Pix = unsafe.Slice((*byte)(*(*unsafe.Pointer)(unsafe.Pointer(&base))), f.Stride*f.H) // C memory
+	d.onFrame(f)
 }

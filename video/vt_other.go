@@ -13,3 +13,7 @@ var ErrNoParameterSets = errors.New("video: no parameter sets yet")
 func NewDecoder(Codec, func(Frame)) (*Decoder, error) { return nil, ErrUnsupported }
 func (*Decoder) Decode([][]byte) error                { return ErrUnsupported }
 func (*Decoder) Close()                               {}
+
+func (*Decoder) SetCPUFrames(bool) {}
+func RetainBuffer(uintptr)         {}
+func ReleaseBuffer(uintptr)        {}

@@ -20,12 +20,17 @@ func (c Codec) String() string {
 	return "H.264"
 }
 
-// Frame is one decoded picture as BGRA rows. Pix is only valid during
-// the callback that receives it.
+// Frame is one decoded picture in BGRA. Pix holds its rows when the decoder
+// gives CPU frames, and is only valid during the callback that receives it.
+// Buffer (a CVPixelBuffer) and Surface (its IOSurface) let a renderer draw
+// the picture without copying it; RetainBuffer keeps them valid after the
+// callback, until ReleaseBuffer.
 type Frame struct {
-	W, H   int
-	Stride int
-	Pix    []byte
+	W, H    int
+	Stride  int
+	Pix     []byte
+	Buffer  uintptr
+	Surface uintptr
 }
 
 // ErrUnsupported means this platform has no decoder.

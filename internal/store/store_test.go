@@ -24,7 +24,7 @@ func TestStorePersistsConnectionsAndPreferences(t *testing.T) {
 	if profile.ID == "" {
 		t.Fatal("new connection has no ID")
 	}
-	preferences := Preferences{View: "list", Quality: connection.QualitySmooth, Clipboard: false}
+	preferences := Preferences{View: "list", Quality: connection.QualitySmooth, Clipboard: false, SidebarCollapsed: true}
 	if err := store.SetPreferences(preferences); err != nil {
 		t.Fatal(err)
 	}

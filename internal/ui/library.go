@@ -14,6 +14,8 @@ import (
 	"github.com/dyike/mirage/internal/discovery"
 )
 
+const sidebarWidth = 264
+
 // library is the home screen: saved connections as cards, by section.
 type library struct {
 	a       *App
@@ -26,10 +28,29 @@ func (l *library) Render(cx *el.Context) el.Element {
 	w, _ := cx.ViewportSize()
 	conns := l.a.store.List()
 	root := el.Div().Row().Items(el.Stretch).Grow().Bg(colGround).TextColor(colInk)
-	if w >= 700 {
+	if l.sidebarVisible(w) {
 		root.Child(l.sidebar(cx, conns))
 	}
 	return root.Child(l.main(cx, conns, w))
+}
+
+func (l *library) sidebarVisible(width float32) bool {
+	return width >= 700 && !l.a.store.Preferences().SidebarCollapsed
+}
+
+func (l *library) toggleSidebar(cx *el.Context, width float32) el.Element {
+	label := "Show sidebar"
+	if l.sidebarVisible(width) {
+		label = "Hide sidebar"
+	}
+	return control().ID("toggle-sidebar").Size(el.Dp(44)).NoShrink().Rounded(10).Center().
+		Bg(colField).CursorPointer().Name(label).OnClick(func() {
+		prefs := l.a.store.Preferences()
+		prefs.SidebarCollapsed = !prefs.SidebarCollapsed
+		if err := l.a.store.SetPreferences(prefs); err != nil {
+			l.a.status = "Couldn't save your sidebar preference: " + err.Error()
+		}
+	}).Child(icon(cx, "sidebar", 20, colInk))
 }
 
 func (l *library) search(cx *el.Context) el.Element {
@@ -40,10 +61,10 @@ func (l *library) search(cx *el.Context) el.Element {
 }
 
 func (l *library) sidebar(cx *el.Context, conns []connection.Profile) el.Element {
-	nav := el.Div().W(el.Dp(264)).NoShrink().Bg(colSidebar).Border(0, colLine).
+	nav := el.Div().W(el.Dp(sidebarWidth)).NoShrink().Bg(colSidebar).Border(0, colLine).
 		Pt(28).Pb(20).Px(16).Gap(22)
 	nav.Child(
-		el.Div().Row().Gap(10).Px(8).Child(
+		el.Div().ID("sidebar-brand").Name("Mirage sidebar header").Row().H(el.Dp(44)).Items(el.Center).Gap(10).Px(8).Child(
 			el.Div().Size(el.Dp(30)).Rounded(8).Bg(colInk).Center().Child(icon(cx, "monitor", 18, colGround)),
 			el.Text("Mirage").TextSize(20).Bold(),
 		),
@@ -140,13 +161,20 @@ func (l *library) main(cx *el.Context, conns []connection.Profile, width float32
 			CursorPointer().Name("New Connection").OnClick(func() { l.a.openEditor(connection.Profile{}) }).
 			Child(icon(cx, "plus", 16, colSurface), el.Text("New Connection").TextSize(15).Medium()),
 	)
-	header := el.Div().Row().Gap(12).Child(el.Text(title).TextSize(28).Bold().Grow(), actions)
-	if width < 1000 {
-		header = el.Div().Gap(12).Items(el.Start).Child(el.Text(title).TextSize(28).Bold(), actions)
+	header := el.Div().Gap(16)
+	if width >= 700 {
+		header.Child(el.Div().Row().Gap(12).Child(l.toggleSidebar(cx, width), el.Div().Grow(), actions))
+	}
+	header.Child(el.Text(title).Name("Connection section title").TextSize(28).Bold())
+	if width < 700 {
+		header.Child(el.Div().Row().Child(actions))
 	}
 	body.Child(header)
-	if width < 700 {
-		body.Child(l.search(cx), l.compactNavigation(conns), l.viewPicker(cx))
+	if !l.sidebarVisible(width) {
+		body.Child(l.search(cx), l.compactNavigation(conns))
+		if width < 700 {
+			body.Child(l.viewPicker(cx))
+		}
 	}
 	if s := l.a.status; s != "" {
 		body.Child(el.Div().Row().Gap(10).P(12).Rounded(10).Bg(theme.RGB(0xFBEDE7)).TextColor(theme.RGB(0x8A2E12)).Child(
@@ -176,8 +204,8 @@ func (l *library) main(cx *el.Context, conns []connection.Profile, width float32
 		return body.Child(list)
 	}
 	available := width - 64
-	if width >= 700 {
-		available -= 264
+	if l.sidebarVisible(width) {
+		available -= sidebarWidth
 	}
 	cols := max(1, int((available+18)/258))
 	grid := el.Div().Grid(cols).Gap(18).MaxW(el.Dp(float32(cols*360 + (cols-1)*18)))

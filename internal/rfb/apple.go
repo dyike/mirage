@@ -735,6 +735,11 @@ func (c *Client) appleCursor(r image.Rectangle) error {
 	id := be.Uint32(h[:])
 	c.trace("cursor image id %d", id)
 	if id <= 999 {
+		// A system cursor has no bitmap. Clear the previous custom shape so
+		// the viewer can use its default pointer instead of a stale image.
+		if c.cfg.OnCursor != nil {
+			c.cfg.OnCursor(image.NewRGBA(image.Rectangle{}), image.Point{})
+		}
 		return nil
 	}
 	if _, err := io.ReadFull(c.r, h[:]); err != nil {

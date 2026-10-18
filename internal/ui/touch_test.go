@@ -102,3 +102,27 @@ func TestDirectPinchZoomDoesNotSendRemoteDrag(t *testing.T) {
 		}
 	}
 }
+
+func TestTwoFingerKeyboardViewportScrollIsLocal(t *testing.T) {
+	for _, mode := range []pointerMode{modeTrackpad, modeTouch} {
+		s := keyboardViewportScreen()
+		s.mode = mode
+		before := s.keyboardOffset
+		// A preceding tap must not turn the first finger into a remote drag.
+		s.touch.lastTapAt = time.Unix(0, int64(time.Second-time.Millisecond*50))
+		sendTouch(s, pointer.Press, 1, 200, 100, time.Second)
+		sendTouch(s, pointer.Press, 2, 400, 100, time.Second+10*time.Millisecond)
+		// iOS delivers the two fingers sequentially: a large intermediate
+		// distance change during a parallel swipe is not a pinch.
+		sendTouch(s, pointer.Drag, 1, 200, 200, time.Second+20*time.Millisecond)
+		sendTouch(s, pointer.Drag, 2, 400, 200, time.Second+21*time.Millisecond)
+		sendTouch(s, pointer.Release, 1, 200, 200, time.Second+30*time.Millisecond)
+		sendTouch(s, pointer.Release, 2, 400, 200, time.Second+31*time.Millisecond)
+		if s.keyboardOffset != before+100 || s.scale != 0.5 || s.zoom != 1 {
+			t.Fatalf("mode %v: keyboard swipe changed zoom or failed to pan: offset=%v scale=%v zoom=%v", mode, s.keyboardOffset, s.scale, s.zoom)
+		}
+		if len(s.input.(*recordedInput).q) != 0 {
+			t.Fatalf("mode %v: scrolling the keyboard viewport sent remote input: %+v", mode, s.input.(*recordedInput).q)
+		}
+	}
+}

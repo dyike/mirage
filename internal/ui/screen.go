@@ -99,6 +99,16 @@ type screen struct {
 	textEvents bool
 	latch      map[uint32]bool
 
+	// Keep the iPad desktop at its original scale when UIKit reduces the
+	// visible area for the keyboard. Only the vertical viewport scrolls.
+	keyboardPanning   bool
+	keyboardView      image.Point
+	keyboardVisible   image.Point
+	keyboardOffset    float32
+	keyboardInset     int
+	keyboardLastInset int
+	keyboardScroll    keyboardScrollDrag
+
 	// Clipboard. lastClip is the text most recently exchanged in either
 	// direction, so a value is not echoed back to where it came from.
 	clipOut   *string // remote text waiting to be written locally
@@ -114,7 +124,7 @@ type tileImage struct {
 
 // newScreen makes a screen; connect it to a client with attach before Run.
 func newScreen() *screen {
-	s := &screen{clipboard: true, textEvents: runtime.GOOS == "ios" || runtime.GOOS == "android"}
+	s := &screen{clipboard: true, textEvents: runtime.GOOS == "ios" || runtime.GOOS == "android", keyboardPanning: runtime.GOOS == "ios"}
 	s.surfOp = paint.NewSurfaceOp(&s.surf)
 	return s
 }
@@ -298,6 +308,7 @@ func (s *screen) Layout(gtx core.C) core.D {
 	s.applyKeyboard(gtx)
 	s.draw(gtx)
 	s.drawCursor(gtx)
+	s.drawKeyboardScroll(gtx)
 	area.Pop()
 	return core.D{Size: size}
 }
@@ -394,6 +405,9 @@ func (s *screen) handleInput(gtx core.C) {
 		}
 		switch ev := ev.(type) {
 		case pointer.Event:
+			if s.handleKeyboardScroll(gtx, ev) {
+				continue
+			}
 			if ev.Source == pointer.Touch {
 				s.touchEvent(gtx, ev)
 			} else {
@@ -406,7 +420,10 @@ func (s *screen) handleInput(gtx core.C) {
 		case key.FocusEvent:
 			if ev.Focus {
 				s.refocusing = false
-				if s.clipboard {
+				// Keel v0.3.5's iOS clipboard reader calls CFRelease on
+				// nil when the pasteboard has no readable text. Do not
+				// auto-read it on focus; remote-to-local sync still works.
+				if s.clipboard && runtime.GOOS != "ios" {
 					gtx.Execute(clipboard.ReadCmd{Tag: s})
 				}
 			} else if !s.refocusing {

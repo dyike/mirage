@@ -18,6 +18,7 @@
   "ios": {
     "minimum_version": "18.0",
     "info_plist": {
+      "CFBundleDevelopmentRegion": "en",
       "NSBonjourServices": [
         "_rfb._tcp",
         "_rdp._tcp"

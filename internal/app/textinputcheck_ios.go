@@ -1,0 +1,62 @@
+//go:build ios && imecheck
+
+package app
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/ebitengine/purego/objc"
+)
+
+// Build with GOFLAGS=-tags=imecheck to exercise UIKit's real marked-text
+// methods on the device's main thread before launching the normal interface.
+// This fixture uses a separate receiver, never a user's field or credentials.
+func init() {
+	var received strings.Builder
+	deletes := 0
+	sink, err := objc.RegisterClass("MirageInputCheck", objc.GetClass("NSObject"), nil, nil, []objc.MethodDef{
+		{Cmd: iosInputSel("insertText:"), Fn: func(_ objc.ID, _ objc.SEL, text objc.ID) {
+			received.WriteString(objc.Send[string](text, iosInputSel("UTF8String")))
+		}},
+		{Cmd: iosInputSel("deleteBackward"), Fn: func(_ objc.ID, _ objc.SEL) { deletes++ }},
+	})
+	if err != nil {
+		panic(err)
+	}
+	pool := objc.ID(objc.GetClass("NSAutoreleasePool")).Send(iosInputSel("new"))
+	defer pool.Send(iosInputSel("drain"))
+	owner := objc.ID(sink).Send(iosInputSel("new"))
+	defer owner.Send(iosInputSel("release"))
+	editor := objc.ID(objc.GetClass("MirageTextInput")).Send(iosInputSel("new"))
+	defer editor.Send(iosInputSel("release"))
+	v := &iosInputView{owner: owner, editor: editor}
+	iosInputViews.Store(editor, v)
+	editor.Send(iosInputSel("setDelegate:"), editor)
+	v.reset()
+	type nsRange struct{ Location, Length uintptr }
+	marked := iosInputSel("setMarkedText:selectedRange:")
+	check := func(ok bool, message string) {
+		if !ok {
+			panic("MIRAGE_IME_CHECK: " + message)
+		}
+	}
+	editor.Send(marked, iosInputString("ni"), nsRange{Location: 2})
+	v.commit()
+	check(received.Len() == 0, "unconfirmed Pinyin escaped the native editor")
+	editor.Send(marked, iosInputString("你"), nsRange{Location: 1})
+	editor.Send(iosInputSel("unmarkText"))
+	check(received.String() == "你", "Chinese candidate did not commit")
+	v.commit()
+	check(received.String() == "你", "candidate committed twice")
+	editor.Send(iosInputSel("insertText:"), iosInputString("abc123🙂"))
+	check(received.String() == "你abc123🙂", "Latin text or emoji changed")
+	editor.Send(iosInputSel("deleteBackward"))
+	check(deletes == 1, "backspace did not reach the field")
+	editor.Send(marked, iosInputString("hao"), nsRange{Location: 3})
+	editor.Send(iosInputSel("deleteBackward"))
+	check(deletes == 1, "composition backspace deleted committed text")
+	v.reset()
+	check(received.String() == "你abc123🙂", "cancelled composition was committed")
+	fmt.Println("MIRAGE_IME_CHECK: PASS (Pinyin, Chinese commit, no duplicate, Latin, emoji, backspace, cancellation)")
+}

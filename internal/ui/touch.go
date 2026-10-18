@@ -63,6 +63,7 @@ func (s *screen) setMode(m pointerMode) {
 }
 
 func (s *screen) cancelTouch() {
+	s.keyboardScroll.active = false
 	if s.touch.dragging {
 		s.input.Pointer(0, imagePt(ptOf(s.touch.cursor)), false)
 	}
@@ -73,6 +74,18 @@ func (s *screen) cancelTouch() {
 
 // setKeyboard shows or hides the on-screen keyboard at the next layout.
 func (s *screen) setKeyboard(on bool) {
+	if on != s.keyboard {
+		s.cancelTouch()
+	}
+	if on && !s.keyboard && s.keyboardPanning {
+		// Capture the unobscured viewport before UIKit's keyboard animation.
+		// Keep it until the hide animation restores the full viewport too.
+		if s.keyboardView == (image.Point{}) {
+			s.keyboardView = s.viewSize
+		}
+		s.keyboardVisible = image.Point{}
+		s.keyboardOffset = 0
+	}
 	s.keyboard, s.kbdPending = on, true
 	s.refocusing = on
 	if !on {
@@ -196,6 +209,9 @@ func (s *screen) touchEvent(gtx core.C, ev pointer.Event) {
 	at := time.Unix(0, int64(now))
 	switch ev.Kind {
 	case pointer.Press:
+		// el's background clears focus before our press reclaims it. The
+		// transient FocusEvent must not cancel the gesture we just started.
+		s.refocusing = s.keyboard
 		gtx.Execute(key.FocusCmd{Tag: s})
 		if len(t.fingers) == 0 {
 			t.most, t.moved, t.startAt = 0, false, at
@@ -203,7 +219,7 @@ func (s *screen) touchEvent(gtx core.C, ev pointer.Event) {
 			if !t.cursorSet {
 				t.cursor, t.cursorSet = s.clampRemote(s.remoteF(ev.Position)), true
 			}
-			if s.mode == modeTrackpad && at.Sub(t.lastTapAt) < doubleTap {
+			if s.mode == modeTrackpad && at.Sub(t.lastTapAt) < doubleTap && !s.keyboardViewportActive() {
 				t.dragging = true // tap, then hold: drag
 				x, y := ptOf(t.cursor)
 				s.input.Pointer(rfb.ButtonLeft, imagePt(x, y), false)
@@ -263,6 +279,15 @@ func (s *screen) touchEvent(gtx core.C, ev pointer.Event) {
 			c := s.centroid()
 			d := c.Sub(t.scrollFrom)
 			t.scrollFrom = c
+			if s.keyboardViewportActive() {
+				// With the keyboard covering part of the desktop, two fingers
+				// always move the local viewport, in either input mode. Do not
+				// interpret sequential finger events as a pinch or remote wheel.
+				t.moved = true
+				s.keyboardOffset += d.Y
+				s.transform(s.viewSize)
+				return
+			}
 			if s.mode == modeTouch {
 				distance := s.fingerDistance()
 				if t.pinchDistance > 0 && float32(math.Abs(float64(distance-t.pinchDistance))) > slop {
@@ -339,6 +364,7 @@ func (s *screen) click(b uint8, p f32.Point) {
 // showCursor draws the remote cursor at the trackpad pointer.
 func (s *screen) showCursor() {
 	if s.mode == modeTrackpad {
+		s.revealKeyboardPoint(s.touch.cursor)
 		s.pointerIn, s.pointerAt = true, s.localPoint(s.touch.cursor)
 	}
 }

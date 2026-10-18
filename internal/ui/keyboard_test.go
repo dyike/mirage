@@ -6,8 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dyike/keel/gio/f32"
 	"github.com/dyike/keel/gio/io/event"
 	"github.com/dyike/keel/gio/io/key"
+	"github.com/dyike/keel/gio/io/pointer"
 	"github.com/dyike/keel/gio/io/semantic"
 	"github.com/dyike/keel/ui/el"
 
@@ -118,5 +120,79 @@ func TestMobileKeyboardTypesText(t *testing.T) {
 	}
 	if !reflect.DeepEqual(screen.input.(*recordedInput).q, want) {
 		t.Fatalf("mobile text input changed: %+v", screen.input.(*recordedInput).q)
+	}
+}
+
+func TestIPadKeyboardLayoutScrollsInsteadOfRescaling(t *testing.T) {
+	a := testApp(t)
+	screen := touchScreen()
+	screen.keyboardPanning = true
+	screen.uiW, screen.uiH = 2048, 1536
+	screen.touch.cursor, screen.touch.cursorSet = f32.Pt(1000, 1200), true
+	a.sess = &sessionView{a: a, screen: screen, size: image.Pt(2048, 1536), rateAt: time.Now()}
+	h := &appHarness{root: el.Root(a), size: image.Pt(1024, 768)}
+	h.frame()
+	before := screen.scale
+	h.click(t, "Keyboard", semantic.Button)
+	h.size.Y = 400
+	h.frame()
+	if screen.scale != before || screen.origin.Y != -438 {
+		t.Fatalf("layout shrank the remote image: scale=%v before=%v origin=%v", screen.scale, before, screen.origin)
+	}
+	h.click(t, "Hide keyboard", semantic.Button)
+	h.size.Y = 550
+	h.frame()
+	if screen.scale != before {
+		t.Fatalf("keyboard dismissal changed scale: %v", screen.scale)
+	}
+	h.size.Y = 768
+	h.frame()
+	if screen.scale != before || screen.origin.Y != 0 {
+		t.Fatalf("keyboard dismissal did not restore the picture: %v %v", screen.scale, screen.origin)
+	}
+}
+
+func TestIPadKeyboardSwipeThroughLayoutKeepsFocusAndScale(t *testing.T) {
+	for name, mode := range map[string]pointerMode{"trackpad": modeTrackpad, "touch": modeTouch} {
+		t.Run(name, func(t *testing.T) {
+			a := testApp(t)
+			s := touchScreen()
+			s.mode, s.keyboardPanning = mode, true
+			s.uiW, s.uiH = 2048, 1536
+			a.sess = &sessionView{a: a, screen: s, size: image.Pt(2048, 1536), rateAt: time.Now()}
+			h := &appHarness{root: el.Root(a), size: image.Pt(1024, 768)}
+			h.frame()
+			h.click(t, "Keyboard", semantic.Button)
+			h.size.Y = 400
+			h.frame()
+			before := s.keyboardOffset
+			input := s.input.(*recordedInput)
+			input.q = nil
+			send := func(kind pointer.Kind, id pointer.ID, x, y float32, at time.Duration) {
+				// Native drivers queue Move; the router synthesizes Drag for
+				// an already-pressed touch before delivering it to the widget.
+				if kind == pointer.Drag {
+					kind = pointer.Move
+				}
+				h.router.Queue(pointer.Event{Kind: kind, Source: pointer.Touch, PointerID: id, Position: f32.Pt(x, y), Time: at})
+				h.frame()
+			}
+			send(pointer.Press, 1, 300, 130, time.Second)
+			send(pointer.Press, 2, 500, 130, time.Second+10*time.Millisecond)
+			send(pointer.Drag, 1, 300, 230, time.Second+20*time.Millisecond)
+			send(pointer.Drag, 2, 500, 230, time.Second+21*time.Millisecond)
+			send(pointer.Release, 1, 300, 230, time.Second+30*time.Millisecond)
+			send(pointer.Release, 2, 500, 230, time.Second+31*time.Millisecond)
+			if s.keyboardOffset != before+100 || s.scale != 0.5 || len(input.q) != 0 {
+				t.Fatalf("layout swallowed or redirected local swipe: offset=%v scale=%v input=%+v", s.keyboardOffset, s.scale, input.q)
+			}
+			// The one-finger scrollbar also retains the keyboard's focus.
+			send(pointer.Press, 3, 1002, 220, 2*time.Second)
+			send(pointer.Drag, 3, 1002, 60, 2*time.Second+20*time.Millisecond)
+			send(pointer.Release, 3, 1002, 60, 2*time.Second+30*time.Millisecond)
+			if s.keyboardOffset != 0 || s.keyboardScroll.active || s.refocusing || !h.router.Source().Focused(s) || len(input.q) != 0 {
+				t.Fatalf("scrollbar failed to pan locally or lost keyboard focus: offset=%v focus=%v input=%+v", s.keyboardOffset, h.router.Source().Focused(s), input.q)
+			}
+		})
 	}
 }

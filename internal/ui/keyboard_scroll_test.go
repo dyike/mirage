@@ -1,0 +1,55 @@
+package ui
+
+import (
+	"image"
+	"testing"
+
+	"github.com/dyike/keel/gio/f32"
+	"github.com/dyike/keel/gio/io/pointer"
+	"github.com/dyike/keel/gio/unit"
+	"github.com/dyike/keel/ui/core"
+)
+
+func TestKeyboardScrollbarDragIsLocalAndBounded(t *testing.T) {
+	s := keyboardViewportScreen()
+	gtx := core.C{Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}}
+	track, thumb, _ := s.keyboardScrollGeometry(gtx)
+	if track.Empty() || !thumb.In(track) {
+		t.Fatalf("missing keyboard scrollbar: track=%v thumb=%v", track, thumb)
+	}
+	at := f32.Pt(float32(thumb.Min.X), float32(thumb.Min.Y+thumb.Dy()/2))
+	s.handleKeyboardScroll(gtx, pointer.Event{Kind: pointer.Press, Source: pointer.Touch, PointerID: 1, Position: at})
+	if !s.keyboardScroll.active {
+		t.Fatal("single finger did not grab the local scrollbar")
+	}
+	for _, y := range []float32{-1000, 2000} {
+		if !s.handleKeyboardScroll(gtx, pointer.Event{Kind: pointer.Drag, Source: pointer.Touch, PointerID: 1, Position: f32.Pt(at.X, y)}) {
+			t.Fatal("scrollbar lost a drag outside its hit area")
+		}
+		if y < 0 && s.keyboardOffset != 0 || y > 1000 && s.keyboardOffset != -438 {
+			t.Fatalf("scrollbar escaped viewport bounds: offset=%v", s.keyboardOffset)
+		}
+	}
+	s.handleKeyboardScroll(gtx, pointer.Event{Kind: pointer.Release, Source: pointer.Touch, PointerID: 1, Position: at})
+	if s.keyboardScroll.active || s.scale != 0.5 || len(s.input.(*recordedInput).q) != 0 {
+		t.Fatalf("local scrolling changed remote input or zoom: active=%v scale=%v events=%+v", s.keyboardScroll.active, s.scale, s.input.(*recordedInput).q)
+	}
+	s.setKeyboard(false)
+	s.transform(image.Pt(1024, 768))
+	track, _, _ = s.keyboardScrollGeometry(gtx)
+	if !track.Empty() {
+		t.Fatal("scrollbar remained after keyboard dismissal")
+	}
+}
+
+func TestKeyboardScrollbarCancelDoesNotStealNextTouch(t *testing.T) {
+	s := keyboardViewportScreen()
+	gtx := core.C{Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}}
+	_, thumb, _ := s.keyboardScrollGeometry(gtx)
+	at := f32.Pt(float32(thumb.Min.X), float32(thumb.Min.Y))
+	s.handleKeyboardScroll(gtx, pointer.Event{Kind: pointer.Press, PointerID: 1, Position: at})
+	s.handleKeyboardScroll(gtx, pointer.Event{Kind: pointer.Cancel})
+	if s.keyboardScroll.active || s.handleKeyboardScroll(gtx, pointer.Event{Kind: pointer.Press, PointerID: 2, Position: f32.Pt(100, 100)}) {
+		t.Fatal("cancelled scrollbar swallowed a desktop touch")
+	}
+}

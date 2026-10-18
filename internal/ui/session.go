@@ -46,6 +46,14 @@ type sessionView struct {
 }
 
 func (s *sessionView) Render(cx *el.Context) el.Element {
+	s.screen.keyboardInset = 0
+	if s.screen.keyboard {
+		inset := float32(58 + 12) // special-key bar and a little caret clearance
+		if s.showFn {
+			inset += 64
+		}
+		s.screen.keyboardInset = int(inset * cx.PixelScale())
+	}
 	root := el.Div().Grow().Bg(color.NRGBA{A: 255}).TextColor(colOnChrome)
 	if s.connecting {
 		return root.Center().Gap(16).Child(

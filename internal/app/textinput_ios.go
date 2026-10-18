@@ -1,0 +1,177 @@
+//go:build ios
+
+package app
+
+import (
+	"fmt"
+	"sync"
+
+	"github.com/ebitengine/purego"
+	"github.com/ebitengine/purego/objc"
+)
+
+// Keel v0.3.5's GioView implements UIKeyInput, which cannot compose Chinese
+// text. Let UIKit's UITextView own the input method and forward only committed
+// text to GioView's existing insertText: callback. No native text is logged.
+// The native view holds only the current composition, not the field's contents.
+var iosInputViews sync.Map // native UITextView -> *iosInputView; UIKit thread only
+
+type iosInputView struct {
+	owner, editor objc.ID
+	resetting     bool
+}
+
+type iosInputRect struct{ X, Y, W, H float64 }
+
+func iosInputSel(name string) objc.SEL { return objc.RegisterName(name) }
+
+func iosInputString(text string) objc.ID {
+	b := append([]byte(text), 0)
+	return objc.ID(objc.GetClass("NSString")).Send(iosInputSel("stringWithUTF8String:"), &b[0])
+}
+
+// The sentinel lets a backspace at the start of the native buffer delete from
+// Gio's actual field. It is never forwarded to the application.
+const iosInputSentinel = "\u2060"
+
+func (v *iosInputView) reset() {
+	v.resetting = true
+	v.editor.Send(iosInputSel("setText:"), iosInputString(iosInputSentinel))
+	end := v.editor.Send(iosInputSel("endOfDocument"))
+	r := v.editor.Send(iosInputSel("textRangeFromPosition:toPosition:"), end, end)
+	v.editor.Send(iosInputSel("setSelectedTextRange:"), r)
+	v.resetting = false
+}
+
+func (v *iosInputView) commit() {
+	if v.resetting || v.editor.Send(iosInputSel("markedTextRange")) != 0 {
+		return // Pinyin belongs to the IME until the user confirms a candidate.
+	}
+	text := v.editor.Send(iosInputSel("text"))
+	if byte(text.Send(iosInputSel("hasPrefix:"), iosInputString(iosInputSentinel))) != 0 {
+		text = text.Send(iosInputSel("substringFromIndex:"), uintptr(1))
+	}
+	if text.Send(iosInputSel("length")) == 0 {
+		return
+	}
+	// Clear before calling Go: the callback can synchronously change focus.
+	text.Send(iosInputSel("retain"))
+	v.reset()
+	v.owner.Send(iosInputSel("insertText:"), text)
+	text.Send(iosInputSel("release"))
+}
+
+func iosInputState(editor objc.ID) *iosInputView {
+	if v, ok := iosInputViews.Load(editor); ok {
+		return v.(*iosInputView)
+	}
+	return nil
+}
+
+func init() {
+	gio := objc.GetClass("GioView")
+	if gio == 0 {
+		panic("mirage: Keel iOS text input view is unavailable")
+	}
+	methods := []objc.MethodDef{
+		{Cmd: iosInputSel("textViewDidChange:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) {
+			if v := iosInputState(self); v != nil {
+				v.commit()
+			}
+		}},
+		{Cmd: iosInputSel("unmarkText"), Fn: func(self objc.ID, cmd objc.SEL) {
+			self.SendSuper(cmd)
+			if v := iosInputState(self); v != nil {
+				v.commit()
+			}
+		}},
+		{Cmd: iosInputSel("deleteBackward"), Fn: func(self objc.ID, cmd objc.SEL) {
+			if self.Send(iosInputSel("markedTextRange")) != 0 {
+				self.SendSuper(cmd) // Backspace edits the unconfirmed Pinyin first.
+			} else if v := iosInputState(self); v != nil {
+				v.owner.Send(cmd)
+			}
+		}},
+		{Cmd: iosInputSel("keyCommands"), Fn: func(self objc.ID, cmd objc.SEL) objc.ID {
+			if v := iosInputState(self); v != nil {
+				return v.owner.Send(cmd)
+			}
+			return 0
+		}},
+		{Cmd: iosInputSel("dealloc"), Fn: func(self objc.ID, cmd objc.SEL) {
+			iosInputViews.Delete(self)
+			self.SendSuper(cmd)
+		}},
+	}
+	for _, name := range []string{"onUpArrow", "onDownArrow", "onLeftArrow", "onRightArrow"} {
+		methods = append(methods, objc.MethodDef{Cmd: iosInputSel(name), Fn: func(self objc.ID, cmd objc.SEL) {
+			if v := iosInputState(self); v != nil {
+				v.owner.Send(cmd)
+			}
+		}})
+	}
+	class, err := objc.RegisterClass("MirageTextInput", objc.GetClass("UITextView"), []*objc.Protocol{objc.GetProtocol("UITextViewDelegate")}, nil, methods)
+	if err != nil {
+		panic(fmt.Errorf("mirage: register iOS text input: %w", err))
+	}
+	var getAssociated func(objc.ID, uintptr) objc.ID
+	var setAssociated func(objc.ID, uintptr, objc.ID, uintptr)
+	var addMethod func(objc.Class, objc.SEL, objc.IMP, string) bool
+	purego.RegisterLibFunc(&getAssociated, purego.RTLD_DEFAULT, "objc_getAssociatedObject")
+	purego.RegisterLibFunc(&setAssociated, purego.RTLD_DEFAULT, "objc_setAssociatedObject")
+	purego.RegisterLibFunc(&addMethod, purego.RTLD_DEFAULT, "class_addMethod")
+	association := uintptr(iosInputSel("mirageCompositionInput"))
+	lookup := func(owner objc.ID) *iosInputView {
+		return iosInputState(getAssociated(owner, association))
+	}
+	show := objc.NewIMP(func(owner objc.ID, _ objc.SEL) bool {
+		v := lookup(owner)
+		if v == nil {
+			editor := objc.ID(class).Send(iosInputSel("new"))
+			v = &iosInputView{owner: owner, editor: editor}
+			iosInputViews.Store(editor, v)
+			editor.Send(iosInputSel("setFrame:"), iosInputRect{W: 1, H: 1})
+			editor.Send(iosInputSel("setClipsToBounds:"), true)
+			clear := objc.ID(objc.GetClass("UIColor")).Send(iosInputSel("clearColor"))
+			editor.Send(iosInputSel("setBackgroundColor:"), clear)
+			editor.Send(iosInputSel("setTextColor:"), clear)
+			editor.Send(iosInputSel("setTintColor:"), clear)
+			editor.Send(iosInputSel("setAccessibilityElementsHidden:"), true)
+			editor.Send(iosInputSel("setAutocorrectionType:"), uintptr(1)) // UITextAutocorrectionTypeNo
+			editor.Send(iosInputSel("setSpellCheckingType:"), uintptr(1))
+			editor.Send(iosInputSel("setAutocapitalizationType:"), uintptr(0))
+			editor.Send(iosInputSel("setSmartQuotesType:"), uintptr(1))
+			editor.Send(iosInputSel("setSmartDashesType:"), uintptr(1))
+			editor.Send(iosInputSel("setDelegate:"), editor)
+			owner.Send(iosInputSel("addSubview:"), editor)
+			setAssociated(owner, association, editor, 1) // OBJC_ASSOCIATION_RETAIN_NONATOMIC
+			editor.Send(iosInputSel("release"))
+		}
+		// Focus may have moved to another Gio field while UIKit's responder
+		// stayed the same. Discard its old, unconfirmed composition.
+		v.reset()
+		return byte(v.editor.Send(iosInputSel("becomeFirstResponder"))) != 0
+	})
+	hide := objc.NewIMP(func(owner objc.ID, _ objc.SEL) bool {
+		v := lookup(owner)
+		if v == nil {
+			return true
+		}
+		v.resetting = true
+		ok := byte(v.editor.Send(iosInputSel("resignFirstResponder"))) != 0
+		v.reset()
+		return ok
+	})
+	focused := objc.NewIMP(func(owner objc.ID, _ objc.SEL) bool {
+		v := lookup(owner)
+		return v != nil && byte(v.editor.Send(iosInputSel("isFirstResponder"))) != 0
+	})
+	for _, method := range []struct {
+		name string
+		imp  objc.IMP
+	}{{"becomeFirstResponder", show}, {"resignFirstResponder", hide}, {"isFirstResponder", focused}} {
+		if !addMethod(gio, iosInputSel(method.name), method.imp, "B@:") {
+			panic("mirage: incompatible Keel iOS responder: " + method.name)
+		}
+	}
+}

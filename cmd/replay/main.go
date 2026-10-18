@@ -19,7 +19,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/dyike/mirage/rfb"
+	"github.com/dyike/mirage/internal/rfb"
 )
 
 func main() {

@@ -11,8 +11,8 @@ import (
 
 	"github.com/pion/rtp"
 
-	"github.com/dyike/mirage/audio"
-	"github.com/dyike/mirage/video"
+	"github.com/dyike/mirage/internal/audio"
+	"github.com/dyike/mirage/internal/video"
 )
 
 // Client side of the high-performance mode's negotiation (see

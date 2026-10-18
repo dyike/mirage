@@ -1,0 +1,364 @@
+package ui
+
+import (
+	"fmt"
+	"image"
+	"image/color"
+	"runtime"
+	"time"
+
+	"github.com/dyike/keel/ui/core"
+	"github.com/dyike/keel/ui/el"
+	"github.com/dyike/keel/ui/kit"
+	"github.com/dyike/keel/ui/theme"
+
+	"github.com/dyike/mirage/internal/connection"
+	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/internal/session"
+)
+
+// session is one open connection: the remote screen, full bleed, with a
+// floating toolbar, its panels and the special-key bar.
+type sessionView struct {
+	a      *App
+	conn   connection.Profile
+	client *session.Client
+	screen *screen
+	cancel func()
+
+	connecting bool
+	name       string
+	size       image.Point
+	layout     *rfb.DisplayLayout
+	started    time.Time
+
+	rateFrames int
+	rateAt     time.Time
+	rate       float64
+
+	panel       string // "", "display", "more"
+	serverScale bool
+	hideBar     bool
+	showFn      bool
+	password    string
+	next        *connection.Profile
+	notice      string
+}
+
+func (s *sessionView) Render(cx *el.Context) el.Element {
+	root := el.Div().Grow().Bg(color.NRGBA{A: 255}).TextColor(colOnChrome)
+	if s.connecting {
+		return root.Center().Gap(16).Child(
+			kit.Spinner().Render(cx),
+			el.Text("正在连接 "+s.conn.Title()+"…").TextSize(15),
+			el.Div().ID("cancel-connect").Px(18).H(el.Dp(40)).Rounded(10).Bg(colChromeKey).Center().CursorPointer().
+				Name("取消").OnClick(s.a.disconnect).Child(el.Text("取消").TextSize(15)),
+		)
+	}
+	if now := time.Now(); now.Sub(s.rateAt) >= time.Second {
+		n := s.screen.stats()
+		s.rate = float64(n-s.rateFrames) / now.Sub(s.rateAt).Seconds()
+		s.rateFrames, s.rateAt = n, now
+	}
+	root.Child(el.Widget(s.screen).Grow())
+	if s.hideBar {
+		root.Child(el.Div().Absolute().Top(6).Left(0).Right(0).Row().Justify(el.Center).Child(
+			el.Div().ID("show-bar").W(el.Dp(64)).H(el.Dp(20)).Center().CursorPointer().Name("显示工具栏").
+				OnClick(func() { s.hideBar = false }).
+				Child(el.Div().W(el.Dp(40)).H(el.Dp(5)).Rounded(3).Bg(theme.RGB(0x8A8D93)))))
+	} else {
+		root.Child(el.Div().Absolute().Top(12).Left(0).Right(0).Row().Justify(el.Center).Child(s.toolbar(cx)))
+	}
+	if s.screen.keyboard {
+		root.Child(el.Div().Absolute().Bottom(0).Left(0).Right(0).Child(s.keyBar(cx)))
+	} else if s.hintVisible() {
+		root.Child(el.Div().Absolute().Bottom(28).Left(0).Right(0).Row().Justify(el.Center).Child(s.hint()))
+	}
+	if s.notice != "" {
+		width, _ := cx.ViewportSize()
+		root.Child(el.Div().Absolute().Top(80).Left(0).Right(0).Row().Justify(el.Center).Child(
+			el.Div().Row().MaxW(el.Dp(width-24)).P(12).Gap(12).Rounded(10).Bg(colChrome).Child(el.Text(s.notice).TextSize(13), el.Div().Size(el.Dp(24)).Center().CursorPointer().Name("关闭会话提示").OnClick(func() { s.notice = "" }).Child(icon(cx, "close", 14, colOnChrome))),
+		))
+	}
+	switch s.panel {
+	case "display":
+		cx.Overlay("display", el.Anchored("tb-display", s.displayPanel(cx)).Placement(el.Bottom, el.Center).
+			Offset(10).OnDismiss(func() { s.panel = "" }))
+	case "more":
+		cx.Overlay("more", el.Anchored("tb-more", s.moreMenu()).Placement(el.Bottom, el.End).
+			Offset(10).OnDismiss(func() { s.panel = "" }))
+	}
+	return root
+}
+
+// tool is a 44 dp toolbar button.
+func (s *sessionView) tool(cx *el.Context, id, name, ic string, on bool, fn func()) el.Element {
+	b := el.Div().ID(id).Size(el.Dp(44)).Rounded(11).Center().CursorPointer().Name(name).Selected(on).OnClick(fn).
+		Child(icon(cx, ic, 22, colOnChrome))
+	if on {
+		b.Bg(colChromeHi)
+	}
+	return b
+}
+
+func (s *sessionView) toolbar(cx *el.Context) el.Element {
+	divider := func() el.Element { return el.Div().W(el.Dp(1)).H(el.Dp(26)).Mx(6).Bg(theme.RGB(0x3A3C41)) }
+	stats := fmt.Sprintf("%d×%d · %.0f fps", s.size.X, s.size.Y, s.rate)
+	trackpad := s.screen.mode == modeTrackpad
+	bar := el.Div().Row().H(el.Dp(56)).Px(6).Gap(2).Rounded(16).Bg(colChrome).Border(1, theme.RGB(0x2E3034)).Shadow(theme.ElevationLg).Child(
+		s.tool(cx, "tb-close", "断开连接", "close", false, s.a.disconnect),
+	)
+	width, _ := cx.ViewportSize()
+	if width >= 620 {
+		bar.Child(divider(), el.Div().Px(8).W(el.Dp(180)).Gap(1).Child(
+			el.Text(s.conn.Title()).TextSize(14).Medium().MaxLines(1),
+			el.Div().Row().Gap(5).Child(
+				el.Div().Size(el.Dp(6)).Rounded(3).Bg(theme.RGB(0x4CC27A)),
+				el.Text(stats).TextSize(11).Mono().TextColor(colChromeDim),
+			),
+		), divider())
+	}
+	return bar.Child(
+		s.tool(cx, "tb-keyboard", "键盘", "keyboard", s.screen.keyboard, func() { s.panel = ""; s.screen.setKeyboard(!s.screen.keyboard) }),
+		el.Div().Row().P(2).Mx(4).Rounded(11).Bg(theme.RGB(0x26282C)).Child(
+			s.tool(cx, "tb-trackpad", "触控板模式", "trackpad", trackpad, func() { s.screen.setMode(modeTrackpad) }),
+			s.tool(cx, "tb-touch", "直接触控", "hand", !trackpad, func() { s.screen.setMode(modeTouch) }),
+		),
+		s.tool(cx, "tb-display", "显示与画质", "monitor", s.panel == "display", func() { s.toggle("display") }),
+		s.tool(cx, "tb-more", "更多", "more", s.panel == "more", func() { s.toggle("more") }),
+	)
+}
+
+func (s *sessionView) toggle(p string) {
+	if s.panel == p {
+		s.panel = ""
+	} else {
+		if s.screen.keyboard {
+			s.screen.setKeyboard(false)
+		}
+		s.panel = p
+	}
+}
+
+func (s *sessionView) displayPanel(cx *el.Context) el.Element {
+	label := func(t string) el.Element { return el.Text(t).TextSize(12).TextColor(colChromeDim) }
+	width, height := cx.ViewportSize()
+	panel := el.Div().W(el.Dp(min(380, width-24))).MaxH(el.Dp(height-100)).ScrollY().P(18).Gap(18).Rounded(16).Bg(theme.RGB(0x1E1F23)).Border(1, theme.RGB(0x34363B)).
+		TextColor(colOnChrome).Shadow(theme.ElevationLg).Child(el.Text("显示").TextSize(16).Bold())
+	choices := func(title string, options [][2]string, selected string, change func(string)) el.Element {
+		row := el.Div().Grid(len(options)).Gap(3).P(3).Rounded(10).Bg(colChromeKey)
+		for _, option := range options {
+			button := el.Div().ID("display-" + title + "-" + option[0]).H(el.Dp(38)).Rounded(8).Center().CursorPointer().Name(option[1]).Selected(selected == option[0]).Disabled(s.next != nil).OnClick(func() { change(option[0]) }).Child(el.Text(option[1]).TextSize(14))
+			if selected == option[0] {
+				button.Bg(colChromeHi)
+			}
+			row.Child(button)
+		}
+		return el.Div().Gap(8).Child(label(title), row)
+	}
+	panel.Child(choices("画质", [][2]string{{connection.QualityAuto, "自动"}, {connection.QualitySmooth, "流畅"}, {connection.QualityClear, "清晰"}}, s.conn.Quality, s.changeQuality),
+		el.Text("更改画质会重新连接。自动优先使用高性能模式；流畅降低色深；清晰使用无损画面。").TextSize(12).TextColor(colChromeDim).LineHeight(1.5),
+		choices("缩放", [][2]string{{"0", "适应屏幕"}, {"1", "填满"}, {"2", "1:1 像素"}}, fmt.Sprint(s.screen.viewMode), func(value string) {
+			mode := displayFit
+			if value == "1" {
+				mode = displayFill
+			}
+			if value == "2" {
+				mode = displayPixels
+			}
+			s.screen.setDisplayMode(mode)
+		}),
+	)
+	if s.client != nil && s.conn.Proto == connection.ProtocolMac {
+		sw := kit.Switch("", s.serverScale).Color(colOnline).OnChange(func(on bool) {
+			s.serverScale = on
+			f := 1.0
+			if on {
+				f = 0.5
+			}
+			if c := s.client; c != nil {
+				go func() {
+					if err := c.SetServerScale(f); err != nil {
+						s.report("服务器缩放失败：" + err.Error())
+						core.Update(func() { s.serverScale = !on })
+					}
+				}()
+			}
+		})
+		panel.Child(el.Div().Row().Gap(12).Child(
+			el.Div().Grow().Gap(2).Child(
+				el.Text("服务器端缩放").TextSize(14).Medium(),
+				el.Text("先在 Mac 上缩小一半再传输，更流畅、流量约为 1/4").TextSize(12).TextColor(colChromeDim).LineHeight(1.4),
+			),
+			sw.Render(cx),
+		))
+	}
+	if s.notice != "" {
+		panel.Child(el.Text(s.notice).TextSize(12).TextColor(colChromeDim))
+	}
+	if l := s.layout; l != nil && len(l.Displays) > 1 {
+		chips := el.Div().Row().Wrap().Gap(8)
+		chip := func(id uint32, name string) {
+			on := l.Current == id
+			b := el.Div().ID(fmt.Sprint("disp-", id)).H(el.Dp(40)).Px(12).Rounded(10).Center().CursorPointer().
+				Border(1, theme.RGB(0x3A3D44)).Name(name).Selected(on).
+				OnClick(func() {
+					if c := s.client; c != nil {
+						go func() {
+							if err := c.SelectDisplay(id); err != nil {
+								s.report("切换显示器失败：" + err.Error())
+							}
+						}()
+					}
+				}).Child(el.Text(name).TextSize(13))
+			if on {
+				b.Bg(theme.RGB(0x3A3D44)).Border(1, theme.RGB(0x8DB8FF))
+			}
+			chips.Child(b)
+		}
+		for i, d := range l.Displays {
+			name := fmt.Sprintf("显示器 %d", i+1)
+			if d.Main {
+				name = "主显示器"
+			}
+			chip(d.ID, name)
+		}
+		chip(rfb.AllDisplays, "全部")
+		panel.Child(el.Div().Gap(8).Child(label("远端显示器"), chips))
+	}
+	mode := "RFB 画面"
+	if s.screen.video {
+		mode = "高性能模式（HEVC）"
+	}
+	return panel.Child(el.Div().Gap(4).Pt(4).Child(
+		el.Div().H(el.Dp(1)).Bg(theme.RGB(0x2E3034)),
+		el.Text(fmt.Sprintf("%d×%d · %s · %.0f fps", s.size.X, s.size.Y, mode, s.rate)).TextSize(11).Mono().TextColor(colChromeDim).Pt(8),
+	))
+}
+
+func (s *sessionView) moreMenu() el.Element {
+	row := func(id, label string, fn func()) el.Element {
+		return el.Div().ID(id).H(el.Dp(44)).Px(16).Row().CursorPointer().Name(label).
+			Hover(func(st *el.Style) { st.Bg(theme.RGB(0x2A2C30)) }).
+			OnClick(func() { s.panel = ""; fn() }).Child(el.Text(label).TextSize(15))
+	}
+	return el.Div().W(el.Dp(220)).Py(6).Rounded(12).Bg(theme.RGB(0x1E1F23)).Border(1, theme.RGB(0x34363B)).
+		TextColor(colOnChrome).Shadow(theme.ElevationLg).Child(
+		row("more-refresh", "刷新画面", func() {
+			if c := s.client; c != nil {
+				go func() {
+					if err := c.Refresh(); err != nil {
+						s.report("刷新失败：" + err.Error())
+					}
+				}()
+			}
+		}),
+		row("more-hide", "隐藏工具栏", func() { s.hideBar = true }),
+		row("more-disconnect", "断开连接", s.a.disconnect),
+	)
+}
+
+// keyBar is the row of keys a touch keyboard lacks. Modifiers latch until
+// the next key.
+func (s *sessionView) keyBar(cx *el.Context) el.Element {
+	bar := el.Div().Row().H(el.Dp(58)).Px(10).Gap(6).Bg(colChrome).Border(1, theme.RGB(0x2E3034))
+	key := func(id, label string, sym uint32, mod bool) {
+		latched := mod && s.screen.latched(sym)
+		bg, fg, border := colChromeKey, colOnChrome, theme.RGB(0x34363B)
+		if latched {
+			bg, fg, border = theme.RGB(0xE9EEF8), theme.RGB(0x14305E), theme.RGB(0xE9EEF8)
+		}
+		bar.Child(el.Div().ID(id).Focusable(false).NoShrink().MinW(el.Dp(48)).H(el.Dp(44)).Px(10).Rounded(9).Bg(bg).Border(1, border).
+			TextColor(fg).Center().CursorPointer().Name(label).Selected(latched).
+			OnClick(func() {
+				s.screen.focusKeyboard()
+				if mod {
+					s.screen.toggleLatch(sym)
+				} else {
+					s.screen.tap(sym)
+				}
+			}).Child(el.Text(label).TextSize(14).Medium()))
+	}
+	sep := func() { bar.Child(el.Div().W(el.Dp(1)).H(el.Dp(26)).Mx(4).Bg(theme.RGB(0x3A3C41))) }
+	mac := s.conn.Proto == connection.ProtocolMac
+	key("k-esc", "esc", rfb.XKEscape, false)
+	key("k-tab", "tab", rfb.XKTab, false)
+	sep()
+	if mac {
+		key("k-ctrl", "⌃", rfb.XKControlL, true)
+		key("k-alt", "⌥", rfb.XKAltL, true)
+		key("k-cmd", "⌘", rfb.XKSuperL, true)
+		key("k-shift", "⇧", rfb.XKShiftL, true)
+	} else {
+		key("k-ctrl", "Ctrl", rfb.XKControlL, true)
+		key("k-alt", "Alt", rfb.XKAltL, true)
+		key("k-cmd", "Super", rfb.XKSuperL, true)
+		key("k-shift", "Shift", rfb.XKShiftL, true)
+	}
+	sep()
+	key("k-left", "←", rfb.XKLeft, false)
+	key("k-up", "↑", rfb.XKUp, false)
+	key("k-down", "↓", rfb.XKDown, false)
+	key("k-right", "→", rfb.XKRight, false)
+	sep()
+	bar.Child(el.Div().ID("k-fn").Focusable(false).NoShrink().MinW(el.Dp(48)).H(el.Dp(44)).Rounded(9).Bg(colChromeKey).Center().CursorPointer().Name("F1 到 F12").Selected(s.showFn).OnClick(func() { s.screen.focusKeyboard(); s.showFn = !s.showFn }).Child(el.Text("fn").TextSize(14)))
+	bar.Child(el.Div().Grow())
+	bar.Child(el.Div().ID("k-hide").NoShrink().Size(el.Dp(44)).Center().CursorPointer().Name("收起键盘").
+		OnClick(func() { s.screen.setKeyboard(false) }).Child(icon(cx, "hidekbd", 22, colOnChrome)))
+	column := el.Div()
+	if s.showFn {
+		functions := el.Div().Row().Gap(6).P(10).Bg(colChrome)
+		for index := range 12 {
+			functions.Child(el.Div().ID(fmt.Sprint("function-", index)).Focusable(false).NoShrink().MinW(el.Dp(48)).H(el.Dp(44)).Rounded(9).Bg(colChromeKey).Center().CursorPointer().Name(fmt.Sprint("F", index+1)).OnClick(func() { s.screen.focusKeyboard(); s.screen.tap(rfb.XKF1 + uint32(index)) }).Child(el.Text(fmt.Sprint("F", index+1)).TextSize(14)))
+		}
+		column.Child(el.Div().ScrollX().Child(functions))
+	}
+	return column.Child(el.Div().ScrollX().Child(bar))
+}
+
+// hintVisible shows the gesture hint for the first seconds of a session on
+// a touch device.
+func (s *sessionView) hintVisible() bool {
+	return runtime.GOOS == "ios" && time.Since(s.started) < 6*time.Second
+}
+
+func (s *sessionView) hint() el.Element {
+	title, items := "触控板模式", [][2]string{{"单指滑动", "移动指针"}, {"轻点", "单击"}, {"双指轻点", "右键"}, {"双指滑动", "滚动"}, {"轻点后按住", "拖动"}}
+	if s.screen.mode == modeTouch {
+		title, items = "直接触控", [][2]string{{"轻点", "在手指处单击"}, {"长按", "右键"}, {"双指捏合", "放大画面"}, {"双指滑动", "平移或滚动"}}
+	}
+	row := el.Div().Row().Gap(14).Px(18).Py(10).Rounded(14).Bg(colChrome).Border(1, theme.RGB(0x2E3034)).
+		Child(el.Text(title).TextSize(13).Bold())
+	for _, it := range items {
+		row.Child(el.Div().Row().Gap(4).Child(el.Text(it[0]).TextSize(13).Medium(), el.Text(it[1]).TextSize(13).TextColor(colChromeDim)))
+	}
+	return row
+}
+
+func (s *sessionView) report(message string) {
+	core.Update(func() {
+		if s.a.sess == s {
+			s.notice = message
+		}
+	})
+}
+
+func (s *sessionView) changeQuality(quality string) {
+	if quality == s.conn.Quality || s.next != nil || s.client == nil {
+		return
+	}
+	profile := s.conn
+	if saved, ok := s.a.store.Get(profile.ID); ok {
+		profile = saved
+	}
+	profile.Quality = quality
+	var err error
+	profile, err = s.a.store.Put(profile)
+	if err != nil {
+		s.notice = "保存画质失败：" + err.Error()
+		return
+	}
+	s.next = &profile
+	s.notice = "正在切换画质…"
+	go s.client.Close()
+}

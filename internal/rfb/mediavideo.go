@@ -8,7 +8,7 @@ import (
 
 	"github.com/pion/rtp"
 
-	"github.com/dyike/mirage/video"
+	"github.com/dyike/mirage/internal/video"
 )
 
 // The video leg carries HEVC (payload type 100) or H.264 (123) in the

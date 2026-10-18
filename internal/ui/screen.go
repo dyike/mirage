@@ -1,9 +1,10 @@
-package main
+package ui
 
 import (
 	"image"
 	"io"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,8 +21,9 @@ import (
 	"github.com/dyike/keel/gio/unit"
 	"github.com/dyike/keel/ui/core"
 
-	"github.com/dyike/mirage/rfb"
-	"github.com/dyike/mirage/video"
+	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/internal/session"
+	"github.com/dyike/mirage/internal/video"
 )
 
 // tileSize is the side of one texture. Smaller tiles upload less when a
@@ -39,17 +41,18 @@ const tileSize = 256
 // just those areas while rendering the same frame. Tile images are written
 // only in drain, before Gio reads them in that frame, so nothing races.
 type screen struct {
-	// fbLock is rfb.Config.FramebufferLock: held by the decoder while it
+	// fbLock is session.Callbacks.FramebufferLock: held by the decoder while it
 	// writes pixels, and by drain while it copies them out.
 	fbLock sync.Mutex
 
-	mu     sync.Mutex
-	fb     *rfb.Framebuffer  // guarded by mu; pixels by fbLock
-	w, h   int               // remote size as of the last commit, guarded by mu
-	gen    int               // bumped on resize, guarded by mu
-	dirty  []image.Rectangle // per tile, framebuffer coordinates, guarded by mu
-	posted bool              // a drain is queued, guarded by mu
-	frames int               // updates committed, guarded by mu
+	mu        sync.Mutex
+	fb        *rfb.Framebuffer  // guarded by mu; pixels by fbLock
+	w, h      int               // remote size as of the last commit, guarded by mu
+	gen       int               // bumped on resize, guarded by mu
+	dirty     []image.Rectangle // per tile, framebuffer coordinates, guarded by mu
+	posted    bool              // a drain is queued, guarded by mu
+	frames    int               // updates committed, guarded by mu
+	lastVideo bool
 
 	// The media stream's pictures, drawn from the decoder's IOSurface. The
 	// last three buffers stay retained, as paint.Surface requires; vids and
@@ -68,12 +71,16 @@ type screen struct {
 	tiles    []tileImage
 	spare    []image.Rectangle // drain's copy of dirty, reused
 
-	input    *inputSender
+	input    inputSink
 	keys     keyState
 	buttons  uint8
 	scroll   f32.Point
 	origin   f32.Point
 	scale    float32
+	viewMode displayMode
+	zoom     float32
+	pan      f32.Point
+	viewSize image.Point
 	lastSent image.Point
 
 	// Local cursor, from the Cursor pseudo-encoding.
@@ -83,10 +90,20 @@ type screen struct {
 	pointerIn bool
 	pointerAt f32.Point
 
+	// Touch input and the on-screen keyboard (touch.go).
+	mode       pointerMode
+	touch      touchState
+	keyboard   bool // the on-screen keyboard should be up
+	kbdPending bool // keyboard state changed; applied in Layout
+	refocusing bool
+	textEvents bool
+	latch      map[uint32]bool
+
 	// Clipboard. lastClip is the text most recently exchanged in either
 	// direction, so a value is not echoed back to where it came from.
-	clipOut  *string // remote text waiting to be written locally
-	lastClip string
+	clipOut   *string // remote text waiting to be written locally
+	lastClip  string
+	clipboard bool
 }
 
 type tileImage struct {
@@ -97,7 +114,7 @@ type tileImage struct {
 
 // newScreen makes a screen; connect it to a client with attach before Run.
 func newScreen() *screen {
-	s := &screen{}
+	s := &screen{clipboard: true, textEvents: runtime.GOOS == "ios" || runtime.GOOS == "android"}
 	s.surfOp = paint.NewSurfaceOp(&s.surf)
 	return s
 }
@@ -110,6 +127,7 @@ func (s *screen) videoFrame(f video.Frame) {
 	s.vids = [3]uintptr{f.Buffer, s.vids[0], s.vids[1]}
 	s.surf.Set(f.Surface, image.Pt(f.W, f.H))
 	s.vidW, s.vidH = f.W, f.H
+	s.lastVideo = true
 	s.frames++
 	post := !s.vidPosted
 	s.vidPosted = true
@@ -129,7 +147,7 @@ func (s *screen) showVideo() {
 	s.video, s.uiW, s.uiH = true, w, h
 }
 
-func (s *screen) attach(c *rfb.Client) { s.input = newInputSender(c) }
+func (s *screen) attach(c *session.Client) { s.input = c.Input }
 
 // commit runs on the RFB reader goroutine after each FramebufferUpdate. It
 // only records the changed areas per tile, so it is cheap and never waits
@@ -138,6 +156,7 @@ func (s *screen) commit(fb *rfb.Framebuffer, dirty []image.Rectangle) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.fb = fb
+	s.lastVideo = false
 	cols := (fb.W + tileSize - 1) / tileSize
 	rows := (fb.H + tileSize - 1) / tileSize
 	if fb.W != s.w || fb.H != s.h {
@@ -259,13 +278,7 @@ func (s *screen) remoteClipboard(text string) {
 // enlarged, so a small remote screen stays sharp) and handles input.
 func (s *screen) Layout(gtx core.C) core.D {
 	size := gtx.Constraints.Max
-	s.scale = 0
-	if s.uiW > 0 && s.uiH > 0 {
-		s.scale = min(1, float32(size.X)/float32(s.uiW), float32(size.Y)/float32(s.uiH))
-		s.origin = f32.Pt(
-			float32(int((float32(size.X)-float32(s.uiW)*s.scale)/2)),
-			float32(int((float32(size.Y)-float32(s.uiH)*s.scale)/2)))
-	}
+	s.transform(size)
 	// el also calls Layout to measure, with input disabled: commands there
 	// are dropped, so wait for the painting pass.
 	if s.clipOut != nil && gtx.Source.Enabled() {
@@ -282,6 +295,7 @@ func (s *screen) Layout(gtx core.C) core.D {
 		pointer.CursorCrosshair.Add(gtx.Ops)
 	}
 	s.handleInput(gtx)
+	s.applyKeyboard(gtx)
 	s.draw(gtx)
 	s.drawCursor(gtx)
 	area.Pop()
@@ -365,7 +379,7 @@ func (s *screen) handleInput(gtx core.C) {
 		ev, ok := gtx.Event(
 			pointer.Filter{
 				Target:  s,
-				Kinds:   pointer.Press | pointer.Release | pointer.Move | pointer.Drag | pointer.Scroll | pointer.Enter | pointer.Leave,
+				Kinds:   pointer.Press | pointer.Release | pointer.Move | pointer.Drag | pointer.Scroll | pointer.Enter | pointer.Leave | pointer.Cancel,
 				ScrollX: pointer.ScrollRange{Min: -1e6, Max: 1e6},
 				ScrollY: pointer.ScrollRange{Min: -1e6, Max: 1e6},
 			},
@@ -380,11 +394,22 @@ func (s *screen) handleInput(gtx core.C) {
 		}
 		switch ev := ev.(type) {
 		case pointer.Event:
-			s.pointer(gtx, ev)
+			if ev.Source == pointer.Touch {
+				s.touchEvent(gtx, ev)
+			} else {
+				s.pointer(gtx, ev)
+			}
+		case key.EditEvent:
+			if s.textEvents {
+				s.typeText(ev.Text)
+			}
 		case key.FocusEvent:
 			if ev.Focus {
-				gtx.Execute(clipboard.ReadCmd{Tag: s})
-			} else {
+				s.refocusing = false
+				if s.clipboard {
+					gtx.Execute(clipboard.ReadCmd{Tag: s})
+				}
+			} else if !s.refocusing {
 				s.releaseAll()
 			}
 		case key.Event:
@@ -400,6 +425,9 @@ func (s *screen) handleInput(gtx core.C) {
 func (s *screen) localClipboard(ev transfer.DataEvent) {
 	r := ev.Open()
 	defer r.Close()
+	if !s.clipboard {
+		return
+	}
 	b, err := io.ReadAll(io.LimitReader(r, 1<<20))
 	if err != nil {
 		return
@@ -412,7 +440,7 @@ func (s *screen) localClipboard(ev transfer.DataEvent) {
 		return
 	}
 	s.lastClip = text
-	s.input.cutText(text)
+	s.input.CutText(text)
 }
 
 func latin1(s string) bool {
@@ -440,7 +468,9 @@ func (s *screen) pointer(gtx core.C, ev pointer.Event) {
 		// Clicking back into the window is when a viewer usually brings
 		// text copied elsewhere, so offer the local clipboard then.
 		gtx.Execute(key.FocusCmd{Tag: s})
-		gtx.Execute(clipboard.ReadCmd{Tag: s})
+		if s.clipboard {
+			gtx.Execute(clipboard.ReadCmd{Tag: s})
+		}
 		s.buttons = buttonMask(ev.Buttons)
 	case pointer.Release:
 		s.buttons = buttonMask(ev.Buttons)
@@ -454,7 +484,7 @@ func (s *screen) pointer(gtx core.C, ev pointer.Event) {
 		}
 	}
 	s.lastSent = pos
-	s.input.pointer(s.buttons, pos, ev.Kind == pointer.Move || ev.Kind == pointer.Drag)
+	s.input.Pointer(s.buttons, pos, ev.Kind == pointer.Move || ev.Kind == pointer.Drag)
 }
 
 func buttonMask(b pointer.Buttons) uint8 {
@@ -484,16 +514,17 @@ var scrollStep = func() float32 {
 // wheel turns smooth scroll deltas into RFB wheel clicks: one click per
 // scrollStep of accumulated distance, keeping the remainder for later.
 func (s *screen) wheel(gtx core.C, d f32.Point, pos image.Point) {
-	if s.input.c.SmoothScroll() && s.scale > 0 {
+	if s.input.SmoothScroll() && s.scale > 0 {
 		// One native scroll gesture per event, in remote pixels.
-		s.input.scroll(pos, d.Mul(1/s.scale))
+		delta := d.Mul(1 / s.scale)
+		s.input.Scroll(pos, delta.X, delta.Y)
 		return
 	}
 	step := float32(max(1, gtx.Dp(unit.Dp(scrollStep)))) // never 0: the loops below need progress
 	s.scroll = s.scroll.Add(d)
 	click := func(bit uint8) {
-		s.input.pointer(s.buttons|bit, pos, false)
-		s.input.pointer(s.buttons, pos, false)
+		s.input.Pointer(s.buttons|bit, pos, false)
+		s.input.Pointer(s.buttons, pos, false)
 	}
 	for ; s.scroll.Y >= step; s.scroll.Y -= step {
 		click(rfb.ButtonWheelDown)
@@ -513,16 +544,48 @@ func (s *screen) key(ev key.Event) {
 	down := ev.State == key.Press
 	sym, ok := s.keys.keysym(ev, down)
 	if ok {
-		s.input.key(sym, down)
+		s.input.Key(sym, down)
 	}
 }
 
 // releaseAll lifts every key we pressed, so losing focus mid-chord does not
 // leave a modifier stuck on the remote machine.
 func (s *screen) releaseAll() {
-	for _, sym := range s.keys.releaseAll() {
-		s.input.key(sym, false)
+	s.cancelTouch()
+	if s.buttons != 0 {
+		s.input.Pointer(0, s.lastSent, false)
+		s.buttons = 0
 	}
+	s.releaseLatched()
+	for _, sym := range s.keys.releaseAll() {
+		s.input.Key(sym, false)
+	}
+}
+
+func (s *screen) snapshot() image.Image {
+	s.mu.Lock()
+	buffer := s.vids[0]
+	if !s.lastVideo {
+		buffer = 0
+	}
+	video.RetainBuffer(buffer)
+	s.mu.Unlock()
+	if buffer != 0 {
+		defer video.ReleaseBuffer(buffer)
+		if img := video.Snapshot(buffer); img != nil {
+			return img
+		}
+	}
+	s.fbLock.Lock()
+	defer s.fbLock.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.fb == nil || s.fb.Bounds().Empty() {
+		return nil
+	}
+	img := image.NewRGBA(s.fb.Bounds())
+	copyRect(img, s.fb, img.Bounds(), img.Bounds().Min)
+	return img
 }
 
 // stats returns committed update count; the toolbar shows it as a rate.
@@ -534,7 +597,7 @@ func (s *screen) stats() int {
 
 func (s *screen) close() {
 	if s.input != nil {
-		s.input.close()
+		s.input.Close()
 	}
 	// The client has stopped, so no more pictures arrive; the surface goes
 	// unused once the UI stops drawing this screen.

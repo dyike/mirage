@@ -16,7 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/dyike/mirage/video"
+	"github.com/dyike/mirage/internal/video"
 )
 
 var be = binary.BigEndian

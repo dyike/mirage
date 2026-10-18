@@ -1,0 +1,69 @@
+# Mirage
+
+Mirage 是纯 Go 原生远程桌面客户端，界面使用 Keel，支持 macOS 屏幕共享和 VNC。Windows RDP 目前只支持保存配置，尚未接入协议实现。
+
+## 代码组织
+
+这是应用程序，不是供其他项目导入的 SDK。实现包全部放在 `internal` 中，由 Go 的导入规则限制模块外访问；可执行入口放在 `cmd` 下。这个边界参考 [Go 官方模块布局建议](https://go.dev/doc/modules/layout)，包名按实际职责选择，参考 [Google Go 包命名规范](https://google.github.io/styleguide/go/decisions#package-names)，不是套用一份“Google 统一目录模板”。
+
+```text
+cmd/
+  mirage/main.go             原生应用入口
+  probe/main.go              协议诊断入口
+  replay/main.go             录制流重放入口
+  fakevnc/main.go            本地测试服务器
+internal/
+  app/                       参数解析、依赖组装、窗口生命周期
+  ui/                        原生页面、弹窗、画面渲染、键盘和触控
+  connection/                连接档案、协议与画质选项、连接 ID
+  session/                   建连、会话配置、异步输入发送
+  store/                     连接档案、偏好和缩略图持久化
+  credentials/               系统凭据存储
+  discovery/                 Bonjour / mDNS 设备发现
+  rfb/                       RFB 握手、认证、编码和 Apple 协议扩展
+  audio/                     音频播放
+  video/                     硬件视频解码、帧和缓冲区生命周期
+  probe/                     诊断命令的共享实现
+keel.json                    打包入口为 ./cmd/mirage
+```
+
+没有 `backend` 总包，也不建立 `model`、`common`、`utils` 之类的杂物包。存储、凭据、发现和会话不再共享一个包的私有变量或依赖。测试随对应职责包放置。
+
+## 依赖规则
+
+- `app` 是组装点，创建存储和凭据服务，注入 `ui.New`，再启动界面生命周期；UI 构造函数不自行打开默认存储、创建系统凭据服务或启动网络扫描。
+- `ui` 负责界面和原生事件转换，通过 `session.Client` 操作会话。输入接收接口 `inputSink` 定义在使用它的 UI 包；`session.Input` 提供实际发送队列。
+- `session` 依赖连接档案、RFB 和视频帧 API，不依赖 UI、持久化、凭据或设备发现。
+- `store` 和 `discovery` 只依赖连接档案；`credentials` 不依赖其他应用实现包。
+- `rfb` 依赖音视频实现，不依赖会话管理、存储或 UI；`connection`、`audio`、`video` 不反向依赖上层。
+
+UI 可以读取 RFB 帧缓存、显示器信息、认证错误和按键常量，但不能调用 RFB 建连接口、创建协议客户端或构造协议配置。原先为隐藏导入而设置的帧类型别名和按键常量转发已移除；数据适配不等于把握手、鉴权和报文编码写进 UI。
+
+## 线程与画面
+
+网络回调在工作线程执行；UI 通过 `core.Update` 在帧锁内更新状态。共享帧缓存继续使用读写双方约定的锁，硬件视频继续通过原生缓冲区绘制。此次结构调整不增加图像序列化或帧拷贝。
+
+## 开发与测试
+
+```sh
+go run ./cmd/mirage
+go run ./cmd/mirage -host studio.local:5900 -user tester
+go test ./internal/ui
+go test -race ./...
+go vet ./...
+go build -o bin/mirage ./cmd/mirage
+```
+
+不引入 UI 的核心包可以单独构建：
+
+```sh
+CGO_ENABLED=0 go build ./internal/connection ./internal/session ./internal/store ./internal/credentials ./internal/discovery ./internal/rfb ./internal/audio ./internal/video
+```
+
+以上无 UI 构建已在 macOS 验证。现有媒体传输使用 Darwin 的 `syscall.SO_REUSEPORT`，Windows 和 Linux 交叉编译仍有兼容问题；此次整理不修改这部分协议行为。
+
+当前使用已发布的 Keel v0.3.5，不依赖相邻目录中的本地源码。更新依赖版本后运行 `go mod tidy`，并一并提交 `go.mod` 和 `go.sum`；打包使用 `keel build`。
+
+## 数据兼容
+
+连接记录仍保存在 `os.UserConfigDir()/Mirage`，JSON 字段和连接 ID 格式不变；密码不写入连接 JSON。macOS 钥匙串服务标识保持为 `com.dyike.mirage`，此次整理不迁移用户数据。命令行参数、`-probe`、`-exec` 和 `MIRAGE_*` 诊断开关保持不变。

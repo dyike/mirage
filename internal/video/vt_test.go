@@ -159,7 +159,7 @@ func encodeOnly(b *testing.B, c Codec, w, h, frames int) ([]byte, error) {
 // TestSurfaceFrames: frames carry an IOSurface a renderer can draw, and
 // without CPU frames no pixels are mapped.
 func TestSurfaceFrames(t *testing.T) {
-	stream, _ := encode(t, HEVC, 320, 240, 2)
+	stream, reference := encode(t, HEVC, 320, 240, 2)
 	var held []uintptr
 	d, err := NewDecoder(HEVC, func(f Frame) {
 		if f.Surface == 0 || f.Buffer == 0 || f.Pix != nil {
@@ -181,7 +181,25 @@ func TestSurfaceFrames(t *testing.T) {
 	if len(held) != 2 {
 		t.Fatalf("%d frames", len(held))
 	}
-	for _, b := range held {
-		ReleaseBuffer(b)
+	for frameIndex, buffer := range held {
+		img := Snapshot(buffer)
+		ReleaseBuffer(buffer)
+		if img == nil || img.Bounds().Dx() != 320 || img.Bounds().Dy() != 240 {
+			t.Fatalf("invalid snapshot for frame %d", frameIndex)
+		}
+		want := reference[frameIndex*320*240*4:][:320*240*4]
+		var totalDifference int
+		for pixel := 0; pixel < len(want); pixel += 4 {
+			for channel := range 3 {
+				difference := int(img.Pix[pixel+channel]) - int(want[pixel+2-channel])
+				totalDifference += max(difference, -difference)
+			}
+			if img.Pix[pixel+3] != 255 {
+				t.Fatal("snapshot is not opaque")
+			}
+		}
+		if average := float64(totalDifference) / (320 * 240 * 3); average > 3 {
+			t.Errorf("snapshot color difference %.2f", average)
+		}
 	}
 }

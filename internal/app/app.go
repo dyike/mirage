@@ -1,5 +1,5 @@
 // Mirage is a remote desktop client for macOS Screen Sharing and VNC.
-package main
+package app
 
 import (
 	"flag"
@@ -9,10 +9,13 @@ import (
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/keel/ui/window"
 
+	"github.com/dyike/mirage/internal/credentials"
 	"github.com/dyike/mirage/internal/probe"
+	"github.com/dyike/mirage/internal/store"
+	"github.com/dyike/mirage/internal/ui"
 )
 
-func main() {
+func Run() {
 	// Probe mode runs inside the app bundle so it has the app's local
 	// network permission (see internal/probe).
 	// Development: -exec runs a freshly built tool (cmd/probe) as a child,
@@ -35,15 +38,14 @@ func main() {
 	host := flag.String("host", "", "prefill the host field")
 	user := flag.String("user", "", "prefill the username field")
 	flag.Parse()
-	a := newApp(*host, *user)
-	if p := os.Getenv("MIRAGE_PASSWORD"); p != "" { // development convenience
-		a.pass.SetValue(p)
-	}
+	a := ui.New(ui.Options{Host: *host, User: *user, Password: os.Getenv("MIRAGE_PASSWORD")}, store.Open(), credentials.New())
+	a.Start()
 	window.Open(window.Options{
 		Title:   "Mirage",
 		Width:   1280,
 		Height:  840,
 		Content: el.Root(a),
+		OnClose: a.Close,
 	})
 	window.Main()
 }

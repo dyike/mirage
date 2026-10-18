@@ -3,7 +3,7 @@ package rfb
 import (
 	"testing"
 
-	"github.com/dyike/mirage/video"
+	"github.com/dyike/mirage/internal/video"
 )
 
 // BenchmarkCopyPath4K is the per-frame CPU work the surface path removes:

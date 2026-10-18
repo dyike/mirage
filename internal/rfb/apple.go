@@ -310,6 +310,16 @@ func (c *Client) appendArm(b []byte) []byte {
 	return be.AppendUint16(b, uint16(size))
 }
 
+// SetServerScale asks macOS to scale the picture before encoding it, by a
+// factor in (0, 1]; 1 turns scaling off. The new size arrives as a
+// DisplayLayout. Apple dialect only.
+func (c *Client) SetServerScale(f float64) error {
+	if !c.apple || !(f > 0 && f <= 1) {
+		return protoErr("server scaling unavailable")
+	}
+	return c.appleScale(f)
+}
+
 // SelectDisplay shows one remote display (an ID from DisplayLayout), or
 // all of them with AllDisplays. Apple dialect only.
 func (c *Client) SelectDisplay(id uint32) error {

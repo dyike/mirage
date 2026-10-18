@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"image"
 	"runtime"
 	"sync"
 	"unsafe"
@@ -186,6 +187,28 @@ func ReleaseBuffer(b uintptr) {
 	if b != 0 {
 		vt.cfRelease(b)
 	}
+}
+
+func Snapshot(buffer uintptr) *image.RGBA {
+	if buffer == 0 || load() != nil || vt.lock(buffer, 1) != 0 {
+		return nil
+	}
+	defer vt.unlock(buffer, 1)
+	width, height := int(vt.width(buffer)), int(vt.height(buffer))
+	stride, base := int(vt.rowBytes(buffer)), vt.base(buffer)
+	if width <= 0 || height <= 0 || stride < width*4 || base == 0 {
+		return nil
+	}
+	pixels := unsafe.Slice((*byte)(*(*unsafe.Pointer)(unsafe.Pointer(&base))), stride*height)
+	img := image.NewRGBA(image.Rect(0, 0, width, height))
+	for row := range height {
+		for column := range width {
+			source := row*stride + column*4
+			target := row*img.Stride + column*4
+			img.Pix[target], img.Pix[target+1], img.Pix[target+2], img.Pix[target+3] = pixels[source+2], pixels[source+1], pixels[source], 255
+		}
+	}
+	return img
 }
 
 // ErrNoParameterSets means a picture came before the stream's SPS/PPS.

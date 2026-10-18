@@ -1,118 +1,23 @@
-package main
+package ui
 
 import (
 	"image"
 	"strings"
-	"sync"
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/dyike/keel/gio/f32"
 	"github.com/dyike/keel/gio/io/key"
 
-	"github.com/dyike/mirage/rfb"
+	"github.com/dyike/mirage/internal/rfb"
 )
 
-// inputSender writes input events from its own goroutine, so a stalled
-// network never blocks the UI thread. Consecutive pointer moves collapse
-// into the latest position.
-type inputSender struct {
-	c    *rfb.Client
-	mu   sync.Mutex
-	cond *sync.Cond
-	q    []inputEvent
-	done bool
-}
-
-type inputEvent struct {
-	isScroll bool
-	delta    f32.Point // scroll, in pixels of the remote picture
-	isKey    bool
-	isText   bool
-	text     string
-	move     bool
-	sym      uint32
-	down     bool
-	buttons  uint8
-	pos      image.Point
-}
-
-func newInputSender(c *rfb.Client) *inputSender {
-	s := &inputSender{c: c}
-	s.cond = sync.NewCond(&s.mu)
-	go s.run()
-	return s
-}
-
-func (s *inputSender) push(e inputEvent) {
-	s.mu.Lock()
-	if n := len(s.q); e.move && n > 0 && s.q[n-1].move {
-		s.q[n-1] = e
-	} else if n > 0 && e.isScroll && s.q[n-1].isScroll {
-		// Scrolling faster than the network takes adds up into one event.
-		s.q[n-1].delta = s.q[n-1].delta.Add(e.delta)
-		s.q[n-1].pos = e.pos
-	} else {
-		s.q = append(s.q, e)
-	}
-	s.mu.Unlock()
-	s.cond.Signal()
-}
-
-func (s *inputSender) pointer(buttons uint8, pos image.Point, move bool) {
-	s.push(inputEvent{buttons: buttons, pos: pos, move: move})
-}
-
-func (s *inputSender) scroll(pos image.Point, d f32.Point) {
-	s.push(inputEvent{isScroll: true, pos: pos, delta: d})
-}
-
-func (s *inputSender) key(sym uint32, down bool) {
-	s.push(inputEvent{isKey: true, sym: sym, down: down})
-}
-
-func (s *inputSender) cutText(text string) {
-	s.push(inputEvent{isText: true, text: text})
-}
-
-func (s *inputSender) close() {
-	s.mu.Lock()
-	s.done = true
-	s.mu.Unlock()
-	s.cond.Signal()
-}
-
-func (s *inputSender) run() {
-	var batch []inputEvent
-	for {
-		s.mu.Lock()
-		for len(s.q) == 0 && !s.done {
-			s.cond.Wait()
-		}
-		if s.done {
-			s.mu.Unlock()
-			return
-		}
-		batch, s.q = s.q, batch[:0]
-		s.mu.Unlock()
-		for _, e := range batch {
-			var err error
-			switch {
-			case e.isScroll:
-				err = s.c.Scroll(e.pos.X, e.pos.Y, float64(e.delta.X), float64(e.delta.Y))
-			case e.isText:
-				err = s.c.CutText(e.text)
-			case e.isKey:
-				err = s.c.KeyEvent(e.sym, e.down)
-			default:
-				err = s.c.PointerEvent(e.buttons, e.pos.X, e.pos.Y)
-			}
-			if err != nil {
-				// The reader goroutine reports the broken connection.
-				break
-			}
-		}
-	}
+type inputSink interface {
+	Pointer(buttons uint8, pos image.Point, move bool)
+	Scroll(pos image.Point, deltaX, deltaY float32)
+	Key(sym uint32, down bool)
+	CutText(text string)
+	SmoothScroll() bool
+	Close()
 }
 
 // keyState maps Gio key events to keysyms and remembers what each pressed

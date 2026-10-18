@@ -1,0 +1,81 @@
+package session
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+
+	"github.com/dyike/mirage/internal/connection"
+	"github.com/dyike/mirage/internal/rfb"
+)
+
+func clearSessionEnvironment(t *testing.T) {
+	t.Helper()
+	for _, name := range []string{"MIRAGE_ENCODINGS", "MIRAGE_APPLE", "MIRAGE_MEDIA", "MIRAGE_TRACE", "MIRAGE_RECORD", "MIRAGE_SCALE", "MIRAGE_INFLIGHT"} {
+		t.Setenv(name, "")
+	}
+}
+
+func TestSessionConfigurationPreservesProtocolAndQuality(t *testing.T) {
+	clearSessionEnvironment(t)
+	for _, test := range []struct {
+		protocol, quality string
+		apple, media      bool
+	}{
+		{protocol: connection.ProtocolMac, quality: connection.QualityAuto, apple: true, media: true},
+		{protocol: connection.ProtocolMac, quality: connection.QualitySmooth, apple: true},
+		{protocol: connection.ProtocolMac, quality: connection.QualityClear, apple: true},
+		{protocol: connection.ProtocolVNC, quality: connection.QualityAuto},
+	} {
+		t.Run(test.protocol+"/"+test.quality, func(t *testing.T) {
+			var lock sync.Mutex
+			config := sessionConfig(connection.Profile{Proto: test.protocol, Quality: test.quality, User: "tester"}, "test-secret", Callbacks{FramebufferLock: &lock})
+			if config.Apple != test.apple || config.MediaStream != test.media || config.FramebufferLock != &lock || config.Password != "test-secret" {
+				t.Fatal("session configuration changed during extraction")
+			}
+			if (config.Username != "") != test.apple {
+				t.Fatal("account authentication leaked into the VNC configuration")
+			}
+			if test.quality == connection.QualityClear {
+				if config.Encodings != nil {
+					t.Fatal("clear quality did not retain default lossless encodings")
+				}
+			} else if len(config.Encodings) == 0 || config.Encodings[0] != rfb.EncAppleRGB555 {
+				t.Fatal("smooth encoding preference was lost")
+			}
+		})
+	}
+}
+
+func TestSessionEnvironmentAndClipboard(t *testing.T) {
+	clearSessionEnvironment(t)
+	t.Setenv("MIRAGE_ENCODINGS", "0x10, 0")
+	t.Setenv("MIRAGE_APPLE", "0")
+	t.Setenv("MIRAGE_MEDIA", "0")
+	t.Setenv("MIRAGE_SCALE", "0.5")
+	t.Setenv("MIRAGE_INFLIGHT", "3")
+	called := false
+	callbacks := Callbacks{OnCutText: func(string) { called = true }}
+	profile := connection.Profile{Proto: connection.ProtocolMac, Quality: connection.QualityAuto}
+	config := sessionConfig(profile, "", callbacks)
+	if config.Apple || config.MediaStream || config.AppleScale != 0.5 || config.InFlight != 3 || len(config.Encodings) != 2 || config.Encodings[0] != 16 {
+		t.Fatal("environment overrides changed")
+	}
+	if config.OnCutText != nil {
+		t.Fatal("disabled clipboard registered a callback")
+	}
+	profile.Clip = true
+	config = sessionConfig(profile, "", callbacks)
+	config.OnCutText("synthetic text")
+	if !called {
+		t.Fatal("clipboard callback was not forwarded")
+	}
+}
+
+func TestUnsupportedProtocolDoesNotDial(t *testing.T) {
+	client, err := Dial(context.Background(), connection.Profile{Proto: connection.ProtocolRDP, Host: "unused.invalid"}, "", Callbacks{})
+	if client != nil || !errors.Is(err, ErrUnsupportedProtocol) {
+		t.Fatalf("unexpected unsupported protocol result: %v", err)
+	}
+}

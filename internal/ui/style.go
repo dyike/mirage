@@ -1,0 +1,96 @@
+package ui
+
+import (
+	"fmt"
+	"image/color"
+	"log"
+	"sync"
+
+	"github.com/dyike/keel/ui/el"
+	"github.com/dyike/keel/ui/kit"
+	"github.com/dyike/keel/ui/theme"
+
+	"github.com/dyike/mirage/internal/connection"
+)
+
+// Colours of the design (light library, dark session chrome).
+var (
+	colGround    = theme.RGB(0xF3F2EE)
+	colSidebar   = theme.RGB(0xE8E6E0)
+	colSurface   = theme.RGB(0xFFFFFF)
+	colInk       = theme.RGB(0x1A1B1E)
+	colMuted     = theme.RGB(0x5E6168)
+	colLine      = theme.RGB(0xDAD7CF)
+	colField     = theme.RGB(0xDCD9D2)
+	colAccent    = theme.RGB(0x1F5FBF)
+	colOnline    = theme.RGB(0x2E7D4F)
+	colOffline   = theme.RGB(0x9A9DA3)
+	colChrome    = theme.RGB(0x1B1C1F) // session toolbar and panels
+	colChromeHi  = theme.RGB(0x4A4E57) // pressed tool
+	colChromeKey = theme.RGB(0x2C2E33)
+	colOnChrome  = theme.RGB(0xF2F2F0)
+	colChromeDim = theme.RGB(0xA3A6AD)
+)
+
+// Protocol badge colours: ink and background.
+var protoBadge = map[string][2]uint32{
+	connection.ProtocolMac: {0x1F4F99, 0xE2EAF6},
+	connection.ProtocolRDP: {0x8A3F0E, 0xF7E7D9},
+	connection.ProtocolVNC: {0x33373D, 0xE8E7E3},
+}
+
+var protoLabel = map[string]string{
+	connection.ProtocolMac: "macOS 屏幕共享",
+	connection.ProtocolVNC: "VNC",
+	connection.ProtocolRDP: "Windows 远程桌面",
+}
+
+// Icons drawn as 24×24 strokes, like the design.
+var iconPaths = map[string]string{
+	"monitor":  `<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>`,
+	"keyboard": `<rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M9 10h.01M12 10h.01M15 10h.01M18 10h.01M7 14h10"/>`,
+	"trackpad": `<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 15h18M12 15v5"/>`,
+	"hand":     `<path d="M9 11V5a1.5 1.5 0 0 1 3 0v5M12 10V8.5a1.5 1.5 0 0 1 3 0V11M15 10.5a1.5 1.5 0 0 1 3 0V15a6 6 0 0 1-6 6h-.5a6 6 0 0 1-4.6-2.2L4.5 16a1.6 1.6 0 0 1 2.4-2L9 15.5"/>`,
+	"grid":     `<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>`,
+	"clock":    `<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>`,
+	"hidekbd":  `<rect x="2.5" y="3" width="19" height="11" rx="2"/><path d="M6 7h.01M10 7h.01M14 7h.01M18 7h.01M8 10.5h8M9 18l3 3 3-3"/>`,
+	"close":    `<path d="M6 6l12 12M18 6L6 18"/>`,
+	"plus":     `<path d="M12 5v14M5 12h14"/>`,
+	"more":     `<circle cx="5.5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="18.5" cy="12" r="1"/>`,
+	"search":   `<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>`,
+	"refresh":  `<path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"/>`,
+	"star":     `<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>`,
+	"folder":   `<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>`,
+	"nearby":   `<path d="M5 12a7 7 0 0 1 14 0M8.5 12a3.5 3.5 0 0 1 7 0M12 13v7"/><circle cx="12" cy="12" r="1"/>`,
+	"list":     `<path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>`,
+	"settings": `<circle cx="12" cy="12" r="3"/><path d="m9 3 1-1h4l1 3 3 2 3-.5 1 4-2 2v3l1 2-3 3-3-1-3 1-1 2H7l-1-3-3-2 .5-3L1 13l1-4 3-1 2-3z"/>`,
+}
+
+var (
+	iconMu    sync.Mutex
+	iconCache = map[string]*kit.IconView{}
+)
+
+func noFocusOutline(style *el.Style) {
+	style.BorderColor(color.NRGBA{})
+}
+
+// icon renders a design icon at size dp in colour c. Each icon and colour
+// has its own IconView, parsed once.
+func icon(cx *el.Context, name string, size float32, c color.NRGBA) el.Element {
+	key := fmt.Sprintf("%s/%x", name, c)
+	iconMu.Lock()
+	v := iconCache[key]
+	if v == nil {
+		src := fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">%s</svg>`, iconPaths[name])
+		var err error
+		if v, err = kit.SVGIcon([]byte(src)); err != nil {
+			log.Printf("icon %s: %v", name, err)
+			v = kit.Icon(kit.IconNone)
+		}
+		v.Color(c)
+		iconCache[key] = v
+	}
+	iconMu.Unlock()
+	return v.Size(size).Render(cx)
+}

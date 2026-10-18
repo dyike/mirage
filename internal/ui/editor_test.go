@@ -1,0 +1,141 @@
+package ui
+
+import (
+	"image"
+	"image/color"
+	"testing"
+
+	"github.com/dyike/keel/gio/gpu/headless"
+	"github.com/dyike/keel/gio/io/key"
+	"github.com/dyike/keel/gio/io/semantic"
+	"github.com/dyike/keel/ui/el"
+
+	"github.com/dyike/mirage/internal/connection"
+)
+
+func snapshotHarness(t *testing.T, harness *appHarness) *image.RGBA {
+	t.Helper()
+	window, err := headless.NewWindow(1194, 834)
+	if err != nil {
+		t.Skipf("offscreen rendering unavailable: %v", err)
+	}
+	defer window.Release()
+	if err := window.Frame(&harness.ops); err != nil {
+		t.Fatal(err)
+	}
+	pixels := image.NewRGBA(image.Rect(0, 0, 1194, 834))
+	if err := window.Screenshot(pixels); err != nil {
+		t.Fatal(err)
+	}
+	return pixels
+}
+
+func TestEditorCancelHasNoFocusOutline(t *testing.T) {
+	a := testApp(t)
+	harness := &appHarness{root: el.Root(a)}
+	harness.frame()
+	harness.click(t, "新建连接", semantic.Button)
+	bounds := harness.control(t, "取消", semantic.Button)
+	for range 2 {
+		pixels := snapshotHarness(t, harness)
+		at := image.Pt(bounds.Min.X+1, bounds.Min.Y+bounds.Dy()/2)
+		want := color.NRGBA{R: 0xF7, G: 0xF6, B: 0xF3, A: 255}
+		if got := color.NRGBAModel.Convert(pixels.At(at.X, at.Y)); got != want {
+			t.Fatalf("cancel has a focus outline: %v", got)
+		}
+		harness.router.MoveFocus(key.FocusForward)
+		harness.frame()
+		harness.router.MoveFocus(key.FocusBackward)
+		harness.frame()
+	}
+	harness.router.Queue(key.Event{Name: key.NameReturn, State: key.Press}, key.Event{Name: key.NameReturn, State: key.Release})
+	harness.frame()
+	if a.editor != nil {
+		t.Fatal("hiding the focus outline disabled keyboard activation")
+	}
+}
+
+func TestPasswordPromptPresentation(t *testing.T) {
+	a := testApp(t)
+	a.prompt = &prompt{a: a, c: connection.Profile{Name: "Studio Mac", Host: "studio.local", User: "tester", Proto: connection.ProtocolMac}}
+	harness := &appHarness{root: el.Root(a)}
+	harness.frame()
+	harness.router.Queue(key.EditEvent{Text: "abcdefghij"})
+	harness.frame()
+	if a.prompt.password != "abcdefghij" {
+		t.Fatal("password field lost input")
+	}
+	bounds := harness.control(t, "密码", semantic.Editor)
+	if bounds.Dy() != 44 {
+		t.Fatalf("password field height: %v", bounds)
+	}
+	pixels := snapshotHarness(t, harness)
+	at := image.Pt(bounds.Min.X, bounds.Min.Y+bounds.Dy()/2)
+	if got := color.NRGBAModel.Convert(pixels.At(at.X, at.Y)).(color.NRGBA); got == colGround ||
+		got.R < colLine.R || got.R > colGround.R || got.G < colLine.G || got.G > colGround.G || got.B < colLine.B || got.B > colGround.B {
+		t.Fatalf("password focus border is not neutral: %v", got)
+	}
+	ink := image.Rectangle{}
+	for vertical := bounds.Min.Y + 10; vertical < bounds.Max.Y-10; vertical++ {
+		for horizontal := bounds.Min.X + 10; horizontal < bounds.Max.X-10; horizontal++ {
+			pixel := pixels.RGBAAt(horizontal, vertical)
+			if pixel.R < 100 && pixel.G < 100 && pixel.B < 100 {
+				ink = ink.Union(image.Rect(horizontal, vertical, horizontal+1, vertical+1))
+			}
+		}
+	}
+	if ink.Empty() || ink.Dx() > 110 {
+		t.Fatalf("password dots are missing or too widely spaced: %v", ink)
+	}
+	dots := image.Rectangle{}
+	for vertical := bounds.Min.Y + 4; vertical < bounds.Max.Y-4; vertical++ {
+		for horizontal := bounds.Min.X + 20; horizontal < bounds.Min.X+80; horizontal++ {
+			pixel := pixels.RGBAAt(horizontal, vertical)
+			if pixel.R < 100 && pixel.G < 100 && pixel.B < 100 {
+				dots = dots.Union(image.Rect(horizontal, vertical, horizontal+1, vertical+1))
+			}
+		}
+	}
+	if offset := dots.Min.Y + dots.Max.Y - bounds.Min.Y - bounds.Max.Y; dots.Empty() || offset < -2 || offset > 2 {
+		t.Fatalf("password dots are not vertically centered: dots=%v field=%v", dots, bounds)
+	}
+	harness.router.MoveFocus(key.FocusForward)
+	harness.frame()
+	harness.router.Queue(key.Event{Name: key.NameReturn, State: key.Press}, key.Event{Name: key.NameReturn, State: key.Release})
+	harness.frame()
+	if a.prompt != nil || a.sess != nil {
+		t.Fatal("keyboard cancel did not close the prompt without connecting")
+	}
+}
+
+func TestPasswordSubmitUsesLatestEdit(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		edit string
+		key  key.Name
+	}{
+		{name: "return", edit: "latest-edit", key: key.NameReturn},
+		{name: "keypad enter", edit: "latest-edit", key: key.NameEnter},
+		{name: "soft keyboard", edit: "latest-edit\n"},
+		{name: "soft and hardware submit", edit: "latest-edit\n", key: key.NameReturn},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			a := testApp(t)
+			a.prompt = &prompt{a: a, c: connection.Profile{ID: "submit", Host: "unused.local", Proto: connection.ProtocolRDP, Remember: true}}
+			harness := &appHarness{root: el.Root(a)}
+			harness.frame()
+			harness.router.Queue(key.EditEvent{Text: test.edit})
+			if test.key != "" {
+				harness.router.Queue(key.Event{Name: test.key, State: key.Press}, key.Event{Name: test.key, State: key.Release})
+			}
+			harness.frame()
+			password, err := a.vault.Get("submit")
+			if err != nil || password != "latest-edit" {
+				t.Fatal("Enter submitted stale password instead of the latest editor value")
+			}
+			if a.prompt != nil {
+				t.Fatal("submitting did not close the password prompt")
+			}
+		})
+	}
+}

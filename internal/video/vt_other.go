@@ -2,7 +2,10 @@
 
 package video
 
-import "errors"
+import (
+	"errors"
+	"image"
+)
 
 // Decoder is unavailable here; NewDecoder always fails.
 type Decoder struct{}
@@ -17,3 +20,4 @@ func (*Decoder) Close()                               {}
 func (*Decoder) SetCPUFrames(bool) {}
 func RetainBuffer(uintptr)         {}
 func ReleaseBuffer(uintptr)        {}
+func Snapshot(uintptr) *image.RGBA { return nil }

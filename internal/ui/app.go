@@ -1,0 +1,221 @@
+package ui
+
+import (
+	"context"
+	"errors"
+	"image"
+	"image/color"
+	"time"
+
+	"github.com/dyike/keel/ui/core"
+	"github.com/dyike/keel/ui/el"
+
+	"github.com/dyike/mirage/internal/connection"
+	"github.com/dyike/mirage/internal/credentials"
+	"github.com/dyike/mirage/internal/discovery"
+	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/internal/session"
+	"github.com/dyike/mirage/internal/store"
+)
+
+var black = color.NRGBA{A: 255}
+
+// app routes between the library and a session, and owns the dialogs.
+type App struct {
+	store      *store.Store
+	lib        *library
+	editor     *editor
+	prompt     *prompt
+	sess       *sessionView
+	status     string // error or notice shown on the library
+	settings   *settings
+	found      []discovery.Service
+	scanning   bool
+	scanCancel context.CancelFunc
+	deleting   *connection.Profile
+	vault      credentials.Vault
+}
+
+type Options struct {
+	Host, User, Password string
+}
+
+func New(options Options, storage *store.Store, vault credentials.Vault) *App {
+	a := &App{store: storage, vault: vault}
+	a.lib = &library{a: a}
+	if options.Host != "" || options.User != "" {
+		protocol := connection.ProtocolVNC
+		if options.User != "" {
+			protocol = connection.ProtocolMac
+		}
+		a.openEditor(connection.Profile{Host: options.Host, User: options.User, Proto: protocol, Quality: connection.QualityAuto, Clip: true})
+		a.editor.password = options.Password
+	}
+	return a
+}
+
+func (a *App) Start() {
+	a.scan()
+}
+
+func (a *App) Close() {
+	if a.scanCancel != nil {
+		a.scanCancel()
+	}
+	a.disconnect()
+}
+
+func (a *App) Render(cx *el.Context) el.Element {
+	var root el.Element
+	if a.sess != nil {
+		root = a.sess.Render(cx)
+	} else {
+		root = a.lib.Render(cx)
+	}
+	if a.editor != nil {
+		cx.Overlay("editor", el.Modal(a.editor.Render(cx)).OnDismiss(a.closeEditor))
+	}
+	if a.prompt != nil {
+		cx.Overlay("prompt", el.Modal(a.prompt.Render(cx)).OnDismiss(func() { a.prompt = nil }))
+	}
+	if a.settings != nil {
+		cx.Overlay("settings", el.Modal(a.settings.Render(cx)).OnDismiss(func() { a.settings = nil }))
+	}
+	if a.deleting != nil {
+		cx.Overlay("delete", el.Modal(a.deleteDialog(cx)).OnDismiss(func() { a.deleting = nil }))
+	}
+	return root
+}
+
+func (a *App) openEditor(c connection.Profile) { a.editor = newEditor(a, c) }
+func (a *App) closeEditor()                    { a.editor = nil }
+
+// connect asks for the password of a saved connection, then dials.
+func (a *App) connect(c connection.Profile) {
+	if c.Proto == connection.ProtocolRDP {
+		a.status = "Windows 远程桌面即将支持。"
+		return
+	}
+	if c.Remember && a.vault != nil {
+		go func() {
+			password, err := a.vault.Get(c.ID)
+			core.Update(func() {
+				if err == nil {
+					a.dial(c, password)
+				} else {
+					a.status = err.Error()
+					a.prompt = &prompt{a: a, c: c}
+				}
+			})
+		}()
+		return
+	}
+	a.prompt = &prompt{a: a, c: c}
+}
+
+// dial opens a session for c.
+func (a *App) dial(c connection.Profile, password string) {
+	if c.Proto == connection.ProtocolRDP {
+		a.status = "Windows 远程桌面暂不可用，配置已保存在本机。"
+		return
+	}
+	if a.sess != nil {
+		return
+	}
+	a.status = ""
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	scr := newScreen()
+	scr.clipboard = c.Clip
+	s := &sessionView{a: a, conn: c, password: password, screen: scr, cancel: cancel, connecting: true, started: time.Now(), rateAt: time.Now()}
+	a.sess = s
+	callbacks := session.Callbacks{
+		FramebufferLock: &scr.fbLock,
+		OnUpdate:        func(fb *rfb.Framebuffer, dirty []image.Rectangle) { scr.commit(fb, dirty) },
+		OnVideoFrame:    scr.videoFrame,
+		OnResize:        func(w, h int) { core.Update(func() { s.size = image.Pt(w, h) }) },
+		OnDisplays: func(l rfb.DisplayLayout) {
+			core.Update(func() { s.layout = &l })
+		},
+		OnCursor: func(img *image.RGBA, hot image.Point) {
+			core.Update(func() { scr.setCursor(img, hot) })
+		},
+		OnCutText: func(text string) {
+			if c.Clip {
+				core.Update(func() { scr.remoteClipboard(text) })
+			}
+		},
+	}
+	go func() {
+		defer cancel()
+		cl, err := session.Dial(ctx, c, password, callbacks)
+		if err != nil {
+			core.Update(func() { a.fail(s, err) })
+			return
+		}
+		scr.attach(cl)
+		core.Update(func() {
+			if a.sess != s { // cancelled meanwhile
+				cl.Close()
+				return
+			}
+			a.store.Touch(c.ID)
+			s.client, s.name, s.connecting = cl, cl.Name, false
+			s.serverScale = cl.ServerScale > 0 && cl.ServerScale < 1
+			s.started, s.rateAt = time.Now(), time.Now()
+		})
+		err = cl.Run()
+		thumb := scr.snapshot()
+		scr.close()
+		if thumb != nil {
+			a.store.SaveThumbnail(c.ID, thumb)
+		}
+		core.Update(func() {
+			if a.sess != s {
+				return
+			}
+			a.sess = nil
+			if s.next != nil {
+				a.dial(*s.next, s.password)
+				return
+			}
+			if err != nil {
+				a.status = "与 " + c.Title() + " 的连接已断开：" + err.Error()
+			}
+		})
+	}()
+}
+
+func (a *App) fail(s *sessionView, err error) {
+	if a.sess != s {
+		return
+	}
+	a.sess = nil
+	var ae *rfb.AuthError
+	switch {
+	case errors.As(err, &ae):
+		a.status = "认证失败：" + ae.Error()
+		a.prompt = &prompt{a: a, c: s.conn, err: "认证失败，请重新输入密码。"}
+	case errors.Is(err, context.Canceled):
+	case errors.Is(err, context.DeadlineExceeded):
+		a.status = "连接超时：" + s.conn.Host
+	default:
+		a.status = "连接失败：" + err.Error()
+	}
+}
+
+// disconnect cancels a connection in progress or closes the session.
+func (a *App) disconnect() {
+	s := a.sess
+	if s == nil {
+		return
+	}
+	s.next = nil
+	a.sess = nil
+	if s.connecting {
+		s.cancel()
+		return
+	}
+	if s.client != nil {
+		go s.client.Close()
+	}
+}

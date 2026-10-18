@@ -5,17 +5,28 @@
   "build": 1,
   "binary": "mirage",
   "icon": "appicon.png",
-  "main": ".",
+  "main": "./cmd/mirage",
   "macos": {
     "info_plist": {
+      "NSBonjourServices": [
+        "_rfb._tcp",
+        "_rdp._tcp"
+      ],
       "NSLocalNetworkUsageDescription": "Mirage 需要连接局域网中的电脑以显示和控制远程桌面。"
     }
   },
   "ios": {
     "minimum_version": "18.0",
     "info_plist": {
+      "NSBonjourServices": [
+        "_rfb._tcp",
+        "_rdp._tcp"
+      ],
       "NSLocalNetworkUsageDescription": "Mirage 需要连接局域网中的电脑以显示和控制远程桌面。"
     }
   },
-  "android": {"minimum_sdk": 23, "target_sdk": 35}
+  "android": {
+    "minimum_sdk": 23,
+    "target_sdk": 35
+  }
 }

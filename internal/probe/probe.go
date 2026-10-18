@@ -27,7 +27,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/dyike/mirage/rfb"
+	"github.com/dyike/mirage/internal/rfb"
 )
 
 // Run parses args (without the program name), probes, and writes the

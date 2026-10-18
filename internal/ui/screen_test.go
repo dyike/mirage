@@ -1,11 +1,11 @@
-package main
+package ui
 
 import (
 	"bytes"
 	"image"
 	"testing"
 
-	"github.com/dyike/mirage/rfb"
+	"github.com/dyike/mirage/internal/rfb"
 )
 
 func testFramebuffer(w, h int) *rfb.Framebuffer {
@@ -117,6 +117,24 @@ func TestSteadyStateAllocations(t *testing.T) {
 	})
 	if allocs > 4 { // the posted drain closure; no pixel buffers
 		t.Errorf("%.0f allocations per full-screen update", allocs)
+	}
+}
+
+func TestSnapshotOwnsPixels(t *testing.T) {
+	s := newScreen()
+	if s.snapshot() != nil {
+		t.Fatal("empty screen has a snapshot")
+	}
+	fb := testFramebuffer(30, 20)
+	s.commit(fb, []image.Rectangle{fb.Bounds()})
+	img := s.snapshot().(*image.RGBA)
+	if img.Bounds() != fb.Bounds() || !bytes.Equal(img.Pix, fb.Pix) {
+		t.Fatal("snapshot differs from framebuffer")
+	}
+	before := img.Pix[0]
+	fb.Pix[0]++
+	if img.Pix[0] != before {
+		t.Fatal("snapshot aliases the decoder's pixels")
 	}
 }
 

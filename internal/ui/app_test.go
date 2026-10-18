@@ -23,12 +23,17 @@ type appHarness struct {
 	root   *el.RootWidget
 	router input.Router
 	ops    op.Ops
+	size   image.Point
 }
 
 func (harness *appHarness) frame() {
+	size := harness.size
+	if size == (image.Point{}) {
+		size = image.Pt(1194, 834)
+	}
 	for range 3 {
 		harness.ops.Reset()
-		harness.root.Layout(layout.Context{Ops: &harness.ops, Source: harness.router.Source(), Now: time.Now(), Constraints: layout.Exact(image.Pt(1194, 834)), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}})
+		harness.root.Layout(layout.Context{Ops: &harness.ops, Source: harness.router.Source(), Now: time.Now(), Constraints: layout.Exact(size), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}})
 		harness.router.Frame(&harness.ops)
 	}
 }
@@ -76,43 +81,43 @@ func TestConnectionLibraryJourney(t *testing.T) {
 	a := testApp(t)
 	harness := &appHarness{root: el.Root(a)}
 	harness.frame()
-	harness.click(t, "新建连接", semantic.Button)
+	harness.click(t, "New Connection", semantic.Button)
 	if a.editor == nil {
 		t.Fatal("new connection did not open editor")
 	}
-	bounds := harness.control(t, "保存并连接", semantic.Button)
+	bounds := harness.control(t, "Save & Connect", semantic.Button)
 	if bounds.Max.Y > 834 || bounds.Min.Y < 0 {
 		t.Fatalf("save button outside viewport: %v", bounds)
 	}
-	harness.click(t, "保存", semantic.Button)
+	harness.click(t, "Save", semantic.Button)
 	if a.editor == nil || a.editor.err == "" {
 		t.Fatal("empty form did not show validation error")
 	}
-	harness.typeIn(t, "名称", "书房 Mac")
-	harness.typeIn(t, "主机", "studio.local")
-	harness.typeIn(t, "用户名", "tester")
-	harness.click(t, "保存", semantic.Button)
+	harness.typeIn(t, "Name", "书房 Mac")
+	harness.typeIn(t, "Host", "studio.local")
+	harness.typeIn(t, "Username", "tester")
+	harness.click(t, "Save", semantic.Button)
 	if a.editor != nil || len(a.store.List()) != 1 {
 		t.Fatal("saving did not return to library")
 	}
-	harness.click(t, "管理 书房 Mac", semantic.Button)
+	harness.click(t, "Options for 书房 Mac", semantic.Button)
 	if a.prompt != nil {
 		t.Fatal("menu button also triggered connection")
 	}
-	harness.click(t, "收藏", semantic.Button)
+	harness.click(t, "Add to Favorites", semantic.Button)
 	if !a.store.List()[0].Favorite {
 		t.Fatal("favorite action did not save")
 	}
-	harness.click(t, "列表视图", semantic.Button)
+	harness.click(t, "List view", semantic.Button)
 	if a.store.Preferences().View != "list" {
 		t.Fatal("list view did not persist")
 	}
-	harness.click(t, "管理 书房 Mac", semantic.Button)
-	harness.click(t, "删除", semantic.Button)
+	harness.click(t, "Options for 书房 Mac", semantic.Button)
+	harness.click(t, "Delete", semantic.Button)
 	if a.deleting == nil || len(a.store.List()) != 1 {
 		t.Fatal("delete did not ask for confirmation")
 	}
-	harness.click(t, "取消", semantic.Button)
+	harness.click(t, "Cancel", semantic.Button)
 	if a.deleting != nil || len(a.store.List()) != 1 {
 		t.Fatal("cancel removed connection")
 	}
@@ -124,7 +129,7 @@ func TestSessionKeyboardPreservesRemoteFocus(t *testing.T) {
 	a.sess = &sessionView{a: a, conn: connection.Profile{Name: "Mac", Proto: connection.ProtocolMac, Quality: connection.QualityAuto}, screen: screen, size: image.Pt(1024, 768), rateAt: time.Now()}
 	harness := &appHarness{root: el.Root(a)}
 	harness.frame()
-	harness.click(t, "键盘", semantic.Button)
+	harness.click(t, "Keyboard", semantic.Button)
 	if !screen.keyboard || !harness.router.Source().Focused(screen) {
 		t.Fatal("keyboard button did not focus the remote screen")
 	}
@@ -132,7 +137,7 @@ func TestSessionKeyboardPreservesRemoteFocus(t *testing.T) {
 	if !screen.latched(rfb.XKSuperL) || !harness.router.Source().Focused(screen) {
 		t.Fatalf("modifier lost focus or released immediately: latched=%v focused=%v events=%+v", screen.latched(rfb.XKSuperL), harness.router.Source().Focused(screen), screen.input.(*recordedInput).q)
 	}
-	harness.click(t, "F1 到 F12", semantic.Button)
+	harness.click(t, "Function keys", semantic.Button)
 	harness.click(t, "F1", semantic.Button)
 	if screen.latched(rfb.XKSuperL) {
 		t.Fatal("function key did not consume modifier")
@@ -146,7 +151,7 @@ func TestSessionKeyboardPreservesRemoteFocus(t *testing.T) {
 	if !pressed {
 		t.Fatal("F1 was not sent")
 	}
-	harness.click(t, "收起键盘", semantic.Button)
+	harness.click(t, "Hide keyboard", semantic.Button)
 	if screen.keyboard {
 		t.Fatal("keyboard did not close")
 	}

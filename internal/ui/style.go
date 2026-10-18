@@ -40,9 +40,9 @@ var protoBadge = map[string][2]uint32{
 }
 
 var protoLabel = map[string]string{
-	connection.ProtocolMac: "macOS 屏幕共享",
+	connection.ProtocolMac: "Screen Sharing",
 	connection.ProtocolVNC: "VNC",
-	connection.ProtocolRDP: "Windows 远程桌面",
+	connection.ProtocolRDP: "Remote Desktop",
 }
 
 // Icons drawn as 24×24 strokes, like the design.

@@ -111,7 +111,7 @@ func (systemVault) Get(id string) (string, error) {
 	var data uintptr
 	status := keychain.copyMatching(query, &data)
 	if status != 0 {
-		return "", fmt.Errorf("钥匙串读取失败（%d）", status)
+		return "", fmt.Errorf("couldn't read password from Keychain (%d)", status)
 	}
 	defer keychain.release(data)
 	return string(unsafe.Slice((*byte)(keychain.dataBytes(data)), keychain.dataLength(data))), nil
@@ -141,7 +141,7 @@ func (systemVault) Set(id, password string) error {
 		status = keychain.add(item, nil)
 	}
 	if status != 0 {
-		return fmt.Errorf("钥匙串保存失败（%d）", status)
+		return fmt.Errorf("couldn't save password in Keychain (%d)", status)
 	}
 	return nil
 }
@@ -155,7 +155,7 @@ func (systemVault) Delete(id string) error {
 	query := keychainDictionary(values)
 	defer keychain.release(query)
 	if status := keychain.delete(query); status != 0 && status != -25300 {
-		return fmt.Errorf("钥匙串删除失败（%d）", status)
+		return fmt.Errorf("couldn't remove password from Keychain (%d)", status)
 	}
 	return nil
 }

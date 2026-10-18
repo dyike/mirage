@@ -27,17 +27,17 @@ func (settings *settings) Render(cx *el.Context) el.Element {
 	width, height := cx.ViewportSize()
 	form := &editor{a: settings.a, c: connection.Profile{Quality: settings.prefs.Quality}}
 	return el.Div().W(el.Dp(min(580, width-32))).MaxH(el.Dp(height-32)).ScrollY().P(24).Gap(22).Rounded(16).Bg(colGround).TextColor(colInk).Child(
-		el.Text("设置").TextSize(20).Bold(),
-		form.group("新建连接的默认设置", settings.quality(), form.row("共享剪贴板", settings.clip.Render(cx))),
-		el.Div().Gap(8).Child(el.Text("协议支持").TextSize(13).TextColor(colMuted), el.Text("macOS 屏幕共享 · VNC").TextSize(15), el.Text("Windows RDP 的协议实现尚未接入。").TextSize(13).TextColor(colMuted)),
-		el.Div().Gap(8).Child(el.Text("连接数据").TextSize(13).TextColor(colMuted), el.Text(settings.a.store.Directory()).TextSize(12).Mono(), el.Text("连接记录保存在本机。开启“记住密码”后，密码存入系统钥匙串。").TextSize(13).TextColor(colMuted)),
+		el.Text("Settings").TextSize(20).Bold(),
+		form.group("New Connection Defaults", settings.quality(), form.row("Share clipboard", settings.clip.Render(cx))),
+		el.Div().Gap(8).Child(el.Text("Supported Connections").TextSize(13).TextColor(colMuted), el.Text("Mac Screen Sharing · VNC").TextSize(15), el.Text("Windows Remote Desktop (RDP) isn't supported yet.").TextSize(13).TextColor(colMuted)),
+		el.Div().Gap(8).Child(el.Text("Local Storage").TextSize(13).TextColor(colMuted), el.Text(settings.a.store.Directory()).TextSize(12).Mono(), el.Text("Connections are stored on this device. Enable Remember password to store passwords securely in Keychain.").TextSize(13).TextColor(colMuted)),
 		el.Text(settings.err).TextSize(13),
 		el.Div().Row().Justify(el.End).Gap(10).Child(
-			kit.Button("取消", func() { settings.a.settings = nil }).Variant(kit.ButtonSecondary).Render(cx),
-			kit.Button("保存", func() {
+			kit.Button("Cancel", func() { settings.a.settings = nil }).Variant(kit.ButtonSecondary).Render(cx),
+			kit.Button("Save", func() {
 				settings.prefs.Clipboard = settings.clip.Value()
 				if err := settings.a.store.SetPreferences(settings.prefs); err != nil {
-					settings.err = "保存失败：" + err.Error()
+					settings.err = "Couldn't save your settings: " + err.Error()
 					return
 				}
 				settings.a.settings = nil
@@ -47,8 +47,8 @@ func (settings *settings) Render(cx *el.Context) el.Element {
 }
 
 func (settings *settings) quality() el.Element {
-	row := el.Div().Row().MinH(el.Dp(50)).Px(16).Child(el.Text("画质").TextSize(16).Grow())
-	for _, choice := range []struct{ id, label string }{{connection.QualityAuto, "自动"}, {connection.QualitySmooth, "流畅"}, {connection.QualityClear, "清晰"}} {
+	row := el.Div().Row().MinH(el.Dp(50)).Px(16).Child(el.Text("Quality").TextSize(16).Grow())
+	for _, choice := range []struct{ id, label string }{{connection.QualityAuto, "Auto"}, {connection.QualitySmooth, "Fast"}, {connection.QualityClear, "Lossless"}} {
 		button := el.Div().ID("default-quality-" + choice.id).H(el.Dp(40)).Px(12).Rounded(8).Center().CursorPointer().Name(choice.label).Selected(settings.prefs.Quality == choice.id).OnClick(func() { settings.prefs.Quality = choice.id }).Child(el.Text(choice.label).TextSize(14))
 		if settings.prefs.Quality == choice.id {
 			button.Bg(colField)
@@ -62,11 +62,11 @@ func (a *App) deleteDialog(cx *el.Context) el.Element {
 	width, _ := cx.ViewportSize()
 	profile := *a.deleting
 	return el.Div().W(el.Dp(min(400, width-32))).P(24).Gap(18).Rounded(16).Bg(colSurface).TextColor(colInk).Child(
-		el.Text("删除连接？").TextSize(20).Bold(),
-		el.Text("将删除“"+profile.Title()+"”及其预览，不会影响远端电脑。").TextSize(15),
+		el.Text("Delete Connection?").TextSize(20).Bold(),
+		el.Text("Remove “"+profile.Title()+"” and its preview from Mirage? The remote computer won't be affected.").TextSize(15),
 		el.Div().Row().Justify(el.End).Gap(10).Child(
-			kit.Button("取消", func() { a.deleting = nil }).Variant(kit.ButtonSecondary).Render(cx),
-			kit.Button("删除", func() {
+			kit.Button("Cancel", func() { a.deleting = nil }).Variant(kit.ButtonSecondary).Render(cx),
+			kit.Button("Delete", func() {
 				if profile.Remember && a.vault != nil {
 					if err := a.vault.Delete(profile.ID); err != nil {
 						a.status = err.Error()
@@ -75,7 +75,7 @@ func (a *App) deleteDialog(cx *el.Context) el.Element {
 					}
 				}
 				if err := a.store.Delete(profile.ID); err != nil {
-					a.status = "删除连接失败：" + err.Error()
+					a.status = "Couldn't delete this connection: " + err.Error()
 				}
 				a.deleting = nil
 			}).Render(cx),

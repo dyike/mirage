@@ -12,7 +12,7 @@
         "_rfb._tcp",
         "_rdp._tcp"
       ],
-      "NSLocalNetworkUsageDescription": "Mirage 需要连接局域网中的电脑以显示和控制远程桌面。"
+      "NSLocalNetworkUsageDescription": "Mirage connects to computers on your local network so you can view and control their desktops."
     }
   },
   "ios": {
@@ -22,7 +22,7 @@
         "_rfb._tcp",
         "_rdp._tcp"
       ],
-      "NSLocalNetworkUsageDescription": "Mirage 需要连接局域网中的电脑以显示和控制远程桌面。"
+      "NSLocalNetworkUsageDescription": "Mirage connects to computers on your local network so you can view and control their desktops."
     }
   },
   "android": {

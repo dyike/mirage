@@ -93,7 +93,7 @@ func (a *App) closeEditor()                    { a.editor = nil }
 // connect asks for the password of a saved connection, then dials.
 func (a *App) connect(c connection.Profile) {
 	if c.Proto == connection.ProtocolRDP {
-		a.status = "Windows 远程桌面即将支持。"
+		a.status = "Windows Remote Desktop (RDP) isn't supported yet."
 		return
 	}
 	if c.Remember && a.vault != nil {
@@ -116,7 +116,7 @@ func (a *App) connect(c connection.Profile) {
 // dial opens a session for c.
 func (a *App) dial(c connection.Profile, password string) {
 	if c.Proto == connection.ProtocolRDP {
-		a.status = "Windows 远程桌面暂不可用，配置已保存在本机。"
+		a.status = "Connection saved. RDP isn't supported yet."
 		return
 	}
 	if a.sess != nil {
@@ -179,7 +179,7 @@ func (a *App) dial(c connection.Profile, password string) {
 				return
 			}
 			if err != nil {
-				a.status = "与 " + c.Title() + " 的连接已断开：" + err.Error()
+				a.status = "Disconnected from " + c.Title() + ": " + err.Error()
 			}
 		})
 	}()
@@ -193,13 +193,13 @@ func (a *App) fail(s *sessionView, err error) {
 	var ae *rfb.AuthError
 	switch {
 	case errors.As(err, &ae):
-		a.status = "认证失败：" + ae.Error()
-		a.prompt = &prompt{a: a, c: s.conn, err: "认证失败，请重新输入密码。"}
+		a.status = "Couldn't sign in: " + ae.Error()
+		a.prompt = &prompt{a: a, c: s.conn, err: "Couldn't sign in. Check your password and try again."}
 	case errors.Is(err, context.Canceled):
 	case errors.Is(err, context.DeadlineExceeded):
-		a.status = "连接超时：" + s.conn.Host
+		a.status = "Connection timed out: " + s.conn.Host
 	default:
-		a.status = "连接失败：" + err.Error()
+		a.status = "Couldn't connect: " + err.Error()
 	}
 }
 

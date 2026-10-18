@@ -22,7 +22,7 @@ func keyboardHarness(t *testing.T) (*screen, *appHarness) {
 	a.sess = &sessionView{a: a, conn: connection.Profile{Name: "Mac", Proto: connection.ProtocolMac, Quality: connection.QualityAuto}, screen: screen, size: image.Pt(1024, 768), rateAt: time.Now()}
 	harness := &appHarness{root: el.Root(a)}
 	harness.frame()
-	harness.click(t, "键盘", semantic.Button)
+	harness.click(t, "Keyboard", semantic.Button)
 	if !harness.router.Source().Focused(screen) {
 		t.Fatal("remote screen is not focused")
 	}

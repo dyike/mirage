@@ -34,58 +34,58 @@ func newEditor(a *App, c connection.Profile) *editor {
 
 func (e *editor) Render(cx *el.Context) el.Element {
 	width, height := cx.ViewportSize()
-	title := "新建连接"
+	title := "New Connection"
 	if e.c.ID != "" {
-		title = "编辑连接"
+		title = "Edit Connection"
 	}
 	header := el.Div().Row().H(el.Dp(60)).NoShrink().Px(12).Border(0, colLine).Child(
-		el.Div().ID("ed-cancel").W(el.Dp(64)).H(el.Dp(44)).Center().TextColor(colAccent).CursorPointer().Name("取消").
-			FocusStyle(noFocusOutline).OnClick(e.a.closeEditor).Child(el.Text("取消").TextSize(16)),
+		el.Div().ID("ed-cancel").W(el.Dp(64)).H(el.Dp(44)).Center().TextColor(colAccent).CursorPointer().Name("Cancel").
+			FocusStyle(noFocusOutline).OnClick(e.a.closeEditor).Child(el.Text("Cancel").TextSize(16)),
 		el.Div().Grow().Center().Child(el.Text(title).TextSize(17).Bold()),
-		el.Div().ID("ed-save").W(el.Dp(64)).H(el.Dp(44)).Center().TextColor(colAccent).CursorPointer().Name("保存").
-			FocusStyle(noFocusOutline).OnClick(func() { e.save(false) }).Child(el.Text("保存").TextSize(16).Bold()),
+		el.Div().ID("ed-save").W(el.Dp(64)).H(el.Dp(44)).Center().TextColor(colAccent).CursorPointer().Name("Save").
+			FocusStyle(noFocusOutline).OnClick(func() { e.save(false) }).Child(el.Text("Save").TextSize(16).Bold()),
 	)
 	body := el.Div().H(el.Dp(0)).Grow().ScrollY().P(24).Pt(20).Gap(22)
-	body.Child(e.protocols(), e.group("服务器", e.field("名称", "可选，例如：书房 Mac", &e.c.Name, false),
-		e.field("主机", e.hostHint(), &e.c.Host, false)))
+	body.Child(e.protocols(), e.group("Computer", e.field("Name", "Optional, e.g. Studio Mac", &e.c.Name, false),
+		e.field("Host", e.hostHint(), &e.c.Host, false)))
 	login := []el.Element{}
 	if e.c.Proto != connection.ProtocolVNC {
-		hint := "macOS 账户名"
+		hint := "Mac account name"
 		if e.c.Proto == connection.ProtocolRDP {
-			hint = "Windows 用户名或邮箱"
+			hint = "Windows username or email"
 		}
-		login = append(login, e.field("用户名", hint, &e.c.User, false))
+		login = append(login, e.field("Username", hint, &e.c.User, false))
 	}
-	passwordHint := "只用于这次连接，不保存"
+	passwordHint := "Not saved"
 	if e.remember.Value() {
-		passwordHint = "存入系统钥匙串"
+		passwordHint = "Save in Keychain"
 		if e.c.Remember {
-			passwordHint = "已保存；留空保留原密码"
+			passwordHint = "Leave blank to keep saved password"
 		}
 	}
-	login = append(login, e.field("密码", passwordHint, &e.password, true))
+	login = append(login, e.field("Password", passwordHint, &e.password, true))
 	if e.a.vault != nil {
-		login = append(login, e.row("记住密码", e.remember.Render(cx)))
+		login = append(login, e.row("Remember password", e.remember.Render(cx)))
 	}
-	body.Child(e.group("登录", login...))
+	body.Child(e.group("Sign In", login...))
 	if e.c.Proto == connection.ProtocolRDP {
-		body.Child(el.Text("Windows RDP 连接暂不可用，可先保存服务器配置。").TextSize(13).TextColor(colMuted))
+		body.Child(el.Text("RDP isn't supported yet. You can save this connection for later.").TextSize(13).TextColor(colMuted))
 	}
 	if e.c.Proto == connection.ProtocolVNC {
-		body.Child(el.Text("VNC 密码最多 8 位。服务器不加密时内容以明文传输，建议只在局域网或 VPN 内使用。").
+		body.Child(el.Text("VNC passwords use only the first 8 characters. Sessions may be unencrypted. Use a trusted network or VPN.").
 			TextSize(12).TextColor(colMuted).Px(4).LineHeight(1.5))
 	}
 	if e.c.Proto != connection.ProtocolRDP {
-		body.Child(e.group("显示", e.quality(), e.row("共享剪贴板", e.clip.Render(cx))))
+		body.Child(e.group("Display", e.quality(), e.row("Share clipboard", e.clip.Render(cx))))
 	}
-	body.Child(e.group("整理", e.field("分组", "可选，例如：家里", &e.c.Group, false)))
+	body.Child(e.group("Organization", e.field("Group", "Optional, e.g. Home", &e.c.Group, false)))
 	if e.err != "" {
 		body.Child(el.Text(e.err).TextSize(14).TextColor(theme.RGB(0xB3261E)))
 	}
 	footer := el.Div().NoShrink().Px(24).Pt(14).Pb(18).Border(0, colLine).Child(
 		el.Div().ID("ed-connect").H(el.Dp(50)).Rounded(12).Bg(colAccent).TextColor(colSurface).Center().
-			CursorPointer().Name("保存并连接").FocusStyle(noFocusOutline).OnClick(func() { e.save(true) }).
-			Child(el.Text("保存并连接").TextSize(16).Medium()),
+			CursorPointer().Name("Save & Connect").FocusStyle(noFocusOutline).OnClick(func() { e.save(true) }).
+			Child(el.Text("Save & Connect").TextSize(16).Medium()),
 	)
 	return el.Div().W(el.Dp(min(580, width-32))).H(el.Dp(min(760, height-32))).Rounded(16).Bg(theme.RGB(0xF7F6F3)).TextColor(colInk).
 		Shadow(theme.ElevationLg).Child(header, body, footer)
@@ -94,19 +94,19 @@ func (e *editor) Render(cx *el.Context) el.Element {
 func (e *editor) hostHint() string {
 	switch e.c.Proto {
 	case connection.ProtocolVNC:
-		return "10.0.0.12 或 10.0.0.12:5901"
+		return "10.0.0.12 or 10.0.0.12:5901"
 	case connection.ProtocolRDP:
-		return "pc-name 或 192.168.1.40"
+		return "pc-name or 192.168.1.40"
 	}
-	return "mac.local 或 192.168.1.10"
+	return "mac.local or 192.168.1.10"
 }
 
 func (e *editor) protocols() el.Element {
 	seg := el.Div().Grid(3).Gap(4).P(4).Rounded(12).Bg(theme.RGB(0xE6E3DC))
 	for _, p := range []struct{ id, label, sub string }{
-		{connection.ProtocolMac, "macOS 屏幕共享", "账户密码登录"},
-		{connection.ProtocolVNC, "VNC", "Linux · 树莓派 · 其他"},
-		{connection.ProtocolRDP, "Windows 远程桌面", "即将支持"},
+		{connection.ProtocolMac, "Screen Sharing", "Mac account"},
+		{connection.ProtocolVNC, "VNC", "Linux, Raspberry Pi & more"},
+		{connection.ProtocolRDP, "Remote Desktop", "Not yet supported"},
 	} {
 		on := e.c.Proto == p.id
 		b := el.Div().ID("proto-" + p.id).H(el.Dp(56)).Rounded(9).Center().Gap(1).Name(p.label).Selected(on)
@@ -139,7 +139,7 @@ func (e *editor) field(label, hint string, v *string, password bool) el.Element 
 	if password {
 		in.Password().Mono().TextSize(16)
 	}
-	if label == "主机" {
+	if label == "Host" {
 		in.Mono()
 	}
 	return el.Div().Row().MinH(el.Dp(50)).Px(16).ID("ed-row-"+label).FocusOnPress("ed-"+label).Child(
@@ -148,7 +148,7 @@ func (e *editor) field(label, hint string, v *string, password bool) el.Element 
 
 func (e *editor) quality() el.Element {
 	seg := el.Div().Row().Gap(3).P(3).Rounded(9).Bg(theme.RGB(0xEEEBE5))
-	for _, q := range []struct{ id, label string }{{connection.QualityAuto, "自动"}, {connection.QualitySmooth, "流畅"}, {connection.QualityClear, "清晰"}} {
+	for _, q := range []struct{ id, label string }{{connection.QualityAuto, "Auto"}, {connection.QualitySmooth, "Fast"}, {connection.QualityClear, "Lossless"}} {
 		on := e.c.Quality == q.id
 		b := el.Div().ID("q-" + q.id).Px(14).H(el.Dp(32)).Rounded(7).Center().CursorPointer().Name(q.label).Selected(on).
 			FocusStyle(noFocusOutline).OnClick(func() { e.c.Quality = q.id }).Child(el.Text(q.label).TextSize(14))
@@ -157,7 +157,7 @@ func (e *editor) quality() el.Element {
 		}
 		seg.Child(b)
 	}
-	return e.row("画质", seg)
+	return e.row("Quality", seg)
 }
 
 func (e *editor) save(connect bool) {
@@ -168,15 +168,15 @@ func (e *editor) save(connect bool) {
 	e.c.Clip = e.clip.Value()
 	switch {
 	case e.c.Host == "":
-		e.err = "请输入主机地址。"
+		e.err = "Enter a hostname or IP address."
 		return
 	case e.c.Proto == connection.ProtocolMac && e.c.User == "":
-		e.err = "macOS 屏幕共享需要账户名。"
+		e.err = "Enter your Mac account name to use Screen Sharing."
 		return
 	}
 	remember := e.a.vault != nil && e.remember.Value()
 	if remember && e.password == "" && !e.c.Remember {
-		e.err = "请输入要保存到钥匙串的密码。"
+		e.err = "Enter a password to save in Keychain."
 		return
 	}
 	if e.c.ID == "" {
@@ -196,7 +196,7 @@ func (e *editor) save(connect bool) {
 	e.c.Remember = remember
 	c, err := e.a.store.Put(e.c)
 	if err != nil {
-		e.err = "保存连接失败：" + err.Error()
+		e.err = "Couldn't save this connection: " + err.Error()
 		return
 	}
 	e.a.closeEditor()
@@ -242,11 +242,11 @@ func (p *prompt) Render(cx *el.Context) el.Element {
 	}
 	width, height := cx.ViewportSize()
 	form := el.Div().W(el.Dp(min(400, width-32))).MaxH(el.Dp(height-32)).ScrollY().P(24).Gap(18).Rounded(16).Bg(colSurface).TextColor(colInk).Shadow(theme.ElevationLg).Child(
-		el.Text("连接到 "+p.c.Title()).TextSize(18).Bold(),
+		el.Text("Connect to "+p.c.Title()).TextSize(18).Bold(),
 		el.Text(who).TextSize(13).Mono().TextColor(colMuted),
 		el.Div().Gap(8).Child(
-			el.Text("密码").TextSize(13).Medium().TextColor(colMuted),
-			el.Input().ID("pw").Name("密码").Placeholder("输入连接密码").Password().Mono().TextSize(16).
+			el.Text("Password").TextSize(13).Medium().TextColor(colMuted),
+			el.Input().ID("pw").Name("Password").Placeholder("Enter your password").Password().Mono().TextSize(16).
 				H(el.Dp(44)).Px(14).Rounded(10).Bg(colGround).Border(1, colLine).
 				FocusStyle(func(style *el.Style) { style.BorderColor(colLine) }).
 				Bind(&p.password).OnSubmit(func(password string) { p.password = password; go1() }),
@@ -257,10 +257,10 @@ func (p *prompt) Render(cx *el.Context) el.Element {
 	}
 	return form.Child(
 		el.Div().Row().Gap(10).Justify(el.End).Child(
-			el.Div().ID("pw-cancel").H(el.Dp(44)).MinW(el.Dp(76)).Px(18).Rounded(10).Bg(colGround).Center().CursorPointer().Name("取消").
-				FocusStyle(noFocusOutline).OnClick(func() { p.a.prompt = nil }).Child(el.Text("取消").TextSize(15)),
-			el.Div().ID("pw-connect").H(el.Dp(44)).MinW(el.Dp(76)).Px(18).Rounded(10).Bg(colAccent).TextColor(colSurface).Center().CursorPointer().Name("连接").
-				FocusStyle(noFocusOutline).OnClick(go1).Child(el.Text("连接").TextSize(15).Medium()),
+			el.Div().ID("pw-cancel").H(el.Dp(44)).MinW(el.Dp(76)).Px(18).Rounded(10).Bg(colGround).Center().CursorPointer().Name("Cancel").
+				FocusStyle(noFocusOutline).OnClick(func() { p.a.prompt = nil }).Child(el.Text("Cancel").TextSize(15)),
+			el.Div().ID("pw-connect").H(el.Dp(44)).MinW(el.Dp(76)).Px(18).Rounded(10).Bg(colAccent).TextColor(colSurface).Center().CursorPointer().Name("Connect").
+				FocusStyle(noFocusOutline).OnClick(go1).Child(el.Text("Connect").TextSize(15).Medium()),
 		),
 	)
 }

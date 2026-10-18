@@ -50,9 +50,9 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 	if s.connecting {
 		return root.Center().Gap(16).Child(
 			kit.Spinner().Render(cx),
-			el.Text("正在连接 "+s.conn.Title()+"…").TextSize(15),
+			el.Text("Connecting to "+s.conn.Title()+"…").TextSize(15),
 			el.Div().ID("cancel-connect").Px(18).H(el.Dp(40)).Rounded(10).Bg(colChromeKey).Center().CursorPointer().
-				Name("取消").OnClick(s.a.disconnect).Child(el.Text("取消").TextSize(15)),
+				Name("Cancel").OnClick(s.a.disconnect).Child(el.Text("Cancel").TextSize(15)),
 		)
 	}
 	if now := time.Now(); now.Sub(s.rateAt) >= time.Second {
@@ -63,7 +63,7 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 	root.Child(el.Widget(s.screen).Grow())
 	if s.hideBar {
 		root.Child(el.Div().Absolute().Top(6).Left(0).Right(0).Row().Justify(el.Center).Child(
-			el.Div().ID("show-bar").W(el.Dp(64)).H(el.Dp(20)).Center().CursorPointer().Name("显示工具栏").
+			el.Div().ID("show-bar").W(el.Dp(64)).H(el.Dp(20)).Center().CursorPointer().Name("Show toolbar").
 				OnClick(func() { s.hideBar = false }).
 				Child(el.Div().W(el.Dp(40)).H(el.Dp(5)).Rounded(3).Bg(theme.RGB(0x8A8D93)))))
 	} else {
@@ -77,7 +77,7 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 	if s.notice != "" {
 		width, _ := cx.ViewportSize()
 		root.Child(el.Div().Absolute().Top(80).Left(0).Right(0).Row().Justify(el.Center).Child(
-			el.Div().Row().MaxW(el.Dp(width-24)).P(12).Gap(12).Rounded(10).Bg(colChrome).Child(el.Text(s.notice).TextSize(13), el.Div().Size(el.Dp(24)).Center().CursorPointer().Name("关闭会话提示").OnClick(func() { s.notice = "" }).Child(icon(cx, "close", 14, colOnChrome))),
+			el.Div().Row().MaxW(el.Dp(width-24)).P(12).Gap(12).Rounded(10).Bg(colChrome).Child(el.Text(s.notice).TextSize(13), el.Div().Size(el.Dp(24)).Center().CursorPointer().Name("Dismiss session message").OnClick(func() { s.notice = "" }).Child(icon(cx, "close", 14, colOnChrome))),
 		))
 	}
 	switch s.panel {
@@ -106,7 +106,7 @@ func (s *sessionView) toolbar(cx *el.Context) el.Element {
 	stats := fmt.Sprintf("%d×%d · %.0f fps", s.size.X, s.size.Y, s.rate)
 	trackpad := s.screen.mode == modeTrackpad
 	bar := el.Div().Row().H(el.Dp(56)).Px(6).Gap(2).Rounded(16).Bg(colChrome).Border(1, theme.RGB(0x2E3034)).Shadow(theme.ElevationLg).Child(
-		s.tool(cx, "tb-close", "断开连接", "close", false, s.a.disconnect),
+		s.tool(cx, "tb-close", "Disconnect", "close", false, s.a.disconnect),
 	)
 	width, _ := cx.ViewportSize()
 	if width >= 620 {
@@ -119,13 +119,13 @@ func (s *sessionView) toolbar(cx *el.Context) el.Element {
 		), divider())
 	}
 	return bar.Child(
-		s.tool(cx, "tb-keyboard", "键盘", "keyboard", s.screen.keyboard, func() { s.panel = ""; s.screen.setKeyboard(!s.screen.keyboard) }),
+		s.tool(cx, "tb-keyboard", "Keyboard", "keyboard", s.screen.keyboard, func() { s.panel = ""; s.screen.setKeyboard(!s.screen.keyboard) }),
 		el.Div().Row().P(2).Mx(4).Rounded(11).Bg(theme.RGB(0x26282C)).Child(
-			s.tool(cx, "tb-trackpad", "触控板模式", "trackpad", trackpad, func() { s.screen.setMode(modeTrackpad) }),
-			s.tool(cx, "tb-touch", "直接触控", "hand", !trackpad, func() { s.screen.setMode(modeTouch) }),
+			s.tool(cx, "tb-trackpad", "Trackpad mode", "trackpad", trackpad, func() { s.screen.setMode(modeTrackpad) }),
+			s.tool(cx, "tb-touch", "Touch mode", "hand", !trackpad, func() { s.screen.setMode(modeTouch) }),
 		),
-		s.tool(cx, "tb-display", "显示与画质", "monitor", s.panel == "display", func() { s.toggle("display") }),
-		s.tool(cx, "tb-more", "更多", "more", s.panel == "more", func() { s.toggle("more") }),
+		s.tool(cx, "tb-display", "Display settings", "monitor", s.panel == "display", func() { s.toggle("display") }),
+		s.tool(cx, "tb-more", "More options", "more", s.panel == "more", func() { s.toggle("more") }),
 	)
 }
 
@@ -144,7 +144,7 @@ func (s *sessionView) displayPanel(cx *el.Context) el.Element {
 	label := func(t string) el.Element { return el.Text(t).TextSize(12).TextColor(colChromeDim) }
 	width, height := cx.ViewportSize()
 	panel := el.Div().W(el.Dp(min(380, width-24))).MaxH(el.Dp(height-100)).ScrollY().P(18).Gap(18).Rounded(16).Bg(theme.RGB(0x1E1F23)).Border(1, theme.RGB(0x34363B)).
-		TextColor(colOnChrome).Shadow(theme.ElevationLg).Child(el.Text("显示").TextSize(16).Bold())
+		TextColor(colOnChrome).Shadow(theme.ElevationLg).Child(el.Text("Display").TextSize(16).Bold())
 	choices := func(title string, options [][2]string, selected string, change func(string)) el.Element {
 		row := el.Div().Grid(len(options)).Gap(3).P(3).Rounded(10).Bg(colChromeKey)
 		for _, option := range options {
@@ -156,9 +156,9 @@ func (s *sessionView) displayPanel(cx *el.Context) el.Element {
 		}
 		return el.Div().Gap(8).Child(label(title), row)
 	}
-	panel.Child(choices("画质", [][2]string{{connection.QualityAuto, "自动"}, {connection.QualitySmooth, "流畅"}, {connection.QualityClear, "清晰"}}, s.conn.Quality, s.changeQuality),
-		el.Text("更改画质会重新连接。自动优先使用高性能模式；流畅降低色深；清晰使用无损画面。").TextSize(12).TextColor(colChromeDim).LineHeight(1.5),
-		choices("缩放", [][2]string{{"0", "适应屏幕"}, {"1", "填满"}, {"2", "1:1 像素"}}, fmt.Sprint(s.screen.viewMode), func(value string) {
+	panel.Child(choices("Quality", [][2]string{{connection.QualityAuto, "Auto"}, {connection.QualitySmooth, "Fast"}, {connection.QualityClear, "Lossless"}}, s.conn.Quality, s.changeQuality),
+		el.Text("Changing quality reconnects the session. Auto uses high-performance streaming when available. Fast reduces color depth; Lossless preserves image detail.").TextSize(12).TextColor(colChromeDim).LineHeight(1.5),
+		choices("Scaling", [][2]string{{"0", "Fit"}, {"1", "Fill"}, {"2", "Actual Size"}}, fmt.Sprint(s.screen.viewMode), func(value string) {
 			mode := displayFit
 			if value == "1" {
 				mode = displayFill
@@ -179,7 +179,7 @@ func (s *sessionView) displayPanel(cx *el.Context) el.Element {
 			if c := s.client; c != nil {
 				go func() {
 					if err := c.SetServerScale(f); err != nil {
-						s.report("服务器缩放失败：" + err.Error())
+						s.report("Couldn't change remote scaling: " + err.Error())
 						core.Update(func() { s.serverScale = !on })
 					}
 				}()
@@ -187,8 +187,8 @@ func (s *sessionView) displayPanel(cx *el.Context) el.Element {
 		})
 		panel.Child(el.Div().Row().Gap(12).Child(
 			el.Div().Grow().Gap(2).Child(
-				el.Text("服务器端缩放").TextSize(14).Medium(),
-				el.Text("先在 Mac 上缩小一半再传输，更流畅、流量约为 1/4").TextSize(12).TextColor(colChromeDim).LineHeight(1.4),
+				el.Text("Stream at half resolution").TextSize(14).Medium(),
+				el.Text("Your Mac sends a smaller image to reduce bandwidth and improve responsiveness.").TextSize(12).TextColor(colChromeDim).LineHeight(1.4),
 			),
 			sw.Render(cx),
 		))
@@ -206,7 +206,7 @@ func (s *sessionView) displayPanel(cx *el.Context) el.Element {
 					if c := s.client; c != nil {
 						go func() {
 							if err := c.SelectDisplay(id); err != nil {
-								s.report("切换显示器失败：" + err.Error())
+								s.report("Couldn't switch displays: " + err.Error())
 							}
 						}()
 					}
@@ -217,18 +217,18 @@ func (s *sessionView) displayPanel(cx *el.Context) el.Element {
 			chips.Child(b)
 		}
 		for i, d := range l.Displays {
-			name := fmt.Sprintf("显示器 %d", i+1)
+			name := fmt.Sprintf("Display %d", i+1)
 			if d.Main {
-				name = "主显示器"
+				name = "Main Display"
 			}
 			chip(d.ID, name)
 		}
-		chip(rfb.AllDisplays, "全部")
-		panel.Child(el.Div().Gap(8).Child(label("远端显示器"), chips))
+		chip(rfb.AllDisplays, "All Displays")
+		panel.Child(el.Div().Gap(8).Child(label("Remote Displays"), chips))
 	}
-	mode := "RFB 画面"
+	mode := "RFB"
 	if s.screen.video {
-		mode = "高性能模式（HEVC）"
+		mode = "High Performance (HEVC)"
 	}
 	return panel.Child(el.Div().Gap(4).Pt(4).Child(
 		el.Div().H(el.Dp(1)).Bg(theme.RGB(0x2E3034)),
@@ -244,17 +244,17 @@ func (s *sessionView) moreMenu() el.Element {
 	}
 	return el.Div().W(el.Dp(220)).Py(6).Rounded(12).Bg(theme.RGB(0x1E1F23)).Border(1, theme.RGB(0x34363B)).
 		TextColor(colOnChrome).Shadow(theme.ElevationLg).Child(
-		row("more-refresh", "刷新画面", func() {
+		row("more-refresh", "Refresh Screen", func() {
 			if c := s.client; c != nil {
 				go func() {
 					if err := c.Refresh(); err != nil {
-						s.report("刷新失败：" + err.Error())
+						s.report("Couldn't refresh the screen: " + err.Error())
 					}
 				}()
 			}
 		}),
-		row("more-hide", "隐藏工具栏", func() { s.hideBar = true }),
-		row("more-disconnect", "断开连接", s.a.disconnect),
+		row("more-hide", "Hide Toolbar", func() { s.hideBar = true }),
+		row("more-disconnect", "Disconnect", s.a.disconnect),
 	)
 }
 
@@ -301,9 +301,9 @@ func (s *sessionView) keyBar(cx *el.Context) el.Element {
 	key("k-down", "↓", rfb.XKDown, false)
 	key("k-right", "→", rfb.XKRight, false)
 	sep()
-	bar.Child(el.Div().ID("k-fn").Focusable(false).NoShrink().MinW(el.Dp(48)).H(el.Dp(44)).Rounded(9).Bg(colChromeKey).Center().CursorPointer().Name("F1 到 F12").Selected(s.showFn).OnClick(func() { s.screen.focusKeyboard(); s.showFn = !s.showFn }).Child(el.Text("fn").TextSize(14)))
+	bar.Child(el.Div().ID("k-fn").Focusable(false).NoShrink().MinW(el.Dp(48)).H(el.Dp(44)).Rounded(9).Bg(colChromeKey).Center().CursorPointer().Name("Function keys").Selected(s.showFn).OnClick(func() { s.screen.focusKeyboard(); s.showFn = !s.showFn }).Child(el.Text("fn").TextSize(14)))
 	bar.Child(el.Div().Grow())
-	bar.Child(el.Div().ID("k-hide").NoShrink().Size(el.Dp(44)).Center().CursorPointer().Name("收起键盘").
+	bar.Child(el.Div().ID("k-hide").NoShrink().Size(el.Dp(44)).Center().CursorPointer().Name("Hide keyboard").
 		OnClick(func() { s.screen.setKeyboard(false) }).Child(icon(cx, "hidekbd", 22, colOnChrome)))
 	column := el.Div()
 	if s.showFn {
@@ -323,11 +323,11 @@ func (s *sessionView) hintVisible() bool {
 }
 
 func (s *sessionView) hint() el.Element {
-	title, items := "触控板模式", [][2]string{{"单指滑动", "移动指针"}, {"轻点", "单击"}, {"双指轻点", "右键"}, {"双指滑动", "滚动"}, {"轻点后按住", "拖动"}}
+	title, items := "Trackpad mode", [][2]string{{"Swipe", "Move pointer"}, {"Tap", "Click"}, {"Two-finger tap", "Right-click"}, {"Two-finger swipe", "Scroll"}, {"Tap, then hold", "Drag"}}
 	if s.screen.mode == modeTouch {
-		title, items = "直接触控", [][2]string{{"轻点", "在手指处单击"}, {"长按", "右键"}, {"双指捏合", "放大画面"}, {"双指滑动", "平移或滚动"}}
+		title, items = "Touch mode", [][2]string{{"Tap", "Click where you touch"}, {"Touch and hold", "Right-click"}, {"Pinch", "Zoom"}, {"Two-finger swipe", "Pan or scroll"}}
 	}
-	row := el.Div().Row().Gap(14).Px(18).Py(10).Rounded(14).Bg(colChrome).Border(1, theme.RGB(0x2E3034)).
+	row := el.Div().Row().Wrap().Gap(14).Px(18).Py(10).Rounded(14).Bg(colChrome).Border(1, theme.RGB(0x2E3034)).
 		Child(el.Text(title).TextSize(13).Bold())
 	for _, it := range items {
 		row.Child(el.Div().Row().Gap(4).Child(el.Text(it[0]).TextSize(13).Medium(), el.Text(it[1]).TextSize(13).TextColor(colChromeDim)))
@@ -355,10 +355,10 @@ func (s *sessionView) changeQuality(quality string) {
 	var err error
 	profile, err = s.a.store.Put(profile)
 	if err != nil {
-		s.notice = "保存画质失败：" + err.Error()
+		s.notice = "Couldn't save your quality preference: " + err.Error()
 		return
 	}
 	s.next = &profile
-	s.notice = "正在切换画质…"
+	s.notice = "Reconnecting with new quality settings…"
 	go s.client.Close()
 }

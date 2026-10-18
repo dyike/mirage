@@ -34,8 +34,8 @@ func TestEditorCancelHasNoFocusOutline(t *testing.T) {
 	a := testApp(t)
 	harness := &appHarness{root: el.Root(a)}
 	harness.frame()
-	harness.click(t, "新建连接", semantic.Button)
-	bounds := harness.control(t, "取消", semantic.Button)
+	harness.click(t, "New Connection", semantic.Button)
+	bounds := harness.control(t, "Cancel", semantic.Button)
 	for range 2 {
 		pixels := snapshotHarness(t, harness)
 		at := image.Pt(bounds.Min.X+1, bounds.Min.Y+bounds.Dy()/2)
@@ -65,7 +65,7 @@ func TestPasswordPromptPresentation(t *testing.T) {
 	if a.prompt.password != "abcdefghij" {
 		t.Fatal("password field lost input")
 	}
-	bounds := harness.control(t, "密码", semantic.Editor)
+	bounds := harness.control(t, "Password", semantic.Editor)
 	if bounds.Dy() != 44 {
 		t.Fatalf("password field height: %v", bounds)
 	}

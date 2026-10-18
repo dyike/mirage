@@ -25,7 +25,7 @@ func (a *App) scan() {
 			if err != nil {
 				if !canceled {
 					log.Printf("discovery: %v", err)
-					a.status = "无法发现局域网设备，请检查本地网络权限或网络连接。仍可手动新建连接。"
+					a.status = "Couldn't find nearby computers. Check your network connection and allow local network access in System Settings. You can still add a connection manually."
 				}
 				return
 			}

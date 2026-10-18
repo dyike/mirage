@@ -35,7 +35,7 @@ func (l *library) Render(cx *el.Context) el.Element {
 func (l *library) search(cx *el.Context) el.Element {
 	return el.Div().Row().Gap(8).H(el.Dp(40)).Px(12).Rounded(10).Bg(colField).ID("search-box").FocusOnPress("search").Child(
 		icon(cx, "search", 16, colMuted),
-		el.Input().ID("search").Name("搜索连接").Placeholder("搜索名称或地址").Bind(&l.query).Border(0, colField).Bg(colField).Grow(),
+		el.Input().ID("search").Name("Search connections").Placeholder("Search connections").Bind(&l.query).Border(0, colField).Bg(colField).Grow(),
 	)
 }
 
@@ -64,10 +64,10 @@ func (l *library) sidebar(cx *el.Context, conns []connection.Profile) el.Element
 		return row
 	}
 	nav.Child(el.Div().Gap(2).Child(
-		el.Text("连接").TextSize(12).Medium().TextColor(colMuted).Px(12).Pb(6),
-		item("all", "全部", "grid", len(conns)),
-		item("recent", "最近", "clock", 0),
-		item("favorites", "收藏", "star", 0),
+		el.Text("Connections").TextSize(12).Medium().TextColor(colMuted).Px(12).Pb(6),
+		item("all", "All Connections", "grid", len(conns)),
+		item("recent", "Recent", "clock", 0),
+		item("favorites", "Favorites", "star", 0),
 	))
 	var groups []string
 	for _, c := range conns {
@@ -77,7 +77,7 @@ func (l *library) sidebar(cx *el.Context, conns []connection.Profile) el.Element
 	}
 	slices.Sort(groups)
 	if len(groups) > 0 {
-		g := el.Div().Gap(2).Child(el.Text("分组").TextSize(12).Medium().TextColor(colMuted).Px(12).Pb(6))
+		g := el.Div().Gap(2).Child(el.Text("Groups").TextSize(12).Medium().TextColor(colMuted).Px(12).Pb(6))
 		for _, name := range groups {
 			n := 0
 			for _, c := range conns {
@@ -90,10 +90,10 @@ func (l *library) sidebar(cx *el.Context, conns []connection.Profile) el.Element
 		nav.Child(g)
 	}
 	nav.Child(el.Div().Gap(2).Child(
-		el.Text("附近").TextSize(12).Medium().TextColor(colMuted).Px(12).Pb(6),
-		item("nearby", "局域网发现", "nearby", len(l.discovered())),
+		el.Text("Discovery").TextSize(12).Medium().TextColor(colMuted).Px(12).Pb(6),
+		item("nearby", "Nearby Computers", "nearby", len(l.discovered())),
 	), el.Div().Grow(),
-		el.Div().Row().Gap(12).H(el.Dp(44)).Px(12).Rounded(10).CursorPointer().Name("设置").OnClick(l.a.openSettings).Child(icon(cx, "settings", 18, colInk), el.Text("设置").TextSize(15)),
+		el.Div().Row().Gap(12).H(el.Dp(44)).Px(12).Rounded(10).CursorPointer().Name("Settings").OnClick(l.a.openSettings).Child(icon(cx, "settings", 18, colInk), el.Text("Settings").TextSize(15)),
 	)
 	return nav
 }
@@ -119,34 +119,39 @@ func (l *library) visible(conns []connection.Profile) []connection.Profile {
 }
 
 func (l *library) main(cx *el.Context, conns []connection.Profile, width float32) el.Element {
-	title := "全部连接"
+	title := "All Connections"
 	switch {
 	case l.section == "recent":
-		title = "最近"
+		title = "Recent"
 	case l.section == "favorites":
-		title = "收藏"
+		title = "Favorites"
 	case l.section == "nearby":
-		title = "局域网发现"
+		title = "Nearby Computers"
 	case strings.HasPrefix(l.section, "group:"):
 		title = strings.TrimPrefix(l.section, "group:")
 	}
 	body := el.Div().Grow().W(el.Dp(0)).ScrollY().Pt(28).Px(32).Pb(32).Gap(22)
-	header := el.Div().Row().Gap(12).Child(el.Text(title).TextSize(28).Bold().Grow())
+	actions := el.Div().Row().Gap(12)
 	if width >= 700 {
-		header.Child(l.viewPicker(cx))
+		actions.Child(l.viewPicker(cx))
 	}
-	body.Child(header.Child(
+	actions.Child(
 		el.Div().ID("new").Row().Gap(8).H(el.Dp(44)).Px(18).Rounded(10).Bg(colAccent).TextColor(colSurface).
-			CursorPointer().Name("新建连接").OnClick(func() { l.a.openEditor(connection.Profile{}) }).
-			Child(icon(cx, "plus", 16, colSurface), el.Text("新建连接").TextSize(15).Medium()),
-	))
+			CursorPointer().Name("New Connection").OnClick(func() { l.a.openEditor(connection.Profile{}) }).
+			Child(icon(cx, "plus", 16, colSurface), el.Text("New Connection").TextSize(15).Medium()),
+	)
+	header := el.Div().Row().Gap(12).Child(el.Text(title).TextSize(28).Bold().Grow(), actions)
+	if width < 1000 {
+		header = el.Div().Gap(12).Items(el.Start).Child(el.Text(title).TextSize(28).Bold(), actions)
+	}
+	body.Child(header)
 	if width < 700 {
 		body.Child(l.search(cx), l.compactNavigation(conns), l.viewPicker(cx))
 	}
 	if s := l.a.status; s != "" {
 		body.Child(el.Div().Row().Gap(10).P(12).Rounded(10).Bg(theme.RGB(0xFBEDE7)).TextColor(theme.RGB(0x8A2E12)).Child(
 			el.Text(s).TextSize(14).Grow(),
-			el.Div().ID("dismiss-status").CursorPointer().OnClick(func() { l.a.status = "" }).Name("关闭提示").Child(icon(cx, "close", 16, theme.RGB(0x8A2E12))),
+			el.Div().ID("dismiss-status").CursorPointer().OnClick(func() { l.a.status = "" }).Name("Dismiss message").Child(icon(cx, "close", 16, theme.RGB(0x8A2E12))),
 		))
 	}
 	if l.section == "" || l.section == "all" || l.section == "nearby" {
@@ -157,9 +162,9 @@ func (l *library) main(cx *el.Context, conns []connection.Profile, width float32
 	}
 	shown := l.visible(conns)
 	if len(shown) == 0 {
-		msg := "还没有连接。点“新建连接”添加一台电脑。"
+		msg := "Your computers will appear here. Choose New Connection to get started."
 		if len(conns) > 0 {
-			msg = "没有符合条件的连接。"
+			msg = "No connections found."
 		}
 		return body.Child(el.Div().Py(80).Center().Child(el.Text(msg).TextSize(15).TextColor(colMuted)))
 	}
@@ -183,11 +188,11 @@ func (l *library) main(cx *el.Context, conns []connection.Profile, width float32
 }
 
 func (l *library) card(cx *el.Context, c connection.Profile) el.Element {
-	thumb := el.Div().H(el.Dp(158)).Rounded(12).Bg(theme.RGB(0x3E5C6E)).Border(1, theme.RGB(0xD6D3CB)).CursorPointer().Name("连接 " + c.Title()).OnClick(func() { l.a.connect(c) })
+	thumb := el.Div().H(el.Dp(158)).Rounded(12).Bg(theme.RGB(0x3E5C6E)).Border(1, theme.RGB(0xD6D3CB)).CursorPointer().Name("Connect to " + c.Title()).OnClick(func() { l.a.connect(c) })
 	if img := l.a.store.Thumbnail(c.ID); img != nil {
 		thumb.Child(kit.Image(img, c.Title()).Size(2000, 158).Fit(kit.ImageCover).Rounded(12).Render(cx))
 	} else {
-		thumb.Child(el.Div().Grow().Center().Gap(8).Child(icon(cx, "monitor", 28, theme.RGB(0xD0DCE3)), el.Text("连接后显示预览").TextSize(12).TextColor(theme.RGB(0xD0DCE3))))
+		thumb.Child(el.Div().Grow().Center().Gap(8).Child(icon(cx, "monitor", 28, theme.RGB(0xD0DCE3)), el.Text("Connect to see a preview").TextSize(12).TextColor(theme.RGB(0xD0DCE3))))
 	}
 	if c.Favorite {
 		thumb.Child(el.Div().Absolute().Top(10).Right(10).Size(el.Dp(28)).Rounded(8).Bg(colSurface).Center().Child(icon(cx, "star", 16, colAccent)))
@@ -195,7 +200,7 @@ func (l *library) card(cx *el.Context, c connection.Profile) el.Element {
 	badge := protoBadge[c.Proto]
 	thumb.Child(el.Div().Absolute().Left(8).Bottom(8).Px(8).Py(2).Rounded(6).
 		Bg(theme.RGB(badge[1])).TextColor(theme.RGB(badge[0])).Child(el.Text(protoLabel[c.Proto]).TextSize(11).Medium()))
-	when := "未连接过"
+	when := "Not yet connected"
 	if !c.LastUsed.IsZero() {
 		when = sinceText(c.LastUsed)
 	}
@@ -203,12 +208,12 @@ func (l *library) card(cx *el.Context, c connection.Profile) el.Element {
 	card := el.Div().ID(id).Gap(10).Name(c.Title()).
 		OnContextMenu(func() { l.menuFor = c.ID }).
 		Child(thumb, el.Div().Row().Items(el.Start).Gap(8).Child(
-			el.Div().Grow().Gap(2).CursorPointer().Name("连接 "+c.Title()).OnClick(func() { l.a.connect(c) }).Child(
+			el.Div().Grow().Gap(2).CursorPointer().Name("Connect to "+c.Title()).OnClick(func() { l.a.connect(c) }).Child(
 				el.Text(c.Title()).TextSize(15).Medium().MaxLines(1),
 				el.Text(c.Host).TextSize(12).Mono().TextColor(colMuted).MaxLines(1),
 			),
 			el.Div().Gap(3).Items(el.End).Child(
-				el.Div().ID("card-more-"+c.ID).W(el.Dp(44)).H(el.Dp(32)).Center().CursorPointer().Name("管理 "+c.Title()).
+				el.Div().ID("card-more-"+c.ID).W(el.Dp(44)).H(el.Dp(32)).Center().CursorPointer().Name("Options for "+c.Title()).
 					OnClick(func() { l.menuFor = c.ID }).Child(icon(cx, "more", 18, colMuted)),
 				el.Text(when).TextSize(12).TextColor(colMuted),
 			),
@@ -229,34 +234,34 @@ func (l *library) cardMenu(c connection.Profile) el.Element {
 			Hover(func(s *el.Style) { s.Bg(colGround) }).
 			OnClick(func() { l.menuFor = ""; fn() }).Child(el.Text(label).TextSize(15))
 	}
-	favorite := "收藏"
+	favorite := "Add to Favorites"
 	if c.Favorite {
-		favorite = "取消收藏"
+		favorite = "Remove from Favorites"
 	}
-	return el.Div().W(el.Dp(200)).Py(6).Rounded(12).Bg(colSurface).Border(1, colLine).Shadow(theme.ElevationMd).Child(
-		row("menu-connect", "连接", false, func() { l.a.connect(c) }),
-		row("menu-edit", "编辑", false, func() { l.a.openEditor(c) }),
+	return el.Div().W(el.Dp(220)).Py(6).Rounded(12).Bg(colSurface).Border(1, colLine).Shadow(theme.ElevationMd).Child(
+		row("menu-connect", "Connect", false, func() { l.a.connect(c) }),
+		row("menu-edit", "Edit", false, func() { l.a.openEditor(c) }),
 		row("menu-favorite", favorite, false, func() {
 			if profile, ok := l.a.store.Get(c.ID); ok {
 				profile.Favorite = !profile.Favorite
 				if _, err := l.a.store.Put(profile); err != nil {
-					l.a.status = "保存收藏失败：" + err.Error()
+					l.a.status = "Couldn't update favorites: " + err.Error()
 				}
 			}
 		}),
-		row("menu-delete", "删除", true, func() { l.a.deleting = &c }),
+		row("menu-delete", "Delete", true, func() { l.a.deleting = &c }),
 	)
 }
 
 func (l *library) viewPicker(cx *el.Context) el.Element {
 	row := el.Div().Row().P(3).Rounded(10).Bg(theme.RGB(0xE3E1DB))
-	for _, view := range []struct{ id, label string }{{"grid", "网格视图"}, {"list", "列表视图"}} {
+	for _, view := range []struct{ id, label string }{{"grid", "Grid view"}, {"list", "List view"}} {
 		on := l.a.store.Preferences().View == view.id || l.a.store.Preferences().View == "" && view.id == "grid"
 		button := el.Div().ID("view-" + view.id).W(el.Dp(44)).H(el.Dp(38)).Rounded(8).Center().CursorPointer().Name(view.label).Selected(on).OnClick(func() {
 			prefs := l.a.store.Preferences()
 			prefs.View = view.id
 			if err := l.a.store.SetPreferences(prefs); err != nil {
-				l.a.status = "保存视图失败：" + err.Error()
+				l.a.status = "Couldn't save your view preference: " + err.Error()
 			}
 		}).Child(icon(cx, view.id, 18, colInk))
 		if on {
@@ -269,7 +274,7 @@ func (l *library) viewPicker(cx *el.Context) el.Element {
 
 func (l *library) compactNavigation(conns []connection.Profile) el.Element {
 	row := el.Div().Row().Gap(6)
-	sections := [][2]string{{"all", "全部"}, {"recent", "最近"}, {"favorites", "收藏"}, {"nearby", "附近"}}
+	sections := [][2]string{{"all", "All"}, {"recent", "Recent"}, {"favorites", "Favorites"}, {"nearby", "Nearby"}}
 	for _, profile := range conns {
 		if profile.Group != "" && !slices.Contains(sections, [2]string{"group:" + profile.Group, profile.Group}) {
 			sections = append(sections, [2]string{"group:" + profile.Group, profile.Group})
@@ -282,14 +287,14 @@ func (l *library) compactNavigation(conns []connection.Profile) el.Element {
 		}
 		row.Child(button)
 	}
-	row.Child(el.Div().NoShrink().H(el.Dp(36)).Px(12).Center().CursorPointer().Name("设置").OnClick(l.a.openSettings).Child(el.Text("设置").TextSize(14)))
+	row.Child(el.Div().NoShrink().H(el.Dp(36)).Px(12).Center().CursorPointer().Name("Settings").OnClick(l.a.openSettings).Child(el.Text("Settings").TextSize(14)))
 	return el.Div().ScrollX().Child(row)
 }
 
 func (l *library) listCard(cx *el.Context, c connection.Profile) el.Element {
 	id := "card-" + c.ID
 	card := el.Div().ID(id).Row().Gap(14).P(14).Rounded(12).Bg(colSurface).Border(1, colLine).Name(c.Title()).OnContextMenu(func() { l.menuFor = c.ID }).Child(
-		el.Div().Grow().Row().Gap(14).CursorPointer().Name("连接 "+c.Title()).OnClick(func() { l.a.connect(c) }).Child(
+		el.Div().Grow().Row().Gap(14).CursorPointer().Name("Connect to "+c.Title()).OnClick(func() { l.a.connect(c) }).Child(
 			el.Div().Size(el.Dp(44)).Rounded(10).Bg(colGround).Center().Child(icon(cx, "monitor", 22, colMuted)),
 			el.Div().Grow().Gap(3).Child(el.Text(c.Title()).TextSize(15).Medium().MaxLines(1), el.Text(c.Host).TextSize(12).Mono().TextColor(colMuted).MaxLines(1)),
 		),
@@ -297,7 +302,7 @@ func (l *library) listCard(cx *el.Context, c connection.Profile) el.Element {
 	if c.Favorite {
 		card.Child(icon(cx, "star", 18, colAccent))
 	}
-	card.Child(el.Div().ID("card-more-" + c.ID).Size(el.Dp(44)).Center().CursorPointer().Name("管理 " + c.Title()).OnClick(func() { l.menuFor = c.ID }).Child(icon(cx, "more", 18, colMuted)))
+	card.Child(el.Div().ID("card-more-" + c.ID).Size(el.Dp(44)).Center().CursorPointer().Name("Options for " + c.Title()).OnClick(func() { l.menuFor = c.ID }).Child(icon(cx, "more", 18, colMuted)))
 	if l.menuFor == c.ID {
 		cx.Overlay("card-menu", el.Anchored(id, l.cardMenu(c)).OnDismiss(func() { l.menuFor = "" }))
 	}
@@ -322,12 +327,12 @@ func (l *library) discovered() []discovery.Service {
 }
 
 func (l *library) discoverySection(cx *el.Context, width float32) el.Element {
-	label := "在局域网发现 · 尚未添加"
+	label := "Available on your network"
 	if l.a.scanning {
-		label = "正在查找局域网中的电脑…"
+		label = "Looking for nearby computers…"
 	}
 	section := el.Div().Gap(10).Child(el.Div().Row().Child(el.Text(label).TextSize(13).Medium().TextColor(colMuted).Grow(),
-		el.Div().ID("scan-again").H(el.Dp(36)).Px(10).Center().CursorPointer().Name("重新扫描").Disabled(l.a.scanning).OnClick(l.a.scan).Child(icon(cx, "refresh", 16, colMuted))))
+		el.Div().ID("scan-again").H(el.Dp(36)).Px(10).Center().CursorPointer().Name("Scan again").Disabled(l.a.scanning).OnClick(l.a.scan).Child(icon(cx, "refresh", 16, colMuted))))
 	grid := el.Div().Grid(2).Gap(12)
 	if width < 900 {
 		grid.Grid(1)
@@ -336,14 +341,14 @@ func (l *library) discoverySection(cx *el.Context, width float32) el.Element {
 		grid.Child(el.Div().Row().Gap(12).P(10).Rounded(12).Bg(colSurface).Border(1, theme.RGB(0xC9C5BB)).BorderDashed(true).Child(
 			el.Div().Size(el.Dp(36)).Rounded(9).Bg(colGround).Center().Child(icon(cx, "monitor", 18, colMuted)),
 			el.Div().Grow().Gap(3).Child(el.Text(candidate.Name).TextSize(15).Medium().MaxLines(1), el.Text(candidate.Host).TextSize(12).Mono().TextColor(colMuted).MaxLines(1)),
-			el.Div().ID("add-found-"+candidate.Host).H(el.Dp(36)).Px(14).Rounded(9).Bg(colGround).Border(1, colLine).Center().CursorPointer().Name("添加 "+candidate.Name).OnClick(func() {
+			el.Div().ID("add-found-"+candidate.Host).H(el.Dp(36)).Px(14).Rounded(9).Bg(colGround).Border(1, colLine).Center().CursorPointer().Name("Add "+candidate.Name).OnClick(func() {
 				prefs := l.a.store.Preferences()
 				l.a.openEditor(connection.Profile{Name: candidate.Name, Host: candidate.Host, Proto: candidate.Proto, Quality: prefs.Quality, Clip: prefs.Clipboard})
-			}).Child(el.Text("添加").TextSize(14).Medium()),
+			}).Child(el.Text("Add").TextSize(14).Medium()),
 		))
 	}
 	if len(l.discovered()) == 0 && !l.a.scanning {
-		section.Child(el.Text("未发现尚未添加的电脑，可直接新建连接。").TextSize(13).TextColor(colMuted))
+		section.Child(el.Text("No new computers found. You can still add one with New Connection.").TextSize(13).TextColor(colMuted))
 	}
 	return section.Child(grid)
 }
@@ -352,12 +357,12 @@ func sinceText(t time.Time) string {
 	d := time.Since(t)
 	switch {
 	case d < time.Minute:
-		return "刚刚"
+		return "Just now"
 	case d < time.Hour:
-		return fmt.Sprintf("%d 分钟前", int(d.Minutes()))
+		return fmt.Sprintf("%dm ago", int(d.Minutes()))
 	case d < 24*time.Hour:
-		return fmt.Sprintf("%d 小时前", int(d.Hours()))
+		return fmt.Sprintf("%dh ago", int(d.Hours()))
 	default:
-		return fmt.Sprintf("%d 天前", int(d.Hours()/24))
+		return fmt.Sprintf("%dd ago", int(d.Hours()/24))
 	}
 }

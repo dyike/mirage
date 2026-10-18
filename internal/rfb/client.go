@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/dyike/mirage/internal/audio"
 	"github.com/dyike/mirage/internal/video"
 )
 
@@ -100,6 +101,9 @@ type Config struct {
 	OnVideoFrame func(f video.Frame)
 	// OnMediaAnswer receives the server's answer to the media offer.
 	OnMediaAnswer func(body []byte)
+	// Diagnostics enables metadata-only media logging and output-route queries.
+	Diagnostics        bool
+	OnMediaDiagnostics func(MediaDiagnostics)
 	// PlainKeys sends KeyEvents in the Apple dialect too, instead of the
 	// encrypted key messages macOS needs for password fields. For tests.
 	PlainKeys bool
@@ -165,20 +169,22 @@ type Client struct {
 
 	// Apple dialect state (apple.go). sealer and wrapKey change under wmu
 	// once, when the record layer starts.
-	apple       bool // answered 003.889
-	appleExt    bool // ServerInit carried the extension header
-	appleFlags  uint32
-	appleCmds   [16]byte
-	wrapKey     [16]byte
-	sealer      *recordSealer
-	recordsOn   bool        // reader side; only the reader goroutine uses it
-	pushing     atomic.Bool // the server pushes updates (message 9)
-	setUp       bool        // the Apple setup messages went out
-	layout      atomic.Pointer[DisplayLayout]
-	layoutScale atomic.Uint64 // float64 bits of the scale in DisplayLayout
-	cursors     map[uint32]appleCursor
-	media       atomic.Pointer[mediaState]
-	appleEncs   []int32 // picture encodings sent in the Apple dialect
+	apple              bool // answered 003.889
+	appleExt           bool // ServerInit carried the extension header
+	appleFlags         uint32
+	appleCmds          [16]byte
+	wrapKey            [16]byte
+	sealer             *recordSealer
+	recordsOn          bool        // reader side; only the reader goroutine uses it
+	pushing            atomic.Bool // the server pushes updates (message 9)
+	setUp              bool        // the Apple setup messages went out
+	layout             atomic.Pointer[DisplayLayout]
+	layoutScale        atomic.Uint64 // float64 bits of the scale in DisplayLayout
+	cursors            map[uint32]appleCursor
+	media              atomic.Pointer[mediaState]
+	mediaDiagnosticsMu sync.Mutex
+	mediaDiagnostics   MediaDiagnostics
+	appleEncs          []int32 // picture encodings sent in the Apple dialect
 }
 
 // Dial connects to addr ("host:port"; port 5900 if omitted), authenticates
@@ -219,6 +225,17 @@ func NewClient(ctx context.Context, conn net.Conn, cfg Config) (*Client, error) 
 		}
 		return nil, err
 	}
+	c.updateMediaDiagnostics(func(d *MediaDiagnostics) {
+		d.State, d.AudioState = "RFB", "Unavailable in RFB picture mode"
+		if cfg.MediaStream {
+			d.State, d.AudioState = "Waiting for media negotiation", "Waiting for server offer"
+		}
+	})
+	if cfg.Diagnostics {
+		output := audio.CurrentOutput()
+		c.updateMediaDiagnostics(func(d *MediaDiagnostics) { d.Output = output })
+	}
+	c.publishMediaDiagnostics(true)
 	return c, nil
 }
 

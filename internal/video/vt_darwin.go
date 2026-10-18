@@ -42,6 +42,9 @@ var vt struct {
 	decodeFrame   func(s, sample uintptr, flags uint32, ref uintptr, info *uint32) int32
 	canAccept     func(s, desc uintptr) bool
 	invalidate    func(s uintptr)
+	copyProperty  func(s, key, alloc uintptr, out *uintptr) int32
+	booleanValue  func(uintptr) bool
+	hardwareKey   uintptr
 
 	lock     func(pb uintptr, flags uint64) int32
 	unlock   func(pb uintptr, flags uint64) int32
@@ -84,6 +87,7 @@ func load() error {
 		purego.RegisterLibFunc(&vt.cfRelease, cf, "CFRelease")
 		purego.RegisterLibFunc(&vt.cfDictionaryCreate, cf, "CFDictionaryCreate")
 		purego.RegisterLibFunc(&vt.cfNumberCreate, cf, "CFNumberCreate")
+		purego.RegisterLibFunc(&vt.booleanValue, cf, "CFBooleanGetValue")
 		vt.keyCallBacks = sym(cf, "kCFTypeDictionaryKeyCallBacks")
 		vt.valueCallBacks = sym(cf, "kCFTypeDictionaryValueCallBacks")
 
@@ -97,6 +101,7 @@ func load() error {
 		purego.RegisterLibFunc(&vt.decodeFrame, vtb, "VTDecompressionSessionDecodeFrame")
 		purego.RegisterLibFunc(&vt.canAccept, vtb, "VTDecompressionSessionCanAcceptFormatDescription")
 		purego.RegisterLibFunc(&vt.invalidate, vtb, "VTDecompressionSessionInvalidate")
+		purego.RegisterLibFunc(&vt.copyProperty, vtb, "VTSessionCopyProperty")
 
 		purego.RegisterLibFunc(&vt.lock, cv, "CVPixelBufferLockBaseAddress")
 		purego.RegisterLibFunc(&vt.unlock, cv, "CVPixelBufferUnlockBaseAddress")
@@ -114,6 +119,7 @@ func load() error {
 		vt.surfKey = global(cv, "kCVPixelBufferIOSurfacePropertiesKey")
 		vt.metalKey = global(cv, "kCVPixelBufferMetalCompatibilityKey")
 		vt.cfTrue = global(cf, "kCFBooleanTrue")
+		vt.hardwareKey = global(vtb, "kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder")
 		purego.RegisterLibFunc(&vt.surface, cv, "CVPixelBufferGetIOSurface")
 		purego.RegisterLibFunc(&vt.retain, cf, "CFRetain")
 		vt.callback = purego.NewCallback(decoded)
@@ -141,6 +147,7 @@ type Decoder struct {
 	attrs   uintptr // destination image buffer attributes
 	err     error   // last decode error from the callback
 	noCPU   bool    // frames without Pix
+	status  DecoderStatus
 }
 
 // NewDecoder returns a decoder that calls onFrame, on a decoder thread,
@@ -149,7 +156,7 @@ func NewDecoder(c Codec, onFrame func(Frame)) (*Decoder, error) {
 	if err := load(); err != nil {
 		return nil, fmt.Errorf("video: VideoToolbox: %w", err)
 	}
-	d := &Decoder{codec: c, onFrame: onFrame}
+	d := &Decoder{codec: c, onFrame: onFrame, status: DecoderStatus{Codec: c.String()}}
 	decodersMu.Lock()
 	nextID++
 	d.id = nextID
@@ -174,6 +181,9 @@ func NewDecoder(c Codec, onFrame func(Frame)) (*Decoder, error) {
 // picture's memory for the CPU costs time a renderer drawing Surface does
 // not need.
 func (d *Decoder) SetCPUFrames(on bool) { d.noCPU = !on }
+
+// Status is called by the decoder's owner, not concurrently with Decode/Close.
+func (d *Decoder) Status() DecoderStatus { return d.status }
 
 // RetainBuffer keeps a frame's Buffer and Surface valid past the callback.
 func RetainBuffer(b uintptr) {
@@ -307,6 +317,7 @@ func (d *Decoder) configure(sets [][]byte) error {
 	if d.session != 0 && vt.canAccept(d.session, desc) {
 		vt.cfRelease(d.desc)
 		d.desc = desc
+		d.queryHardware()
 		return nil
 	}
 	d.closeSession()
@@ -316,7 +327,22 @@ func (d *Decoder) configure(sets [][]byte) error {
 		d.session = 0
 		return fmt.Errorf("video: VTDecompressionSessionCreate: %d", st)
 	}
+	d.queryHardware()
 	return nil
+}
+
+func (d *Decoder) queryHardware() {
+	d.status = DecoderStatus{Codec: d.codec.String()}
+	var value uintptr
+	st := vt.copyProperty(d.session, vt.hardwareKey, 0, &value)
+	if st == 0 && value != 0 {
+		d.status.HardwareKnown, d.status.Hardware = true, vt.booleanValue(value)
+	} else {
+		d.status.Error = fmt.Sprintf("VT hardware query: %d (value present: %v)", st, value != 0)
+	}
+	if value != 0 {
+		vt.cfRelease(value)
+	}
 }
 
 func (d *Decoder) closeSession() {

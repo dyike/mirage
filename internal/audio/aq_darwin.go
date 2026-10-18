@@ -21,6 +21,7 @@ var aq struct {
 
 	newOutput   func(format unsafe.Pointer, cb, user, runLoop, mode uintptr, flags uint32, out *uintptr) int32
 	setProperty func(q uintptr, id uint32, data unsafe.Pointer, size uint32) int32
+	getProperty func(q uintptr, id uint32, data unsafe.Pointer, size *uint32) int32
 	allocBuffer func(q uintptr, size, descs uint32, out *uintptr) int32
 	enqueue     func(q, buf uintptr, descs uint32, desc uintptr) int32
 	start       func(q, at uintptr) int32
@@ -39,6 +40,7 @@ func load() error {
 		}
 		purego.RegisterLibFunc(&aq.newOutput, h, "AudioQueueNewOutput")
 		purego.RegisterLibFunc(&aq.setProperty, h, "AudioQueueSetProperty")
+		purego.RegisterLibFunc(&aq.getProperty, h, "AudioQueueGetProperty")
 		purego.RegisterLibFunc(&aq.allocBuffer, h, "AudioQueueAllocateBufferWithPacketDescriptions")
 		purego.RegisterLibFunc(&aq.enqueue, h, "AudioQueueEnqueueBuffer")
 		purego.RegisterLibFunc(&aq.start, h, "AudioQueueStart")
@@ -52,6 +54,7 @@ func load() error {
 const (
 	formatAACELD  = 0x61616365 // 'aace'
 	propCookie    = 0x61716d63 // 'aqmc', kAudioQueueProperty_MagicCookie
+	propRunning   = 0x6171726e // 'aqrn', kAudioQueueProperty_IsRunning
 	bufferCount   = 16
 	bufferSize    = 4096
 	primePackets  = 3 // queued before playback starts: 30 ms at 480 frames
@@ -83,12 +86,18 @@ var (
 
 // Player plays one stream. Push and Close must not run concurrently.
 type Player struct {
-	id      uintptr
-	queue   uintptr
-	free    chan uintptr // buffers back from the queue
-	queued  int
-	started bool
-	dropped atomic.Int64
+	id             uintptr
+	queue          uintptr
+	free           chan uintptr // buffers back from the queue
+	queued         int
+	started        bool
+	dropped        atomic.Int64
+	enqueued       atomic.Int64
+	completed      atomic.Int64
+	startRequested atomic.Bool
+	runningKnown   atomic.Bool
+	running        atomic.Bool
+	lastError      atomic.Pointer[string]
 }
 
 // NewAACELD returns a player for an AAC-ELD stream.
@@ -152,16 +161,44 @@ func (p *Player) Push(pkt []byte) error {
 	*(*uint32)(unsafe.Add(buf, offDescsCount)) = 1
 	if st := aq.enqueue(p.queue, b, 0, 0); st != 0 {
 		p.free <- b
-		return fmt.Errorf("audio: AudioQueueEnqueueBuffer: %d", st)
+		return p.recordError(fmt.Errorf("audio: AudioQueueEnqueueBuffer: %d", st))
 	}
 	p.queued++
+	p.enqueued.Add(1)
 	if !p.started && p.queued >= primePackets {
 		p.started = true
+		p.startRequested.Store(true)
 		if st := aq.start(p.queue, 0); st != 0 {
-			return fmt.Errorf("audio: AudioQueueStart: %d", st)
+			return p.recordError(fmt.Errorf("audio: AudioQueueStart: %d", st))
+		}
+	}
+	if p.queued == primePackets || p.queued%100 == 0 {
+		var running uint32
+		size := uint32(4)
+		if st := aq.getProperty(p.queue, propRunning, unsafe.Pointer(&running), &size); st == 0 {
+			p.running.Store(running != 0)
+			p.runningKnown.Store(true)
+		} else {
+			p.recordError(fmt.Errorf("audio: AudioQueue running query: %d", st))
 		}
 	}
 	return nil
+}
+
+func (p *Player) recordError(err error) error {
+	message := err.Error()
+	p.lastError.Store(&message)
+	return err
+}
+
+// Status only reads atomics; it never touches a queue that may be closing.
+func (p *Player) Status() PlaybackStatus {
+	s := PlaybackStatus{Enqueued: p.enqueued.Load(), Completed: p.completed.Load(), Dropped: p.dropped.Load(),
+		StartRequested: p.startRequested.Load(), RunningKnown: p.runningKnown.Load(), Running: p.running.Load()}
+	if err := p.lastError.Load(); err != nil {
+		s.Error = *err
+	}
+	return s
 }
 
 // Dropped counts packets dropped because the queue was full.
@@ -191,6 +228,7 @@ func bufferDone(user, _, buf uintptr) {
 	if p == nil {
 		return
 	}
+	p.completed.Add(1)
 	select {
 	case p.free <- buf:
 	default:

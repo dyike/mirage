@@ -108,6 +108,10 @@ func TestPlayAACELD(t *testing.T) {
 	if d := p.Dropped(); d > int64(bufferCount) {
 		t.Errorf("%d of %d packets dropped: the queue is not playing", d, len(packets))
 	}
+	status := p.Status()
+	if status.Enqueued == 0 || !status.StartRequested || status.Error != "" {
+		t.Fatalf("invalid playback diagnostics: %+v", status)
+	}
 }
 
 // TestRemoteDesktopCookie: the queue accepts the cookie built for macOS's

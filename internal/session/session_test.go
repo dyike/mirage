@@ -12,8 +12,22 @@ import (
 
 func clearSessionEnvironment(t *testing.T) {
 	t.Helper()
-	for _, name := range []string{"MIRAGE_ENCODINGS", "MIRAGE_APPLE", "MIRAGE_MEDIA", "MIRAGE_TRACE", "MIRAGE_RECORD", "MIRAGE_SCALE", "MIRAGE_INFLIGHT"} {
+	for _, name := range []string{"MIRAGE_ENCODINGS", "MIRAGE_APPLE", "MIRAGE_MEDIA", "MIRAGE_TRACE", "MIRAGE_RECORD", "MIRAGE_SCALE", "MIRAGE_INFLIGHT", "MIRAGE_DIAGNOSTICS"} {
 		t.Setenv(name, "")
+	}
+}
+
+func TestMediaDiagnosticsDoNotChangeQualityOrMutePlayback(t *testing.T) {
+	clearSessionEnvironment(t)
+	t.Setenv("MIRAGE_DIAGNOSTICS", "1")
+	called := false
+	config := sessionConfig(connection.Profile{Proto: connection.ProtocolMac, Quality: connection.QualityAuto}, "", Callbacks{OnMediaDiagnostics: func(rfb.MediaDiagnostics) { called = true }})
+	if !config.Diagnostics || !config.MediaStream || config.MuteAudio || config.NoAudio || config.Trace != nil || config.Record != nil {
+		t.Fatal("diagnostic mode altered media behavior or enabled payload recording")
+	}
+	config.OnMediaDiagnostics(rfb.MediaDiagnostics{})
+	if !called {
+		t.Fatal("diagnostics callback not forwarded")
 	}
 }
 

@@ -13,13 +13,14 @@ import (
 )
 
 type Callbacks struct {
-	FramebufferLock sync.Locker
-	OnUpdate        func(*rfb.Framebuffer, []image.Rectangle)
-	OnVideoFrame    func(video.Frame)
-	OnResize        func(int, int)
-	OnDisplays      func(rfb.DisplayLayout)
-	OnCursor        func(*image.RGBA, image.Point)
-	OnCutText       func(string)
+	FramebufferLock    sync.Locker
+	OnUpdate           func(*rfb.Framebuffer, []image.Rectangle)
+	OnVideoFrame       func(video.Frame)
+	OnResize           func(int, int)
+	OnDisplays         func(rfb.DisplayLayout)
+	OnCursor           func(*image.RGBA, image.Point)
+	OnCutText          func(string)
+	OnMediaDiagnostics func(rfb.MediaDiagnostics)
 }
 
 type Client struct {
@@ -49,20 +50,22 @@ func sessionConfig(profile connection.Profile, password string, callbacks Callba
 		encodings = append([]int32{rfb.EncAppleRGB555}, rfb.DefaultEncodings...)
 	}
 	config := rfb.Config{
-		FramebufferLock: callbacks.FramebufferLock,
-		Trace:           traceWriter(),
-		Record:          recordWriter(),
-		Encodings:       encodings,
-		InFlight:        envInt("MIRAGE_INFLIGHT"),
-		AppleScale:      envFloat("MIRAGE_SCALE"),
-		Apple:           profile.Proto == connection.ProtocolMac && os.Getenv("MIRAGE_APPLE") != "0",
-		MediaStream:     profile.Proto == connection.ProtocolMac && profile.Quality == connection.QualityAuto && os.Getenv("MIRAGE_MEDIA") != "0",
-		Password:        password,
-		OnUpdate:        callbacks.OnUpdate,
-		OnVideoFrame:    callbacks.OnVideoFrame,
-		OnResize:        callbacks.OnResize,
-		OnDisplays:      callbacks.OnDisplays,
-		OnCursor:        callbacks.OnCursor,
+		FramebufferLock:    callbacks.FramebufferLock,
+		Trace:              traceWriter(),
+		Record:             recordWriter(),
+		Encodings:          encodings,
+		InFlight:           envInt("MIRAGE_INFLIGHT"),
+		AppleScale:         envFloat("MIRAGE_SCALE"),
+		Apple:              profile.Proto == connection.ProtocolMac && os.Getenv("MIRAGE_APPLE") != "0",
+		MediaStream:        profile.Proto == connection.ProtocolMac && profile.Quality == connection.QualityAuto && os.Getenv("MIRAGE_MEDIA") != "0",
+		Password:           password,
+		OnUpdate:           callbacks.OnUpdate,
+		OnVideoFrame:       callbacks.OnVideoFrame,
+		OnResize:           callbacks.OnResize,
+		OnDisplays:         callbacks.OnDisplays,
+		Diagnostics:        os.Getenv("MIRAGE_DIAGNOSTICS") == "1",
+		OnMediaDiagnostics: callbacks.OnMediaDiagnostics,
+		OnCursor:           callbacks.OnCursor,
 	}
 	if profile.Proto == connection.ProtocolMac {
 		config.Username = profile.User

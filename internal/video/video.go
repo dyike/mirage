@@ -36,6 +36,15 @@ type Frame struct {
 // ErrUnsupported means this platform has no decoder.
 var ErrUnsupported = errors.New("video: no hardware decoder on this platform")
 
+// DecoderStatus distinguishes an observed software decoder from an unknown
+// hardware state. Codec names or IOSurface output alone do not prove hardware use.
+type DecoderStatus struct {
+	Codec         string
+	HardwareKnown bool
+	Hardware      bool
+	Error         string
+}
+
 // NALType returns the type of a NAL unit (without start code).
 func NALType(c Codec, nal []byte) int {
 	if len(nal) == 0 {

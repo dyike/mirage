@@ -17,6 +17,21 @@ type Format struct {
 // ErrUnsupported means this platform cannot play the stream.
 var ErrUnsupported = errors.New("audio: no player on this platform")
 
+// PlaybackStatus contains queue counters, never audio samples or packet payloads.
+type PlaybackStatus struct {
+	Enqueued, Completed, Dropped          int64
+	StartRequested, RunningKnown, Running bool
+	Error                                 string
+}
+
+// OutputStatus is a read-only snapshot of the platform audio session.
+type OutputStatus struct {
+	Available             bool
+	Category, Mode, Route string
+	Volume                float32
+	Error                 string
+}
+
 // AACELDCookie wraps an AAC AudioSpecificConfig in the ES descriptor
 // AudioToolbox takes as the magic cookie: ES_Descriptor (tag 3) holding a
 // DecoderConfigDescriptor (tag 4: MPEG-4 audio, audio stream, buffer size

@@ -88,6 +88,10 @@ func testDecode(t *testing.T, c Codec) {
 	if len(got) != frames {
 		t.Fatalf("%d frames decoded, want %d", len(got), frames)
 	}
+	status := d.Status()
+	if status.Codec != c.String() || !status.HardwareKnown || status.Error != "" {
+		t.Fatalf("hardware query did not produce an actual decoder state: %+v", status)
+	}
 	// YUV to RGB conversion differs slightly between decoders.
 	for i, pix := range got {
 		want := ref[i*w*h*4 : (i+1)*w*h*4]

@@ -19,17 +19,19 @@ import (
 // mediaoffer.go): ports in, offer out, answer or refusal in.
 
 type mediaState struct {
-	offer     *mediaOffer
-	offered   bool
-	portVideo uint16
-	portAudio uint16
-	video     *mediaLeg
-	audio     *mediaLeg // nil without sound
-	audioOn   bool      // the server enabled its audio port
-	done      chan struct{}
-	exited    chan struct{} // closed when the leg's reader returns
-	units     atomic.Int64  // access units decoded
-	once      sync.Once
+	offer                    *mediaOffer
+	offered                  bool
+	portVideo                uint16
+	portAudio                uint16
+	video                    *mediaLeg
+	audio                    *mediaLeg // nil without sound
+	audioOn                  bool      // the server enabled its audio port
+	done                     chan struct{}
+	exited                   chan struct{} // closed when the leg's reader returns
+	units                    atomic.Int64  // access units decoded
+	audioPackets, audioBytes atomic.Int64
+	player                   atomic.Pointer[audio.Player]
+	once                     sync.Once
 	// closeDecoder ends the decoder; call after the leg stopped.
 	closeDecoder func()
 }
@@ -47,6 +49,8 @@ func (c *Client) stopMedia(why string, resume bool) {
 	}
 	m.once.Do(func() {
 		c.trace("media stream stops: %s", why)
+		c.updateMediaDiagnostics(func(d *MediaDiagnostics) { d.State = "Stopped: " + why })
+		c.publishMediaDiagnostics(true)
 		if m.done != nil {
 			close(m.done)
 			m.video.close()
@@ -77,6 +81,7 @@ func (c *Client) openVideo(m *mediaState) error {
 		return err
 	}
 	m.video, m.done, m.exited = leg, make(chan struct{}), make(chan struct{})
+	c.updateMediaDiagnostics(func(d *MediaDiagnostics) { d.State = "Receiving video" })
 	var (
 		asm       *auAssembler
 		dec       *video.Decoder
@@ -102,6 +107,7 @@ func (c *Client) openVideo(m *mediaState) error {
 			d, err := video.NewDecoder(codec, c.showFrame)
 			if err != nil {
 				c.trace("media decoder: %v", err)
+				c.updateMediaDiagnostics(func(d *MediaDiagnostics) { d.VideoError = err.Error() })
 				return
 			}
 			d.SetCPUFrames(c.cfg.OnVideoFrame == nil)
@@ -121,6 +127,7 @@ func (c *Client) openVideo(m *mediaState) error {
 			return
 		}
 		if err := dec.Decode(au); err != nil {
+			c.updateMediaDiagnostics(func(d *MediaDiagnostics) { d.VideoError = err.Error() })
 			decodeErr++
 			if decodeErr <= 5 {
 				c.trace("media decode: %v", err)
@@ -132,7 +139,14 @@ func (c *Client) openVideo(m *mediaState) error {
 		asm.synced = true
 		leg.arrived.Store(true)
 		if n := m.units.Add(1); n <= 3 {
+			status := dec.Status()
+			c.updateMediaDiagnostics(func(d *MediaDiagnostics) { d.Video = status; d.State = "Video active" })
 			c.trace("media decoded access unit %d (%d NAL units)", n, len(au))
+		}
+		// Parameter sets may reconfigure the decoder later in the session.
+		if m.units.Load()%120 == 0 {
+			status := dec.Status()
+			c.updateMediaDiagnostics(func(d *MediaDiagnostics) { d.Video = status })
 		}
 	}
 	m.closeDecoder = func() {
@@ -145,6 +159,7 @@ func (c *Client) openVideo(m *mediaState) error {
 	if m.audioOn && !c.cfg.NoAudio {
 		if a, err := c.openAudio(m, local, remote); err != nil {
 			c.trace("media audio: %v", err)
+			c.updateMediaDiagnostics(func(d *MediaDiagnostics) { d.AudioState = "Initialization failed"; d.AudioError = err.Error() })
 		} else {
 			audioExited = a
 		}
@@ -157,11 +172,30 @@ func (c *Client) openVideo(m *mediaState) error {
 	go func() {
 		t := time.NewTicker(time.Second)
 		defer t.Stop()
+		ticks := 0
 		for {
 			select {
 			case <-m.done:
 				return
 			case <-t.C:
+				ticks++
+				var playback audio.PlaybackStatus
+				if player := m.player.Load(); player != nil {
+					playback = player.Status()
+				}
+				var output audio.OutputStatus
+				if c.cfg.Diagnostics {
+					output = audio.CurrentOutput()
+				}
+				c.updateMediaDiagnostics(func(d *MediaDiagnostics) {
+					d.VideoUnits, d.VideoPackets, d.VideoBad = m.units.Load(), leg.packets.Load(), leg.bad.Load()
+					d.AudioPackets, d.AudioBytes = m.audioPackets.Load(), m.audioBytes.Load()
+					d.Playback, d.Output = playback, output
+					if m.audio != nil {
+						d.AudioUDP, d.AudioBad = m.audio.packets.Load(), m.audio.bad.Load()
+					}
+				})
+				c.publishMediaDiagnostics(ticks == 1 || ticks%5 == 0)
 				c.trace("media video: %d packets, %d bytes, %d rtcp, %d undecryptable, %d refused, %d send errors, stopped: %v",
 					leg.packets.Load(), leg.bytes.Load(), leg.rtcpIn.Load(), leg.bad.Load(), leg.refused.Load(), leg.sendErrs.Load(), leg.err.Load())
 			}
@@ -188,10 +222,17 @@ func (c *Client) openAudio(m *mediaState, local, remote netip.Addr) (chan struct
 		}
 	}
 	m.audio = leg
+	m.player.Store(player)
+	c.updateMediaDiagnostics(func(d *MediaDiagnostics) { d.AudioState = "Waiting for packets" })
 	var seen int
 	leg.onPacket = func(h *rtp.Header, p []byte) {
 		if h.PayloadType != payloadAudio {
 			return
+		}
+		count := m.audioPackets.Add(1)
+		m.audioBytes.Add(int64(len(p)))
+		if count == 1 {
+			c.updateMediaDiagnostics(func(d *MediaDiagnostics) { d.AudioState = "Receiving AAC-ELD" })
 		}
 		if seen < 3 {
 			seen++
@@ -204,7 +245,9 @@ func (c *Client) openAudio(m *mediaState, local, remote netip.Addr) (chan struct
 			p = p[4:]
 		}
 		if player != nil {
-			player.Push(p)
+			if err := player.Push(p); err != nil {
+				c.updateMediaDiagnostics(func(d *MediaDiagnostics) { d.AudioError = err.Error() })
+			}
 		}
 	}
 	exited := make(chan struct{})
@@ -246,6 +289,19 @@ func (c *Client) mediaReply() error {
 		c.trace("media ports audio %d (%#x) video %d (%#x) video2 %d (%#x)", ap, af, vp, vf, v2p, v2f)
 		m.portAudio, m.portVideo = ap, vp
 		m.audioOn = af&1 != 0 && ap != 0
+		c.updateMediaDiagnostics(func(d *MediaDiagnostics) {
+			d.AudioEnabled, d.AudioPort = m.audioOn, ap
+			d.AudioState = "Not offered by server"
+			if m.audioOn {
+				d.AudioState = "Offered by server"
+			}
+			if c.cfg.NoAudio {
+				d.AudioState = "Disabled by client"
+			}
+			if c.cfg.MuteAudio {
+				d.AudioState = "Muted by client"
+			}
+		})
 		if m.offered {
 			return nil
 		}

@@ -17,11 +17,18 @@ import (
 // Touch input on iPad, and the keyboard pieces the session view drives.
 //
 // Trackpad mode moves a pointer of our own, like a laptop's trackpad: one
-// finger moves it, a tap clicks, tap-then-hold drags, two fingers scroll and
-// a two-finger tap is a right click. Direct mode acts where the finger is:
-// tap clicks, a drag presses and drags, a long press is a right click, two
-// fingers scroll. A mouse or trackpad connected to the iPad keeps the
-// pointer path in screen.go.
+// finger moves it, a tap clicks, two fingers scroll and a two-finger tap is
+// a right click. Direct mode acts where the finger is:
+// tap clicks, a drag presses and drags, two fingers scroll and a two-finger
+// tap is a right click. In direct mode, touching and holding still presses
+// the left button to select text (selection.go). In trackpad mode only
+// three fingers drag, as on a Mac: the button goes down at the pointer, the
+// pointer follows the fingers, and lifting one ends the selection. One
+// finger there never holds the button, so a resting or returning finger
+// cannot drag by accident. Repeated taps in direct
+// mode click where the first one did, so the remote sees a double or triple
+// click. A mouse or trackpad connected to the iPad keeps the pointer path in
+// screen.go.
 
 type pointerMode int
 
@@ -33,9 +40,9 @@ const (
 const (
 	twoFingerTapTime = 500 * time.Millisecond
 	doubleTap        = 300 * time.Millisecond
-	longPress        = 500 * time.Millisecond
+	multiTap         = 400 * time.Millisecond // between taps of a direct-mode double or triple click
+	selectHold       = 400 * time.Millisecond // still finger before a direct-mode selection starts
 	trackpadTapTime  = 500 * time.Millisecond
-	trackpadDragHold = 180 * time.Millisecond
 	trackpadGain     = 1.6 // remote pixels per local pixel, before scaling
 	trackpadTapSlop  = 10  // dp; tolerates tap drift without delaying movement
 	doubleTapSlop    = 40  // dp; a new touch elsewhere must not arm a drag
@@ -55,7 +62,7 @@ type touchState struct {
 	lastTapAt     time.Time
 	lastTapFinger f32.Point
 	tapCursor     f32.Point // click at touch-down, not at the end of finger drift
-	dragArmed     bool      // second contact; no remote button is down yet
+	secondTap     bool      // a tap soon after a tap, near it: a double click
 	dragging      bool      // left button held by the gesture
 	cursor        f32.Point // trackpad pointer, remote pixels
 	cursorSet     bool
@@ -64,10 +71,24 @@ type touchState struct {
 	pinchZoom     float32
 	pinchAnchor   f32.Point
 	pinching      bool
+
+	pressedAt  time.Time // wall clock of the first finger, for the hold timer
+	selecting  bool      // a hold or a handle started this drag: magnifier on, actions on lift
+	selectFrom f32.Point // remote point where the selection's button went down
+	handle     int       // nonzero while a finger drags a selection handle
+	threeDrag  bool      // a trackpad three-finger drag holds the button
+	grab       f32.Point // from the finger to the grabbed handle's end, widget pixels
+
+	// The last direct-mode tap, so the next one clicks the same pixel.
+	tapAt     time.Time
+	tapFinger f32.Point
+	tapRemote f32.Point
+	taps      int // taps in the current series
 }
 
 func (s *screen) setMode(m pointerMode) {
 	s.cancelTouch()
+	s.dismissSelection()
 	s.mode = m
 	s.touchPointer = m == modeTrackpad
 	if m == modeTrackpad && s.touch.cursorSet && !s.touchCursorVisible() {
@@ -83,8 +104,12 @@ func (s *screen) cancelTouch() {
 		s.input.Pointer(0, imagePt(ptOf(s.touch.cursor)), false)
 	}
 	s.touch.dragging = false
-	s.touch.dragArmed = false
+	s.touch.secondTap = false
+	s.touch.selecting = false
+	s.touch.handle, s.touch.grab = 0, f32.Point{}
+	s.touch.threeDrag = false
 	s.touch.lastTapAt = time.Time{}
+	s.touch.tapAt = time.Time{}
 	clear(s.touch.fingers)
 }
 
@@ -159,6 +184,7 @@ const shifted = `~!@#$%^&*()_+{}|:"<>?`
 
 // typeText types text from the on-screen keyboard.
 func (s *screen) typeText(text string) {
+	s.dismissSelection() // typing replaces the selection
 	for _, r := range text {
 		switch r {
 		case '\n', '\r':
@@ -235,7 +261,9 @@ func (s *screen) touchEvent(gtx core.C, ev pointer.Event) {
 		gtx.Execute(key.FocusCmd{Tag: s})
 		if len(t.fingers) == 0 {
 			t.most, t.moved, t.startAt = 0, false, at
-			t.pinching = false
+			t.pinching, t.selecting = false, false
+			t.handle, t.grab = 0, f32.Point{}
+			t.pressedAt = wallNow(gtx)
 			if !t.cursorSet {
 				t.cursor, t.cursorSet = s.clampRemote(s.remoteF(ev.Position)), true
 			}
@@ -243,20 +271,24 @@ func (s *screen) touchEvent(gtx core.C, ev pointer.Event) {
 			sinceTap := at.Sub(t.lastTapAt)
 			near := ev.Position.Sub(t.lastTapFinger)
 			limit := float32(gtx.Dp(doubleTapSlop))
-			t.dragArmed = s.mode == modeTrackpad && !t.lastTapAt.IsZero() &&
+			t.secondTap = s.mode == modeTrackpad && !t.lastTapAt.IsZero() &&
 				sinceTap >= 0 && sinceTap < doubleTap && near.X*near.X+near.Y*near.Y <= limit*limit
 			// A double tap is two complete clicks, never a button held from
-			// the second press. Only deliberate movement can start a drag.
+			// the second press.
 			t.lastTapAt = time.Time{}
+			if !s.grabHandle(gtx, ev.Position) {
+				s.dismissSelection() // any other touch leaves the selection
+			}
 		}
 		t.fingers[ev.PointerID] = finger{start: ev.Position, last: ev.Position, travelFrom: ev.Position}
 		t.most = max(t.most, len(t.fingers))
 		if len(t.fingers) == 2 {
-			t.dragArmed = false
+			t.secondTap = false
 			if t.dragging {
 				s.input.Pointer(0, imagePt(ptOf(t.cursor)), false)
 				t.dragging = false
 			}
+			t.selecting, t.handle = false, 0
 			t.lastTapAt = time.Time{}
 			t.scrollFrom = s.centroid()
 			t.pinchDistance = s.fingerDistance()
@@ -266,9 +298,18 @@ func (s *screen) touchEvent(gtx core.C, ev pointer.Event) {
 			}
 			t.pinchAnchor = s.remoteF(t.scrollFrom)
 		}
+		if len(t.fingers) == 3 && s.mode == modeTrackpad && !t.threeDrag {
+			s.startThreeDrag()
+		}
 	case pointer.Drag:
 		f, ok := t.fingers[ev.PointerID]
 		if !ok {
+			return
+		}
+		if t.threeDrag {
+			f.last = ev.Position
+			t.fingers[ev.PointerID] = f
+			s.moveThreeDrag()
 			return
 		}
 		d := ev.Position.Sub(f.last)
@@ -296,6 +337,15 @@ func (s *screen) touchEvent(gtx core.C, ev pointer.Event) {
 			if t.most > 1 {
 				return
 			}
+			if t.handle != 0 { // the grabbed end follows the finger in both modes
+				if d == (f32.Point{}) {
+					return
+				}
+				t.cursor = s.clampRemote(s.remoteF(ev.Position.Add(t.grab)))
+				s.input.Pointer(rfb.ButtonLeft, imagePt(ptOf(t.cursor)), true)
+				s.showCursor()
+				return
+			}
 			if s.mode == modeTrackpad {
 				// A trackpad moves the pointer from the first sample. Waiting
 				// for the direct-touch drag threshold caused a dead zone and
@@ -303,19 +353,12 @@ func (s *screen) touchEvent(gtx core.C, ev pointer.Event) {
 				if d == (f32.Point{}) {
 					return
 				}
-				if t.dragArmed && t.moved && at.Sub(t.startAt) < trackpadDragHold {
-					// A quick swipe after clicking is still ordinary pointer
-					// movement, not an accidental click-and-drag.
-					t.dragArmed = false
-				}
-				if t.dragArmed && at.Sub(t.startAt) >= trackpadDragHold {
-					t.dragArmed, t.dragging = false, true
-					s.input.Pointer(0, imagePt(ptOf(t.tapCursor)), true)
-					s.input.Pointer(rfb.ButtonLeft, imagePt(ptOf(t.tapCursor)), false)
+				if t.moved {
+					t.secondTap = false // a swipe after a tap is not a double click
 				}
 				t.cursor = s.clampRemote(t.cursor.Add(d.Mul(trackpadGain / max(s.scale, 0.01))))
 			} else {
-				if !t.moved {
+				if !t.moved && !t.selecting {
 					return
 				}
 				if !t.dragging { // a drag starts where the finger went down
@@ -396,12 +439,13 @@ func (s *screen) touchEvent(gtx core.C, ev pointer.Event) {
 			// before classifying the gesture or releasing a dragged button.
 			move := ev
 			move.Kind = pointer.Drag
-			// Lifting cannot start a new held-button gesture. An existing
-			// drag still receives its final sample before the button goes up.
-			t.dragArmed = false
+			// A drag receives its final sample before the button goes up.
 			s.touchEvent(gtx, move)
 		}
 		delete(t.fingers, ev.PointerID)
+		if t.threeDrag {
+			s.endThreeDrag() // lifting any finger ends it, as on a Mac
+		}
 		if len(t.fingers) > 0 {
 			if len(t.fingers) == 1 { // back to one finger: keep moving from it
 				for id, f := range t.fingers {
@@ -416,6 +460,9 @@ func (s *screen) touchEvent(gtx core.C, ev pointer.Event) {
 		switch {
 		case t.dragging:
 			s.input.Pointer(0, imagePt(x, y), false)
+			if t.selecting {
+				s.offerSelection(t.selectFrom, t.cursor)
+			}
 		case t.moved:
 		case t.most == 2 && held < twoFingerTapTime:
 			if s.mode == modeTrackpad {
@@ -425,19 +472,35 @@ func (s *screen) touchEvent(gtx core.C, ev pointer.Event) {
 		case t.most == 1 && s.mode == modeTrackpad && held < trackpadTapTime:
 			t.cursor = t.tapCursor
 			s.click(rfb.ButtonLeft, t.cursor)
+			if t.secondTap { // the second tap of a double click: a word is selected
+				s.offerSelection(t.cursor, t.cursor)
+			}
 			t.lastTapAt = at
 			t.lastTapFinger = f.start
 		case t.most == 1 && s.mode == modeTouch:
 			p := s.clampRemote(s.remoteF(f.start))
-			t.cursor = p
-			if held >= longPress {
-				s.click(rfb.ButtonRight, p)
+			// A quick tap near the last one clicks the same remote pixel, so
+			// finger drift cannot break the remote's double click.
+			near := f.start.Sub(t.tapFinger)
+			limit := float32(gtx.Dp(doubleTapSlop))
+			now := wallNow(gtx)
+			if !t.tapAt.IsZero() && t.pressedAt.Sub(t.tapAt) < multiTap && near.X*near.X+near.Y*near.Y <= limit*limit {
+				p = t.tapRemote
+				t.taps++
 			} else {
-				s.click(rfb.ButtonLeft, p)
+				t.taps = 1
+				t.tapFinger, t.tapRemote = f.start, p
+			}
+			t.tapAt = now
+			t.cursor = p
+			s.click(rfb.ButtonLeft, p)
+			if t.taps >= 2 { // a word or line is selected now
+				s.offerSelection(p, p)
 			}
 		}
 		t.dragging = false
-		t.dragArmed = false
+		t.secondTap = false
+		t.selecting, t.handle, t.grab = false, 0, f32.Point{}
 	}
 }
 

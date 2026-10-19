@@ -109,6 +109,10 @@ type screen struct {
 	keyboardScroll    keyboardScrollDrag
 	keyboardTopInset  int // keep the input point below the floating toolbar
 
+	// Text selection by touch (selection.go).
+	bubble *selectionBubble // Copy and Paste offered after a selection
+	haptic func()           // a tap of the Taptic Engine, when the device has one
+
 	// Clipboard. lastClip is the text most recently exchanged in either
 	// direction, so a value is not echoed back to where it came from.
 	clipOut   *string // remote text waiting to be written locally
@@ -305,12 +309,15 @@ func (s *screen) Layout(gtx core.C) core.D {
 		pointer.CursorCrosshair.Add(gtx.Ops)
 	}
 	s.handleInput(gtx)
+	s.selectionTick(gtx)
 	s.applyKeyboard(gtx)
 	if s.keyboardCapture != nil && gtx.Source.Enabled() {
 		s.keyboardCapture(!s.textEvents && (s.focused || s.refocusing))
 	}
 	s.draw(gtx)
 	s.drawCursor(gtx)
+	s.drawHandles(gtx)
+	s.drawMagnifier(gtx)
 	s.drawKeyboardScroll(gtx)
 	area.Pop()
 	return core.D{Size: size}
@@ -494,6 +501,11 @@ func (s *screen) pointer(gtx core.C, ev pointer.Event) {
 	case pointer.Leave:
 		s.pointerIn = false
 		return
+	}
+	if ev.Kind == pointer.Press || ev.Kind == pointer.Scroll {
+		s.dismissSelection() // the mouse took over
+	}
+	switch ev.Kind {
 	case pointer.Cancel:
 		s.pointerIn = false
 		if s.buttons != 0 {
@@ -585,6 +597,7 @@ func (s *screen) wheel(gtx core.C, d f32.Point, pos image.Point) {
 }
 
 func (s *screen) key(ev key.Event) {
+	s.dismissSelection() // typing changes or replaces the selection
 	down := ev.State == key.Press
 	sym, ok := s.keys.keysym(ev, down)
 	if ok {

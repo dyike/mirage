@@ -100,7 +100,8 @@ func TestTrackpadTapWithFingerDriftStillClicks(t *testing.T) {
 	}
 }
 
-func TestTrackpadHeldDragMovesFromFirstSample(t *testing.T) {
+func TestTrackpadTapThenHoldOnlyMovesPointer(t *testing.T) {
+	// One finger never drags in trackpad mode; three fingers do.
 	s := touchScreen()
 	s.transform(image.Pt(1024, 768))
 	s.setMode(modeTrackpad)
@@ -108,14 +109,11 @@ func TestTrackpadHeldDragMovesFromFirstSample(t *testing.T) {
 	sendTouch(s, pointer.Release, 1, 100, 100, time.Second+20*time.Millisecond)
 	s.input.(*recordedInput).q = nil
 	sendTouch(s, pointer.Press, 1, 100, 100, time.Second+100*time.Millisecond)
-	if len(s.input.(*recordedInput).q) != 0 {
-		t.Fatal("second contact pressed the remote button before a drag was confirmed")
-	}
-	sendTouch(s, pointer.Drag, 1, 101, 100, time.Second+300*time.Millisecond)
-	sendTouch(s, pointer.Release, 1, 102, 100, time.Second+330*time.Millisecond)
+	sendTouch(s, pointer.Drag, 1, 115, 100, time.Second+300*time.Millisecond)
+	sendTouch(s, pointer.Release, 1, 130, 100, time.Second+330*time.Millisecond)
 	events := s.input.(*recordedInput).q
-	if len(events) != 5 || events[1].buttons != rfb.ButtonLeft || !events[2].move || events[2].buttons != rfb.ButtonLeft || !events[3].move || events[3].buttons != rfb.ButtonLeft || events[4].buttons != 0 {
-		t.Fatalf("held drag delayed movement or released the button early: %+v", events)
+	if len(events) != 2 || events[0].buttons != 0 || !events[0].move || events[1].buttons != 0 || !events[1].move {
+		t.Fatalf("tap, hold, then move did more than move the pointer: %+v", events)
 	}
 }
 

@@ -100,24 +100,23 @@ func TestTrackpadSwipeAfterTapDoesNotAccidentallyDrag(t *testing.T) {
 	}
 }
 
-func TestTrackpadTapThenHoldDragReleasesOnEveryExit(t *testing.T) {
-	for _, exit := range []string{"release", "cancel", "second finger", "mode", "keyboard", "focus"} {
+func TestTrackpadThreeFingerDragReleasesOnEveryExit(t *testing.T) {
+	for _, exit := range []string{"release", "cancel", "mode", "keyboard", "focus"} {
 		t.Run(exit, func(t *testing.T) {
 			s := gestureTrackpad()
-			gestureTap(s, time.Second)
-			sendTouch(s, pointer.Press, 1, 100, 100, time.Second+100*time.Millisecond)
-			sendTouch(s, pointer.Drag, 1, 103, 100, time.Second+300*time.Millisecond)
+			for i := range 3 {
+				sendTouch(s, pointer.Press, pointer.ID(i+1), float32(100+40*i), 100, time.Second+time.Duration(i)*10*time.Millisecond)
+			}
+			sendTouch(s, pointer.Drag, 1, 103, 100, time.Second+100*time.Millisecond)
 			if !s.touch.dragging {
-				t.Fatal("tap, hold, then move did not start a drag")
+				t.Fatal("three fingers did not start a drag")
 			}
 			s.input.(*recordedInput).q = nil
 			switch exit {
 			case "release":
-				sendTouch(s, pointer.Release, 1, 105, 100, time.Second+400*time.Millisecond)
+				sendTouch(s, pointer.Release, 2, 140, 100, time.Second+200*time.Millisecond)
 			case "cancel":
-				sendTouch(s, pointer.Cancel, 1, 103, 100, time.Second+400*time.Millisecond)
-			case "second finger":
-				sendTouch(s, pointer.Press, 2, 150, 100, time.Second+400*time.Millisecond)
+				sendTouch(s, pointer.Cancel, 1, 103, 100, time.Second+200*time.Millisecond)
 			case "mode":
 				s.setMode(modeTouch)
 			case "keyboard":
@@ -126,7 +125,7 @@ func TestTrackpadTapThenHoldDragReleasesOnEveryExit(t *testing.T) {
 				s.releaseAll()
 			}
 			events := s.input.(*recordedInput).q
-			if len(events) == 0 || events[len(events)-1].buttons != 0 || s.touch.dragging || s.touch.dragArmed {
+			if len(events) == 0 || events[len(events)-1].buttons != 0 || s.touch.dragging || s.touch.threeDrag {
 				t.Fatalf("%s left the remote button down: events=%+v state=%+v", exit, events, s.touch)
 			}
 		})
@@ -283,7 +282,8 @@ func TestTwoFingerTapThroughRouterWithStaggeredLifts(t *testing.T) {
 	}
 }
 
-func TestDirectTapDriftKeepsOriginalTargetAndLongPressRightClicks(t *testing.T) {
+func TestDirectTapDriftKeepsOriginalTarget(t *testing.T) {
+	// A long hold is no longer a right click: it selects (selection_test.go).
 	for _, held := range []time.Duration{70 * time.Millisecond, 600 * time.Millisecond} {
 		s := gestureTrackpad()
 		s.setMode(modeTouch)
@@ -291,9 +291,6 @@ func TestDirectTapDriftKeepsOriginalTargetAndLongPressRightClicks(t *testing.T) 
 		sendTouch(s, pointer.Release, 1, 106, 104, time.Second+held)
 		events := s.input.(*recordedInput).q
 		want := rfb.ButtonLeft
-		if held >= longPress {
-			want = rfb.ButtonRight
-		}
 		if len(events) != 3 || events[1].buttons != want || events[1].pos != image.Pt(400, 400) {
 			t.Fatalf("direct tap changed target or button: held=%s events=%+v", held, events)
 		}

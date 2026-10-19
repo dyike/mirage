@@ -29,6 +29,16 @@ func iosForwardTouchEnd(view objc.ID, cmd objc.SEL, touches, event objc.ID, end 
 }
 
 func init() {
+	// iPadOS turns three-finger swipes and pinches into Undo, Redo, Copy
+	// and Paste and cancels the touches. On the remote desktop three
+	// fingers drag, so opt out of the system's editing gestures.
+	controller := objc.GetClass("GioViewController")
+	if controller == 0 || !controller.AddMethod(iosInputSel("editingInteractionConfiguration"), objc.NewIMP(func(_ objc.ID, _ objc.SEL) uintptr {
+		return 0 // UIEditingInteractionConfigurationNone
+	}), "q@:") {
+		panic("mirage: incompatible Keel iOS view controller")
+	}
+
 	gio := objc.GetClass("GioView")
 	if gio == 0 {
 		panic("mirage: Keel iOS touch view is unavailable")

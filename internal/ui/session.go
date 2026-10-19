@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"image"
 	"image/color"
-	"runtime"
 	"time"
 
 	"github.com/dyike/keel/gio/f32"
@@ -38,20 +37,23 @@ type sessionView struct {
 	rateAt     time.Time
 	rate       float64
 
-	panel       string // "", "input", "display", "zoom"
-	showInfo    bool
-	media       rfb.MediaDiagnostics
-	serverScale bool
-	hideBar     bool
-	barPosition f32.Point // horizontal centre and top edge, in dp
-	barPlaced   bool
-	barDrag     toolbarDrag
-	showFn      bool
-	showNumbers bool
-	showSymbols bool
-	password    string
-	next        *connection.Profile
-	notice      string
+	panel          string // "", "input", "display", "zoom"
+	showInfo       bool
+	media          rfb.MediaDiagnostics
+	serverScale    bool
+	hideBar        bool
+	barPosition    f32.Point // horizontal centre and top edge, in dp
+	barEdge        toolbarEdge
+	barPlaced      bool
+	barDrag        toolbarDrag
+	showFn         bool
+	showNumbers    bool
+	showSymbols    bool
+	password       string
+	next           *connection.Profile
+	notice         string
+	introDismissed bool
+	showHelp       bool
 }
 
 func (s *sessionView) Render(cx *el.Context) el.Element {
@@ -80,14 +82,20 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 		s.rateFrames, s.rateAt = n, now
 	}
 	root.Child(el.Widget(s.screen).Grow())
+	if b := s.selectionBubble(cx); b != nil {
+		root.Child(b)
+	}
 	root.Child(s.connectionInfo(cx))
 	root.Child(s.floatingToolbar(cx, bar))
+	if s.showHelp {
+		root.Child(s.sessionHelp(cx))
+	} else if s.introVisible(cx.Now()) {
+		cx.After(s, 8*time.Second, func() { s.introDismissed = true })
+		root.Child(s.connectionIntro(cx))
+	}
 	if s.screen.keyboard {
 		root.Child(el.Div().Absolute().Bottom(0).Left(0).Right(0).Child(s.keyBar(cx)))
 	} else {
-		if s.hintVisible() {
-			root.Child(el.Div().Absolute().Bottom(80).Left(0).Right(0).Row().Justify(el.Center).Child(s.hint()))
-		}
 		root.Child(s.keyboardButton(cx))
 	}
 	if s.notice != "" {
@@ -96,15 +104,24 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 			el.Div().Row().MaxW(el.Dp(width-24)).P(12).Gap(12).Rounded(10).Bg(colChrome).Child(el.Text(s.notice).TextSize(13), control().Size(el.Dp(24)).Center().CursorPointer().Name("Dismiss session message").OnClick(func() { s.notice = "" }).Child(icon(cx, "close", 14, colOnChrome))),
 		))
 	}
+	placement := el.Bottom
+	switch s.barEdge {
+	case toolbarLeft:
+		placement = el.Right
+	case toolbarRight:
+		placement = el.Left
+	case toolbarBottom:
+		placement = el.Top
+	}
 	switch s.panel {
 	case "display":
-		cx.Overlay("display", el.Anchored("tb-display", s.displayPanel(cx)).Placement(el.Bottom, el.Center).
+		cx.Overlay("display", el.Anchored("tb-display", s.displayPanel(cx)).Placement(placement, el.Center).
 			Offset(10).OnDismiss(func() { s.panel = "" }))
 	case "input":
-		cx.Overlay("input", el.Anchored("tb-input", s.inputPanel(cx)).Placement(el.Bottom, el.Center).
+		cx.Overlay("input", el.Anchored("tb-input", s.inputPanel(cx)).Placement(placement, el.Center).
 			Offset(10).OnDismiss(func() { s.panel = "" }))
 	case "zoom":
-		cx.Overlay("zoom", el.Anchored("tb-zoom", s.zoomPanel(cx)).Placement(el.Bottom, el.Center).
+		cx.Overlay("zoom", el.Anchored("tb-zoom", s.zoomPanel(cx)).Placement(placement, el.Center).
 			Offset(10).OnDismiss(func() { s.panel = "" }))
 	}
 	return root
@@ -125,7 +142,16 @@ func (s *sessionView) toolbar(cx *el.Context, box toolbarBox) el.Element {
 	if s.screen.mode == modeTouch {
 		modeIcon = "hand"
 	}
-	bar := el.Div().ID("session-toolbar").Name("Session toolbar").Row().W(el.Dp(box.size.X)).H(el.Dp(56)).Px(6).Gap(2).ScrollX().Rounded(16).Bg(colChrome).Border(1, theme.RGB(0x2E3034)).Shadow(theme.ElevationLg).Child(
+	hideIcon := "hide-toolbar"
+	switch s.barEdge {
+	case toolbarRight:
+		hideIcon = "hide-toolbar-right"
+	case toolbarLeft:
+		hideIcon = "hide-toolbar-left"
+	case toolbarBottom:
+		hideIcon = "hide-toolbar-bottom"
+	}
+	bar := el.Div().ID("session-toolbar").Name("Session toolbar").Grid(box.columns).W(el.Dp(box.size.X)).H(el.Dp(box.size.Y)).P(6).Gap(2).Rounded(16).Bg(colChrome).Border(1, theme.RGB(0x2E3034)).Shadow(theme.ElevationLg).Child(
 		control().ID("tb-drag").Name("Move toolbar").Size(el.Dp(44)).NoShrink().Rounded(11).Center().Cursor(pointer.CursorGrab).
 			DragAccept(acceptToolbarDrag).OnDrag(s.dragToolbar(cx, box)).Child(el.Div().Disabled(true).Child(icon(cx, "grip", 22, colChromeDim))),
 	)
@@ -135,11 +161,12 @@ func (s *sessionView) toolbar(cx *el.Context, box toolbarBox) el.Element {
 		s.tool(cx, "tb-zoom", "Zoom", "zoom", s.panel == "zoom", func() { s.toggle("zoom") }),
 		s.tool(cx, "tb-refresh", "Refresh screen", "refresh", false, s.refresh),
 		s.tool(cx, "tb-close", "Disconnect", "disconnect", false, s.a.disconnect),
-		s.tool(cx, "tb-hide", "Hide toolbar", "hide-toolbar", false, func() { s.setToolbarHidden(true) }),
+		s.tool(cx, "tb-hide", "Hide toolbar", hideIcon, false, func() { s.setToolbarHidden(true) }),
 	)
 }
 
 func (s *sessionView) toggle(p string) {
+	s.introDismissed = true
 	if s.panel == p {
 		s.panel = ""
 	} else {
@@ -230,25 +257,6 @@ func (s *sessionView) refresh() {
 			}
 		}()
 	}
-}
-
-// hintVisible shows the gesture hint for the first seconds of a session on
-// a touch device.
-func (s *sessionView) hintVisible() bool {
-	return runtime.GOOS == "ios" && time.Since(s.started) < 6*time.Second
-}
-
-func (s *sessionView) hint() el.Element {
-	title, items := "Trackpad mode", [][2]string{{"Swipe", "Move pointer"}, {"Tap", "Click"}, {"Two-finger tap", "Right-click"}, {"Two-finger swipe", "Scroll"}, {"Tap, then hold", "Drag"}}
-	if s.screen.mode == modeTouch {
-		title, items = "Touch mode", [][2]string{{"Tap", "Click where you touch"}, {"Touch and hold", "Right-click"}, {"Pinch", "Zoom"}, {"Two-finger swipe", "Pan or scroll"}}
-	}
-	row := el.Div().Row().Wrap().Gap(14).Px(18).Py(10).Rounded(14).Bg(colChrome).Border(1, theme.RGB(0x2E3034)).
-		Child(el.Text(title).TextSize(13).Bold())
-	for _, it := range items {
-		row.Child(el.Div().Row().Gap(4).Child(el.Text(it[0]).TextSize(13).Medium(), el.Text(it[1]).TextSize(13).TextColor(colChromeDim)))
-	}
-	return row
 }
 
 func (s *sessionView) report(message string) {

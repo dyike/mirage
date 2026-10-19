@@ -9,7 +9,17 @@ import (
 
 type toolbarBox struct {
 	at, size f32.Point
+	columns  int
 }
+
+type toolbarEdge uint8
+
+const (
+	toolbarTop toolbarEdge = iota
+	toolbarRight
+	toolbarBottom
+	toolbarLeft
+)
 
 type toolbarDrag struct {
 	active, moved bool
@@ -22,21 +32,46 @@ func acceptToolbarDrag(_, _ float32) bool { return true }
 
 func (s *sessionView) toolbarGeometry(cx *el.Context) toolbarBox {
 	width, _ := cx.ViewportSize()
-	// Five actions, a drag grip and the existing hide button: seven 44dp
-	// targets, six 2dp gaps and 6dp padding on either side.
-	size := f32.Pt(332, 56)
+	available := s.toolbarSpace(cx)
+	columns := 7
+	if s.barEdge == toolbarLeft || s.barEdge == toolbarRight {
+		verticalSpace := available.Y
+		if s.barEdge == toolbarLeft {
+			verticalSpace -= 64
+		}
+		rows := max(1, min(7, int((verticalSpace-10)/46)))
+		columns = (7 + rows - 1) / rows
+	}
+	columns = min(columns, max(1, int((available.X-10)/46)))
+	for columns < 7 && float32(((7+columns-1)/columns)*46+10) > available.Y && float32((columns+1)*46+10) <= available.X {
+		columns++
+	}
+	rows := (7 + columns - 1) / columns
+	size := f32.Pt(float32(columns*46+10), float32(rows*46+10))
 	if s.hideBar {
 		size = f32.Pt(48, 48)
 	}
-	size.X = min(size.X, max(48, width-24))
 	anchor := s.barPosition
 	if !s.barPlaced {
 		anchor = f32.Pt(width/2, 12)
-		if width < 522 {
-			anchor.Y = 76 // leave the information button accessible
+	}
+	box := s.clampToolbar(cx, toolbarBox{at: f32.Pt(anchor.X-size.X/2, anchor.Y), size: size, columns: columns})
+	if !s.barDrag.active {
+		switch s.barEdge {
+		case toolbarLeft:
+			box.at.X, box.at.Y = 12, max(76, box.at.Y)
+		case toolbarRight:
+			box.at.X = max(12, width-size.X-12)
+		case toolbarTop:
+			box.at.Y = 12
+			if box.at.X < 76 {
+				box.at.Y = 76
+			}
+		case toolbarBottom:
+			box.at.Y = available.Y + 12 - size.Y
 		}
 	}
-	return s.clampToolbar(cx, toolbarBox{at: f32.Pt(anchor.X-size.X/2, anchor.Y), size: size})
+	return s.clampToolbar(cx, box)
 }
 
 // When collapsed, the key bar leaves just its keyboard launcher at the
@@ -46,22 +81,42 @@ func (s *sessionView) keyboardButton(cx *el.Context) el.Element {
 		Center().Bg(colChrome).Border(1, theme.RGB(0x2E3034)).Shadow(theme.ElevationLg).
 		CursorPointer().OnClick(func() {
 		s.panel = ""
+		s.introDismissed = true
 		s.showNumbers, s.showSymbols, s.showFn = false, false, false
 		s.screen.setKeyboard(true)
 	}).Child(icon(cx, "keyboard", 24, colOnChrome))
 	return el.Div().Absolute().Right(12).Bottom(12).Child(button)
 }
 
-func (s *sessionView) clampToolbar(cx *el.Context, box toolbarBox) toolbarBox {
+func (s *sessionView) toolbarSpace(cx *el.Context) f32.Point {
 	width, height := cx.ViewportSize()
 	if s.screen.keyboard {
 		height -= s.keyBarHeight()
 	} else {
 		height -= 60 // leave the collapsed keyboard launcher unobstructed
 	}
+	return f32.Pt(width-24, height-24)
+}
+
+func (s *sessionView) clampToolbar(cx *el.Context, box toolbarBox) toolbarBox {
+	space := s.toolbarSpace(cx)
+	width, height := space.X+24, space.Y+24
 	box.at.X = max(12, min(max(12, width-box.size.X-12), box.at.X))
 	box.at.Y = max(12, min(max(12, height-box.size.Y-12), box.at.Y))
 	return box
+}
+
+func (s *sessionView) dockToolbar(cx *el.Context, box toolbarBox) {
+	space := s.toolbarSpace(cx)
+	box.at = f32.Pt(s.barPosition.X-box.size.X/2, s.barPosition.Y)
+	distances := [4]float32{box.at.Y, space.X + 24 - box.at.X - box.size.X, space.Y + 24 - box.at.Y - box.size.Y, box.at.X}
+	edge := s.barEdge
+	for next, distance := range distances {
+		if distance < distances[edge] {
+			edge = toolbarEdge(next)
+		}
+	}
+	s.barEdge = edge
 }
 
 func (s *sessionView) floatingToolbar(cx *el.Context, box toolbarBox) el.Element {
@@ -82,6 +137,7 @@ func (s *sessionView) floatingToolbar(cx *el.Context, box toolbarBox) el.Element
 
 func (s *sessionView) setToolbarHidden(hidden bool) {
 	s.hideBar, s.panel = hidden, ""
+	s.introDismissed = true
 	s.barDrag.active = false
 	if s.screen.keyboard {
 		s.screen.focusKeyboard()
@@ -94,7 +150,9 @@ func (s *sessionView) dragToolbar(cx *el.Context, box toolbarBox) func(el.DragEv
 		switch ev.Kind {
 		case el.DragStart:
 			s.barDrag = toolbarDrag{active: true, grab: at}
+			s.barPosition, s.barPlaced = f32.Pt(box.at.X+box.size.X/2, box.at.Y), true
 			s.panel = ""
+			s.introDismissed = true
 			s.screen.cancelTouch()
 			if s.screen.keyboard {
 				s.screen.focusKeyboard()
@@ -114,6 +172,9 @@ func (s *sessionView) dragToolbar(cx *el.Context, box toolbarBox) func(el.DragEv
 				s.barPlaced = true
 			}
 			if ev.Kind == el.DragEnd {
+				if s.barDrag.moved {
+					s.dockToolbar(cx, box)
+				}
 				s.barDrag.active = false
 			}
 		}

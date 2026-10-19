@@ -62,8 +62,8 @@ func TestToolbarDragFollowsFingerWithoutFeedbackOrRemoteInput(t *testing.T) {
 				send(pointer.Release, image.Pt(110, 120))
 				h.frame()
 				after := h.control(t, "Session toolbar", semantic.Unknown)
-				if after.Min != before.Min.Add(image.Pt(110, 120).Mul(density)) || s.barDrag.active {
-					t.Fatalf("release lost its final sample: before=%v after=%v state=%+v", before, after, s.barDrag)
+				if after.Min != before.Min.Add(image.Pt(110*density, 0)) || s.barDrag.active || s.barEdge != toolbarTop {
+					t.Fatalf("release lost its final horizontal sample or failed to dock: before=%v after=%v state=%+v", before, after, s.barDrag)
 				}
 				if q := s.screen.input.(*recordedInput).q; len(q) != 0 {
 					t.Fatalf("moving local chrome sent remote input: %+v", q)
@@ -97,7 +97,7 @@ func TestToolbarHideUsesDraggableButtonAndRestoresPosition(t *testing.T) {
 		h.router.Queue(ev)
 		h.frame()
 	}
-	if after := h.control(t, "Show toolbar", semantic.Button); !s.hideBar || after.Min != bubble.Min.Add(image.Pt(60, 80)) {
+	if after := h.control(t, "Show toolbar", semantic.Button); !s.hideBar || after.Min != bubble.Min.Add(image.Pt(60, 0)) || s.barEdge != toolbarTop {
 		t.Fatalf("dragging the floating button expanded or misplaced it: before=%v after=%v", bubble, after)
 	}
 	h.click(t, "Show toolbar", semantic.Button)
@@ -143,7 +143,7 @@ func TestToolbarStaysVisibleAcrossRotationKeyboardAndHide(t *testing.T) {
 	}
 }
 
-func TestToolbarDragCancellationKeepsLastPosition(t *testing.T) {
+func TestToolbarDragCancellationDocksLastPosition(t *testing.T) {
 	s, h := toolbarHarness(t, 1)
 	grip := h.control(t, "Move toolbar", semantic.Unknown)
 	at := f32.Pt(float32(grip.Min.X+20), float32(grip.Min.Y+20))
@@ -154,7 +154,7 @@ func TestToolbarDragCancellationKeepsLastPosition(t *testing.T) {
 	before := h.control(t, "Session toolbar", semantic.Unknown)
 	h.router.Queue(pointer.Event{Kind: pointer.Cancel, Source: pointer.Touch})
 	h.frame()
-	if after := h.control(t, "Session toolbar", semantic.Unknown); s.barDrag.active || after != before {
+	if after := h.control(t, "Session toolbar", semantic.Unknown); s.barDrag.active || after.Min.X != before.Min.X || after.Min.Y != 12 || s.barEdge != toolbarTop {
 		t.Fatalf("cancel moved the toolbar or left a drag active: before=%v after=%v", before, after)
 	}
 }

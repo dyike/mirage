@@ -40,7 +40,7 @@ func Run() {
 	user := flag.String("user", "", "prefill the username field")
 	flag.Parse()
 	keyboardCapture := newKeyboardCapture()
-	a := ui.New(ui.Options{Host: *host, User: *user, Password: os.Getenv("MIRAGE_PASSWORD"), KeyboardCapture: keyboardCapture.setActive, Appearance: setAppearance, SoftwareKeyboard: setSoftwareKeyboard}, store.Open(), credentials.New())
+	a := ui.New(ui.Options{Host: *host, User: *user, Password: os.Getenv("MIRAGE_PASSWORD"), KeyboardCapture: keyboardCapture.setActive, Appearance: setAppearance, SoftwareKeyboard: setSoftwareKeyboard, Haptic: haptic}, store.Open(), credentials.New())
 	a.Start()
 	window.Open(window.Options{
 		Title:   "Mirage",

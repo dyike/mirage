@@ -20,6 +20,13 @@ const (
 	QualityClear  = "clear"  // lossless pictures
 )
 
+// Modifiers for the Copy and Paste shortcuts sent to the remote computer.
+// An empty Profile.Shortcut means Command for a Mac and Control otherwise.
+const (
+	ShortcutCommand = "command"
+	ShortcutControl = "control"
+)
+
 // Profile is one saved remote computer. Passwords are not stored.
 type Profile struct {
 	ID       string    `json:"id"`
@@ -30,9 +37,21 @@ type Profile struct {
 	Quality  string    `json:"quality"`
 	Group    string    `json:"group,omitempty"`
 	Clip     bool      `json:"clipboard"`
+	Shortcut string    `json:"shortcut,omitempty"` // ShortcutCommand, ShortcutControl or "" for the protocol's
 	Favorite bool      `json:"favorite,omitempty"`
 	Remember bool      `json:"remember,omitempty"`
 	LastUsed time.Time `json:"lastUsed,omitzero"`
+}
+
+// ShortcutKey is the modifier Copy and Paste use on the remote computer.
+func (c Profile) ShortcutKey() string {
+	if c.Shortcut == ShortcutCommand || c.Shortcut == ShortcutControl {
+		return c.Shortcut
+	}
+	if c.Proto == ProtocolMac {
+		return ShortcutCommand
+	}
+	return ShortcutControl
 }
 
 // Title is the name shown for the connection.

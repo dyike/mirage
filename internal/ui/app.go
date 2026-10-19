@@ -39,6 +39,7 @@ type App struct {
 	appearance             func(bool)
 	softwareKeyboard       func(bool)
 	softwareKeyboardActive bool
+	haptic                 func()
 }
 
 type Options struct {
@@ -47,10 +48,13 @@ type Options struct {
 	Appearance           func(dark bool)
 	// SoftwareKeyboard scopes native composition retention to a remote session.
 	SoftwareKeyboard func(keepOpen bool)
+	// Haptic taps the Taptic Engine when a touch selection starts; nil
+	// where there is none.
+	Haptic func()
 }
 
 func New(options Options, storage *store.Store, vault credentials.Vault) *App {
-	a := &App{store: storage, vault: vault, keyboardCapture: options.KeyboardCapture, appearance: options.Appearance, softwareKeyboard: options.SoftwareKeyboard}
+	a := &App{store: storage, vault: vault, keyboardCapture: options.KeyboardCapture, appearance: options.Appearance, softwareKeyboard: options.SoftwareKeyboard, haptic: options.Haptic}
 	a.lib = &library{a: a}
 	if options.Host != "" || options.User != "" {
 		protocol := connection.ProtocolVNC
@@ -145,7 +149,8 @@ func (a *App) dial(c connection.Profile, password string) {
 	scr := newScreen()
 	scr.keyboardCapture = a.keyboardCapture
 	scr.clipboard = c.Clip
-	s := &sessionView{a: a, conn: c, password: password, screen: scr, cancel: cancel, connecting: true, started: time.Now(), rateAt: time.Now(), showInfo: os.Getenv("MIRAGE_DIAGNOSTICS") == "1"}
+	scr.haptic = a.haptic
+	s := &sessionView{a: a, conn: c, password: password, screen: scr, cancel: cancel, connecting: true, started: time.Now(), rateAt: time.Now(), hideBar: true, barEdge: toolbarRight, showInfo: os.Getenv("MIRAGE_DIAGNOSTICS") == "1"}
 	a.sess = s
 	callbacks := session.Callbacks{
 		FramebufferLock: &scr.fbLock,

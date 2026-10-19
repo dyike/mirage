@@ -6,6 +6,8 @@ import (
 
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/keel/ui/theme"
+
+	"github.com/dyike/mirage/internal/connection"
 )
 
 // Connection details live independently of the movable toolbar. Expanding or
@@ -19,6 +21,7 @@ func (s *sessionView) connectionInfo(cx *el.Context) el.Element {
 		Center().Bg(colChrome).Border(1, theme.RGB(0x2E3034)).CursorPointer().Selected(s.showInfo).
 		OnClick(func() {
 			s.showInfo = !s.showInfo
+			s.introDismissed = true
 			if s.screen.keyboard {
 				s.screen.focusKeyboard()
 			}
@@ -59,6 +62,7 @@ func (s *sessionView) connectionInfo(cx *el.Context) el.Element {
 		row("Resolution", fmt.Sprintf("%d × %d", s.size.X, s.size.Y)),
 		row("Frame rate", fmt.Sprintf("%.0f fps", s.rate)),
 		row("Stream", stream),
+		s.helpButton(cx),
 	)
 	if os.Getenv("MIRAGE_DIAGNOSTICS") == "1" {
 		d := s.media
@@ -109,7 +113,7 @@ func (s *sessionView) choices(title string, options [][2]string, selected string
 
 func (s *sessionView) inputPanel(cx *el.Context) el.Element {
 	width, height := cx.ViewportSize()
-	panel := el.Div().W(el.Dp(min(320, width-24))).MaxH(el.Dp(height-100)).ScrollY().P(12).Gap(8).
+	panel := el.Div().Name("Input mode panel").W(el.Dp(min(320, width-24))).MaxH(el.Dp(height-100)).ScrollY().P(12).Gap(8).
 		Rounded(14).Bg(colChrome).Border(1, theme.RGB(0x34363B)).TextColor(colOnChrome).Shadow(theme.ElevationLg).
 		Child(el.Text("Input mode").TextSize(16).Bold().P(4))
 	for _, option := range []struct {
@@ -131,7 +135,27 @@ func (s *sessionView) inputPanel(cx *el.Context) el.Element {
 		}
 		panel.Child(button)
 	}
+	panel.Child(el.Div().Gap(8).P(4).Child(
+		el.Text("Copy and paste keys").TextSize(12).TextColor(colChromeDim),
+		s.choices("Shortcut", [][2]string{{connection.ShortcutCommand, "⌘ Command"}, {connection.ShortcutControl, "Ctrl"}}, s.conn.ShortcutKey(), s.changeShortcut),
+	))
 	return panel
+}
+
+// changeShortcut saves which modifier Copy and Paste send.
+func (s *sessionView) changeShortcut(key string) {
+	if key == s.conn.ShortcutKey() {
+		return
+	}
+	s.conn.Shortcut = key
+	profile, ok := s.a.store.Get(s.conn.ID)
+	if !ok {
+		return // a connection that was never saved keeps it for this session
+	}
+	profile.Shortcut = key
+	if _, err := s.a.store.Put(profile); err != nil {
+		s.notice = "Couldn't save your shortcut preference: " + err.Error()
+	}
 }
 
 func (s *sessionView) zoomPanel(cx *el.Context) el.Element {

@@ -895,6 +895,24 @@ func (c *Client) applePointer(x, y int) (int, int, bool) {
 	if l := c.layout.Load(); l != nil && l.Framebuffer.X > 0 && l.Framebuffer.Y > 0 {
 		size := c.size.Load()
 		if w, h := float64(size>>32), float64(size&0xFFFFFFFF); w > 0 && h > 0 {
+			// macOS can describe all displays in DisplayLayout while its
+			// video stream contains only the main display. A picture with
+			// the main display's aspect ratio, rather than the desktop's,
+			// must map to that display instead of stretching across both.
+			if l.Current == AllDisplays && len(l.Displays) > 1 && float64(l.Framebuffer.X)*h != float64(l.Framebuffer.Y)*w {
+				for _, d := range l.Displays {
+					b := d.Backing
+					if d.Main && !b.Empty() && float64(b.Dx())*h == float64(b.Dy())*w {
+						mapPixel := func(v int, origin int, factor float64) int {
+							if factor == 1 {
+								return origin + v
+							}
+							return origin + int((float64(v)+0.5)*factor)
+						}
+						return mapPixel(x, b.Min.X, float64(b.Dx())/w), mapPixel(y, b.Min.Y, float64(b.Dy())/h), true
+					}
+				}
+			}
 			fx *= float64(l.Framebuffer.X) / w
 			fy *= float64(l.Framebuffer.Y) / h
 		}

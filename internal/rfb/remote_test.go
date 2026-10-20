@@ -2,6 +2,7 @@ package rfb
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"io"
 	"math"
@@ -125,6 +126,38 @@ func TestLocalRFBKeepsFullPicture(t *testing.T) {
 	server.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
 	if n, err := server.Read(make([]byte, 1)); err == nil {
 		t.Fatalf("scaled a local session (%d bytes)", n)
+	}
+}
+
+func TestMacSessionsDefaultToMainDisplay(t *testing.T) {
+	for _, network := range []string{NetworkLocal, NetworkRemote} {
+		for _, media := range []bool{false, true} {
+			name := fmt.Sprintf("%s/media=%v", network, media)
+			t.Run(name, func(t *testing.T) {
+				c, server := economyClient(t)
+				c.cfg.Network, c.cfg.MediaStream = network, media
+				layout := twoDisplays(image.Pt(9728, 2880))
+				go c.showMainDisplay(layout)
+				server.SetReadDeadline(time.Now().Add(time.Second))
+				var message [8]byte
+				if _, err := io.ReadFull(server, message[:]); err != nil {
+					t.Fatal(err)
+				}
+				if message[0] != msgAppleSetDisplay || be.Uint32(message[4:]) != 3 {
+					t.Fatalf("did not default to main display: % x", message)
+				}
+				// The user's All Displays choice must survive later layouts.
+				go c.SelectDisplay(AllDisplays)
+				if _, err := io.ReadFull(server, message[:]); err != nil || be.Uint32(message[4:]) != AllDisplays {
+					t.Fatalf("could not select all displays: % x, %v", message, err)
+				}
+				c.showMainDisplay(layout)
+				server.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
+				if n, err := server.Read(message[:]); err == nil {
+					t.Fatalf("overrode All Displays with %d bytes", n)
+				}
+			})
+		}
 	}
 }
 

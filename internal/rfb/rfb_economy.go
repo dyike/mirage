@@ -5,8 +5,8 @@ import "sync/atomic"
 // Off the local network RFB pictures cost what the link carries: a Mac with
 // a 5K display and a second one sends 28 million pixels a full picture.
 // When RFB pictures are the stream there, the client asks the server to
-// scale by half and to show the main display alone, unless the viewer
-// chose a scale or a display. Through a 4 Mbit/s link that cut the first
+// scale by half, unless the viewer chose a scale. Main-display selection
+// applies to all Mac sessions. Through a 4 Mbit/s link that cut the first
 // picture from 0.24 MB in 1.4 s to 0.06 MB in 0.1 s.
 type rfbEconomy struct {
 	on        atomic.Bool // applied for this session
@@ -31,15 +31,15 @@ func (c *Client) economizeRFB() {
 	}
 }
 
-// showMainDisplay selects the main display of a layout showing several,
-// once, under the economy.
+// showMainDisplay defaults every multi-display Mac session to its main
+// display, once. A later explicit choice, including AllDisplays, stands.
 func (c *Client) showMainDisplay(l *DisplayLayout) {
-	if !c.economy.on.Load() || c.economy.picked.Load() || l.Current != AllDisplays || len(l.Displays) < 2 {
+	if c.economy.picked.Load() || l.Current != AllDisplays || len(l.Displays) < 2 {
 		return
 	}
 	for _, d := range l.Displays {
 		if d.Main && c.economy.mainShown.CompareAndSwap(false, true) {
-			c.trace("server off the local network: main display %d alone", d.ID)
+			c.trace("default to main display %d", d.ID)
 			c.selectDisplay(d.ID)
 			return
 		}

@@ -371,6 +371,35 @@ func TestApplePointerMapping(t *testing.T) {
 	}
 }
 
+func TestAppleMainDisplayVideoPointerMapping(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		layoutFB image.Point
+		scale    float64
+		shown    image.Point
+		in, want image.Point
+	}{
+		{"observed offset", image.Pt(9728, 2880), 1, image.Pt(5120, 2880), image.Pt(1228, 349), image.Pt(1228, 349)},
+		{"main center", image.Pt(9728, 2880), 1, image.Pt(5120, 2880), image.Pt(2560, 1440), image.Pt(2560, 1440)},
+		{"main right edge", image.Pt(9728, 2880), 1, image.Pt(5120, 2880), image.Pt(5119, 2879), image.Pt(5119, 2879)},
+		{"half-size main video", image.Pt(9728, 2880), 1, image.Pt(2560, 1440), image.Pt(1228, 349), image.Pt(2457, 699)},
+		{"native main video with scaled RFB", image.Pt(4864, 1440), 0.5, image.Pt(5120, 2880), image.Pt(1228, 349), image.Pt(1228, 349)},
+		{"whole desktop", image.Pt(9728, 2880), 1, image.Pt(9728, 2880), image.Pt(6000, 500), image.Pt(6000, 500)},
+		{"half-size whole desktop", image.Pt(4864, 1440), 0.5, image.Pt(4864, 1440), image.Pt(3000, 250), image.Pt(6001, 501)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &Client{}
+			c.layout.Store(twoDisplays(tc.layoutFB))
+			c.layoutScale.Store(math.Float64bits(tc.scale))
+			c.size.Store(uint64(tc.shown.X)<<32 | uint64(tc.shown.Y))
+			x, y, _ := c.applePointer(tc.in.X, tc.in.Y)
+			if got := image.Pt(x, y); got != tc.want {
+				t.Fatalf("%v -> %v, want %v", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
 // TestAppleScroll: scrolling sends one native gesture per event, began then
 // changed, and an ended phase once it stops; deltas become the Mac's
 // points, positive upward.

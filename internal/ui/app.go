@@ -203,6 +203,7 @@ func (a *App) dial(c connection.Profile, password string) {
 			s.client, s.name, s.connecting = cl, cl.Name, false
 			s.serverScale = cl.ServerScale > 0 && cl.ServerScale < 1
 			s.started, s.rateAt = time.Now(), time.Now()
+			s.rateFrames, s.rateBytes = scr.stats(), cl.ReceivedBytes()
 		})
 		err = cl.Run()
 		thumb := scr.snapshot()

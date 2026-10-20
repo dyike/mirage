@@ -43,6 +43,9 @@ func TestSessionWithoutUI(t *testing.T) {
 	if client.Name != "backend-test" || client.Input.SmoothScroll() {
 		t.Fatal("session metadata changed")
 	}
+	if client.ReceivedBytes() <= 0 {
+		t.Fatal("session did not expose received RFB traffic")
+	}
 	client.Input.Key('a', true)
 	client.Input.Key('a', false)
 	client.Input.Pointer(rfb.ButtonLeft, image.Pt(1, 1), false)

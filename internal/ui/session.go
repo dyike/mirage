@@ -34,8 +34,10 @@ type sessionView struct {
 	started    time.Time
 
 	rateFrames int
+	rateBytes  int64
 	rateAt     time.Time
 	rate       float64
+	bitrate    float64 // actual incoming bit/s, not the configured ceiling
 
 	panel       string // "", "input", "display", "zoom"
 	showInfo    bool
@@ -80,11 +82,7 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 				Name("Cancel").OnClick(s.a.disconnect).Child(el.Text("Cancel").TextSize(15)),
 		)
 	}
-	if now := time.Now(); now.Sub(s.rateAt) >= time.Second {
-		n := s.screen.stats()
-		s.rate = float64(n-s.rateFrames) / now.Sub(s.rateAt).Seconds()
-		s.rateFrames, s.rateAt = n, now
-	}
+	s.sampleRates(cx.Now())
 	root.Child(el.Widget(s.screen).Grow())
 	if b := s.selectionBubble(cx); b != nil {
 		root.Child(b)

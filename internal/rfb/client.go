@@ -161,6 +161,8 @@ type Client struct {
 	fb        Framebuffer
 	// received counts bytes read from the connection, for tracing.
 	received atomic.Int64
+	// mediaReceived counts all incoming UDP media datagrams across restarts.
+	mediaReceived atomic.Int64
 	// fbHeld and fbBusy time how long decoding holds the framebuffer: the
 	// CPU part of an update, apart from waiting on the network.
 	fbHeld time.Time

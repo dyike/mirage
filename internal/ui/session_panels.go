@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/keel/ui/theme"
@@ -30,6 +31,9 @@ func (s *sessionView) connectionInfo(cx *el.Context) el.Element {
 	if !s.showInfo {
 		return root
 	}
+	// A still desktop may produce no frames. Poll only while details are
+	// visible so its actual receive rate can fall to zero without animation.
+	cx.Poll(&s.bitrate, time.Second, func() bool { return s.sampleRates(time.Now()) })
 	width, height := cx.ViewportSize()
 	if s.screen.keyboard {
 		height -= s.keyBarHeight()
@@ -62,8 +66,14 @@ func (s *sessionView) connectionInfo(cx *el.Context) el.Element {
 		card.Child(row("Computer", s.conn.Host))
 	}
 	card.Child(
-		row("Resolution", fmt.Sprintf("%d × %d", s.size.X, s.size.Y)),
-		row("Frame rate", fmt.Sprintf("%.0f fps", s.rate)),
+		el.Div().Grid(2).Gap(12).Child(
+			row("Resolution", fmt.Sprintf("%d × %d", s.size.X, s.size.Y)),
+			row("Frame rate", fmt.Sprintf("%.0f fps", s.rate)),
+		),
+		el.Div().Name("Receive bitrate").Gap(3).Child(
+			row("Receive bitrate", formatBitrate(s.bitrate)),
+			el.Text("Video, audio and RFB · 1 s average").TextSize(11).TextColor(colChromeDim),
+		),
 		row("Stream", stream),
 		s.helpButton(cx),
 	)

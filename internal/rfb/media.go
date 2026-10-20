@@ -132,6 +132,7 @@ func (c *Client) openVideo(m *mediaState) error {
 		return err
 	}
 	m.video, m.done, m.exited = leg, make(chan struct{}), make(chan struct{})
+	leg.received = &c.mediaReceived
 	c.updateMediaDiagnostics(func(d *MediaDiagnostics) { d.State = "Receiving video" })
 	var (
 		asm       *auAssembler
@@ -270,6 +271,7 @@ func (c *Client) openAudio(m *mediaState, local, remote netip.Addr) (chan struct
 	if err != nil {
 		return nil, err
 	}
+	leg.received = &c.mediaReceived
 	var player *audio.Player
 	if !c.cfg.MuteAudio {
 		player, err = audio.NewAACELD(audio.Format{SampleRate: 48000, Channels: 2, FramesPerPacket: 480,

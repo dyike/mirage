@@ -24,6 +24,8 @@ type mediaLeg struct {
 	tx   *srtp.Context // viewer to server (RTCP); txMu
 	txMu sync.Mutex
 	ssrc uint32 // ours, for reports
+	// Shared with the client so accounting survives this leg being replaced.
+	received *atomic.Int64
 
 	packets, bytes, rtcpIn, bad atomic.Int64
 	refused, sendErrs           atomic.Int64
@@ -131,6 +133,9 @@ func (l *mediaLeg) run(done <-chan struct{}) {
 			}
 			l.err.Store(err.Error())
 			return
+		}
+		if l.received != nil {
+			l.received.Add(int64(n))
 		}
 		pkt := buf[:n]
 		now := time.Now()

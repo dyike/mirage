@@ -91,6 +91,10 @@ type Config struct {
 	// UpdateInterval is how often the server pushes updates in the Apple
 	// dialect; 0 means 1/60 s, negative turns pushing off.
 	UpdateInterval time.Duration
+	// Network says how the server is reached: NetworkLocal or NetworkRemote,
+	// or "" to tell from the interfaces. Remote turns push mode off and
+	// caps the media stream's bit rate.
+	Network string
 	// OnDisplays receives the remote display layout (Apple dialect).
 	OnDisplays func(DisplayLayout)
 	// MediaStream asks macOS for its high-performance mode (HEVC over
@@ -190,6 +194,7 @@ type Client struct {
 	mediaDiagnosticsMu sync.Mutex
 	mediaDiagnostics   MediaDiagnostics
 	appleEncs          []int32 // picture encodings sent in the Apple dialect
+	economy            rfbEconomy
 }
 
 // Dial connects to addr ("host:port"; port 5900 if omitted), authenticates
@@ -713,6 +718,9 @@ func (c *Client) framebufferUpdate() error {
 			c.received.Load()-rx, time.Since(start).Round(time.Microsecond), c.fbBusy.Round(time.Microsecond))
 	}
 	c.noteCoverage(resized)
+	if err := c.checkPushPace(time.Since(start)); err != nil {
+		return err
+	}
 	if len(c.dirty) > 0 && c.cfg.OnUpdate != nil {
 		c.cfg.OnUpdate(&c.fb, c.dirty)
 	}

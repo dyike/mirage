@@ -12,7 +12,7 @@ import (
 
 func clearSessionEnvironment(t *testing.T) {
 	t.Helper()
-	for _, name := range []string{"MIRAGE_ENCODINGS", "MIRAGE_APPLE", "MIRAGE_MEDIA", "MIRAGE_TRACE", "MIRAGE_RECORD", "MIRAGE_SCALE", "MIRAGE_INFLIGHT", "MIRAGE_DIAGNOSTICS"} {
+	for _, name := range []string{"MIRAGE_ENCODINGS", "MIRAGE_APPLE", "MIRAGE_MEDIA", "MIRAGE_TRACE", "MIRAGE_RECORD", "MIRAGE_SCALE", "MIRAGE_INFLIGHT", "MIRAGE_DIAGNOSTICS", "MIRAGE_NETWORK"} {
 		t.Setenv(name, "")
 	}
 }

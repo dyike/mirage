@@ -13,11 +13,19 @@ const coverageCell = 16
 // coverage records the cells that updates have fully painted. macOS in its
 // adaptive encodings answers a full-screen request without the menu bar and
 // Dock bands, and sends those only when they change; this finds such holes.
+//
+// With displays of different sizes the framebuffer holds areas no display
+// shows, which the server never paints. Once the display rectangles are
+// known (setDisplays), a cell needs only its parts on displays: each such
+// part painted by one rectangle, a cell outside every display nothing.
 type coverage struct {
 	cols, rows int
 	w, h       int
 	painted    []bool
 	left       int // unpainted cells
+
+	displays  []image.Rectangle // nil: the whole framebuffer is shown
+	need, got []uint32          // per cell, a bit per display it overlaps
 }
 
 func (cv *coverage) reset(w, h int) {
@@ -30,15 +38,57 @@ func (cv *coverage) reset(w, h int) {
 	cv.painted = cv.painted[:n]
 	clear(cv.painted)
 	cv.left = n
+	cv.displays, cv.need, cv.got = nil, nil, nil
+}
+
+func (cv *coverage) cell(x, y int) image.Rectangle {
+	return image.Rect(x*coverageCell, y*coverageCell, min((x+1)*coverageCell, cv.w), min((y+1)*coverageCell, cv.h))
+}
+
+// setDisplays limits the cells' needs to the given display rectangles, in
+// framebuffer pixels. Cells already painted stay painted.
+func (cv *coverage) setDisplays(rects []image.Rectangle) {
+	bounds := image.Rect(0, 0, cv.w, cv.h)
+	var shown []image.Rectangle
+	for _, r := range rects {
+		if r = r.Intersect(bounds); !r.Empty() && len(shown) < 32 {
+			shown = append(shown, r)
+		}
+	}
+	if len(shown) == 0 || len(shown) == 1 && shown[0] == bounds {
+		cv.displays, cv.need, cv.got = nil, nil, nil
+		return
+	}
+	n := cv.cols * cv.rows
+	cv.displays, cv.need, cv.got = shown, make([]uint32, n), make([]uint32, n)
+	for y := range cv.rows {
+		for x := range cv.cols {
+			i, c := y*cv.cols+x, cv.cell(x, y)
+			for k, d := range shown {
+				if c.Overlaps(d) {
+					cv.need[i] |= 1 << k
+				}
+			}
+			if cv.need[i] == 0 && !cv.painted[i] {
+				cv.painted[i] = true
+				cv.left--
+			}
+		}
+	}
 }
 
 // mark records r as painted: every cell r covers completely, where cells
-// at the right and bottom edges end at the framebuffer edge.
+// at the right and bottom edges end at the framebuffer edge, or with
+// displays known, every part of a cell on a display that r covers.
 func (cv *coverage) mark(r image.Rectangle) {
 	if cv.left == 0 {
 		return
 	}
 	r = r.Intersect(image.Rect(0, 0, cv.w, cv.h))
+	if cv.displays != nil {
+		cv.markParts(r)
+		return
+	}
 	x0, y0 := (r.Min.X+coverageCell-1)/coverageCell, (r.Min.Y+coverageCell-1)/coverageCell
 	x1, y1 := r.Max.X/coverageCell, r.Max.Y/coverageCell
 	if r.Max.X == cv.w {
@@ -50,6 +100,32 @@ func (cv *coverage) mark(r image.Rectangle) {
 	for y := y0; y < y1; y++ {
 		for x := x0; x < x1; x++ {
 			if i := y*cv.cols + x; !cv.painted[i] {
+				cv.painted[i] = true
+				cv.left--
+			}
+		}
+	}
+}
+
+func (cv *coverage) markParts(r image.Rectangle) {
+	if r.Empty() {
+		return
+	}
+	x0, y0 := r.Min.X/coverageCell, r.Min.Y/coverageCell
+	x1, y1 := (r.Max.X+coverageCell-1)/coverageCell, (r.Max.Y+coverageCell-1)/coverageCell
+	for y := y0; y < y1; y++ {
+		for x := x0; x < x1; x++ {
+			i := y*cv.cols + x
+			if cv.painted[i] {
+				continue
+			}
+			c := cv.cell(x, y)
+			for k, d := range cv.displays {
+				if bit := uint32(1) << k; cv.need[i]&bit != 0 && c.Intersect(d).In(r) {
+					cv.got[i] |= bit
+				}
+			}
+			if cv.got[i] == cv.need[i] {
 				cv.painted[i] = true
 				cv.left--
 			}
@@ -99,11 +175,17 @@ type holes struct {
 	armed   bool
 	tries   int
 	triesAt int // gen the tries count belongs to
+	// asked is when the last requests went out; zero once an update
+	// painted more. Over a slow link a full-screen answer takes seconds,
+	// and asking again meanwhile only queues more of them.
+	asked time.Time
+	left  int // unpainted cells at the last update
 }
 
 const (
 	holeRetryDelay = 400 * time.Millisecond
 	holeRetries    = 10
+	holeAnswerWait = 5 * time.Second
 )
 
 // noteCoverage runs on the reader after each update: it publishes the
@@ -117,6 +199,10 @@ func (c *Client) noteCoverage(resized bool) {
 	if resized {
 		h.gen++
 	}
+	if resized || c.cov.left < h.left || len(bands) == 0 {
+		h.asked = time.Time{} // answered, or nothing to ask for
+	}
+	h.left = c.cov.left
 	if len(bands) > 0 && !h.armed {
 		h.armed = true
 		time.AfterFunc(holeRetryDelay, c.retryHoles)
@@ -136,7 +222,13 @@ func (c *Client) retryHoles() {
 		h.mu.Unlock()
 		return
 	}
+	if !h.asked.IsZero() && time.Since(h.asked) < holeAnswerWait {
+		h.mu.Unlock()
+		time.AfterFunc(holeRetryDelay, c.retryHoles)
+		return
+	}
 	h.tries++
+	h.asked = time.Now()
 	bands := append([]image.Rectangle(nil), h.bands...)
 	h.mu.Unlock()
 	for _, b := range bands {

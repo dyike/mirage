@@ -37,10 +37,14 @@ type sessionView struct {
 	rateAt     time.Time
 	rate       float64
 
-	panel          string // "", "input", "display", "zoom"
-	showInfo       bool
-	media          rfb.MediaDiagnostics
-	serverScale    bool
+	panel       string // "", "input", "display", "zoom"
+	showInfo    bool
+	media       rfb.MediaDiagnostics
+	serverScale bool
+	// scaleSwitch lives as long as the session: a switch's identity is
+	// its pointer, and a new one each frame never completes a tap.
+	scaleSwitch    *kit.SwitchView
+	scaleRemote    func(float64) error // tests; nil sends to the client
 	hideBar        bool
 	barPosition    f32.Point // horizontal centre and top edge, in dp
 	barEdge        toolbarEdge
@@ -186,15 +190,24 @@ func (s *sessionView) displayPanel(cx *el.Context) el.Element {
 		el.Text("Changing quality reconnects the session. Auto uses high-performance streaming when available. Fast reduces color depth; Lossless preserves image detail.").TextSize(12).TextColor(colChromeDim).LineHeight(1.5),
 	)
 	if s.client != nil && s.conn.Proto == connection.ProtocolMac {
-		sw := kit.Switch("", s.serverScale).Color(colOnline).FocusRing(false).OnChange(func(on bool) {
+		if s.scaleSwitch == nil {
+			s.scaleSwitch = kit.Switch("", s.serverScale).Color(colOnline).FocusRing(false)
+		}
+		sw := s.scaleSwitch
+		sw.SetValue(s.serverScale)
+		sw.OnChange(func(on bool) {
 			s.serverScale = on
 			f := 1.0
 			if on {
 				f = 0.5
 			}
-			if c := s.client; c != nil {
+			scale := s.scaleRemote
+			if scale == nil && s.client != nil {
+				scale = s.client.SetServerScale
+			}
+			if scale != nil {
 				go func() {
-					if err := c.SetServerScale(f); err != nil {
+					if err := scale(f); err != nil {
 						s.report("Couldn't change remote scaling: " + err.Error())
 						core.Update(func() { s.serverScale = !on })
 					}

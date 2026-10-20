@@ -40,6 +40,9 @@ func (s *sessionView) connectionInfo(cx *el.Context) el.Element {
 		if s.media.Video.Codec != "" {
 			stream = "VideoToolbox / " + s.media.Video.Codec
 		}
+		if b := s.media.MaxBitrate; b > 0 {
+			stream += fmt.Sprintf(" · up to %.1f Mbit/s", float64(b)/1e6)
+		}
 	}
 	card := el.Div().ID("session-info").Name("Connection information").W(el.Dp(min(300, width-24))).
 		MaxH(el.Dp(max(44, height-88))).ScrollY().P(16).Gap(12).Rounded(14).Bg(colChrome).

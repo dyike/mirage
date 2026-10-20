@@ -66,6 +66,7 @@ func sessionConfig(profile connection.Profile, password string, callbacks Callba
 		OnResize:           callbacks.OnResize,
 		OnDisplays:         callbacks.OnDisplays,
 		Diagnostics:        os.Getenv("MIRAGE_DIAGNOSTICS") == "1",
+		Network:            os.Getenv("MIRAGE_NETWORK"),
 		OnMediaDiagnostics: callbacks.OnMediaDiagnostics,
 		OnCursor:           callbacks.OnCursor,
 	}

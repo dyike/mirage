@@ -106,6 +106,36 @@ type DisplayLayout struct {
 // AllDisplays selects the whole desktop in SelectDisplay.
 const AllDisplays uint32 = 0xFFFFFFFF
 
+// framebufferRects returns the shown displays' areas in framebuffer
+// pixels: the backing rectangles, relative to the shown desktop and scaled
+// to the framebuffer.
+func (l *DisplayLayout) framebufferRects() []image.Rectangle {
+	var shown []Display
+	for _, d := range l.Displays {
+		if l.Current == AllDisplays || d.ID == l.Current {
+			shown = append(shown, d)
+		}
+	}
+	if len(shown) == 0 {
+		shown = l.Displays
+	}
+	var desk image.Rectangle
+	for _, d := range shown {
+		desk = desk.Union(d.Backing)
+	}
+	if desk.Empty() || l.Framebuffer.X <= 0 || l.Framebuffer.Y <= 0 {
+		return nil
+	}
+	sx, sy := float64(l.Framebuffer.X)/float64(desk.Dx()), float64(l.Framebuffer.Y)/float64(desk.Dy())
+	at := func(v, origin int, s float64) int { return int(math.Round(float64(v-origin) * s)) }
+	rects := make([]image.Rectangle, 0, len(shown))
+	for _, d := range shown {
+		b := d.Backing
+		rects = append(rects, image.Rect(at(b.Min.X, desk.Min.X, sx), at(b.Min.Y, desk.Min.Y, sy), at(b.Max.X, desk.Min.X, sx), at(b.Max.Y, desk.Min.Y, sy)))
+	}
+	return rects
+}
+
 func parseDisplayLayout(p []byte) (*DisplayLayout, error) {
 	const head, rec = 0x14, 0x38
 	if len(p) < head {
@@ -261,7 +291,10 @@ func (c *Client) appleFirstMessages() error {
 	}
 	c.appleEncs = encs
 	if c.cfg.MediaStream && c.appleAccepts(msgAppleMediaStream) {
-		c.media.Store(&mediaState{offer: newMediaOffer(negotiatorNearby, []int{payloadHEVC, payloadH264}, true)})
+		m := &mediaState{offer: c.firstMediaOffer()}
+		c.updateMediaDiagnostics(func(d *MediaDiagnostics) { d.MaxBitrate = m.offer.maxBitrate })
+		c.media.Store(m)
+		c.watchNegotiation(m)
 		encs = append([]int32{EncAppleMediaStream}, encs...)
 	}
 	if err := c.setEncodings(append(encs, appleMeta...)); err != nil {
@@ -271,6 +304,9 @@ func (c *Client) appleFirstMessages() error {
 		if err := c.appleScale(c.cfg.AppleScale); err != nil {
 			return err
 		}
+	}
+	if c.media.Load() == nil {
+		c.economizeRFB()
 	}
 	if err := c.requestUpdate(false); err != nil {
 		return err
@@ -284,6 +320,10 @@ func (c *Client) appleFirstMessages() error {
 // requestRect arms it again after each one (see appendArm).
 func (c *Client) armAutoUpdate() error {
 	if !c.appleAccepts(msgAppleAutoUpdate) || c.cfg.UpdateInterval < 0 {
+		return nil
+	}
+	if !c.pushSuits() {
+		c.trace("server not on a local network: requesting updates instead of push")
 		return nil
 	}
 	c.pushing.Store(true)
@@ -323,6 +363,11 @@ func (c *Client) SetServerScale(f float64) error {
 // SelectDisplay shows one remote display (an ID from DisplayLayout), or
 // all of them with AllDisplays. Apple dialect only.
 func (c *Client) SelectDisplay(id uint32) error {
+	c.economy.picked.Store(true)
+	return c.selectDisplay(id)
+}
+
+func (c *Client) selectDisplay(id uint32) error {
 	if !c.appleAccepts(msgAppleSetDisplay) {
 		return protoErr("server cannot select displays")
 	}
@@ -676,11 +721,14 @@ func (c *Client) applePseudo(enc int32, r image.Rectangle) (ok bool, resized boo
 		if c.cfg.OnDisplays != nil {
 			c.cfg.OnDisplays(*l)
 		}
+		resized := false
 		if fb := l.Framebuffer; fb.X > 0 && fb.Y > 0 && (fb.X != c.fb.W || fb.Y != c.fb.H) {
 			c.resizeFB(fb.X, fb.Y)
-			return true, true, nil
+			resized = true
 		}
-		return true, false, nil
+		c.cov.setDisplays(l.framebufferRects())
+		c.showMainDisplay(l)
+		return true, resized, nil
 	case EncAppleDisplayInfo:
 		var h [10]byte
 		if _, err := io.ReadFull(c.r, h[:]); err != nil {

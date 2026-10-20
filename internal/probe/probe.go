@@ -45,6 +45,7 @@ func Run(args []string, out io.Writer) error {
 	interval := flag.Duration("interval", 0, "Apple push interval (0 default, <0 off)")
 	dur := flag.Duration("t", 5*time.Second, "how long to receive updates")
 	mediaStream := flag.Bool("media", false, "negotiate the high-performance mode")
+	network := flag.String("network", "", "local or remote; empty tells from the interfaces")
 	trace := flag.String("trace", "", "trace file")
 	outPath := flag.String("out", "", "write the report here instead")
 	if err := flag.Parse(args); err != nil {
@@ -70,6 +71,7 @@ func Run(args []string, out io.Writer) error {
 		AppleScale:     *scale,
 		UpdateInterval: *interval,
 		MediaStream:    *mediaStream,
+		Network:        *network,
 		MuteAudio:      true, // receive the sound, but not out of this Mac's speakers
 		OnUpdate: func(_ *rfb.Framebuffer, dirty []image.Rectangle) {
 			updates.Add(1)

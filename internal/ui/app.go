@@ -160,13 +160,22 @@ func (a *App) dial(c connection.Profile, password string) {
 		OnMediaDiagnostics: func(d rfb.MediaDiagnostics) {
 			core.Update(func() {
 				if a.sess == s {
+					if d.Fallback != "" && s.media.Fallback == "" {
+						s.notice = mediaFallbackNotice(d.Fallback)
+					}
 					s.media = d
 				}
 			})
 		},
 		OnResize: func(w, h int) { core.Update(func() { s.size = image.Pt(w, h) }) },
 		OnDisplays: func(l rfb.DisplayLayout) {
-			core.Update(func() { s.layout = &l })
+			core.Update(func() {
+				s.layout = &l
+				// The server may scale by itself, off the local network.
+				if len(l.Displays) > 0 {
+					s.serverScale = l.Displays[0].Scale < 1
+				}
+			})
 		},
 		OnCursor: func(img *image.RGBA, hot image.Point) {
 			core.Update(func() { scr.setCursor(img, hot) })

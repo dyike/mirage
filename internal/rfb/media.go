@@ -19,26 +19,26 @@ import (
 // mediaoffer.go): ports in, offer out, answer or refusal in.
 
 type mediaState struct {
-	offer                    *mediaOffer
-	offered                  bool
-	portVideo                uint16
-	portAudio                uint16
-	video                    *mediaLeg
-	audio                    *mediaLeg // nil without sound
-	audioOn                  bool      // the server enabled its audio port
-	done                     chan struct{}
-	exited                   chan struct{} // closed when the leg's reader returns
-	units                    atomic.Int64  // access units decoded
+	offer      *mediaOffer
+	restarting atomic.Bool // a goroutine renegotiates the stream
+	portVideo  uint16
+	portAudio  uint16
+	video      *mediaLeg
+	audio      *mediaLeg // nil without sound
+	audioOn    bool      // the server enabled its audio port
+	done       chan struct{}
+	exited     chan struct{} // closed when the leg's reader returns
+	units      atomic.Int64  // access units decoded
+	lost       atomic.Int64  // video packets the reorder buffer gave up on
+	// opened is claimed by whoever acts on the ports first: the reader to
+	// open the video leg, or watchNegotiation to give up on it.
+	opened                   atomic.Bool
 	audioPackets, audioBytes atomic.Int64
 	player                   atomic.Pointer[audio.Player]
 	once                     sync.Once
 	// closeDecoder ends the decoder; call after the leg stopped.
 	closeDecoder func()
 }
-
-// mediaWait is how long the client waits for the first decoded picture
-// before going back to RFB pictures.
-const mediaWait = 8 * time.Second
 
 // stopMedia ends the media stream. With resume, the client asks for RFB
 // pictures again; Close passes false.
@@ -49,27 +49,76 @@ func (c *Client) stopMedia(why string, resume bool) {
 	}
 	m.once.Do(func() {
 		c.trace("media stream stops: %s", why)
-		c.updateMediaDiagnostics(func(d *MediaDiagnostics) { d.State = "Stopped: " + why })
+		c.updateMediaDiagnostics(func(d *MediaDiagnostics) {
+			d.State = "Stopped: " + why
+			if resume {
+				d.Fallback = why
+			}
+		})
 		c.publishMediaDiagnostics(true)
-		if m.done != nil {
-			close(m.done)
-			m.video.close()
-			if m.audio != nil {
-				m.audio.close()
-			}
-			<-m.exited
-			if m.closeDecoder != nil {
-				m.closeDecoder()
-			}
-		}
+		m.closeLegs()
 		if !resume {
 			return
 		}
-		c.media.Store(nil)
+		if !c.media.CompareAndSwap(m, nil) {
+			return // a restart replaced the stream
+		}
+		c.economizeRFB()
 		if err := c.setEncodings(append(c.appleEncs, appleMeta...)); err == nil {
 			c.requestUpdate(false)
 		}
 	})
+}
+
+// closeLegs ends the stream's legs and decoder, once they run. Never on the
+// reader: the decoder may wait for a picture callback that waits for it.
+func (m *mediaState) closeLegs() {
+	if m.done == nil {
+		return
+	}
+	close(m.done)
+	m.video.close()
+	if m.audio != nil {
+		m.audio.close()
+	}
+	<-m.exited
+	if m.closeDecoder != nil {
+		m.closeDecoder()
+	}
+}
+
+// restartMedia renegotiates after the server named its ports again, which
+// it does when it restarts the stream, as after a display change: it then
+// waits for a new offer. It runs on its own goroutine.
+func (c *Client) restartMedia(old *mediaState, audioPort, videoPort uint16, audioOn bool, maxBitrate uint64) {
+	c.trace("media stream restarts, at most %d bit/s", maxBitrate)
+	o := old.offer
+	m := &mediaState{offer: newMediaOffer(o.mode, o.codecs, o.fps60), portAudio: audioPort, portVideo: videoPort, audioOn: audioOn}
+	m.offer.maxBitrate = maxBitrate
+	m.opened.Store(true)
+	m.restarting.Store(true)
+	defer m.restarting.Store(false)
+	old.once.Do(old.closeLegs)
+	if !c.media.CompareAndSwap(old, m) {
+		return // the stream stopped meanwhile
+	}
+	c.updateMediaDiagnostics(func(d *MediaDiagnostics) { d.State, d.MaxBitrate = "Renegotiating", maxBitrate })
+	if err := c.offerMedia(m); err != nil {
+		c.trace("media restart: %v", err)
+	}
+}
+
+// offerMedia opens the video leg on the named ports and sends the offer.
+func (c *Client) offerMedia(m *mediaState) error {
+	if err := c.openVideo(m); err != nil {
+		go c.stopMedia("video leg: "+err.Error(), true)
+		return nil
+	}
+	msg := m.offer.message()
+	c.trace("media offer mode %d, %d bytes", m.offer.mode, len(msg))
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
+	return c.send(msg)
 }
 
 // openVideo starts receiving the video leg.
@@ -94,7 +143,7 @@ func (c *Client) openVideo(m *mediaState) error {
 			leg.requestKeyframe()
 		}
 	}
-	leg.onPacket = func(h *rtp.Header, payload []byte) {
+	onVideo := func(h *rtp.Header, payload []byte) {
 		if asm == nil {
 			codec := video.HEVC
 			switch h.PayloadType {
@@ -149,6 +198,11 @@ func (c *Client) openVideo(m *mediaState) error {
 			c.updateMediaDiagnostics(func(d *MediaDiagnostics) { d.Video = status })
 		}
 	}
+	var reorder reorderBuffer
+	leg.onPacket = func(h *rtp.Header, payload []byte) {
+		reorder.push(h, payload, time.Now(), onVideo)
+		m.lost.Store(reorder.lost)
+	}
 	m.closeDecoder = func() {
 		if dec != nil {
 			dec.Close()
@@ -201,6 +255,7 @@ func (c *Client) openVideo(m *mediaState) error {
 			}
 		}
 	}()
+	go c.watchMedia(m, leg)
 	return nil
 }
 
@@ -287,8 +342,14 @@ func (c *Client) mediaReply() error {
 		vp, vf := leg(14)
 		v2p, v2f := leg(20)
 		c.trace("media ports audio %d (%#x) video %d (%#x) video2 %d (%#x)", ap, af, vp, vf, v2p, v2f)
-		m.portAudio, m.portVideo = ap, vp
-		m.audioOn = af&1 != 0 && ap != 0
+		audioOn := af&1 != 0 && ap != 0
+		if !m.opened.CompareAndSwap(false, true) {
+			if m.restarting.CompareAndSwap(false, true) {
+				go c.restartMedia(m, ap, vp, audioOn, m.offer.maxBitrate)
+			}
+			return nil
+		}
+		m.portAudio, m.portVideo, m.audioOn = ap, vp, audioOn
 		c.updateMediaDiagnostics(func(d *MediaDiagnostics) {
 			d.AudioEnabled, d.AudioPort = m.audioOn, ap
 			d.AudioState = "Not offered by server"
@@ -302,24 +363,7 @@ func (c *Client) mediaReply() error {
 				d.AudioState = "Muted by client"
 			}
 		})
-		if m.offered {
-			return nil
-		}
-		if err := c.openVideo(m); err != nil {
-			go c.stopMedia("video leg: "+err.Error(), true)
-			return nil
-		}
-		time.AfterFunc(mediaWait, func() {
-			if m.units.Load() == 0 {
-				c.stopMedia("no picture", true)
-			}
-		})
-		m.offered = true
-		msg := m.offer.message()
-		c.trace("media offer mode %d, %d bytes", m.offer.mode, len(msg))
-		c.wmu.Lock()
-		defer c.wmu.Unlock()
-		return c.send(msg)
+		return c.offerMedia(m)
 	case 2:
 		if a, err := parseMediaAnswer(body); err != nil {
 			c.trace("media answer: %v", err)

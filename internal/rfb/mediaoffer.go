@@ -46,6 +46,7 @@ type mediaOffer struct {
 	mode                 int64 // negotiatorNearby or negotiatorRemoteDesktop
 	codecs               []int // payload types, preferred first
 	fps60                bool
+	maxBitrate           uint64 // bit/s caps in the bandwidth settings; 0 none
 	session              [16]byte
 	audioCall, videoCall string
 	audioSend, audioRecv [mediaKeyLen]byte
@@ -158,6 +159,11 @@ func (o *mediaOffer) blobTail(b *pbuf, created uint64, video bool) {
 	} {
 		if video && o.mode == negotiatorNearby && e[2] == 12288 {
 			e[1], e[2] = nearbyBitrate, 4096
+		}
+		// Kind 0 entries carry bit rates. The server keeps under the cap
+		// but does not adapt below it to a slower link by itself.
+		if o.maxBitrate > 0 && e[0] == 0 {
+			e[1] = min(e[1], o.maxBitrate)
 		}
 		var item pbuf
 		item.uint(1, e[0])

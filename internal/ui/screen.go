@@ -312,7 +312,10 @@ func (s *screen) Layout(gtx core.C) core.D {
 	s.selectionTick(gtx)
 	s.applyKeyboard(gtx)
 	if s.keyboardCapture != nil && gtx.Source.Enabled() {
-		s.keyboardCapture(!s.textEvents && (s.focused || s.refocusing))
+		// Desktop capture constrains the local input method; on iPad it also
+		// tells the UIKit hardware-key bridge when the remote surface owns
+		// keyboard focus. Other mobile platforms provide a no-op capture.
+		s.keyboardCapture((!s.textEvents || runtime.GOOS == "ios") && (s.focused || s.refocusing))
 	}
 	s.draw(gtx)
 	s.drawCursor(gtx)
@@ -440,7 +443,7 @@ func (s *screen) handleInput(gtx core.C) {
 				lostFocus = false
 				s.focused = true
 				s.refocusing = false
-				// Keel v0.3.5's iOS clipboard reader calls CFRelease on
+				// Keel v0.3.6's iOS clipboard reader calls CFRelease on
 				// nil when the pasteboard has no readable text. Do not
 				// auto-read it on focus; remote-to-local sync still works.
 				if s.clipboard && runtime.GOOS != "ios" {
@@ -523,8 +526,19 @@ func (s *screen) pointer(gtx core.C, ev pointer.Event) {
 		// text copied elsewhere, so offer the local clipboard then.
 		s.refocusing = true
 		gtx.Execute(key.FocusCmd{Tag: s})
+		if s.textEvents {
+			// Mobile text, including a physical iPad keyboard, needs a native
+			// first responder as well as router focus. UIKit hides the software
+			// keyboard when hardware is attached; do not require opening our
+			// on-screen key dock before a mouse can focus a remote text field.
+			gtx.Execute(key.SoftKeyboardCmd{Show: true})
+		}
 		gtx.Execute(pointer.GrabCmd{Tag: s, ID: ev.PointerID})
-		if s.clipboard {
+		// Keel v0.3.6's iOS clipboard reader calls CFRelease on nil when the
+		// pasteboard has no readable text. A physical mouse press reaches this
+		// path immediately, so defer local-to-remote clipboard sync on iPad;
+		// remote-to-local sync remains available.
+		if s.clipboard && runtime.GOOS != "ios" {
 			gtx.Execute(clipboard.ReadCmd{Tag: s})
 		}
 		s.buttons = buttonMask(ev.Buttons)

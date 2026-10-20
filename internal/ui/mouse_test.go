@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/dyike/keel/gio/f32"
+	"github.com/dyike/keel/gio/io/input"
 	"github.com/dyike/keel/gio/io/key"
 	"github.com/dyike/keel/gio/io/pointer"
 	"github.com/dyike/keel/ui/el"
@@ -50,6 +51,44 @@ func TestMouseClickKeepsRemoteKeyboardFocus(t *testing.T) {
 	events := screen.input.(*recordedInput).q
 	if len(events) != 6 || events[0].sym != rfb.XKControlL || events[1].sym != 'b' || events[4].sym != rfb.XKRight {
 		t.Fatalf("tmux prefix and resize keys were not forwarded: %+v", events)
+	}
+}
+
+func TestMobileMouseClickActivatesNativeTextWithoutKeyDock(t *testing.T) {
+	s, h := mouseHarness(t)
+	s.textEvents = true // iPad's committed-text path, even with a physical keyboard
+	for click := range 2 {
+		for _, kind := range []pointer.Kind{pointer.Press, pointer.Release} {
+			buttons := pointer.Buttons(0)
+			if kind == pointer.Press {
+				buttons = pointer.ButtonPrimary
+			}
+			h.router.Queue(pointer.Event{Kind: kind, Source: pointer.Mouse, Position: f32.Pt(400, 400), Buttons: buttons})
+			h.frame()
+			if kind == pointer.Press && h.router.TextInputState() != input.TextInputOpen {
+				t.Fatalf("click %d focused only the router, not UIKit's text responder", click)
+			}
+		}
+		if !h.router.Source().Focused(s) || s.keyboard {
+			t.Fatal("physical mouse failed to focus text independently of the on-screen key dock")
+		}
+		s.input.(*recordedInput).q = nil
+		h.router.Queue(key.EditEvent{Text: "a中"})
+		h.frame()
+		q := s.input.(*recordedInput).q
+		if len(q) != 4 || q[0].sym != 'a' || !q[0].down || q[1].down || q[2].sym != rfb.RuneKeysym('中') || !q[2].down || q[3].down {
+			t.Fatalf("native Latin/Chinese text did not reach the remote once: %+v", q)
+		}
+	}
+}
+
+func TestDesktopMouseClickDoesNotActivateSoftwareText(t *testing.T) {
+	s, h := mouseHarness(t)
+	s.textEvents = false
+	h.router.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Position: f32.Pt(400, 400), Buttons: pointer.ButtonPrimary})
+	h.frame()
+	if h.router.TextInputState() == input.TextInputOpen {
+		t.Fatal("desktop raw keyboard path opened the software text responder")
 	}
 }
 

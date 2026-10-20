@@ -43,6 +43,7 @@ var namedKeys = map[key.Name]uint32{
 	key.NameEnd:            rfb.XKEnd,
 	key.NamePageUp:         rfb.XKPageUp,
 	key.NamePageDown:       rfb.XKPageDown,
+	key.Name("Insert"):     rfb.XKInsert,
 	key.NameShift:          rfb.XKShiftL,
 	key.NameCtrl:           rfb.XKControlL,
 	key.NameAlt:            rfb.XKAltL,
@@ -102,4 +103,13 @@ func (k *keyState) releaseAll() []uint32 {
 		delete(k.down, name)
 	}
 	return syms
+}
+
+func (k *keyState) pressed(sym uint32) bool {
+	for _, down := range k.down {
+		if down == sym {
+			return true
+		}
+	}
+	return false
 }

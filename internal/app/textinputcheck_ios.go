@@ -70,8 +70,19 @@ func init() {
 	v.reset()
 	check(received.String() == "你abc123🙂", "cancelled composition was committed")
 	remoteSoftwareKeyboard.active.Store(false)
+	capture := newKeyboardCapture()
+	capture.setActive(true)
+	editor.Send(marked, iosInputString("hao"), nsRange{Location: 3})
+	for range 5 {
+		check(v.preserveOnShow(true), "hardware mouse refocus reset composition with key dock hidden")
+		check(editor.Send(iosInputSel("markedTextRange")) != 0, "hardware mouse refocus lost marked Pinyin")
+	}
+	editor.Send(marked, iosInputString("好"), nsRange{Location: 1})
+	editor.Send(iosInputSel("unmarkText"))
+	check(received.String() == "你abc123🙂好", "hardware candidate did not commit once with key dock hidden")
+	capture.setActive(false)
 	editor.Send(marked, iosInputString("library"), nsRange{Location: 7})
 	check(!v.preserveOnShow(true), "library field change incorrectly kept a remote composition")
 	check(editor.Send(iosInputSel("markedTextRange")) == 0, "library field change did not reset composition")
-	fmt.Println("MIRAGE_IME_CHECK: PASS (English preferred with default keyboard type, Pinyin survives remote refocus, Chinese commit, no duplicate, Latin, emoji, backspace, cancellation, library isolation)")
+	fmt.Println("MIRAGE_IME_CHECK: PASS (English preferred with default keyboard type, Pinyin survives software/hardware remote refocus, Chinese commit with key dock hidden, no duplicate, Latin, emoji, backspace, cancellation, library isolation)")
 }

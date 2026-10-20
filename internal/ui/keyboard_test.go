@@ -123,6 +123,24 @@ func TestMobileKeyboardTypesText(t *testing.T) {
 	}
 }
 
+func TestMobileTextKeepsPhysicalShiftHeld(t *testing.T) {
+	screen, harness := keyboardHarness(t)
+	screen.textEvents = true
+	harness.router.Queue(
+		key.Event{Name: key.NameShift, State: key.Press, Modifiers: key.ModShift},
+		key.EditEvent{Text: "A"},
+	)
+	harness.frame()
+	want := []inputEvent{
+		{isKey: true, sym: rfb.XKShiftL, down: true},
+		{isKey: true, sym: 'A', down: true},
+		{isKey: true, sym: 'A'},
+	}
+	if got := screen.input.(*recordedInput).q; !reflect.DeepEqual(got, want) {
+		t.Fatalf("committed text released the held physical Shift: %+v", got)
+	}
+}
+
 func TestMacQuitShortcutFromSoftwareKeyBar(t *testing.T) {
 	screen, harness := keyboardHarness(t)
 	screen.textEvents = true

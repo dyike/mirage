@@ -19,6 +19,7 @@
     "minimum_version": "18.0",
     "info_plist": {
       "CFBundleDevelopmentRegion": "en",
+      "UIApplicationSupportsIndirectInputEvents": true,
       "NSBonjourServices": [
         "_rfb._tcp",
         "_rdp._tcp"

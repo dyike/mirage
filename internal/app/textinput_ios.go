@@ -11,7 +11,7 @@ import (
 	"github.com/ebitengine/purego/objc"
 )
 
-// Keel v0.3.5's GioView implements UIKeyInput, which cannot compose Chinese
+// Keel v0.3.6's GioView implements UIKeyInput, which cannot compose Chinese
 // text. Let UIKit's UITextView own the input method and forward only committed
 // text to GioView's existing insertText: callback. No native text is logged.
 // The native view holds only the current composition, not the field's contents.
@@ -72,7 +72,9 @@ func iosInputState(editor objc.ID) *iosInputView {
 // Returns true when an already-active remote responder needs no reset or
 // becomeFirstResponder call. Configuration fields retain their original reset.
 func (v *iosInputView) preserveOnShow(alreadyFirstResponder bool) bool {
-	if remoteSoftwareKeyboard.preserveComposition(alreadyFirstResponder) {
+	capture := iosRemoteKeyboard.Load()
+	hardwareFocus := capture != nil && capture.isActive()
+	if remoteSoftwareKeyboard.preserveComposition(alreadyFirstResponder, hardwareFocus) {
 		return true
 	}
 	v.reset()
@@ -131,6 +133,9 @@ func init() {
 			}
 		}},
 		{Cmd: iosInputSel("keyCommands"), Fn: func(self objc.ID, cmd objc.SEL) objc.ID {
+			if capture := iosRemoteKeyboard.Load(); capture != nil && capture.isActive() {
+				return 0 // raw key presses include both arrow down and arrow up
+			}
 			if v := iosInputState(self); v != nil {
 				return v.owner.Send(cmd)
 			}
@@ -152,6 +157,7 @@ func init() {
 	if err != nil {
 		panic(fmt.Errorf("mirage: register iOS text input: %w", err))
 	}
+	iosInstallHardwareKeys(class)
 	var getAssociated func(objc.ID, uintptr) objc.ID
 	var setAssociated func(objc.ID, uintptr, objc.ID, uintptr)
 	var addMethod func(objc.Class, objc.SEL, objc.IMP, string) bool

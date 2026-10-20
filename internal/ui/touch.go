@@ -195,13 +195,14 @@ func (s *screen) typeText(text string) {
 			continue
 		}
 		shift := unicode.IsUpper(r) || r < 0x80 && containsRune(shifted, r)
-		if shift && !s.latch[rfb.XKShiftL] {
+		temporaryShift := shift && !s.latch[rfb.XKShiftL] && !s.keys.pressed(rfb.XKShiftL)
+		if temporaryShift {
 			s.input.Key(rfb.XKShiftL, true)
 		}
 		sym := rfb.RuneKeysym(r)
 		s.input.Key(sym, true)
 		s.input.Key(sym, false)
-		if shift && !s.latch[rfb.XKShiftL] {
+		if temporaryShift {
 			s.input.Key(rfb.XKShiftL, false)
 		}
 	}

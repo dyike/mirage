@@ -19,3 +19,9 @@ func (capture *keyboardCapture) setActive(active bool) {
 		capture.update(active)
 	}
 }
+
+func (capture *keyboardCapture) isActive() bool {
+	capture.mu.Lock()
+	defer capture.mu.Unlock()
+	return capture.active
+}

@@ -12,8 +12,17 @@ import (
 
 func clearSessionEnvironment(t *testing.T) {
 	t.Helper()
-	for _, name := range []string{"MIRAGE_ENCODINGS", "MIRAGE_APPLE", "MIRAGE_MEDIA", "MIRAGE_TRACE", "MIRAGE_RECORD", "MIRAGE_SCALE", "MIRAGE_INFLIGHT", "MIRAGE_DIAGNOSTICS", "MIRAGE_NETWORK"} {
+	for _, name := range []string{"MIRAGE_ENCODINGS", "MIRAGE_APPLE", "MIRAGE_MEDIA", "MIRAGE_TRACE", "MIRAGE_RECORD", "MIRAGE_SCALE", "MIRAGE_INFLIGHT", "MIRAGE_DIAGNOSTICS", "MIRAGE_CONNECTION_DIAGNOSTICS", "MIRAGE_NETWORK"} {
 		t.Setenv(name, "")
+	}
+}
+
+func TestConnectionDiagnosticsOnlyEnableMetadataLogging(t *testing.T) {
+	clearSessionEnvironment(t)
+	t.Setenv("MIRAGE_CONNECTION_DIAGNOSTICS", "1")
+	cfg := sessionConfig(connection.Profile{Proto: connection.ProtocolMac, Quality: connection.QualityAuto}, "synthetic-password", Callbacks{})
+	if !cfg.ConnectionDiagnostics || cfg.Diagnostics || cfg.Trace != nil || cfg.Record != nil || !cfg.MediaStream || cfg.NoAudio || cfg.MuteAudio {
+		t.Fatal("connection diagnostics changed playback or enabled content recording")
 	}
 }
 

@@ -19,17 +19,18 @@ import (
 // mediaoffer.go): ports in, offer out, answer or refusal in.
 
 type mediaState struct {
-	offer      *mediaOffer
-	restarting atomic.Bool // a goroutine renegotiates the stream
-	portVideo  uint16
-	portAudio  uint16
-	video      *mediaLeg
-	audio      *mediaLeg // nil without sound
-	audioOn    bool      // the server enabled its audio port
-	done       chan struct{}
-	exited     chan struct{} // closed when the leg's reader returns
-	units      atomic.Int64  // access units decoded
-	lost       atomic.Int64  // video packets the reorder buffer gave up on
+	offer        *mediaOffer
+	restarting   atomic.Bool // a goroutine renegotiates the stream
+	portVideo    uint16
+	portAudio    uint16
+	video        *mediaLeg
+	refreshVideo atomic.Pointer[mediaLeg]
+	audio        *mediaLeg // nil without sound
+	audioOn      bool      // the server enabled its audio port
+	done         chan struct{}
+	exited       chan struct{} // closed when the leg's reader returns
+	units        atomic.Int64  // access units decoded
+	lost         atomic.Int64  // video packets the reorder buffer gave up on
 	// opened is claimed by whoever acts on the ports first: the reader to
 	// open the video leg, or watchNegotiation to give up on it.
 	opened                   atomic.Bool
@@ -76,6 +77,7 @@ func (m *mediaState) closeLegs() {
 	if m.done == nil {
 		return
 	}
+	m.refreshVideo.Store(nil)
 	close(m.done)
 	m.video.close()
 	if m.audio != nil {
@@ -256,6 +258,7 @@ func (c *Client) openVideo(m *mediaState) error {
 		}
 	}()
 	go c.watchMedia(m, leg)
+	m.refreshVideo.Store(leg)
 	return nil
 }
 

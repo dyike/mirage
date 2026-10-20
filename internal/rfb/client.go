@@ -111,8 +111,11 @@ type Config struct {
 	// OnMediaAnswer receives the server's answer to the media offer.
 	OnMediaAnswer func(body []byte)
 	// Diagnostics enables metadata-only media logging and output-route queries.
-	Diagnostics        bool
-	OnMediaDiagnostics func(MediaDiagnostics)
+	Diagnostics bool
+	// ConnectionDiagnostics logs handshake stages and bounded picture recovery,
+	// without enabling payload traces, media logs or output-route queries.
+	ConnectionDiagnostics bool
+	OnMediaDiagnostics    func(MediaDiagnostics)
 	// PlainKeys sends KeyEvents in the Apple dialect too, instead of the
 	// encrypted key messages macOS needs for password fields. For tests.
 	PlainKeys bool
@@ -194,7 +197,12 @@ type Client struct {
 	mediaDiagnosticsMu sync.Mutex
 	mediaDiagnostics   MediaDiagnostics
 	appleEncs          []int32 // picture encodings sent in the Apple dialect
+	pictureWatch       pictureWatch
 	economy            rfbEconomy
+	pictureFrames      atomic.Uint64
+	closing            atomic.Bool
+	closeOnce          sync.Once
+	closeErr           error
 }
 
 // Dial connects to addr ("host:port"; port 5900 if omitted), authenticates
@@ -204,7 +212,9 @@ func Dial(ctx context.Context, addr string, cfg Config) (*Client, error) {
 		addr = net.JoinHostPort(addr, "5900")
 	}
 	var d net.Dialer
+	progress := newHandshakeProgress(&Client{cfg: cfg}, "tcp-connect")
 	conn, err := d.DialContext(ctx, "tcp", addr)
+	err = progress.finish(err)
 	if err != nil {
 		return nil, err
 	}
@@ -249,7 +259,9 @@ func NewClient(ctx context.Context, conn net.Conn, cfg Config) (*Client, error) 
 	return c, nil
 }
 
-func (c *Client) handshake() error {
+func (c *Client) handshake() (err error) {
+	progress := newHandshakeProgress(c, "server-greeting")
+	defer func() { err = progress.finish(err) }()
 	// Version. macOS answers "RFB 003.889"; treat anything ≥ 3.8 as 3.8.
 	var ver [12]byte
 	if _, err := io.ReadFull(c.r, ver[:]); err != nil {
@@ -273,11 +285,13 @@ func (c *Client) handshake() error {
 	if c.apple {
 		c.Version = "003.889"
 	}
+	progress.next("version-reply")
 	if _, err := fmt.Fprintf(c.conn, "RFB %s\n", c.Version); err != nil {
 		return err
 	}
 
 	// Security.
+	progress.next("security-offer")
 	var offered []uint8
 	if minor == 3 {
 		var t [4]byte
@@ -303,6 +317,7 @@ func (c *Client) handshake() error {
 	if err != nil {
 		return err
 	}
+	progress.next("security-selection")
 	if minor != 3 {
 		if _, err := c.conn.Write([]byte{sec}); err != nil {
 			return err
@@ -315,6 +330,7 @@ func (c *Client) handshake() error {
 	switch sec {
 	case SecNone:
 	case SecVNC:
+		progress.next("vnc-authentication")
 		challenge := make([]byte, 16)
 		if _, err := io.ReadFull(c.r, challenge); err != nil {
 			return err
@@ -327,12 +343,14 @@ func (c *Client) handshake() error {
 			return err
 		}
 	case SecARD:
+		progress.next("ard-authentication")
 		key, err := ardAuth(rw, c.cfg.Username, c.cfg.Password)
 		if err != nil {
 			return err
 		}
 		copy(c.wrapKey[:], key)
 	case SecAppleSRP:
+		progress.next("srp-authentication")
 		key, err := srpAuth(c.r, c.conn, c.cfg.Username, c.cfg.Password)
 		if err != nil {
 			return err
@@ -342,6 +360,7 @@ func (c *Client) handshake() error {
 	c.trace("security type %d", sec)
 	// SecurityResult: always after authentication, and after None from 3.8.
 	if sec != SecNone || minor == 8 {
+		progress.next("security-result")
 		var res [4]byte
 		if _, err := io.ReadFull(c.r, res[:]); err != nil {
 			return err
@@ -358,6 +377,7 @@ func (c *Client) handshake() error {
 	// ClientInit / ServerInit. Apple's client adds 0x80 for the extended
 	// ServerInit and 0x40 for session selection.
 	ci := boolByte(!c.cfg.Exclusive)
+	progress.next("client-init")
 	if c.apple {
 		ci |= 0xc0
 	}
@@ -365,12 +385,14 @@ func (c *Client) handshake() error {
 		return err
 	}
 	var si [24]byte
+	progress.next("server-init")
 	if _, err := io.ReadFull(c.r, si[:]); err != nil {
 		return err
 	}
 	c.resizeFB(int(be.Uint16(si[0:])), int(be.Uint16(si[2:])))
 	c.native.Store(c.size.Load())
 	c.Server = parsePixelFormat(si[4:20])
+	progress.next("desktop-name")
 	name, err := c.readString(be.Uint32(si[20:]))
 	if err != nil {
 		return err
@@ -381,18 +403,22 @@ func (c *Client) handshake() error {
 		c.trace("apple server flags=%#x commands=% x ext=%v key=%v", c.appleFlags, c.appleCmds, c.appleExt, c.wrapKey != [16]byte{})
 		if c.appleExt && c.wrapKey != [16]byte{} {
 			if c.appleFlags&appleFlagSessionSelect != 0 {
+				progress.next("session-selection")
 				if err := c.selectSession(); err != nil {
 					return err
 				}
 			}
+			progress.next("encrypted-setup")
 			return c.appleStart()
 		}
 		c.apple = false // plain RFB from here on
 	}
 
+	progress.next("pixel-format")
 	if err := c.setPixelFormat(rgbaFormat); err != nil {
 		return err
 	}
+	progress.next("encodings")
 	return c.setEncodings(c.cfg.Encodings)
 }
 
@@ -485,9 +511,16 @@ func (c *Client) Height() int { return c.fb.H }
 
 // Close ends the connection; Run returns.
 func (c *Client) Close() error {
-	c.stopMedia("closed", false)
-	c.releaseKeys()
-	return c.conn.Close()
+	c.closeOnce.Do(func() {
+		c.closing.Store(true)
+		// Lifting modifiers is best effort, never an unbounded write that
+		// keeps an old socket/media receiver alive while reconnecting.
+		c.conn.SetWriteDeadline(time.Now().Add(500 * time.Millisecond))
+		c.stopMedia("closed", false)
+		c.releaseKeys()
+		c.closeErr = c.conn.Close()
+	})
+	return c.closeErr
 }
 
 // releaseKeys lifts every key still pressed, so closing the connection
@@ -506,14 +539,30 @@ func (c *Client) releaseKeys() {
 
 // Run requests updates and processes server messages until the connection
 // fails or is closed. It returns nil after Close.
-func (c *Client) Run() error {
+func (c *Client) Run() (err error) {
+	started := time.Now()
+	defer func() {
+		stage, status := "session-run", "ended"
+		if c.pictureFrames.Load() == 0 {
+			stage = "first-picture"
+		}
+		if err != nil {
+			status = "failed"
+		}
+		elapsed := time.Since(started)
+		c.connectionLog(stage, status, elapsed, elapsed, err)
+	}()
+	defer c.Close() // also tear down media receivers after EOF/read failures
 	defer c.zrle.stop()
 	if c.cfg.OnResize != nil {
 		c.cfg.OnResize(c.fb.W, c.fb.H)
 	}
-	if err := c.start(); err != nil {
+	startup := newHandshakeProgress(c, "stream-startup")
+	if err := startup.finish(c.start()); err != nil {
 		return c.runErr(err)
 	}
+	stopWatch := c.startPictureWatch()
+	defer stopWatch()
 	for {
 		t, err := c.readMessage()
 		if err == nil && t == 0 && !c.continuous && !c.pushing.Load() {
@@ -724,6 +773,10 @@ func (c *Client) framebufferUpdate() error {
 	if len(c.dirty) > 0 && c.cfg.OnUpdate != nil {
 		c.cfg.OnUpdate(&c.fb, c.dirty)
 	}
+	if len(c.dirty) > 0 {
+		c.pictureFrames.Add(1)
+		c.pictureWatch.frame(time.Now())
+	}
 	return nil
 }
 
@@ -871,7 +924,17 @@ func (c *Client) setEncodings(encs []int32) error {
 
 // Refresh asks the server to resend the whole screen. Safe from any
 // goroutine.
-func (c *Client) Refresh() error { return c.requestUpdate(false) }
+func (c *Client) Refresh() error {
+	if err := c.requestUpdate(false); err != nil {
+		return err
+	}
+	if m := c.media.Load(); m != nil {
+		if receiver := m.refreshVideo.Load(); receiver != nil {
+			receiver.requestKeyframe()
+		}
+	}
+	return nil
+}
 
 // requestUpdate asks for the whole screen; incremental asks only for
 // changes.
@@ -919,12 +982,20 @@ func (c *Client) KeyEvent(keysym uint32, down bool) error {
 		if err != nil {
 			return err
 		}
-		return c.send(m)
+		err = c.send(m)
+		if err == nil && !down {
+			c.pictureWatch.input(time.Now())
+		}
+		return err
 	}
 	b := c.wbuf[:8]
 	b[0], b[1], b[2], b[3] = 4, boolByte(down), 0, 0
 	be.PutUint32(b[4:], keysym)
-	return c.send(b)
+	err := c.send(b)
+	if err == nil && !down {
+		c.pictureWatch.input(time.Now())
+	}
+	return err
 }
 
 // PointerEvent moves the pointer to (x, y) with the given button mask.

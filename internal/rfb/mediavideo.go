@@ -4,6 +4,7 @@ import (
 	"image"
 	"runtime"
 	"sync"
+	"time"
 	"unsafe"
 
 	"github.com/pion/rtp"
@@ -129,6 +130,8 @@ func isKeyframe(c video.Codec, au [][]byte) bool {
 // showFrame copies a decoded BGRA picture into the framebuffer and reports
 // it. It runs on the decoder's thread.
 func (c *Client) showFrame(f video.Frame) {
+	c.pictureFrames.Add(1)
+	c.pictureWatch.frame(time.Now())
 	c.pictureMu.Lock()
 	defer c.pictureMu.Unlock()
 	if c.cfg.OnVideoFrame != nil && f.Surface != 0 {

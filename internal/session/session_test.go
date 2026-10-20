@@ -102,3 +102,28 @@ func TestUnsupportedProtocolDoesNotDial(t *testing.T) {
 		t.Fatalf("unexpected unsupported protocol result: %v", err)
 	}
 }
+
+func TestVideoPresetsOnlyTuneMacStreaming(t *testing.T) {
+	clearSessionEnvironment(t)
+	for _, tc := range []struct {
+		preset string
+		limit  uint64
+	}{
+		{"", 0}, {connection.VideoAuto, 0}, {"unknown", 0},
+		{connection.VideoHigh, 20_000_000}, {connection.VideoBalanced, 8_000_000}, {connection.VideoLowData, 3_000_000},
+	} {
+		for _, quality := range []string{connection.QualityAuto, connection.QualitySmooth, connection.QualityClear} {
+			for _, protocol := range []string{connection.ProtocolMac, connection.ProtocolVNC} {
+				profile := connection.Profile{Proto: protocol, Quality: quality, VideoPreset: tc.preset}
+				config := sessionConfig(profile, "", Callbacks{})
+				want := uint64(0)
+				if protocol == connection.ProtocolMac && quality == connection.QualityAuto {
+					want = tc.limit
+				}
+				if config.MediaMaxBitrate != want {
+					t.Fatalf("%s/%s/%s: limit %d, want %d", protocol, quality, tc.preset, config.MediaMaxBitrate, want)
+				}
+			}
+		}
+	}
+}

@@ -189,6 +189,9 @@ func (s *sessionView) displayPanel(cx *el.Context) el.Element {
 	panel.Child(s.choices("Quality", [][2]string{{connection.QualityAuto, "Auto"}, {connection.QualitySmooth, "Fast"}, {connection.QualityClear, "Lossless"}}, s.conn.Quality, s.changeQuality),
 		el.Text("Changing quality reconnects the session. Auto uses high-performance streaming when available. Fast reduces color depth; Lossless preserves image detail.").TextSize(12).TextColor(colChromeDim).LineHeight(1.5),
 	)
+	if s.conn.Proto == connection.ProtocolMac && s.conn.Quality == connection.QualityAuto {
+		panel.Child(videoPresetPicker("session-video-", s.conn.VideoPreset, true, s.next != nil, s.changeVideoPreset))
+	}
 	if s.client != nil && s.conn.Proto == connection.ProtocolMac {
 		if s.scaleSwitch == nil {
 			s.scaleSwitch = kit.Switch("", s.serverScale).Color(colOnline).FocusRing(false)
@@ -281,21 +284,35 @@ func (s *sessionView) report(message string) {
 }
 
 func (s *sessionView) changeQuality(quality string) {
-	if quality == s.conn.Quality || s.next != nil || s.client == nil {
+	if quality == s.conn.Quality {
+		return
+	}
+	s.changeDisplayPreferences(func(profile *connection.Profile) { profile.Quality = quality })
+}
+
+func (s *sessionView) changeVideoPreset(preset string) {
+	if preset == s.conn.VideoPresetKey() {
+		return
+	}
+	s.changeDisplayPreferences(func(profile *connection.Profile) { profile.VideoPreset = preset })
+}
+
+func (s *sessionView) changeDisplayPreferences(change func(*connection.Profile)) {
+	if s.next != nil || s.client == nil {
 		return
 	}
 	profile := s.conn
 	if saved, ok := s.a.store.Get(profile.ID); ok {
 		profile = saved
 	}
-	profile.Quality = quality
+	change(&profile)
 	var err error
 	profile, err = s.a.store.Put(profile)
 	if err != nil {
-		s.notice = "Couldn't save your quality preference: " + err.Error()
+		s.notice = "Couldn't save your display preference: " + err.Error()
 		return
 	}
 	s.next = &profile
-	s.notice = "Reconnecting with new quality settings…"
+	s.notice = "Reconnecting with new display settings…"
 	go s.client.Close()
 }

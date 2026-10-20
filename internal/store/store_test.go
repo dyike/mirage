@@ -17,21 +17,21 @@ func TestStorePersistsConnectionsAndPreferences(t *testing.T) {
 	if got := store.Preferences(); got != (Preferences{View: "grid", Quality: connection.QualityAuto, Clipboard: true}) {
 		t.Fatalf("unexpected defaults: %+v", got)
 	}
-	profile, err := store.Put(connection.Profile{Name: "Studio", Host: "studio.local:5900", User: "tester", Proto: connection.ProtocolMac, Quality: connection.QualityClear, Clip: true, Favorite: true})
+	profile, err := store.Put(connection.Profile{Name: "Studio", Host: "studio.local:5900", User: "tester", Proto: connection.ProtocolMac, Quality: connection.QualityClear, VideoPreset: connection.VideoHigh, Clip: true, Favorite: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if profile.ID == "" {
 		t.Fatal("new connection has no ID")
 	}
-	preferences := Preferences{View: "list", Quality: connection.QualitySmooth, Clipboard: false, SidebarCollapsed: true}
+	preferences := Preferences{View: "list", Quality: connection.QualitySmooth, VideoPreset: connection.VideoBalanced, Clipboard: false, SidebarCollapsed: true}
 	if err := store.SetPreferences(preferences); err != nil {
 		t.Fatal(err)
 	}
 	store.Touch(profile.ID)
 	reloaded := OpenAt(directory)
 	saved, ok := reloaded.Get(profile.ID)
-	if !ok || saved.Name != profile.Name || saved.LastUsed.IsZero() {
+	if !ok || saved.Name != profile.Name || saved.VideoPreset != profile.VideoPreset || saved.LastUsed.IsZero() {
 		t.Fatalf("connection did not survive reload: %+v", saved)
 	}
 	if reloaded.Directory() != directory || reloaded.Preferences() != preferences {

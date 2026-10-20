@@ -66,15 +66,25 @@ func lowerBitrate(cap uint64) uint64 {
 	return 0
 }
 
-// firstMediaOffer is the offer for this link: Nearby mode at the server's
-// own rate on a local network, remoteDesktop mode under a cap elsewhere.
+// firstMediaOffer chooses negotiation mode separately from bitrate. A local
+// viewer can request RemoteDesktop mode without inheriting the WAN cap.
 func (c *Client) firstMediaOffer() *mediaOffer {
 	codecs := []int{payloadHEVC, payloadH264}
-	if c.onLocalNetwork() {
+	local := c.onLocalNetwork()
+	if local && !c.cfg.MediaRemoteDesktop && c.cfg.MediaMaxBitrate == 0 {
 		return newMediaOffer(negotiatorNearby, codecs, true)
 	}
 	o := newMediaOffer(negotiatorRemoteDesktop, codecs, true)
-	o.maxBitrate = remoteBitrates[0]
+	if !local {
+		o.maxBitrate = remoteBitrates[0]
+	}
+	if limit := c.cfg.MediaMaxBitrate; limit > 0 {
+		if local {
+			o.maxBitrate = min(limit, maxVideoBitrate)
+		} else {
+			o.maxBitrate = min(limit, o.maxBitrate)
+		}
+	}
 	return o
 }
 

@@ -15,6 +15,9 @@ func TestProfilePreservesStoredConnectionFormat(t *testing.T) {
 	if profile.ID != "saved" || profile.Title() != "Studio" || profile.Proto != ProtocolMac || profile.Quality != QualityAuto || !profile.Clip || !profile.Favorite || !profile.Remember {
 		t.Fatalf("stored connection changed: %+v", profile)
 	}
+	if profile.VideoPresetKey() != VideoAuto || profile.VideoBitrateLimit() != 0 {
+		t.Fatal("old connections must retain uncapped local Auto video")
+	}
 	profile.Name = ""
 	if profile.Title() != profile.Host {
 		t.Fatal("unnamed profile did not fall back to its host")

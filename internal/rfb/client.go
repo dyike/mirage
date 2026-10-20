@@ -100,6 +100,13 @@ type Config struct {
 	// MediaStream asks macOS for its high-performance mode (HEVC over
 	// SRTP) in the Apple dialect. Experimental: negotiation only.
 	MediaStream bool
+	// MediaRemoteDesktop selects RemoteDesktop video negotiation independently
+	// of link classification. It does not impose a bitrate cap on a local link.
+	MediaRemoteDesktop bool
+	// MediaMaxBitrate limits the video offer in bit/s. A positive limit
+	// uses RemoteDesktop mode even on a local link to bound video bursts.
+	// Zero leaves local video uncapped and uses the normal remote cap.
+	MediaMaxBitrate uint64
 	// NoAudio leaves the media stream's sound alone; MuteAudio receives it
 	// without playing it, for tests.
 	NoAudio, MuteAudio bool

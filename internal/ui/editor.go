@@ -29,6 +29,7 @@ func newEditor(a *App, c connection.Profile) *editor {
 	if c.Proto == "" {
 		prefs := a.store.Preferences()
 		c.Proto, c.Quality, c.Clip = connection.ProtocolMac, prefs.Quality, prefs.Clipboard
+		c.VideoPreset = prefs.VideoPreset
 		if c.Quality == "" {
 			c.Quality = connection.QualityAuto
 		}
@@ -86,7 +87,12 @@ func (e *editor) Render(cx *el.Context) el.Element {
 			TextSize(12).TextColor(colMuted).Px(4).LineHeight(1.5))
 	}
 	if e.c.Proto != connection.ProtocolRDP {
-		body.Child(e.group("Display", e.quality(), e.row("Share clipboard", e.clip.Render(cx))))
+		rows := []el.Element{e.quality()}
+		if e.c.Proto == connection.ProtocolMac && e.c.Quality == connection.QualityAuto {
+			rows = append(rows, el.Div().P(16).Child(videoPresetPicker("ed-video-", e.c.VideoPreset, false, false, func(value string) { e.c.VideoPreset = value })))
+		}
+		rows = append(rows, e.row("Share clipboard", e.clip.Render(cx)))
+		body.Child(e.group("Display", rows...))
 	}
 	body.Child(e.group("Organization", field("Group", "Optional, e.g. Home", &e.c.Group, false)))
 	body.Decorate(func(gtx core.C, draw func()) {

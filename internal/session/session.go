@@ -5,6 +5,7 @@ import (
 	"errors"
 	"image"
 	"os"
+	"runtime"
 	"sync"
 
 	"github.com/dyike/mirage/internal/connection"
@@ -73,6 +74,12 @@ func sessionConfig(profile connection.Profile, password string, callbacks Callba
 	}
 	if profile.Proto == connection.ProtocolMac {
 		config.Username = profile.User
+	}
+	if config.MediaStream {
+		// Choose the video negotiation mode independently of bandwidth:
+		// local iPad sessions should not inherit the WAN bitrate cap.
+		config.MediaRemoteDesktop = runtime.GOOS == "ios"
+		config.MediaMaxBitrate = profile.VideoBitrateLimit()
 	}
 	if profile.Clip {
 		config.OnCutText = callbacks.OnCutText

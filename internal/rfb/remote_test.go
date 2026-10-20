@@ -58,6 +58,56 @@ func TestNetworkOverride(t *testing.T) {
 	}
 }
 
+func TestViewerVideoLimitUsesCappedOffer(t *testing.T) {
+	for _, tc := range []struct {
+		name, network string
+		limit, want   uint64
+	}{
+		{"iPad local", NetworkLocal, 3_000_000, 3_000_000},
+		{"lower viewer limit", NetworkLocal, 1_000_000, 1_000_000},
+		{"remote conservative cap", NetworkRemote, 8_000_000, remoteBitrates[0]},
+		{"remote lower viewer limit", NetworkRemote, 1_000_000, 1_000_000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &Client{cfg: Config{Network: tc.network, MediaMaxBitrate: tc.limit}}
+			offer := c.firstMediaOffer()
+			if offer.mode != negotiatorRemoteDesktop || offer.maxBitrate != tc.want || !offer.fps60 {
+				t.Fatalf("offer mode=%d cap=%d fps60=%v", offer.mode, offer.maxBitrate, offer.fps60)
+			}
+			// Check the serialized bandwidth settings, not just the Go field.
+			blob := offer.videoBlob(0)
+			for _, over := range []uint64{nearbyBitrate, maxVideoBitrate, 20_000_000, 6_000_000} {
+				if bytes.Contains(blob, append([]byte{2 << 3}, varint(over)...)) {
+					t.Errorf("capped offer still advertises %d bit/s", over)
+				}
+			}
+		})
+	}
+}
+
+func TestRemoteDesktopVideoModeDoesNotImposeWANCapOnLAN(t *testing.T) {
+	for _, tc := range []struct {
+		name, network string
+		limit, want   uint64
+	}{
+		{"LAN uncapped", NetworkLocal, 0, 0},
+		{"LAN explicit limit", NetworkLocal, 12_000_000, 12_000_000},
+		{"WAN default", NetworkRemote, 0, remoteBitrates[0]},
+		{"WAN lower limit", NetworkRemote, 1_000_000, 1_000_000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &Client{cfg: Config{Network: tc.network, MediaRemoteDesktop: true, MediaMaxBitrate: tc.limit}}
+			offer := c.firstMediaOffer()
+			if offer.mode != negotiatorRemoteDesktop || offer.maxBitrate != tc.want || !offer.fps60 {
+				t.Fatalf("offer mode=%d cap=%d fps60=%v", offer.mode, offer.maxBitrate, offer.fps60)
+			}
+			if tc.want == 0 && !bytes.Contains(offer.videoBlob(0), append([]byte{2 << 3}, varint(maxVideoBitrate)...)) {
+				t.Fatal("uncapped LAN offer lost its normal bandwidth settings")
+			}
+		})
+	}
+}
+
 func TestReorderBufferCountsLoss(t *testing.T) {
 	var b reorderBuffer
 	now := time.Now()

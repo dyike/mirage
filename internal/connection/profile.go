@@ -20,6 +20,15 @@ const (
 	QualityClear  = "clear"  // lossless pictures
 )
 
+// Video presets tune high-performance Mac streaming independently of the
+// picture encoding selected by Quality. Empty/unknown values retain Auto.
+const (
+	VideoAuto     = "auto"
+	VideoHigh     = "high"
+	VideoBalanced = "balanced"
+	VideoLowData  = "low_data"
+)
+
 // Modifiers for the Copy and Paste shortcuts sent to the remote computer.
 // An empty Profile.Shortcut means Command for a Mac and Control otherwise.
 const (
@@ -29,18 +38,43 @@ const (
 
 // Profile is one saved remote computer. Passwords are not stored.
 type Profile struct {
-	ID       string    `json:"id"`
-	Name     string    `json:"name"`
-	Host     string    `json:"host"`
-	User     string    `json:"user,omitempty"`
-	Proto    string    `json:"proto"`
-	Quality  string    `json:"quality"`
-	Group    string    `json:"group,omitempty"`
-	Clip     bool      `json:"clipboard"`
-	Shortcut string    `json:"shortcut,omitempty"` // ShortcutCommand, ShortcutControl or "" for the protocol's
-	Favorite bool      `json:"favorite,omitempty"`
-	Remember bool      `json:"remember,omitempty"`
-	LastUsed time.Time `json:"lastUsed,omitzero"`
+	ID          string    `json:"id"`
+	Name        string    `json:"name"`
+	Host        string    `json:"host"`
+	User        string    `json:"user,omitempty"`
+	Proto       string    `json:"proto"`
+	Quality     string    `json:"quality"`
+	VideoPreset string    `json:"video_preset,omitempty"`
+	Group       string    `json:"group,omitempty"`
+	Clip        bool      `json:"clipboard"`
+	Shortcut    string    `json:"shortcut,omitempty"` // ShortcutCommand, ShortcutControl or "" for the protocol's
+	Favorite    bool      `json:"favorite,omitempty"`
+	Remember    bool      `json:"remember,omitempty"`
+	LastUsed    time.Time `json:"lastUsed,omitzero"`
+}
+
+func (c Profile) VideoPresetKey() string {
+	switch c.VideoPreset {
+	case VideoHigh, VideoBalanced, VideoLowData:
+		return c.VideoPreset
+	default:
+		return VideoAuto
+	}
+}
+
+// VideoBitrateLimit is a ceiling, not a target. Remote links can use less.
+// Auto applies no additional limit to local streaming.
+func (c Profile) VideoBitrateLimit() uint64 {
+	switch c.VideoPresetKey() {
+	case VideoHigh:
+		return 20_000_000
+	case VideoBalanced:
+		return 8_000_000
+	case VideoLowData:
+		return 3_000_000
+	default:
+		return 0
+	}
 }
 
 // ShortcutKey is the modifier Copy and Paste use on the remote computer.

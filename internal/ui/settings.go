@@ -26,9 +26,14 @@ func (a *App) openSettings() {
 func (settings *settings) Render(cx *el.Context) el.Element {
 	width, height := cx.ViewportSize()
 	form := &editor{a: settings.a, c: connection.Profile{Quality: settings.prefs.Quality}}
+	defaults := []el.Element{settings.quality()}
+	if settings.prefs.Quality == connection.QualityAuto {
+		defaults = append(defaults, el.Div().P(16).Child(videoPresetPicker("default-video-", settings.prefs.VideoPreset, false, false, func(value string) { settings.prefs.VideoPreset = value })))
+	}
+	defaults = append(defaults, form.row("Share clipboard", settings.clip.Render(cx)))
 	return el.Div().W(el.Dp(min(580, width-32))).MaxH(el.Dp(height-32)).ScrollY().P(24).Gap(22).Rounded(16).Bg(colGround).TextColor(colInk).Child(
 		el.Text("Settings").TextSize(20).Bold(),
-		form.group("New Connection Defaults", settings.quality(), form.row("Share clipboard", settings.clip.Render(cx))),
+		form.group("New Connection Defaults", defaults...),
 		el.Div().Gap(8).Child(el.Text("Supported Connections").TextSize(13).TextColor(colMuted), el.Text("Mac Screen Sharing · VNC").TextSize(15), el.Text("Windows Remote Desktop (RDP) isn't supported yet.").TextSize(13).TextColor(colMuted)),
 		el.Div().Gap(8).Child(el.Text("Local Storage").TextSize(13).TextColor(colMuted), el.Text(settings.a.store.Directory()).TextSize(12).Mono(), el.Text("Connections are stored on this device. Enable Remember password to store passwords securely in Keychain.").TextSize(13).TextColor(colMuted)),
 		el.Text(settings.err).TextSize(13),

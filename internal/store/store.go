@@ -30,6 +30,7 @@ type Store struct {
 type Preferences struct {
 	View             string `json:"view"`
 	Quality          string `json:"quality"`
+	VideoPreset      string `json:"video_preset,omitempty"`
 	Clipboard        bool   `json:"clipboard"`
 	SidebarCollapsed bool   `json:"sidebar_collapsed,omitempty"`
 }

@@ -63,6 +63,7 @@ type sessionView struct {
 	// The RDP desktop follows the view; resizes settle before one is sent.
 	resizeTimer *time.Timer
 	resizeTo    image.Point
+	reconnect   int // this connection's reconnect attempt; 0 for a fresh one
 }
 
 const remoteResizeDelay = 400 * time.Millisecond
@@ -97,9 +98,13 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 	}
 	root := el.Div().Grow().Bg(color.NRGBA{A: 255}).TextColor(colOnChrome)
 	if s.connecting {
+		label := "Connecting to " + s.conn.Title() + "…"
+		if s.reconnect > 0 {
+			label = "Reconnecting to " + s.conn.Title() + "…"
+		}
 		return root.Center().Gap(16).Child(
 			kit.Spinner().Render(cx),
-			el.Text("Connecting to "+s.conn.Title()+"…").TextSize(15),
+			el.Text(label).TextSize(15),
 			control().ID("cancel-connect").Px(18).H(el.Dp(40)).Rounded(10).Bg(colChromeKey).Center().CursorPointer().
 				Name("Cancel").OnClick(s.a.disconnect).Child(el.Text("Cancel").TextSize(15)),
 		)

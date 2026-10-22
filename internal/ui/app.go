@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"os"
@@ -46,6 +47,8 @@ type App struct {
 	// frame. RDP requests a desktop that fills it at native resolution.
 	viewPx  image.Point
 	pxPerDp float32
+	// A dropped session redials after a backoff; nil when none is pending.
+	pending *reconnect
 	// -connect: dialled once on Start, never saved.
 	autoConnect  *connection.Profile
 	autoPassword string
@@ -103,9 +106,55 @@ func (a *App) Close() {
 	if a.scanCancel != nil {
 		a.scanCancel()
 	}
+	a.cancelReconnect()
 	a.disconnect()
 	if a.keyboardCapture != nil {
 		a.keyboardCapture(false)
+	}
+}
+
+const maxReconnects = 10
+
+type reconnect struct{ timer *time.Timer }
+
+// reconnectDelay is 0 for the first attempt, then 1, 2, 4… seconds up to 30.
+func reconnectDelay(attempt int) time.Duration {
+	if attempt <= 1 {
+		return 0
+	}
+	return min(30*time.Second, time.Second<<min(attempt-2, 5))
+}
+
+// reconnectLater redials a session that dropped for a network reason, such
+// as iOS suspending the app. Windows reattaches the same desktop. Opening
+// another connection, disconnecting or closing the app cancels it.
+func (a *App) reconnectLater(c connection.Profile, password string, attempt int, cause error) {
+	if attempt > maxReconnects {
+		a.status = "Disconnected from " + c.Title() + ": " + cause.Error()
+		return
+	}
+	a.cancelReconnect()
+	r := &reconnect{}
+	a.pending = r
+	a.status = fmt.Sprintf("Reconnecting to %s…", c.Title())
+	r.timer = time.AfterFunc(reconnectDelay(attempt), func() {
+		core.Update(func() {
+			if a.pending != r || a.sess != nil {
+				return
+			}
+			a.pending = nil
+			a.dial(c, password)
+			if a.sess != nil {
+				a.sess.reconnect = attempt
+			}
+		})
+	})
+}
+
+func (a *App) cancelReconnect() {
+	if a.pending != nil {
+		a.pending.timer.Stop()
+		a.pending = nil
 	}
 }
 
@@ -173,6 +222,7 @@ func (a *App) dial(c connection.Profile, password string) {
 	if a.sess != nil {
 		return
 	}
+	a.cancelReconnect() // a new connection supersedes a pending redial
 	a.status = ""
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	scr := newScreen()
@@ -259,6 +309,10 @@ func (a *App) dial(c connection.Profile, password string) {
 				a.dial(*s.next, s.password)
 				return
 			}
+			if session.Retryable(err) {
+				a.reconnectLater(c, s.password, 1, err)
+				return
+			}
 			if err != nil {
 				a.status = "Disconnected from " + c.Title() + ": " + err.Error()
 			}
@@ -271,6 +325,10 @@ func (a *App) fail(s *sessionView, err error) {
 		return
 	}
 	a.sess = nil
+	if s.reconnect > 0 && session.Retryable(err) {
+		a.reconnectLater(s.conn, s.password, s.reconnect+1, err)
+		return
+	}
 	var ae *session.AuthError
 	switch {
 	case errors.As(err, &ae):

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"image"
+	"runtime"
 
 	"github.com/dyike/keel/gio/io/event"
 	"github.com/dyike/keel/gio/io/pointer"
@@ -57,6 +58,13 @@ func (w *appWindow) Layout(gtx core.C) core.D {
 		strip := clip.Rect(image.Rect(-extent, -extent, gtx.Dp(unit.Dp(sidebarWidth)), extent)).Push(gtx.Ops)
 		paint.Fill(gtx.Ops, colSidebar)
 		strip.Pop()
+	}
+	if runtime.GOOS == "android" {
+		// Android's default system-bar icons are white. The content fills
+		// the safe area, so paint a dark backing for the status bar above it
+		// on light pages as well as during a remote session.
+		const extent = 1 << 20
+		paint.FillShape(gtx.Ops, black, clip.Rect(image.Rect(-extent, -extent, extent, 0)).Op())
 	}
 	// el.Modal dims only the safe content rectangle. Paint the same scrims
 	// behind that content too, so the exposed status/home-indicator regions

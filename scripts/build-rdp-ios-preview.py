@@ -17,6 +17,7 @@ def main():
     parser.add_argument("--provision", required=True, type=Path,
                         help="profile permitting com.dyike.mirage.rdppreview and the device")
     parser.add_argument("--out", type=Path, default=root / "dist/rdp-preview")
+    parser.add_argument("--tags", default="", help="extra comma-separated Go build tags, e.g. pprof")
     args = parser.parse_args()
     provision = args.provision.resolve(strict=True)
     out = args.out.resolve()
@@ -32,7 +33,8 @@ def main():
         config.update(name="Mirage RDP", appid="com.dyike.mirage.rdppreview")
         (stage / "keel.json").write_text(json.dumps(config, indent=2) + "\n")
         env = os.environ.copy()
-        env["GOFLAGS"] = (env.get("GOFLAGS", "") + " -tags=rdp_preview").strip()
+        tags = ",".join(["rdp_preview"] + [t for t in args.tags.split(",") if t])
+        env["GOFLAGS"] = (env.get("GOFLAGS", "") + " -tags=" + tags).strip()
         env["GOWORK"] = "off"
         subprocess.run(["keel", "build", "-target", "ios", "-device",
                         "-sign", args.sign, "-provision", str(provision),

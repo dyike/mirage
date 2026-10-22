@@ -39,6 +39,9 @@ func (s *sessionView) connectionInfo(cx *el.Context) el.Element {
 		height -= s.keyBarHeight()
 	}
 	stream := "RFB"
+	if s.conn.Proto == connection.ProtocolRDP {
+		stream = "RDPGFX / CPU"
+	}
 	if s.screen.video {
 		stream = "VideoToolbox (codec pending)"
 		if s.media.Video.Codec != "" {
@@ -78,6 +81,18 @@ func (s *sessionView) connectionInfo(cx *el.Context) el.Element {
 		s.helpButton(cx),
 	)
 	if os.Getenv("MIRAGE_DIAGNOSTICS") == "1" {
+		if s.client != nil {
+			if g, f, ok := s.client.RDPStats(); ok {
+				card.Child(el.Div().H(el.Dp(1)).Bg(theme.RGB(0x34363B)),
+					row("GFX / codecs", fmt.Sprintf("%#x / %#x", g.Version, g.CodecMask)),
+					row("Submitted / presented / ACK queue", fmt.Sprintf("%d / %d / %d", f.Submitted, f.Presented, f.Queued)),
+					row("Surface / cache / Progressive", fmt.Sprintf("%.1f / %.1f / %.1f MiB", float64(g.SurfaceBytes)/(1<<20), float64(g.CacheBytes)/(1<<20), float64(g.ProgressiveBytes)/(1<<20))),
+					row("Native decoders: hardware / software / unknown", fmt.Sprintf("%d / %d / %d", g.HardwareDecoders, g.SoftwareDecoders, g.UnknownDecoders)),
+					row("Retained native buffers", fmt.Sprintf("%d · %.1f MiB; excludes UI and VT pool", g.NativeBuffers, float64(g.NativeBufferBytes)/(1<<20))),
+				)
+				return root.Child(card)
+			}
+		}
 		d := s.media
 		hardware := "Unknown (awaiting decoder query)"
 		if !s.screen.video {
@@ -111,7 +126,11 @@ func (s *sessionView) connectionInfo(cx *el.Context) el.Element {
 }
 
 func (s *sessionView) choices(title string, options [][2]string, selected string, change func(string)) el.Element {
-	row := el.Div().Grid(len(options)).Gap(3).P(3).Rounded(10).Bg(colChromeKey)
+	columns := len(options)
+	if columns == 4 {
+		columns = 2
+	}
+	row := el.Div().Grid(columns).Gap(3).P(3).Rounded(10).Bg(colChromeKey)
 	for _, option := range options {
 		button := control().ID("display-" + title + "-" + option[0]).H(el.Dp(44)).Rounded(8).Center().CursorPointer().
 			Name(option[1]).Selected(selected == option[0]).Disabled(s.next != nil).
@@ -152,7 +171,24 @@ func (s *sessionView) inputPanel(cx *el.Context) el.Element {
 		el.Text("Copy and paste keys").TextSize(12).TextColor(colChromeDim),
 		s.choices("Shortcut", [][2]string{{connection.ShortcutCommand, "⌘ Command"}, {connection.ShortcutControl, "Ctrl"}}, s.conn.ShortcutKey(), s.changeShortcut),
 	))
+	panel.Child(el.Div().P(4).Child(s.choices("Input source switch", inputSwitchOptions(s.conn.Proto), s.conn.InputSwitchKey(), s.changeInputSwitch)))
 	return panel
+}
+
+// changeInputSwitch saves the shortcut for this computer's input source.
+func (s *sessionView) changeInputSwitch(key string) {
+	if key == s.conn.InputSwitchKey() {
+		return
+	}
+	s.conn.InputSwitch = key
+	profile, ok := s.a.store.Get(s.conn.ID)
+	if !ok {
+		return // an unsaved connection keeps it for this session
+	}
+	profile.InputSwitch = key
+	if _, err := s.a.store.Put(profile); err != nil {
+		s.notice = "Couldn't save your input source preference: " + err.Error()
+	}
 }
 
 // changeShortcut saves which modifier Copy and Paste send.

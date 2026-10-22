@@ -20,6 +20,7 @@ const (
 	XKF1        = 0xffbe // F2..F12 follow consecutively
 	XKShiftL    = 0xffe1
 	XKControlL  = 0xffe3
+	XKCapsLock  = 0xffe5
 	XKMetaL     = 0xffe7
 	XKAltL      = 0xffe9
 	XKSuperL    = 0xffeb

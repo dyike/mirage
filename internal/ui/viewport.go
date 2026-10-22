@@ -47,6 +47,9 @@ func (s *screen) transform(size image.Point) {
 	}
 	x, y := float32(canvas.X)/float32(s.uiW), float32(canvas.Y)/float32(s.uiH)
 	base := min(1, x, y)
+	if s.upscale {
+		base = min(x, y)
+	}
 	switch s.viewMode {
 	case displayFill:
 		base = max(x, y)

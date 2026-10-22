@@ -19,6 +19,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/dyike/mirage/internal/frame"
 	"github.com/dyike/mirage/internal/rfb"
 )
 
@@ -63,7 +64,7 @@ func replay(data []byte) (*result, error) {
 		// The recording holds the server's side of ARD (or other) auth;
 		// any credentials make the client pick the same security type.
 		Username: "replay", Password: "replay",
-		OnUpdate: func(fb *rfb.Framebuffer, dirty []image.Rectangle) {
+		OnUpdate: func(fb *frame.Framebuffer, dirty []image.Rectangle) {
 			now := time.Now()
 			area := 0
 			for _, r := range dirty {

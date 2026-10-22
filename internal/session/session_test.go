@@ -97,7 +97,7 @@ func TestSessionEnvironmentAndClipboard(t *testing.T) {
 }
 
 func TestUnsupportedProtocolDoesNotDial(t *testing.T) {
-	client, err := Dial(context.Background(), connection.Profile{Proto: connection.ProtocolRDP, Host: "unused.invalid"}, "", Callbacks{})
+	client, err := Dial(context.Background(), connection.Profile{Proto: "unknown", Host: "unused.invalid"}, "", Callbacks{})
 	if client != nil || !errors.Is(err, ErrUnsupportedProtocol) {
 		t.Fatalf("unexpected unsupported protocol result: %v", err)
 	}

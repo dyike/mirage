@@ -1,6 +1,6 @@
 # Mirage
 
-Mirage 是纯 Go 原生远程桌面客户端，界面使用 Keel，支持 macOS 屏幕共享和 VNC。Windows RDP 目前只支持保存配置，尚未接入协议实现。
+Mirage 是纯 Go 原生远程桌面客户端，界面使用 Keel，支持 macOS 屏幕共享和 VNC。Windows RDP 协议栈已接线，普通构建仅可保存配置；可使用[独立 iPad 测试版](docs/rdp-ipad-testing.md)试连，Windows 互通及性能验收尚未完成。
 
 ## 代码组织
 
@@ -21,6 +21,8 @@ internal/
   credentials/               系统凭据存储
   discovery/                 Bonjour / mDNS 设备发现
   rfb/                       RFB 握手、认证、编码和 Apple 协议扩展
+  rdp/                       RDP 认证、会话与 GFX 图形引擎（Windows 验收前 UI 禁用）
+  frame/                     协议与渲染器共用的 RGBA 帧缓存
   audio/                     音频播放
   video/                     硬件视频解码、帧和缓冲区生命周期
   probe/                     诊断命令的共享实现
@@ -33,11 +35,11 @@ keel.json                    打包入口为 ./cmd/mirage
 
 - `app` 是组装点，创建存储和凭据服务，注入 `ui.New`，再启动界面生命周期；UI 构造函数不自行打开默认存储、创建系统凭据服务或启动网络扫描。
 - `ui` 负责界面和原生事件转换，通过 `session.Client` 操作会话。输入接收接口 `inputSink` 定义在使用它的 UI 包；`session.Input` 提供实际发送队列。
-- `session` 依赖连接档案、RFB 和视频帧 API，不依赖 UI、持久化、凭据或设备发现。
+- `session` 依赖连接档案、RFB、共享帧缓存和视频帧 API，通过 `remote`、`inputTarget` 接口管理会话与输入，不依赖 UI、持久化、凭据或设备发现。
 - `store` 和 `discovery` 只依赖连接档案；`credentials` 不依赖其他应用实现包。
-- `rfb` 依赖音视频实现，不依赖会话管理、存储或 UI；`connection`、`audio`、`video` 不反向依赖上层。
+- `rfb` 依赖共享帧缓存和音视频实现，不依赖会话管理、存储或 UI；`rdp` 与 `rfb` 平级，协议包互不引用。`frame` 只依赖标准库；`connection`、`audio`、`video` 不反向依赖上层。
 
-UI 可以读取 RFB 帧缓存、显示器信息、认证错误和按键常量，但不能调用 RFB 建连接口、创建协议客户端或构造协议配置。原先为隐藏导入而设置的帧类型别名和按键常量转发已移除；数据适配不等于把握手、鉴权和报文编码写进 UI。
+UI 使用 `frame.Framebuffer` 读取帧缓存，并可读取 RFB 显示器信息、认证错误和按键常量，但不能调用 RFB 建连接口、创建协议客户端或构造协议配置。帧缓存只有一份类型定义，不设置协议包别名；数据适配不等于把握手、鉴权和报文编码写进 UI。
 
 ## 线程与画面
 
@@ -65,7 +67,7 @@ go tool pprof http://127.0.0.1:6060/debug/pprof/heap
 不引入 UI 的核心包可以单独构建：
 
 ```sh
-CGO_ENABLED=0 go build ./internal/connection ./internal/session ./internal/store ./internal/credentials ./internal/discovery ./internal/rfb ./internal/audio ./internal/video
+CGO_ENABLED=0 go build ./internal/connection ./internal/session ./internal/store ./internal/credentials ./internal/discovery ./internal/rfb ./internal/frame ./internal/audio ./internal/video
 ```
 
 以上无 UI 构建已在 macOS 验证。现有媒体传输使用 Darwin 的 `syscall.SO_REUSEPORT`，Windows 和 Linux 交叉编译仍有兼容问题；此次整理不修改这部分协议行为。

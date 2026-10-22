@@ -1,0 +1,40 @@
+package rdp
+
+import (
+	"context"
+	"image"
+	"io"
+	"sync"
+
+	"github.com/dyike/mirage/internal/frame"
+	"github.com/dyike/mirage/internal/video"
+)
+
+// Config controls an RDP connection. Certificate confirmation runs before
+// credentials are sent. Picture callbacks follow the shared framebuffer
+// and native video-buffer ownership rules used by session.Callbacks.
+type Config struct {
+	Username, Domain, Password string
+	DesktopSize                image.Point
+	DesktopScale               uint32
+	KeyboardLayout             uint32
+	AVC                        bool
+	CertFingerprint            string
+	// OnCertificate must return when ctx is canceled (including an open UI
+	// prompt). Returning true explicitly trusts the SHA-256 leaf fingerprint.
+	OnCertificate func(ctx context.Context, fingerprint string) bool
+
+	FramebufferLock  sync.Locker
+	OnPixels         func(*frame.Framebuffer, image.Rectangle)
+	OnUpdate         func(*frame.Framebuffer, []image.Rectangle)
+	OnVideoFrame     func(video.Frame)
+	OnResize         func(int, int)
+	OnCursor         func(*image.RGBA, image.Point)
+	OnCutText        func(string)
+	MaxPendingFrames int
+
+	// Reserved for a future RDP-aware trace/replay format. Dial rejects
+	// non-nil writers rather than silently ignoring content recording.
+	Trace, Record         io.Writer
+	ConnectionDiagnostics bool
+}

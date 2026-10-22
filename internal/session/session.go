@@ -9,39 +9,73 @@ import (
 	"sync"
 
 	"github.com/dyike/mirage/internal/connection"
+	"github.com/dyike/mirage/internal/frame"
+	"github.com/dyike/mirage/internal/rdp"
 	"github.com/dyike/mirage/internal/rfb"
 	"github.com/dyike/mirage/internal/video"
 )
 
 type Callbacks struct {
 	FramebufferLock    sync.Locker
-	OnPixels           func(*rfb.Framebuffer, image.Rectangle)
-	OnUpdate           func(*rfb.Framebuffer, []image.Rectangle)
+	OnPixels           func(*frame.Framebuffer, image.Rectangle)
+	OnUpdate           func(*frame.Framebuffer, []image.Rectangle)
 	OnVideoFrame       func(video.Frame)
 	OnResize           func(int, int)
 	OnDisplays         func(rfb.DisplayLayout)
 	OnCursor           func(*image.RGBA, image.Point)
 	OnCutText          func(string)
 	OnMediaDiagnostics func(rfb.MediaDiagnostics)
+	OnCertificate      func(context.Context, string) bool
+	// DisplaySize is the local viewport in pixels and DisplayScale its
+	// pixels per point. RDP sizes the remote desktop to match; zero keeps
+	// the protocol default.
+	DisplaySize  image.Point
+	DisplayScale float32
 }
 
 type Client struct {
 	Name        string
 	ServerScale float64
 	Input       *Input
-	client      *rfb.Client
+	client      remote
 }
+
+// remote is the session lifecycle and control API shared by protocols.
+// Protocol-specific metadata stays at the dial boundary.
+type remote interface {
+	Run() error
+	Close() error
+	Refresh() error
+	ReceivedBytes() int64
+	SetServerScale(float64) error
+	SelectDisplay(uint32) error
+}
+
+var (
+	_ remote      = (*rfb.Client)(nil)
+	_ inputTarget = (*rfb.Client)(nil)
+	_ remote      = (*rdp.Client)(nil)
+	_ inputTarget = (*rdp.Client)(nil)
+)
 
 var ErrUnsupportedProtocol = errors.New("session: unsupported remote desktop protocol")
 
 func Dial(ctx context.Context, profile connection.Profile, password string, callbacks Callbacks) (*Client, error) {
-	if profile.Proto != connection.ProtocolMac && profile.Proto != connection.ProtocolVNC {
+	switch profile.Proto {
+	case connection.ProtocolMac, connection.ProtocolVNC:
+		return dialRFB(ctx, profile, password, callbacks)
+	case connection.ProtocolRDP:
+		return dialRDP(ctx, profile, password, callbacks)
+	default:
 		return nil, ErrUnsupportedProtocol
 	}
+}
+
+func dialRFB(ctx context.Context, profile connection.Profile, password string, callbacks Callbacks) (*Client, error) {
 	config := sessionConfig(profile, password, callbacks)
 	client, err := rfb.Dial(ctx, profile.Host, config)
 	if err != nil {
-		return nil, err
+		return nil, authenticationError(err)
 	}
 	return &Client{Name: client.Name, ServerScale: config.AppleScale, Input: newInput(client), client: client}, nil
 }
@@ -104,3 +138,23 @@ func (c *Client) ReceivedBytes() int64 { return c.client.ReceivedBytes() }
 func (c *Client) SetServerScale(scale float64) error { return c.client.SetServerScale(scale) }
 
 func (c *Client) SelectDisplay(id uint32) error { return c.client.SelectDisplay(id) }
+
+type presentationRemote interface {
+	SubmittedFrames() uint64
+	FramesPresented(uint64)
+}
+
+// PresentationSeq opts a protocol into logical-frame presentation tracking.
+// RFB's independent update pipeline does not use these acknowledgements.
+func (c *Client) PresentationSeq() (uint64, bool) {
+	if p, ok := c.client.(presentationRemote); ok {
+		return p.SubmittedFrames(), true
+	}
+	return 0, false
+}
+
+func (c *Client) FramesPresented(seq uint64) {
+	if p, ok := c.client.(presentationRemote); ok {
+		p.FramesPresented(seq)
+	}
+}

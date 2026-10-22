@@ -36,18 +36,28 @@ const (
 	ShortcutControl = "control"
 )
 
+// Keys used to switch the remote computer's input source.
+const (
+	InputSwitchCtrlSpace  = "ctrl_space"
+	InputSwitchSuperSpace = "super_space"
+	InputSwitchCapsLock   = "caps_lock"
+	InputSwitchShift      = "shift"
+)
+
 // Profile is one saved remote computer. Passwords are not stored.
 type Profile struct {
 	ID          string    `json:"id"`
 	Name        string    `json:"name"`
 	Host        string    `json:"host"`
 	User        string    `json:"user,omitempty"`
+	RDPCert     string    `json:"rdp_cert,omitempty"` // explicitly trusted SHA-256 leaf certificate
 	Proto       string    `json:"proto"`
 	Quality     string    `json:"quality"`
 	VideoPreset string    `json:"video_preset,omitempty"`
 	Group       string    `json:"group,omitempty"`
 	Clip        bool      `json:"clipboard"`
 	Shortcut    string    `json:"shortcut,omitempty"` // ShortcutCommand, ShortcutControl or "" for the protocol's
+	InputSwitch string    `json:"input_switch,omitempty"`
 	Favorite    bool      `json:"favorite,omitempty"`
 	Remember    bool      `json:"remember,omitempty"`
 	LastUsed    time.Time `json:"lastUsed,omitzero"`
@@ -86,6 +96,18 @@ func (c Profile) ShortcutKey() string {
 		return ShortcutCommand
 	}
 	return ShortcutControl
+}
+
+// InputSwitchKey is the shortcut used to switch the remote input source.
+func (c Profile) InputSwitchKey() string {
+	switch c.InputSwitch {
+	case InputSwitchCtrlSpace, InputSwitchSuperSpace, InputSwitchCapsLock, InputSwitchShift:
+		return c.InputSwitch
+	}
+	if c.Proto == ProtocolMac {
+		return InputSwitchCtrlSpace
+	}
+	return InputSwitchSuperSpace
 }
 
 // Title is the name shown for the connection.

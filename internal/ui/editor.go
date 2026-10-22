@@ -80,20 +80,27 @@ func (e *editor) Render(cx *el.Context) el.Element {
 	}
 	body.Child(e.group("Sign In", login...))
 	if e.c.Proto == connection.ProtocolRDP {
-		body.Child(el.Text("RDP isn't supported yet. You can save this connection for later.").TextSize(13).TextColor(colMuted))
+		message := "RDP isn't supported yet. You can save this connection for later."
+		if rdpPreviewEnabled {
+			message = "Experimental RDP. Windows compatibility and performance are being tested."
+		}
+		body.Child(el.Text(message).TextSize(13).TextColor(colMuted))
 	}
 	if e.c.Proto == connection.ProtocolVNC {
 		body.Child(el.Text("VNC passwords use only the first 8 characters. Sessions may be unencrypted. Use a trusted network or VPN.").
 			TextSize(12).TextColor(colMuted).Px(4).LineHeight(1.5))
 	}
-	if e.c.Proto != connection.ProtocolRDP {
+	if e.c.Proto != connection.ProtocolRDP || rdpPreviewEnabled {
 		rows := []el.Element{e.quality()}
 		if e.c.Proto == connection.ProtocolMac && e.c.Quality == connection.QualityAuto {
 			rows = append(rows, el.Div().P(16).Child(videoPresetPicker("ed-video-", e.c.VideoPreset, false, false, func(value string) { e.c.VideoPreset = value })))
 		}
-		rows = append(rows, e.row("Share clipboard", e.clip.Render(cx)))
+		if e.c.Proto != connection.ProtocolRDP {
+			rows = append(rows, e.row("Share clipboard", e.clip.Render(cx)))
+		}
 		body.Child(e.group("Display", rows...))
 	}
+	body.Child(e.group("Keyboard", e.inputSwitch()))
 	body.Child(e.group("Organization", field("Group", "Optional, e.g. Home", &e.c.Group, false)))
 	body.Decorate(func(gtx core.C, draw func()) {
 		e.revealFocusedField(cx, gtx, body, fields)
@@ -165,10 +172,14 @@ func (e *editor) hostHint() string {
 
 func (e *editor) protocols() el.Element {
 	seg := el.Div().Grid(3).Gap(4).P(4).Rounded(12).Bg(theme.RGB(0xE6E3DC))
+	rdpSubtitle := "Not yet supported"
+	if rdpPreviewEnabled {
+		rdpSubtitle = "Experimental"
+	}
 	for _, p := range []struct{ id, label, sub string }{
 		{connection.ProtocolMac, "Screen Sharing", "Mac account"},
 		{connection.ProtocolVNC, "VNC", "Linux, Raspberry Pi & more"},
-		{connection.ProtocolRDP, "Remote Desktop", "Not yet supported"},
+		{connection.ProtocolRDP, "Remote Desktop", rdpSubtitle},
 	} {
 		on := e.c.Proto == p.id
 		b := el.Div().ID("proto-" + p.id).H(el.Dp(56)).Rounded(9).Center().Gap(1).Name(p.label).Selected(on)
@@ -211,6 +222,9 @@ func (e *editor) field(label, hint string, v *string, password bool) el.Element 
 func (e *editor) quality() el.Element {
 	seg := el.Div().Row().Gap(3).P(3).Rounded(9).Bg(theme.RGB(0xEEEBE5))
 	for _, q := range []struct{ id, label string }{{connection.QualityAuto, "Auto"}, {connection.QualitySmooth, "Fast"}, {connection.QualityClear, "Lossless"}} {
+		if e.c.Proto == connection.ProtocolRDP && q.id == connection.QualityClear {
+			q.label = "No H.264"
+		}
 		on := e.c.Quality == q.id
 		b := el.Div().ID("q-" + q.id).Px(14).H(el.Dp(32)).Rounded(7).Center().CursorPointer().Name(q.label).Selected(on).
 			FocusStyle(noFocusOutline).OnClick(func() { e.c.Quality = q.id }).Child(el.Text(q.label).TextSize(14))
@@ -222,12 +236,32 @@ func (e *editor) quality() el.Element {
 	return e.row("Quality", seg)
 }
 
+func (e *editor) inputSwitch() el.Element {
+	options := el.Div().Grid(2).Gap(6)
+	for _, option := range inputSwitchOptions(e.c.Proto) {
+		on := e.c.InputSwitchKey() == option[0]
+		button := control().ID("ed-input-switch-" + option[0]).Name("Input source switch: " + option[1]).
+			MinH(el.Dp(44)).P(8).Rounded(9).Center().Bg(colField).CursorPointer().Selected(on).
+			OnClick(func() { e.c.InputSwitch = option[0] }).Child(el.Text(option[1]).TextSize(14))
+		if on {
+			button.Bg(colSurface).Border(1, theme.RGB(0x70829D))
+		}
+		options.Child(button)
+	}
+	return el.Div().P(16).Gap(8).Child(
+		el.Text("Input source switch").TextSize(13).Medium().TextColor(colMuted),
+		options,
+		el.Text("Saved for this computer. Tap 中/英 in the keyboard to switch.").TextSize(12).TextColor(colMuted).LineHeight(1.4),
+	)
+}
+
 func (e *editor) save(connect bool) {
 	e.c.Host = strings.TrimSpace(e.c.Host)
 	e.c.Name = strings.TrimSpace(e.c.Name)
 	e.c.User = strings.TrimSpace(e.c.User)
 	e.c.Group = strings.TrimSpace(e.c.Group)
 	e.c.Clip = e.clip.Value()
+	e.c.InputSwitch = e.c.InputSwitchKey()
 	switch {
 	case e.c.Host == "":
 		e.err = "Enter a hostname or IP address."

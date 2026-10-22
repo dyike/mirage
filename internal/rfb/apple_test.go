@@ -17,6 +17,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/dyike/mirage/internal/frame"
 )
 
 func TestRecordLayer(t *testing.T) {
@@ -191,7 +193,7 @@ func TestAppleSession(t *testing.T) {
 	var layouts []DisplayLayout
 	cfg := Config{Apple: true, Username: user, Password: pass,
 		OnDisplays: func(l DisplayLayout) { layouts = append(layouts, l) },
-		OnUpdate: func(fb *Framebuffer, dirty []image.Rectangle) {
+		OnUpdate: func(fb *frame.Framebuffer, dirty []image.Rectangle) {
 			updates <- update{pix: bytes.Clone(fb.Pix), w: fb.W, h: fb.H, dirty: append([]image.Rectangle(nil), dirty...)}
 		}}
 	pointer := make(chan []byte, 2)

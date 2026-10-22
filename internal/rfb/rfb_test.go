@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dyike/mirage/internal/frame"
 	"github.com/klauspost/compress/zlib"
 )
 
@@ -452,12 +453,12 @@ func TestUpdates(t *testing.T) {
 	updates := make(chan update, 8)
 	lock := new(heldLock)
 	var written []image.Rectangle
-	cfg := Config{InFlight: 2, FramebufferLock: lock, OnPixels: func(fb *Framebuffer, r image.Rectangle) {
+	cfg := Config{InFlight: 2, FramebufferLock: lock, OnPixels: func(fb *frame.Framebuffer, r image.Rectangle) {
 		if !lock.held {
 			t.Errorf("OnPixels(%v) without the framebuffer lock", r)
 		}
 		written = append(written, r)
-	}, OnUpdate: func(fb *Framebuffer, dirty []image.Rectangle) {
+	}, OnUpdate: func(fb *frame.Framebuffer, dirty []image.Rectangle) {
 		updates <- update{pix: bytes.Clone(fb.Pix), w: fb.W, h: fb.H, dirty: append([]image.Rectangle(nil), dirty...), written: written}
 		written = nil
 	}}
@@ -601,7 +602,7 @@ func BenchmarkZRLE(b *testing.B) {
 	b.SetBytes(int64(w * h * 4))
 	b.ReportAllocs()
 	c := &Client{}
-	c.fb.resize(w, h)
+	c.fb.Resize(w, h)
 	for b.Loop() {
 		c.zrle.stop()
 		c.r = bufio.NewReader(bytes.NewReader(frame))
@@ -662,7 +663,7 @@ func TestCursor(t *testing.T) {
 // gets EnableContinuousUpdates, after which the client stops requesting.
 func TestContinuousUpdates(t *testing.T) {
 	updates := make(chan struct{}, 4)
-	cfg := Config{InFlight: 2, OnUpdate: func(*Framebuffer, []image.Rectangle) { updates <- struct{}{} }}
+	cfg := Config{InFlight: 2, OnUpdate: func(*frame.Framebuffer, []image.Rectangle) { updates <- struct{}{} }}
 	done := make(chan struct{})
 	c, err := pipe(t, cfg, func(s *fakeServer) {
 		defer close(done)
@@ -730,7 +731,7 @@ func TestAppleRGB555(t *testing.T) {
 		t.Run(map[bool]string{false: "stream per rect", true: "shared stream"}[shared], func(t *testing.T) {
 			updates := make(chan []byte, 2)
 			cfg := Config{Encodings: []int32{EncAppleRGB555, EncRaw},
-				OnUpdate: func(fb *Framebuffer, _ []image.Rectangle) { updates <- bytes.Clone(fb.Pix) }}
+				OnUpdate: func(fb *frame.Framebuffer, _ []image.Rectangle) { updates <- bytes.Clone(fb.Pix) }}
 			c, err := pipe(t, cfg, func(s *fakeServer) {
 				s.write([]byte("RFB 003.008\n"))
 				s.read(12)

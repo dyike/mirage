@@ -18,7 +18,8 @@ func (*Decoder) Decode([][]byte) error                { return ErrUnsupported }
 func (*Decoder) Close()                               {}
 func (*Decoder) Status() DecoderStatus                { return DecoderStatus{Error: ErrUnsupported.Error()} }
 
-func (*Decoder) SetCPUFrames(bool) {}
-func RetainBuffer(uintptr)         {}
-func ReleaseBuffer(uintptr)        {}
-func Snapshot(uintptr) *image.RGBA { return nil }
+func (*Decoder) SetCPUFrames(bool)                  {}
+func RetainBuffer(uintptr)                          {}
+func ReleaseBuffer(uintptr)                         {}
+func Snapshot(uintptr) *image.RGBA                  { return nil }
+func CopyBGRA(uintptr, []byte, int, int, int) error { return ErrUnsupported }

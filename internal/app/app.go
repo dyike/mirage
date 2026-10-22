@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 
+	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/window"
 
 	"github.com/dyike/mirage/internal/credentials"
@@ -15,6 +16,12 @@ import (
 )
 
 func Run() {
+	if len(os.Args) > 1 && os.Args[1] == "-rdp-check" {
+		if err := probe.RunRDPSecurity(os.Args[2:], os.Stdout); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	// Probe mode runs inside the app bundle so it has the app's local
 	// network permission (see internal/probe).
 	// Development: -exec runs a freshly built tool (cmd/probe) as a child,
@@ -38,9 +45,15 @@ func Run() {
 	tuneGC()
 	host := flag.String("host", "", "prefill the host field")
 	user := flag.String("user", "", "prefill the username field")
+	rdpCheckUI := flag.Bool("rdp-check-ui", false, "run credential-free RDP checks after UI startup")
+	rdpCheckCert := flag.String("rdp-check-cert", "", "trusted SHA-256 pin for -rdp-check-ui")
 	flag.Parse()
 	keyboardCapture := newKeyboardCapture()
-	a := ui.New(ui.Options{Host: *host, User: *user, Password: os.Getenv("MIRAGE_PASSWORD"), KeyboardCapture: keyboardCapture.setActive, Appearance: setAppearance, SoftwareKeyboard: setSoftwareKeyboard, Haptic: haptic}, store.Open(), credentials.New())
+	prefillHost := *host
+	if *rdpCheckUI {
+		prefillHost = ""
+	}
+	a := ui.New(ui.Options{Host: prefillHost, User: *user, Password: os.Getenv("MIRAGE_PASSWORD"), KeyboardCapture: keyboardCapture.setActive, Appearance: setAppearance, SoftwareKeyboard: setSoftwareKeyboard, Haptic: haptic}, store.Open(), credentials.New())
 	a.Start()
 	window.Open(window.Options{
 		Title:   "Mirage",
@@ -49,5 +62,14 @@ func Run() {
 		Content: a.WindowContent(),
 		OnClose: a.Close,
 	})
+	if *rdpCheckUI {
+		core.Update(func() {
+			go func() {
+				if err := probe.RunRDPSecurity([]string{"-host", *host, "-cert", *rdpCheckCert}, os.Stdout); err != nil {
+					os.Stderr.WriteString("RDP_CHECK invalid diagnostic configuration\n")
+				}
+			}()
+		})
+	}
 	window.Main()
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/internal/credentials"
 	"github.com/dyike/mirage/internal/discovery"
+	"github.com/dyike/mirage/internal/frame"
 	"github.com/dyike/mirage/internal/rfb"
 	"github.com/dyike/mirage/internal/session"
 	"github.com/dyike/mirage/internal/store"
@@ -27,6 +28,7 @@ type App struct {
 	lib                    *library
 	editor                 *editor
 	prompt                 *prompt
+	certificate            *rdpCertificatePrompt
 	sess                   *sessionView
 	status                 string // error or notice shown on the library
 	settings               *settings
@@ -40,6 +42,10 @@ type App struct {
 	softwareKeyboard       func(bool)
 	softwareKeyboardActive bool
 	haptic                 func()
+	// The window's content size in pixels and pixels per dp, from the last
+	// frame. RDP requests a desktop that fills it at native resolution.
+	viewPx  image.Point
+	pxPerDp float32
 }
 
 type Options struct {
@@ -106,6 +112,10 @@ func (a *App) Render(cx *el.Context) el.Element {
 	if a.deleting != nil {
 		cx.Overlay("delete", el.Modal(a.deleteDialog(cx)).OnDismiss(func() { a.deleting = nil }))
 	}
+	if a.certificate != nil {
+		p := a.certificate
+		cx.Overlay("rdp-certificate", el.Modal(p.Render(cx)).OnDismiss(func() { p.resolve(false) }))
+	}
 	return root
 }
 
@@ -114,7 +124,7 @@ func (a *App) closeEditor()                    { a.editor = nil }
 
 // connect asks for the password of a saved connection, then dials.
 func (a *App) connect(c connection.Profile) {
-	if c.Proto == connection.ProtocolRDP {
+	if c.Proto == connection.ProtocolRDP && !rdpPreviewEnabled {
 		a.status = "Windows Remote Desktop (RDP) isn't supported yet."
 		return
 	}
@@ -137,7 +147,7 @@ func (a *App) connect(c connection.Profile) {
 
 // dial opens a session for c.
 func (a *App) dial(c connection.Profile, password string) {
-	if c.Proto == connection.ProtocolRDP {
+	if c.Proto == connection.ProtocolRDP && !rdpPreviewEnabled {
 		a.status = "Connection saved. RDP isn't supported yet."
 		return
 	}
@@ -150,12 +160,18 @@ func (a *App) dial(c connection.Profile, password string) {
 	scr.keyboardCapture = a.keyboardCapture
 	scr.clipboard = c.Clip
 	scr.haptic = a.haptic
+	scr.upscale = c.Proto == connection.ProtocolRDP // its desktop is sized to this view
 	s := &sessionView{a: a, conn: c, password: password, screen: scr, cancel: cancel, connecting: true, started: time.Now(), rateAt: time.Now(), hideBar: true, barEdge: toolbarRight, showInfo: os.Getenv("MIRAGE_DIAGNOSTICS") == "1"}
 	a.sess = s
 	callbacks := session.Callbacks{
+		OnCertificate: func(ctx context.Context, fingerprint string) bool {
+			return a.confirmRDPCertificate(s, ctx, fingerprint)
+		},
+		DisplaySize:     a.viewPx,
+		DisplayScale:    a.pxPerDp,
 		FramebufferLock: &scr.fbLock,
 		OnPixels:        scr.pixels,
-		OnUpdate:        func(fb *rfb.Framebuffer, dirty []image.Rectangle) { scr.commit(fb, dirty) },
+		OnUpdate:        func(fb *frame.Framebuffer, dirty []image.Rectangle) { scr.commit(fb, dirty) },
 		OnVideoFrame:    scr.videoFrame,
 		OnMediaDiagnostics: func(d rfb.MediaDiagnostics) {
 			core.Update(func() {
@@ -193,12 +209,12 @@ func (a *App) dial(c connection.Profile, password string) {
 			core.Update(func() { a.fail(s, err) })
 			return
 		}
-		scr.attach(cl)
 		core.Update(func() {
 			if a.sess != s { // cancelled meanwhile
 				cl.Close()
 				return
 			}
+			scr.attach(cl)
 			a.store.Touch(c.ID)
 			s.client, s.name, s.connecting = cl, cl.Name, false
 			s.serverScale = cl.ServerScale > 0 && cl.ServerScale < 1
@@ -232,7 +248,7 @@ func (a *App) fail(s *sessionView, err error) {
 		return
 	}
 	a.sess = nil
-	var ae *rfb.AuthError
+	var ae *session.AuthError
 	switch {
 	case errors.As(err, &ae):
 		a.status = "Couldn't sign in: " + ae.Error()
@@ -240,6 +256,11 @@ func (a *App) fail(s *sessionView, err error) {
 	case errors.Is(err, context.Canceled):
 	case errors.Is(err, context.DeadlineExceeded):
 		a.status = "Connection timed out: " + s.conn.Host
+		// RDP wraps deadline errors with the handshake stage and elapsed
+		// time. Keep that evidence visible instead of discarding it here.
+		if err != context.DeadlineExceeded {
+			a.status += "\n" + err.Error()
+		}
 	default:
 		a.status = "Couldn't connect: " + err.Error()
 	}
@@ -256,6 +277,9 @@ func (a *App) disconnect() {
 		s.screen.keyboardCapture(false)
 	}
 	a.sess = nil
+	if a.certificate != nil && a.certificate.s == s {
+		a.certificate.resolve(false)
+	}
 	if s.connecting {
 		s.cancel()
 		return

@@ -1,0 +1,61 @@
+package session
+
+import (
+	"errors"
+	"image"
+	"testing"
+
+	"github.com/dyike/mirage/internal/connection"
+	"github.com/dyike/mirage/internal/rdp"
+	"github.com/dyike/mirage/internal/rfb"
+)
+
+func TestRDPConfigUserQualityAndPin(t *testing.T) {
+	for _, tt := range []struct{ in, user, domain string }{{"user", "user", ""}, {"ACME\\user", "user", "ACME"}, {"user@example.test", "user@example.test", ""}} {
+		cfg, err := rdpConfig(connection.Profile{User: tt.in, Quality: connection.QualityClear, RDPCert: "pin"}, "secret", Callbacks{})
+		if err != nil || cfg.Username != tt.user || cfg.Domain != tt.domain || cfg.Password != "secret" || cfg.CertFingerprint != "pin" || cfg.AVC {
+			t.Fatal(cfg, err)
+		}
+	}
+	for _, user := range []string{"\\user", "ACME\\", "A\\B\\C"} {
+		if _, err := rdpConfig(connection.Profile{User: user}, "", Callbacks{}); err == nil {
+			t.Fatal(user)
+		}
+	}
+	cfg, _ := rdpConfig(connection.Profile{Quality: connection.QualityAuto}, "", Callbacks{})
+	if !cfg.AVC {
+		t.Fatal("auto disabled AVC")
+	}
+}
+
+func TestRDPDesktopFollowsDisplay(t *testing.T) {
+	cfg, _ := rdpConfig(connection.Profile{}, "", Callbacks{DisplaySize: image.Pt(2389, 1668), DisplayScale: 2})
+	if cfg.DesktopSize != image.Pt(2388, 1668) || cfg.DesktopScale != 200 {
+		t.Fatal(cfg.DesktopSize, cfg.DesktopScale)
+	}
+	for _, tt := range []struct {
+		view  image.Point
+		scale float32
+		want  image.Point
+		pct   uint32
+	}{{image.Point{}, 2, image.Point{}, 0}, {image.Pt(150, 800), 2, image.Point{}, 0}, {image.Pt(9000, 800), 1, image.Point{}, 0},
+		{image.Pt(1280, 800), 0, image.Pt(1280, 800), 100}, {image.Pt(1280, 800), 9, image.Pt(1280, 800), 500}} {
+		if size, pct := rdpDesktop(tt.view, tt.scale); size != tt.want || pct != tt.pct {
+			t.Fatal(tt.view, tt.scale, size, pct)
+		}
+	}
+}
+
+func TestProtocolIndependentAuthRejection(t *testing.T) {
+	for _, err := range []error{&rdp.AuthError{Err: errors.New("credentials")}, &rfb.AuthError{Reason: "credentials"}} {
+		var auth *AuthError
+		got := authenticationError(err)
+		if !errors.As(got, &auth) || !errors.Is(got, err) || got.Error() != err.Error() {
+			t.Fatal(got)
+		}
+	}
+	cert := &rdp.CertificateError{Fingerprint: "pin"}
+	if got := authenticationError(cert); got != cert {
+		t.Fatal("certificate error became credential failure")
+	}
+}

@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+"""Build a separate, signed device app with experimental RDP enabled."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+
+def main():
+    root = Path(__file__).resolve().parents[1]
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--sign", required=True, help="Apple Development signing identity")
+    parser.add_argument("--provision", required=True, type=Path,
+                        help="profile permitting com.dyike.mirage.rdppreview and the device")
+    parser.add_argument("--out", type=Path, default=root / "dist/rdp-preview")
+    args = parser.parse_args()
+    provision = args.provision.resolve(strict=True)
+    out = args.out.resolve()
+    # Snapshot sources and edit only this temporary config. The regular app's
+    # identity, data directory, and default RDP gate remain unchanged.
+    with tempfile.TemporaryDirectory(prefix="mirage-rdp-preview-") as temp:
+        stage = Path(temp)
+        for name in ("cmd", "internal"):
+            shutil.copytree(root / name, stage / name)
+        for name in ("go.mod", "go.sum", "appicon.png"):
+            shutil.copy2(root / name, stage / name)
+        config = json.loads((root / "keel.json").read_text())
+        config.update(name="Mirage RDP", appid="com.dyike.mirage.rdppreview")
+        (stage / "keel.json").write_text(json.dumps(config, indent=2) + "\n")
+        env = os.environ.copy()
+        env["GOFLAGS"] = (env.get("GOFLAGS", "") + " -tags=rdp_preview").strip()
+        env["GOWORK"] = "off"
+        subprocess.run(["keel", "build", "-target", "ios", "-device",
+                        "-sign", args.sign, "-provision", str(provision),
+                        "-o", str(out)], cwd=stage, env=env, check=True)
+
+
+if __name__ == "__main__":
+    main()

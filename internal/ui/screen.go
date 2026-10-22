@@ -22,6 +22,7 @@ import (
 	"github.com/dyike/keel/gio/unit"
 	"github.com/dyike/keel/ui/core"
 
+	"github.com/dyike/mirage/internal/frame"
 	"github.com/dyike/mirage/internal/rfb"
 	"github.com/dyike/mirage/internal/session"
 	"github.com/dyike/mirage/internal/video"
@@ -42,12 +43,13 @@ type screen struct {
 	fbLock sync.Mutex
 
 	mu        sync.Mutex
-	fb        *rfb.Framebuffer // guarded by mu; pixels by fbLock
-	w, h      int              // remote size as of the last commit, guarded by mu
-	gen       int              // bumped on resize, guarded by mu
-	posted    bool             // a drain is queued, guarded by mu
-	frames    int              // updates committed, guarded by mu
+	fb        *frame.Framebuffer // guarded by mu; pixels by fbLock
+	w, h      int                // remote size as of the last commit, guarded by mu
+	gen       int                // bumped on resize, guarded by mu
+	posted    bool               // a drain is queued, guarded by mu
+	frames    int                // updates committed, guarded by mu
 	lastVideo bool
+	ready     bool // latest mode/tiles prepared; guarded by mu
 
 	// The media stream's pictures, drawn from the decoder's IOSurface. The
 	// last three buffers stay retained, as paint.Surface requires; vids and
@@ -57,6 +59,7 @@ type screen struct {
 	vids       [3]uintptr
 	vidW, vidH int
 	vidPosted  bool
+	vidSurface bool // latest callback carries a drawable surface; guarded by mu
 	video      bool // frame lock: draw the surface instead of the tiles
 
 	// Frame-lock state. tiles and tilesFB are also guarded by fbLock: the
@@ -67,17 +70,19 @@ type screen struct {
 	tiles    []tileImage
 	tilesFB  image.Point // framebuffer size the tiles were cut from
 
-	input    inputSink
-	keys     keyState
-	buttons  uint8
-	scroll   f32.Point
-	origin   f32.Point
-	scale    float32
-	viewMode displayMode
-	zoom     float32
-	pan      f32.Point
-	viewSize image.Point
-	lastSent image.Point
+	input        inputSink
+	presentation presentationTarget
+	keys         keyState
+	buttons      uint8
+	scroll       f32.Point
+	origin       f32.Point
+	scale        float32
+	viewMode     displayMode
+	upscale      bool // Fit may enlarge a remote desktop sized for this view
+	zoom         float32
+	pan          f32.Point
+	viewSize     image.Point
+	lastSent     image.Point
 
 	// Local cursor, from the Cursor pseudo-encoding.
 	cursor       paint.ImageOp
@@ -126,6 +131,11 @@ type tileImage struct {
 	at  image.Point   // framebuffer position of the tile's top-left pixel
 }
 
+type presentationTarget interface {
+	PresentationSeq() (uint64, bool)
+	FramesPresented(uint64)
+}
+
 // newScreen makes a screen; connect it to a client with attach before Run.
 func newScreen() *screen {
 	mobile := runtime.GOOS == "ios" || runtime.GOOS == "android"
@@ -140,9 +150,15 @@ func (s *screen) videoFrame(f video.Frame) {
 	s.mu.Lock()
 	old := s.vids[2]
 	s.vids = [3]uintptr{f.Buffer, s.vids[0], s.vids[1]}
-	s.surf.Set(f.Surface, image.Pt(f.W, f.H))
+	backing := f.SurfaceSize
+	if backing == (image.Point{}) {
+		backing = image.Pt(f.W, f.H)
+	}
+	s.surf.Set(f.Surface, backing)
 	s.vidW, s.vidH = f.W, f.H
+	s.vidSurface = f.Surface != 0 && backing.X >= f.W && backing.Y >= f.H
 	s.lastVideo = true
+	s.ready = false
 	s.frames++
 	post := !s.vidPosted
 	s.vidPosted = true
@@ -159,19 +175,26 @@ func (s *screen) videoFrame(f video.Frame) {
 func (s *screen) showVideo() {
 	s.mu.Lock()
 	s.vidPosted = false
+	if !s.lastVideo {
+		s.mu.Unlock()
+		return
+	}
 	w, h := s.vidW, s.vidH
 	s.mu.Unlock()
 	s.video, s.uiW, s.uiH = true, w, h
 	s.fbLock.Lock() // the decoder reads the tiles
 	s.tiles, s.tilesFB = nil, image.Point{}
 	s.fbLock.Unlock()
+	s.mu.Lock()
+	s.ready = s.lastVideo && !s.vidPosted && s.vidSurface && s.vidW == w && s.vidH == h
+	s.mu.Unlock()
 }
 
-func (s *screen) attach(c *session.Client) { s.input = c.Input }
+func (s *screen) attach(c *session.Client) { s.input, s.presentation = c.Input, c }
 
 // pixels runs on the RFB reader goroutine with fbLock held, right after the
 // decoder wrote rectangle r, and marks r changed in every tile showing it.
-func (s *screen) pixels(fb *rfb.Framebuffer, r image.Rectangle) {
+func (s *screen) pixels(fb *frame.Framebuffer, r image.Rectangle) {
 	if s.tilesFB != image.Pt(fb.W, fb.H) {
 		// No tiles, or tiles of an older size: drain cuts new ones, and
 		// their textures start from the pixels as they are then.
@@ -199,11 +222,12 @@ func tileSpan(r, bounds image.Rectangle) image.Rectangle {
 // commit runs on the RFB reader goroutine after each FramebufferUpdate. The
 // changed areas were already marked in pixels; commit notes a resize and
 // queues a frame, so it is cheap and never waits for the UI.
-func (s *screen) commit(fb *rfb.Framebuffer, _ []image.Rectangle) {
+func (s *screen) commit(fb *frame.Framebuffer, _ []image.Rectangle) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.fb = fb
 	s.lastVideo = false
+	s.ready = false
 	if fb.W != s.w || fb.H != s.h {
 		s.w, s.h = fb.W, fb.H
 		s.gen++
@@ -226,6 +250,9 @@ func tileRect(idx, cols int, bounds image.Rectangle) image.Rectangle {
 // tiles from the framebuffer after a resize or a media stream.
 func (s *screen) drain() {
 	if !s.fbLock.TryLock() {
+		s.mu.Lock()
+		s.ready = false
+		s.mu.Unlock()
 		// The decoder is writing a rectangle: try again next frame rather
 		// than stall this one.
 		core.Update(s.drain)
@@ -233,10 +260,18 @@ func (s *screen) drain() {
 	}
 	defer s.fbLock.Unlock()
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.posted = false
+	if s.lastVideo {
+		// An older CPU commit may drain after a newer video callback was
+		// coalesced into an already queued showVideo. Consume that stale
+		// notification without switching back to the older CPU image.
+		s.ready = s.video && !s.vidPosted && s.vidSurface && s.uiW == s.vidW && s.uiH == s.vidH
+		return
+	}
+	s.ready = false
 	fb, gen := s.fb, s.gen
 	stale := fb == nil || fb.W != s.w || fb.H != s.h
-	s.mu.Unlock()
 	if stale {
 		// The decoder resized the framebuffer but has not committed yet;
 		// that commit queues another drain.
@@ -247,6 +282,7 @@ func (s *screen) drain() {
 		s.video, s.uiGen = false, -1
 	}
 	if s.uiGen == gen {
+		s.ready = len(s.tiles) > 0
 		return
 	}
 	s.uiGen, s.uiW, s.uiH = gen, fb.W, fb.H
@@ -261,6 +297,7 @@ func (s *screen) drain() {
 		s.tiles[idx] = tileImage{op: paint.NewSharedImageOp(img, &s.fbLock), img: img, at: r.Min}
 	}
 	s.tilesFB = bounds.Size()
+	s.ready = len(s.tiles) > 0
 }
 
 // setCursor runs under the frame lock.
@@ -288,8 +325,9 @@ func (s *screen) remoteClipboard(text string) {
 	s.clipOut = &text
 }
 
-// Layout draws the framebuffer fitted into the available space (never
-// enlarged, so a small remote screen stays sharp) and handles input.
+// Layout draws the framebuffer fitted into the available space (enlarged
+// only when upscale is set, so a small remote screen stays sharp) and
+// handles input.
 func (s *screen) Layout(gtx core.C) core.D {
 	size := gtx.Constraints.Max
 	s.transform(size)
@@ -317,7 +355,10 @@ func (s *screen) Layout(gtx core.C) core.D {
 		// keyboard focus. Other mobile platforms provide a no-op capture.
 		s.keyboardCapture((!s.textEvents || runtime.GOOS == "ios") && (s.focused || s.refocusing))
 	}
-	s.draw(gtx)
+	present, seq := s.presentationForDraw(gtx.Source.Enabled())
+	if s.draw(gtx) && present != nil {
+		present.FramesPresented(seq)
+	}
 	s.drawCursor(gtx)
 	s.drawHandles(gtx)
 	s.drawMagnifier(gtx)
@@ -326,9 +367,29 @@ func (s *screen) Layout(gtx core.C) core.D {
 	return core.D{Size: size}
 }
 
-func (s *screen) draw(gtx core.C) {
+func (s *screen) presentationForDraw(enabled bool) (presentationTarget, uint64) {
+	if !enabled || s.presentation == nil {
+		return nil, 0
+	}
+	// Capture the sequence first: callbacks for frames through this value
+	// have all returned. A later callback may queue more work while drawing;
+	// it cannot make us retire a newer logical frame by mistake.
+	seq, ok := s.presentation.PresentationSeq()
+	if !ok {
+		return nil, 0
+	}
+	s.mu.Lock()
+	ready := s.ready && !s.posted && !s.vidPosted
+	s.mu.Unlock()
+	if !ready {
+		return nil, 0
+	}
+	return s.presentation, seq
+}
+
+func (s *screen) draw(gtx core.C) bool {
 	if s.scale == 0 {
-		return
+		return false
 	}
 	// Tiles change often: skip mipmaps unless the screen is shrunk enough
 	// to alias without them. Metal regenerates mipmaps on the GPU.
@@ -340,12 +401,18 @@ func (s *screen) draw(gtx core.C) {
 		filter = paint.FilterLinear
 	}
 	if s.video {
+		s.mu.Lock()
+		hasSurface := s.vidSurface && s.vidW > 0 && s.vidH > 0
+		s.mu.Unlock()
+		if !hasSurface {
+			return false
+		}
 		f := paint.FilterLinearNoMipmap
 		if s.scale == 1 {
 			f = paint.FilterNearest
 		}
-		s.paintImage(gtx, s.surfOp, s.origin, f)
-		return
+		s.paintImageClipped(gtx, s.surfOp, s.origin, s.scale, f, image.Pt(s.uiW, s.uiH))
+		return true
 	}
 	for _, t := range s.tiles {
 		// Each tile includes its neighbours' edge pixels and is drawn
@@ -355,6 +422,7 @@ func (s *screen) draw(gtx core.C) {
 		pos := s.origin.Add(f32.Pt(float32(t.at.X), float32(t.at.Y)).Mul(s.scale))
 		s.paintImage(gtx, t.op, pos, filter)
 	}
+	return len(s.tiles) > 0
 }
 
 // drawCursor paints at the actual input hotspot, without a server round trip.
@@ -382,10 +450,14 @@ func (s *screen) paintImage(gtx core.C, img paint.ImageOp, pos f32.Point, filter
 }
 
 func (s *screen) paintImageScale(gtx core.C, img paint.ImageOp, pos f32.Point, scale float32, filter paint.ImageFilter) {
+	s.paintImageClipped(gtx, img, pos, scale, filter, img.Size())
+}
+
+func (s *screen) paintImageClipped(gtx core.C, img paint.ImageOp, pos f32.Point, scale float32, filter paint.ImageFilter, visible image.Point) {
 	tr := op.Affine(f32.AffineId().
 		Scale(f32.Point{}, f32.Pt(scale, scale)).
 		Offset(pos)).Push(gtx.Ops)
-	cl := clip.Rect{Max: img.Size()}.Push(gtx.Ops)
+	cl := clip.Rect{Max: visible}.Push(gtx.Ops)
 	img.Filter = filter
 	img.Add(gtx.Ops)
 	paint.PaintOp{}.Add(gtx.Ops)
@@ -636,6 +708,7 @@ func (s *screen) releaseAll() {
 func (s *screen) snapshot() image.Image {
 	s.mu.Lock()
 	buffer := s.vids[0]
+	visible := image.Pt(s.vidW, s.vidH)
 	if !s.lastVideo {
 		buffer = 0
 	}
@@ -644,6 +717,9 @@ func (s *screen) snapshot() image.Image {
 	if buffer != 0 {
 		defer video.ReleaseBuffer(buffer)
 		if img := video.Snapshot(buffer); img != nil {
+			if visible.X > 0 && visible.Y > 0 && visible.X <= img.Bounds().Dx() && visible.Y <= img.Bounds().Dy() {
+				return img.SubImage(image.Rectangle{Max: visible})
+			}
 			return img
 		}
 	}

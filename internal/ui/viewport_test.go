@@ -32,6 +32,20 @@ func TestViewportModesAndPointerCoordinates(t *testing.T) {
 	}
 }
 
+func TestFitEnlargesOnlyWhenUpscaling(t *testing.T) {
+	s := newScreen()
+	s.uiW, s.uiH = 1280, 720
+	s.transform(image.Pt(2560, 1600))
+	if s.scale != 1 {
+		t.Fatalf("Mac/VNC fit enlarged a small desktop: %v", s.scale)
+	}
+	s.upscale = true
+	s.transform(s.viewSize)
+	if s.scale != 2 || s.origin != f32.Pt(0, 80) {
+		t.Fatalf("RDP fit: %v %v", s.scale, s.origin)
+	}
+}
+
 func keyboardViewportScreen() *screen {
 	s := touchScreen()
 	s.keyboardPanning = true

@@ -1,6 +1,6 @@
 # Windows RDP 测试机配置
 
-先完成远程桌面、账号和网络配置，就能测试 TLS/NLA 与基础连接；再准备视频负载，验证 GFX 8.1 / AVC420。Windows 上无需安装 Go、FreeRDP 或 Mirage。自动化测试客户端运行在当前 Apple Silicon Mac，普通构建的 UI 入口保持禁用；手动连接可使用[独立 iPad 测试版](rdp-ipad-testing.md)。
+先完成远程桌面、账号和网络配置，就能测试 TLS/NLA 与基础连接；再准备视频负载，验证 AVC420 硬解。Windows 上无需安装 Go、FreeRDP 或 Mirage，也不需要修改任何组策略。自动化测试客户端运行在当前 Apple Silicon Mac；手动连接直接用 Mirage（Mac 或 iPad）即可。
 
 ## 1. 开启远程桌面
 

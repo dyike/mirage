@@ -1,6 +1,6 @@
 # Mirage
 
-Mirage 是纯 Go 原生远程桌面客户端，界面使用 Keel，支持 macOS 屏幕共享和 VNC。Windows RDP 协议栈已接线，普通构建仅可保存配置；可使用[独立 iPad 测试版](docs/rdp-ipad-testing.md)试连，Windows 互通及性能验收尚未完成。
+Mirage 是纯 Go 原生远程桌面客户端，界面使用 Keel，支持 macOS 屏幕共享、VNC 和 Windows 远程桌面（RDP）。RDP 只在 Windows 11 上验证过，支持 NLA、H.264 硬解、动态分辨率、剪贴板文本、音频和断线重连；已知限制见 [RDP 实现记录](docs/rdp-implementation.md)。
 
 ## 代码组织
 
@@ -21,7 +21,7 @@ internal/
   credentials/               系统凭据存储
   discovery/                 Bonjour / mDNS 设备发现
   rfb/                       RFB 握手、认证、编码和 Apple 协议扩展
-  rdp/                       RDP 认证、会话与 GFX 图形引擎（Windows 验收前 UI 禁用）
+  rdp/                       RDP 认证、会话、GFX 图形引擎、剪贴板与音频通道
   frame/                     协议与渲染器共用的 RGBA 帧缓存
   audio/                     音频播放
   video/                     硬件视频解码、帧和缓冲区生命周期
@@ -62,6 +62,19 @@ go build -o bin/mirage ./cmd/mirage
 go run ./cmd/fakevnc -size 5120x2880
 MIRAGE_PPROF=127.0.0.1:6060 go run -tags pprof ./cmd/mirage -host 127.0.0.1:5901
 go tool pprof http://127.0.0.1:6060/debug/pprof/heap
+```
+
+RDP 开发时可以让 App 启动后直接连接，不保存配置；密码从 `MIRAGE_PASSWORD` 读取，证书指纹的取法见 [Windows 测试机配置](docs/rdp-windows-testing.md)。`MIRAGE_CONNECTION_DIAGNOSTICS=1` 输出每个连接阶段和失败原因，`MIRAGE_RDP_AUDIO=0` 关闭声音重定向。
+
+```sh
+MIRAGE_PASSWORD=... MIRAGE_CONNECTION_DIAGNOSTICS=1 go run ./cmd/mirage \
+  -host 192.168.1.20 -user 用户名 -proto rdp -rdp-cert 64位SHA256指纹 -connect
+```
+
+协议层的真机测试默认跳过，设置 `MIRAGE_RDP_TEST_HOST`、`MIRAGE_RDP_TEST_CERT`、`MIRAGE_RDP_TEST_USER`、`MIRAGE_RDP_TEST_PASS` 后运行：
+
+```sh
+go test ./internal/rdp -run '^TestRealServer(SecurityTransport|MCS|Activation)$' -v -count=1
 ```
 
 不引入 UI 的核心包可以单独构建：

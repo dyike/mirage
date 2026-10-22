@@ -1,6 +1,30 @@
 # RDP 实现记录
 
-2026-10-21：第 0 期已交付；第 1 期的本地协议、图形和 session 接线已实现，但 Windows 互通及性能验收未完成，不能标记第 1 期通过。`rdp.Dial` / `Run` 和 `session.Dial` 的 RDP 分派已接通；普通构建的 RDP 入口继续禁用。显式使用 `rdp_preview` 构建标签可生成独立 iPad 验收包，操作见 [iPad 测试说明](rdp-ipad-testing.md)。没有提交或推送，工作区原有的输入法切换等修改保留。
+2026-10-23：RDP 在普通构建中默认可用，不再需要 `rdp_preview` 构建标签。对 Windows 11 实机连通了 NLA、图形、硬解、输入、剪贴板、音频、动态分辨率和断线重连，代码在 `feat/rdp` 分支。下面"本轮交付"记录 10-21 的初版实现，其中被后来实测推翻的几条已就地改正。
+
+## Windows 11 实机对接（2026-10-22 至 10-23）
+
+测试机为 Windows 11，局域网直连；客户端为 Apple M4 Mac 和 iPad Pro 11 英寸（A12X）。每个问题都在实机上复现、修复并复测。
+
+| 现象 | 根因 | 修复 |
+|---|---|---|
+| CredSSP 后 TLS alert 80 | SPNEGO 包装的 NTLM 带了 MIC 却没发 mechListMIC | negoTokens 直接发裸 NTLM |
+| `ERRINFO_BADCAPABILITIES` 0x10EA | Order 能力集缺 ZEROBOUNDSDELTASSUPPORT；Glyph Cache 尺寸全为 0 | 按规范填写 |
+| GFX 协商后立刻断开 | Windows 清掉 AVC420 后客户端要求 flags 完全一致 | 允许服务端关闭 AVC |
+| 视频也不走 H.264 | Windows 11 对只声明 8.1 的客户端不发 H.264 | 改为同时声明 8.0、8.1、10.0、10.2、10.4、10.7 |
+| 打开开始菜单、滚动时断开 | Progressive 的 difference 位、跨帧复用 tile、跨 context upgrade、删除 context 后的 upgrade 均处理错误 | 按 Windows 实际行为处理，tile 状态保留到 surface 删除 |
+| 剪贴板消息无响应 | 声明了 SHOW_PROTOCOL 时每个分片都必须带对应标志 | 选项与分片标志同时设置 |
+| 收不到任何音频 | Client Info 一直带 INFO_NOAUDIOPLAYBACK；Windows 还要求 rdpdr 在场 | 开启音频时去掉该标志，加最小 rdpdr |
+| 软键盘打出 `a`、`9` 而不是 `A`、`(` | 共用扫描码的字符依赖界面先发 Shift | 未按 Shift 时这类字符改发 Unicode |
+| 触摸滚动比手指快约 20 倍 | 沿用 macOS 屏幕共享的离散滚轮换算 | 平滑滚动，1 像素 = 120/缩放百分比 个滚轮单位，加惯性 |
+
+编码选择的结论：在 Windows 默认策略下，桌面、文字、窗口和滚动对所有客户端都用 ClearCodec 和 Progressive，只有持续变化的视频类区域用 AVC420，所以这部分画面始终是 CPU 解码。用 60 fps canvas 动画实测，声明 10.x 后动画区域收到约 32 fps 的 AVC420，Mac 上 1 个硬件解码器、0 个软件解码器；连接类型（LAN 或自动检测）和 SMALL_CACHE 都不影响这一结果。AVC444 只有服务端开启"优先使用 H.264/AVC 444"策略时才会出现，客户端目前给出明确错误而不解码。
+
+性能：iPad 上持续动画时整个 App 约占 0.5 个核（A12X 共 8 核），Go 堆约 152 MB。位图缓存满载时每次淘汰加放入从约 170 µs 降到约 0.5 µs；Progressive 逆小波变换每个 64×64 分量从 9.9 µs 降到 6.8 µs；回放实录数据的像素哈希在每一步优化前后都保持一致。
+
+其他已完成：动态分辨率（MS-RDPEDISP，转屏或改窗口大小后防抖 400 ms 重设桌面尺寸）、纯文本剪贴板（MS-RDPECLIP，含 CJK）、音频播放（MS-RDPEA，16 位 PCM，可在连接设置关闭）、H.264 解码器失效后重建并等待下一个 IDR、网络断开后自动重连（立即一次，之后 1、2、4…最长 30 秒，最多 10 次）。
+
+尚未做：AVC444、麦克风、剪贴板图片和文件、持久化位图缓存、UDP 传输、非美式键盘布局映射、iPad 实体键盘 Cmd 到 Ctrl 的映射。
 
 ## 本轮交付
 
@@ -16,7 +40,7 @@
 
 ### 图形
 
-- 只通告 RDPGFX 8.1 / 8.0，均带 SMALL_CACHE；Apple arm64 且启用 AVC 时仅 8.1 加 AVC420_ENABLED。不通告 THINCLIENT、10.x、AVC444 或 QoE。拒绝未通告版本、错误 flags 和未协商 codec。
+- 通告 RDPGFX 8.0、8.1、10.0、10.2、10.4、10.7，均带 SMALL_CACHE；启用 AVC 时 8.1 加 AVC420_ENABLED，10.x 不设 AVC_DISABLED，10.7 加 SCALEDMAP_DISABLE（10-23 更正：最初只通告 8.1 / 8.0，Windows 11 因此从不发 H.264）。不通告 THINCLIENT 或 QoE。服务端可以关闭 AVC，不能改动其他 flags；AVC444 报明确错误。
 - ZGFX 支持 SINGLE/MULTIPART、静态前缀码、raw run、字面值、重叠回溯和跨消息历史。GFX 分派前先校验本块全部 PDU 边界；解析或命令错误使引擎停止，不能跳过损坏命令继续执行。
 - GFX 支持 surface 创建/删除/映射、Start/EndFrame、ResetGraphics、SolidFill、SurfaceToSurface、SurfaceToCache、CacheToSurface、EvictCacheEntry 和 encoding context 删除。CPU 合成仅复制变化区域，由 BGRA 转共享 RGBA，输出 opaque；OnPixels 在锁内，OnUpdate 在锁外。
 - CPU codec：Uncompressed、Planar、Alpha、ClearCodec（残差、glyph、V-Bar、Short V-Bar、raw/NSCodec/RLEX）、RemoteFX（RLGR1/3、量化、LL 差分、5/3 IDWT、YCbCr）、Progressive（Simple/First、difference、Upgrade 的 SRL/raw、reduce/extrapolate IDWT）。RemoteFX / Progressive 以 tile 并行，预检重复坐标后再分派，复用 worker、系数和队列。
@@ -33,8 +57,8 @@
 - ACK 按到达顺序 FIFO，支持 frameId 回绕。pending 小于默认阈值 2 时清队列；否则队首满 100 ms 只补发一条，写完再计时。队列上限 64，正常情况下溢出立即发送最旧项，不丢 ACK；不承诺 10 fps 或 pending≤2。
 - queueDepth 在发送时读取当前解压块内未执行的 GFX PDU 字节数，不含 socket、TLS、部分 DVC 或正在执行的 PDU；0 表示不可用，超大值钳制到 0xfffffffe，不发 SUSPEND 哨兵。
 - 收到 DRDYNVC 静态通道 SUSPEND 时不发 ACK，控制响应另进固定 64 条队列，读循环仍能接收 RESUME。恢复时先补控制响应，再唤醒 ACK；暂停期间达到任一队列预算则断开，不能违反通道暂停要求硬发旧 ACK。
-- 位图缓存遵循协议一基槽号：SMALL_CACHE 为 16 MiB / 4096 槽，其他 8.x 为 100 MiB / 25600 槽。使用有界 arena，只整理碎片，不做 LRU。覆盖扣除旧字节；空槽引用/淘汰、越界、超预算均终止连接。ResetGraphics 保留缓存和离屏 surface，通道关闭释放。
-- surface BGRA 独立限制 256 MiB；Progressive 按需分配，系数、sign/bit-position、context 及引用做保守计费，上限 128 MiB。context 删除按引用计数释放 Progressive 状态，DWT 基底保留到 surface 删除。输出 RGBA 另限 256 MiB，完整解压 GFX 消息限 64 MiB。codec scratch、覆盖位图和组包缓冲按输入预算扩容后复用，不能把三项协议预算相加当作总进程内存上限。
+- 位图缓存遵循协议一基槽号：SMALL_CACHE 为 16 MiB / 4096 槽，其他 8.x 为 100 MiB / 25600 槽。每个槽单独分配，释放的缓冲按大小留作复用，使用中与空闲字节合计不超过预算，不做 LRU（10-23 更正：最初的单块 arena 在缓存满载时几乎每次放入都要整理全部 16 MiB）。覆盖扣除旧字节；空槽引用/淘汰、越界、超预算均终止连接。ResetGraphics 保留缓存和离屏 surface，通道关闭释放。
+- surface BGRA 独立限制 256 MiB；Progressive 按需分配，系数、sign/bit-position、context 及引用做保守计费，上限 128 MiB。context 删除只解除引用，sign 状态和 DWT 基底都保留到 surface 删除（10-23 更正：Windows 会在新 context 里 upgrade 已删除 context 的 tile）。输出 RGBA 另限 256 MiB，完整解压 GFX 消息限 64 MiB。codec scratch、覆盖位图和组包缓冲按输入预算扩容后复用，不能把三项协议预算相加当作总进程内存上限。
 - GraphicsStats 使用无分配的标量原子快照，显示 surface、cache、Progressive、output、codec、硬解状态及显式 retain 的原生缓冲。原生数量/字节数不包含 UI 的 retain 和 VT 私有引用帧/内存池；真实峰值仍需系统工具测量。
 
 ## 验证结果
@@ -79,12 +103,10 @@ git diff --check
 
 Go 自有稳态路径另有 AllocsPerRun 断言；RemoteFX / Progressive worker 的 runtime 初始化/调度可能使短基准出现少量摊销 B/op，不能把该数字解释为 codec 每帧分配。完整 VT 基准仍低于方案 ≤64 allocs / ≤2 KiB 的边界上限，且不是带 retain、混合合成、UI 的整条 RDP 管线。组包零分配不能推出整条管线零分配。
 
-## 仍需完成的验收及已知边界
+## 已知边界
 
-- 用户已有 Windows 机器，待按 [测试机配置步骤](rdp-windows-testing.md) 配置并提供连接地址、测试账号和证书指纹。尚未实测服务端是否选择 8.1 并发送 AVC420、Progressive 非零整帧、混合编码切换频率、1440p60 / 4K30、UI 延迟、GC CPU 占比或原生内存峰值。
-- 已提供 opt-in 的 `TestRealServerGraphics`。设置 MIRAGE_RDP_TEST_GFX=1、HOST、CERT，以及本地安全提供的 USER / DOMAIN / PASS；在 Windows 桌面播放视频。该测试只确认协议/原生硬解，使用消费水位测试 sink，不执行 GPU 绘制，不能替代 UI 性能验收。密码不要写入仓库、命令记录或报告。
-- 当前新许可流程不持久保存/复用 CAL；HWID 基于本机 hostname。旧服务端若省略许可证书、要求从标准 RDP Security Data 取 RSA key，会明确失败。本期需在目标 Server 配置验证新许可流程，不能声称所有 RDS 部署兼容。
-- RGBA 光标 API 无法表示 AND/XOR 的目标像素反色；当前保留透明区域，反色点近似为不透明 XOR 色。Windows 常见 alpha 光标有精确路径，反色光标仍需实机检查。
-- clipboard、音频、动态分辨率、显示器选择、持久图形缓存、10.x / AVC444 和 QoE 仍按后续分期处理。普通构建的 UI 入口只有在第 1 期真实会话及性能验收完成后才能放开；独立测试版只用于验收。
+- 当前新许可流程不持久保存/复用 CAL；HWID 基于本机 hostname。旧服务端若省略许可证书、要求从标准 RDP Security Data 取 RSA key，会明确失败。只在 Windows 11 专业版上验证过，不能声称所有 RDS 部署兼容。
+- RGBA 光标 API 无法表示 AND/XOR 的目标像素反色；当前保留透明区域，反色点近似为不透明 XOR 色。
+- 1440p60 / 4K30、端到端输入延迟、GC CPU 占比和原生内存峰值仍没有系统测量。`TestRealServerGraphics` 要求收到 AVC420，静止桌面上会超时；它只验证协议和硬解，不代表 UI 性能。
 
 协议参考：[MS-RDPEGFX](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/)、[MS-RDPELE](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpele/3d3f160a-3ab3-4dfb-ba4e-47c27cd79409)、[ITU-T H.264](https://www.itu.int/rec/T-REC-H.264)。像素/系数样例的具体出处见 `internal/rdp/testdata/README.md`。

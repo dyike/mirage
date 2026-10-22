@@ -2,7 +2,7 @@
 
 状态：设计稿，2026-10-21 修订。目标读者：实现 `internal/rdp` 的人。
 
-进度：第 0 期（共享帧缓存、会话接口化、视频组包缓冲复用）已交付，记录见 `docs/rdp-implementation.md`。RDP 协议栈本身属于第 1 期，尚未实现，`session.Dial` 对 RDP 仍返回 `ErrUnsupportedProtocol`；第 1 节的所有性能指标都要等第 1 期连上 Windows 实测，目前没有任何一项已验收。第 1 期验收前 UI 的 RDP 入口保持禁用。
+进度（2026-10-23）：第 0、1 期已交付并对 Windows 11 实机验证，RDP 在普通构建中默认可用；实测结论和与本方案不同的地方见 `docs/rdp-implementation.md`。下文是最初的设计，其中 5.1 "不通告 10.x" 的判断已被实测推翻：Windows 11 只对 10.x 客户端发 H.264，现已通告 10.x，收到 AVC444 时报明确错误。
 
 ## 1. 目标与边界
 

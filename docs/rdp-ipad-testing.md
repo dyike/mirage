@@ -1,10 +1,6 @@
 # iPad RDP 测试版
 
-可以开始真机试连。测试版名为 **Mirage RDP**，Bundle ID 为 `com.dyike.mirage.rdppreview`，与 Mirage 使用独立安装位置和数据。它尚未完成 Windows 图形互通及性能验收；启动成功不代表 RDP 会话已经通过验收。
-
-2026-10-21 已构建并通过签名验证，安装到已配对的 iPad Pro 11 英寸（iPad8,3，iPadOS 26.7.1）。系统返回启动成功，随后进程列表中测试版仍在运行。`go test -race ./...`、`go test -race -tags=rdp_preview ./internal/ui` 和测试版 UI 的 `go vet` 均通过；尚无该设备连接 Windows 的结果。
-
-2026-10-22 排查了连接超时：该 iPad 在界面运行时，Windows 会在 TLS 1.3 后的认证挑战阶段返回 TLS internal error；TLS 1.2 的同路径检查通过。测试版已改为固定 TLS 1.2，并保留失败阶段，仍需验证账号登录与桌面画面。Windows 端不需要关闭 NLA 或证书校验。
+普通构建已经包含 RDP，日常使用不需要测试版。测试版名为 **Mirage RDP**，Bundle ID 为 `com.dyike.mirage.rdppreview`，与 Mirage 分开安装、分开保存数据，用来装带调试功能的包，比如可以从 Mac 远程抓 profile 的 pprof 版本，而不影响正式安装。
 
 ## 试连步骤
 
@@ -14,11 +10,11 @@
 4. 选择 Save & Connect。首次连接会显示证书 SHA-256 指纹；与 Windows 上读取的 64 位指纹核对后，选择 Trust certificate。
 5. 先检查桌面显示、触摸指针、键盘输入、滚动和断开后重连；再打开视频或快速滚动窗口。若 Auto 花屏或报解码错误，可选 **No H.264** 再试，并分别记录结果。
 
-反馈请包含 Windows 版本、出错阶段、屏幕上的完整错误、是否看到桌面、Auto / No H.264 的差别。密码直接在 iPad 输入，不发到聊天里。RDP 剪贴板、音频和动态分辨率尚未实现。
+反馈请包含 Windows 版本、出错阶段、屏幕上的完整错误、是否看到桌面、Auto / No H.264 的差别。密码直接在 iPad 输入，不发到聊天里。
 
 ## 构建和安装
 
-需要当前仓库使用的 Go、Keel、完整 Xcode，以及允许上述 Bundle ID 和目标设备的开发证书、描述文件。最低 iOS / iPadOS 为 18.0。脚本复制源码到临时目录，只修改临时配置，并显式添加 `rdp_preview` 构建标签：
+需要当前仓库使用的 Go、Keel、完整 Xcode，以及允许上述 Bundle ID 和目标设备的开发证书、描述文件。最低 iOS / iPadOS 为 18.0。脚本复制源码到临时目录，只修改临时配置中的名称和 Bundle ID；`--tags pprof` 可加入额外的构建标签：
 
 ```sh
 python3 scripts/build-rdp-ios-preview.py \
@@ -26,7 +22,18 @@ python3 scripts/build-rdp-ios-preview.py \
   --provision '/绝对路径/开发描述文件.mobileprovision'
 ```
 
-输出为 `dist/rdp-preview/ios/mirage.ipa`。现有普通包不被覆盖，普通 `keel build` 仍禁用 RDP 连接。
+输出为 `dist/rdp-preview/ios/mirage.ipa`，不覆盖普通包。
+
+带 pprof 的包可以从 Mac 远程分析 iPad 上的 CPU 和内存。启动时用环境变量打开监听，`--` 之后的参数交给 App，让它启动后直接连接（密码同样通过环境变量传入）：
+
+```sh
+xcrun devicectl device process launch --device '你的设备UDID' --terminate-existing \
+  --environment-variables '{"MIRAGE_PPROF":"0.0.0.0:6060","MIRAGE_PASSWORD":"…"}' \
+  com.dyike.mirage.rdppreview -- -host 192.168.1.20 -user 用户名 -proto rdp -rdp-cert 指纹 -connect
+go tool pprof -http=: 'http://iPad的局域网IP:6060/debug/pprof/profile?seconds=20'
+```
+
+iPad 必须解锁并让 App 在前台，否则系统会挂起它。
 
 在已配对、已启用开发者模式的 iPad 上，可解压后用 Xcode 自带工具安装并启动：
 

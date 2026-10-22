@@ -78,6 +78,16 @@ func (t *transport) writeVirtualChannel(channels mcsChannels, channel uint16, da
 	if len(data) > 1600 {
 		return errChannel
 	}
+	return t.writeStaticChannel(channels, channel, data)
+}
+
+// writeStaticChannel fragments a message of any size into chunks of at
+// most 1600 bytes (the advertised VCChunkSize), holding the writer so the
+// chunks of one message are never interleaved with other writes.
+func (t *transport) writeStaticChannel(channels mcsChannels, channel uint16, data []byte) error {
+	if uint64(len(data)) > 0xffffffff {
+		return errChannel
+	}
 	t.writer.mu.Lock()
 	defer t.writer.mu.Unlock()
 	chunk := 1600
@@ -91,6 +101,9 @@ func (t *transport) writeVirtualChannel(channels mcsChannels, channel uint16, da
 	for first || len(data) > 0 {
 		n := min(len(data), chunk)
 		flags := uint32(0)
+		if channel != 0 && channel == channels.cliprdr {
+			flags |= 0x10 // CHANNEL_FLAG_SHOW_PROTOCOL, as the channel options declare
+		}
 		if first {
 			flags |= 1
 		}

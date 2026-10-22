@@ -24,13 +24,16 @@ type Config struct {
 	// prompt). Returning true explicitly trusts the SHA-256 leaf fingerprint.
 	OnCertificate func(ctx context.Context, fingerprint string) bool
 
-	FramebufferLock  sync.Locker
-	OnPixels         func(*frame.Framebuffer, image.Rectangle)
-	OnUpdate         func(*frame.Framebuffer, []image.Rectangle)
-	OnVideoFrame     func(video.Frame)
-	OnResize         func(int, int)
-	OnCursor         func(*image.RGBA, image.Point)
-	OnCutText        func(string)
+	FramebufferLock sync.Locker
+	OnPixels        func(*frame.Framebuffer, image.Rectangle)
+	OnUpdate        func(*frame.Framebuffer, []image.Rectangle)
+	OnVideoFrame    func(video.Frame)
+	OnResize        func(int, int)
+	OnCursor        func(*image.RGBA, image.Point)
+	OnCutText       func(string)
+	// Clipboard joins the cliprdr channel; OnCutText receives remote text
+	// and Client.CutText publishes local text.
+	Clipboard        bool
 	MaxPendingFrames int
 
 	// Reserved for a future RDP-aware trace/replay format. Dial rejects

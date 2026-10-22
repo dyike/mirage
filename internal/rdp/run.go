@@ -56,6 +56,7 @@ func Dial(ctx context.Context, address string, cfg Config) (*Client, error) {
 
 func newClient(tr *transport, cfg Config, channels mcsChannels, a *activation) *Client {
 	c := &Client{transport: tr, cfg: cfg, channels: channels, activation: a, static: staticChannel{limit: 1600}, dvc: dvcManager{limit: maxGFXMessage}}
+	c.clipboard.static.limit = maxClipboardMessage
 	onResize := cfg.OnResize
 	cfg.OnResize = func(w, h int) {
 		c.desktop.Store(uint64(uint32(w))<<32 | uint64(uint32(h)))
@@ -265,6 +266,11 @@ func (c *Client) channelData(channel uint16, data []byte) error {
 			return c.gfx.receive(e.data)
 		}
 		return nil
+	case c.channels.cliprdr:
+		if channel == 0 { // clipboard sharing is off
+			return &ProtocolError{"data received on an unjoined channel"}
+		}
+		return c.clipboardData(data)
 	default:
 		return &ProtocolError{"data received on an unjoined channel"}
 	}
@@ -470,9 +476,6 @@ func (c *Client) PointerEvent(buttons uint8, x, y int) error {
 func (c *Client) SmoothScroll() bool { return false }
 func (c *Client) Scroll(x, y int, dx, dy float64) error {
 	return errors.New("rdp: use discrete pointer wheel events")
-}
-func (c *Client) CutText(string) error {
-	return errors.New("rdp: clipboard channel is not implemented")
 }
 func (c *Client) ReceivedBytes() int64 { return c.received.Load() }
 func (c *Client) SetServerScale(float64) error {

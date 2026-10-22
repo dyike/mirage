@@ -39,7 +39,8 @@ func rdpConfig(p connection.Profile, password string, cb Callbacks) (rdp.Config,
 	size, scale := rdpDesktop(cb.DisplaySize, cb.DisplayScale)
 	return rdp.Config{Username: user, Domain: domain, Password: password, DesktopSize: size, DesktopScale: scale, AVC: p.Quality != connection.QualityClear, CertFingerprint: p.RDPCert, OnCertificate: cb.OnCertificate,
 		ConnectionDiagnostics: os.Getenv("MIRAGE_CONNECTION_DIAGNOSTICS") == "1",
-		FramebufferLock:       cb.FramebufferLock, OnPixels: cb.OnPixels, OnUpdate: cb.OnUpdate, OnVideoFrame: cb.OnVideoFrame, OnResize: cb.OnResize, OnCursor: cb.OnCursor}, nil
+		FramebufferLock:       cb.FramebufferLock, OnPixels: cb.OnPixels, OnUpdate: cb.OnUpdate, OnVideoFrame: cb.OnVideoFrame, OnResize: cb.OnResize, OnCursor: cb.OnCursor,
+		Clipboard: p.Clip, OnCutText: cb.OnCutText}, nil
 }
 
 // rdpDesktop requests a desktop at the viewport's native pixel size, with

@@ -39,8 +39,8 @@ func TestRDPPreviewQualityControls(t *testing.T) {
 	for _, n := range h.router.AppendSemantics(nil) {
 		visit(n)
 	}
-	if labels["No H.264"] != rdpPreviewEnabled || labels["Share clipboard"] {
-		t.Fatal("preview quality controls missing or unsupported clipboard exposed")
+	if labels["No H.264"] != rdpPreviewEnabled || labels["Share clipboard"] != rdpPreviewEnabled {
+		t.Fatal("preview quality and clipboard controls must follow the RDP gate")
 	}
 	if rdpPreviewEnabled {
 		h.click(t, "No H.264", semantic.Button)

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"image"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -89,6 +90,21 @@ func TestClientGCCCoreAndChannels(t *testing.T) {
 	}
 }
 
+func TestClientGCCRequestsClipboardChannel(t *testing.T) {
+	gcc, err := clientGCC(Config{Clipboard: true}, securityHybrid, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []byte{0x03, 0xc0, 32, 0, 2, 0, 0, 0}
+	want = append(want, "drdynvc\x00"...)
+	want = binary.LittleEndian.AppendUint32(want, 0x80000000)
+	want = append(want, "cliprdr\x00"...)
+	want = binary.LittleEndian.AppendUint32(want, 0x80a00000)
+	if !bytes.HasSuffix(gcc, want) {
+		t.Fatalf("network block %x", gcc[len(gcc)-32:])
+	}
+}
+
 const serverGCCGolden = "000500147c00012a14760a01010001c0004d63446e24010c0c000400080003000000020c0c000000000000000000030c0c00eb030100ec030000"
 
 const connectResponseGolden = "7f665d0a010002010030190201220201030201000201010201000201010202ffff020102043a" + serverGCCGolden
@@ -137,6 +153,14 @@ func TestServerGCC(t *testing.T) {
 	bad[21]++
 	if _, err := serverGCC(bad, false); err == nil {
 		t.Fatal("accepted wrong GCC block length")
+	}
+	// Two requested channels: drdynvc then cliprdr, with no padding.
+	two := unhex(strings.Replace(serverGCCGolden, "eb030100ec030000", "eb030200ec03ed03", 1))
+	if channels, err = serverGCC(two, false); err != nil || channels.drdynvc != 1004 || channels.cliprdr != 1005 {
+		t.Fatalf("two channels %+v, %v", channels, err)
+	}
+	if _, err = serverGCC(unhex(strings.Replace(serverGCCGolden, "eb030100ec030000", "eb030200ec03eb03", 1)), false); err == nil {
+		t.Fatal("accepted cliprdr on the I/O channel")
 	}
 }
 

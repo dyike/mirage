@@ -15,6 +15,7 @@ var errMCS = &ProtocolError{"invalid MCS or GCC connection response"}
 
 type mcsChannels struct {
 	user, io, drdynvc, message uint16
+	cliprdr                    uint16 // zero when clipboard sharing is off
 	maxPDU                     uint32
 }
 
@@ -88,9 +89,17 @@ func clientGCC(cfg Config, selected securityProtocol, extended bool) ([]byte, er
 	le.PutUint32(core[226:], 100)
 	blocks := gccBlock(nil, 0xc001, core)
 	blocks = gccBlock(blocks, 0xc002, make([]byte, 8)) // TLS: no Standard RDP encryption
-	network := le.AppendUint32(nil, 1)
+	channelCount := uint32(1)
+	if cfg.Clipboard {
+		channelCount = 2
+	}
+	network := le.AppendUint32(nil, channelCount)
 	network = append(network, 'd', 'r', 'd', 'y', 'n', 'v', 'c', 0)
 	network = le.AppendUint32(network, 0x80000000) // initialized, no MPPC bulk compression
+	if cfg.Clipboard {
+		network = append(network, 'c', 'l', 'i', 'p', 'r', 'd', 'r', 0)
+		network = le.AppendUint32(network, 0x80a00000) // initialized, compress RDP, show protocol
+	}
 	blocks = gccBlock(blocks, 0xc003, network)
 	if extended {
 		blocks = gccBlock(blocks, 0xc006, make([]byte, 4))
@@ -171,10 +180,15 @@ func serverGCC(data []byte, extended bool) (mcsChannels, error) {
 				return mcsChannels{}, errStandardSecurity
 			}
 		case 0x0c03:
-			if len(block) != 8 || binary.LittleEndian.Uint16(block[2:]) != 1 {
+			// One ID (drdynvc, then 2 pad bytes) or two (drdynvc, cliprdr).
+			count := binary.LittleEndian.Uint16(block[2:])
+			if len(block) != 8 || count != 1 && count != 2 {
 				return mcsChannels{}, errMCS
 			}
 			channels.io, channels.drdynvc = binary.LittleEndian.Uint16(block), binary.LittleEndian.Uint16(block[4:])
+			if count == 2 {
+				channels.cliprdr = binary.LittleEndian.Uint16(block[6:])
+			}
 		case 0x0c04:
 			if !extended || len(block) != 2 {
 				return mcsChannels{}, errMCS
@@ -183,7 +197,8 @@ func serverGCC(data []byte, extended bool) (mcsChannels, error) {
 		}
 	}
 	if !seen[0x0c01] || !seen[0x0c02] || !seen[0x0c03] || channels.io < 1001 || channels.drdynvc < 1001 || channels.io == channels.drdynvc ||
-		(channels.message != 0 && (channels.message < 1001 || channels.message == channels.io || channels.message == channels.drdynvc)) {
+		(channels.message != 0 && (channels.message < 1001 || channels.message == channels.io || channels.message == channels.drdynvc)) ||
+		(channels.cliprdr != 0 && (channels.cliprdr < 1001 || channels.cliprdr == channels.io || channels.cliprdr == channels.drdynvc || channels.cliprdr == channels.message)) {
 		return mcsChannels{}, errMCS
 	}
 	return channels, nil
@@ -291,6 +306,9 @@ func (t *transport) connectMCS(ctx context.Context, cfg Config) (result mcsChann
 	if err != nil {
 		return mcsChannels{}, err
 	}
+	if channels.cliprdr != 0 && !cfg.Clipboard {
+		return mcsChannels{}, &ProtocolError{"server assigned an unrequested static channel"}
+	}
 	if err := t.writeMCSPDU([]byte{4, 1, 0, 1, 0}); err != nil {
 		return mcsChannels{}, err
 	}
@@ -310,10 +328,10 @@ func (t *transport) connectMCS(ctx context.Context, cfg Config) (result mcsChann
 		return mcsChannels{}, errMCS
 	}
 	channels.user = uint16(userOffset + 1001)
-	if channels.user == channels.io || channels.user == channels.drdynvc || channels.user == channels.message {
+	if channels.user == channels.io || channels.user == channels.drdynvc || channels.user == channels.message || channels.user == channels.cliprdr {
 		return mcsChannels{}, errMCS
 	}
-	for _, channel := range []uint16{channels.user, channels.io, channels.drdynvc, channels.message} {
+	for _, channel := range []uint16{channels.user, channels.io, channels.drdynvc, channels.message, channels.cliprdr} {
 		if channel == 0 {
 			continue
 		}

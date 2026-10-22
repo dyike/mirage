@@ -26,6 +26,7 @@ type Client struct {
 	dvc             dvcManager
 	sender          dvcSender
 	display         displayControl
+	clipboard       clipboardChannel
 	controlQueue    [64][1600]byte
 	controlSizes    [64]uint16
 	controlCount    int
@@ -110,6 +111,10 @@ func (c *Client) cleanupOwned() {
 	c.display.mu.Lock()
 	c.display.open, c.display.ready, c.display.pending = false, false, false
 	c.display.mu.Unlock()
+	c.clipboard.mu.Lock()
+	c.clipboard.static = staticChannel{}
+	c.clipboard.ready, c.clipboard.local, c.clipboard.hasLocal = false, "", false
+	c.clipboard.mu.Unlock()
 	c.fast = fastOutput{}
 	clear(c.controlQueue[:])
 	clear(c.controlSizes[:])

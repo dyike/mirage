@@ -95,9 +95,7 @@ func (e *editor) Render(cx *el.Context) el.Element {
 		if e.c.Proto == connection.ProtocolMac && e.c.Quality == connection.QualityAuto {
 			rows = append(rows, el.Div().P(16).Child(videoPresetPicker("ed-video-", e.c.VideoPreset, false, false, func(value string) { e.c.VideoPreset = value })))
 		}
-		if e.c.Proto != connection.ProtocolRDP {
-			rows = append(rows, e.row("Share clipboard", e.clip.Render(cx)))
-		}
+		rows = append(rows, e.row("Share clipboard", e.clip.Render(cx)))
 		body.Child(e.group("Display", rows...))
 	}
 	body.Child(e.group("Keyboard", e.inputSwitch()))

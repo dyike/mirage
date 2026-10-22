@@ -26,6 +26,9 @@ func TestRDPConfigUserQualityAndPin(t *testing.T) {
 	if !cfg.AVC {
 		t.Fatal("auto disabled AVC")
 	}
+	if cfg, _ = rdpConfig(connection.Profile{Clip: true}, "", Callbacks{OnCutText: func(string) {}}); !cfg.Clipboard || cfg.OnCutText == nil {
+		t.Fatal("clipboard sharing not passed to RDP")
+	}
 }
 
 func TestRDPDesktopFollowsDisplay(t *testing.T) {

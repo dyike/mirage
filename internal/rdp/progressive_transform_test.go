@@ -43,7 +43,7 @@ func TestProgressiveSRLSpecSignsAndMaximumMagnitude(t *testing.T) {
 
 func TestProgressiveOddDWTAndExtrapolatedEdge(t *testing.T) {
 	var out [5]int32
-	progressiveLine(out[:], 1, []int32{10, 20, 30}, []int32{2, 4}, 1, 3, 2, 5)
+	progressiveLine(out[:], []int32{10, 20, 30}, []int32{2, 4}, 3, 2, 5)
 	if !slices.Equal(out[:], []int32{8, 16, 17, 29, 26}) {
 		t.Fatal("odd 5/3 line", out)
 	}
@@ -64,7 +64,7 @@ func TestProgressiveOddDWTAndExtrapolatedEdge(t *testing.T) {
 	low[32] = 20
 	var edge [65]int32
 	edge[64] = 999
-	progressiveLine(edge[:64], 1, low, high, 1, 33, 31, 64)
+	progressiveLine(edge[:64], low, high, 33, 31, 64)
 	if edge[63] != 10 || edge[64] != 999 {
 		t.Fatal("extrapolated boundary", edge[63:])
 	}
@@ -176,4 +176,16 @@ func FuzzProgressiveSRL(f *testing.F) {
 			}
 		}
 	})
+}
+
+func BenchmarkProgressiveInverseDWT(b *testing.B) {
+	var coeff, scratch, work [4096]int32
+	for i := range coeff {
+		coeff[i] = int32(i*7919%511) - 255
+	}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		work = coeff
+		progressiveInverseDWT(work[:], scratch[:])
+	}
 }

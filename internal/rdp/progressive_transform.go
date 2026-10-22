@@ -61,39 +61,46 @@ func (d *srlDecoder) next(nBits int) (int32, error) {
 
 // The reduced DWT has odd low-frequency lengths. Mirror the final high
 // sample; at the outer 64-pixel level, the omitted 32nd high sample is zero.
-func progressiveEven(low, high []int32, ss, n, highCount, i int) int32 {
+func progressiveEven(low, high []int32, n, highCount, i int) int32 {
 	prev, cur := max(0, i-1), min(i, n-2)
 	a, b := int32(0), int32(0)
 	if prev < highCount {
-		a = high[prev*ss]
+		a = high[prev]
 	}
 	if cur < highCount {
-		b = high[cur*ss]
+		b = high[cur]
 	}
-	return low[i*ss] - ((a + b + 1) >> 1)
+	return low[i] - ((a + b + 1) >> 1)
 }
 
-func progressiveLine(dst []int32, ds int, low, high []int32, ss, n, highCount, out int) {
+// progressiveLine inverts one contiguous row: n low-pass and highCount
+// high-pass inputs give out samples.
+func progressiveLine(dst, low, high []int32, n, highCount, out int) {
 	// Each even sample feeds two odd ones: compute the evens once.
 	var even [33]int32
 	evens := out/2 + 1
 	// Interior samples have both neighbours in range (prev=i-1, cur=i).
 	interior := min(evens, highCount, n-1)
-	even[0] = progressiveEven(low, high, ss, n, highCount, 0)
-	for i := 1; i < interior; i++ {
-		even[i] = low[i*ss] - ((high[(i-1)*ss] + high[i*ss] + 1) >> 1)
+	even[0] = progressiveEven(low, high, n, highCount, 0)
+	if interior > 1 {
+		l, hp, hc := low[1:interior], high[:interior-1], high[1:interior]
+		for i := range l {
+			even[i+1] = l[i] - ((hp[i] + hc[i] + 1) >> 1)
+		}
 	}
 	for i := max(1, interior); i < evens; i++ {
-		even[i] = progressiveEven(low, high, ss, n, highCount, i)
+		even[i] = progressiveEven(low, high, n, highCount, i)
 	}
-	for i := 0; 2*i < out; i++ {
-		dst[2*i*ds] = even[i]
+	dst = dst[:out]
+	odds := min(out/2, highCount)
+	for i := 0; i < odds; i++ {
+		dst[2*i] = even[i]
+		dst[2*i+1] = 2*high[i] + ((even[i] + even[i+1]) >> 1)
+	}
+	for i := odds; 2*i < out; i++ {
+		dst[2*i] = even[i]
 		if 2*i+1 < out {
-			h := int32(0)
-			if i < highCount {
-				h = high[i*ss]
-			}
-			dst[(2*i+1)*ds] = 2*h + ((even[i] + even[i+1]) >> 1)
+			dst[2*i+1] = (even[i] + even[i+1]) >> 1
 		}
 	}
 }
@@ -105,14 +112,68 @@ func progressiveInverseDWT(coeff, scratch []int32) {
 		n, h, out, at := level.n, level.high, level.out, level.at
 		hl, lh, hh, ll := coeff[at:at+n*h], coeff[at+n*h:at+2*n*h], coeff[at+2*n*h:at+2*n*h+h*h], coeff[at+2*n*h+h*h:at+2*n*h+h*h+n*n]
 		for y := 0; y < n; y++ {
-			progressiveLine(scratch[y*out:], 1, ll[y*n:], hl[y*h:], 1, n, h, out)
+			progressiveLine(scratch[y*out:], ll[y*n:], hl[y*h:], n, h, out)
 		}
 		for y := 0; y < h; y++ {
-			progressiveLine(scratch[n*out+y*out:], 1, lh[y*n:], hh[y*h:], 1, n, h, out)
+			progressiveLine(scratch[n*out+y*out:], lh[y*n:], hh[y*h:], n, h, out)
 		}
-		for x := 0; x < out; x++ {
-			progressiveLine(coeff[at+x:], out, scratch[x:], scratch[n*out+x:], out, n, h, out)
+		progressiveColumns(coeff[at:at+out*out], scratch[:n*out], scratch[n*out:(n+h)*out], n, h, out)
+	}
+}
+
+// progressiveColumns is progressiveLine applied to every column at once:
+// the same lifting, row by row, so the inner loops run over contiguous
+// memory without branches. Rows of low are the n low-pass inputs, rows of
+// high the h high-pass inputs; dst receives out rows, each out wide.
+func progressiveColumns(dst, low, high []int32, n, h, out int) {
+	var bufA, bufB [64]int32
+	// row returns high-pass row k, or nil past the last one (taken as 0).
+	row := func(k int) []int32 {
+		if k < h {
+			return high[k*out : k*out+out]
 		}
+		return nil
+	}
+	even := func(e []int32, i int) {
+		l := low[i*out : i*out+out]
+		a, b := row(max(0, i-1)), row(min(i, n-2))
+		switch {
+		case a != nil && b != nil:
+			for x := range e {
+				e[x] = l[x] - ((a[x] + b[x] + 1) >> 1)
+			}
+		case a != nil || b != nil:
+			if a == nil {
+				a = b
+			}
+			for x := range e {
+				e[x] = l[x] - ((a[x] + 1) >> 1)
+			}
+		default:
+			for x := range e {
+				e[x] = l[x] - (1 >> 1)
+			}
+		}
+	}
+	cur, next := bufA[:out], bufB[:out]
+	even(cur, 0)
+	for i := 0; 2*i < out; i++ {
+		copy(dst[2*i*out:2*i*out+out], cur)
+		if 2*i+1 >= out {
+			break
+		}
+		even(next, i+1)
+		d := dst[(2*i+1)*out : (2*i+1)*out+out]
+		if hr := row(i); hr != nil {
+			for x := range d {
+				d[x] = 2*hr[x] + ((cur[x] + next[x]) >> 1)
+			}
+		} else {
+			for x := range d {
+				d[x] = (cur[x] + next[x]) >> 1
+			}
+		}
+		cur, next = next, cur
 	}
 }
 

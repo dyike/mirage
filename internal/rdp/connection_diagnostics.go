@@ -118,6 +118,11 @@ func (p *connectionProgress) log(status string, err error) {
 			detail = fmt.Sprintf("%q", protocol.Reason)
 		} else if errors.As(err, &server) {
 			detail = fmt.Sprintf("server_error=%#x", server.Code)
+		} else if err != nil && network == nil {
+			// Errors raised by this client (rdp:, video:, nla:) are fixed
+			// text plus numbers; network errors, which name addresses, are
+			// only classified above.
+			detail = fmt.Sprintf("type=%T %q", innermost(err), err.Error())
 		} else if err != nil {
 			detail = fmt.Sprintf("type=%T", innermost(err))
 		}

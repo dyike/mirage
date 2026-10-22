@@ -97,8 +97,10 @@ type screen struct {
 	// Touch input and the on-screen keyboard (touch.go).
 	mode            pointerMode
 	touch           touchState
-	keyboard        bool // the on-screen keyboard should be up
-	kbdPending      bool // keyboard state changed; applied in Layout
+	glide           momentum // two-finger flick still scrolling
+	localMomentum   bool     // RDP: the remote has no momentum of its own
+	keyboard        bool     // the on-screen keyboard should be up
+	kbdPending      bool     // keyboard state changed; applied in Layout
 	refocusing      bool
 	textEvents      bool
 	focused         bool
@@ -349,6 +351,7 @@ func (s *screen) Layout(gtx core.C) core.D {
 		pointer.CursorCrosshair.Add(gtx.Ops)
 	}
 	s.handleInput(gtx)
+	s.glideTick(gtx)
 	s.selectionTick(gtx)
 	s.applyKeyboard(gtx)
 	if s.keyboardCapture != nil && gtx.Source.Enabled() {

@@ -182,7 +182,8 @@ func (a *App) dial(c connection.Profile, password string) {
 	s := &sessionView{a: a, conn: c, password: password, screen: scr, cancel: cancel, connecting: true, started: time.Now(), rateAt: time.Now(), hideBar: true, barEdge: toolbarRight, showInfo: os.Getenv("MIRAGE_DIAGNOSTICS") == "1"}
 	a.sess = s
 	if c.Proto == connection.ProtocolRDP {
-		scr.upscale = true // the desktop is sized to this view
+		scr.upscale = true       // the desktop is sized to this view
+		scr.localMomentum = true // Windows wheel events carry no inertia
 		scr.onCanvas = s.remoteCanvas
 	}
 	callbacks := session.Callbacks{

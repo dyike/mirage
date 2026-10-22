@@ -57,13 +57,13 @@ func TestRealServerGraphics(t *testing.T) {
 			done <- err
 			t.Fatal("graphics session disconnected", err)
 		case <-timer.C:
-			t.Fatalf("no GFX 8.1 AVC420 within 30s; run video on the Windows desktop; graphics=%+v CPU=%d native=%d", c.GraphicsStats(), cpu.Load(), native.Load())
+			t.Fatalf("no AVC420 within 30s; run video on the Windows desktop; graphics=%+v CPU=%d native=%d", c.GraphicsStats(), cpu.Load(), native.Load())
 		case <-ticker.C:
 			// Test sink consumes completed submissions; this is not a GPU
 			// presentation fence and cannot establish UI performance.
 			c.FramesPresented(c.SubmittedFrames())
 			g := c.GraphicsStats()
-			if g.Version == gfxVersion81 && g.CodecMask&(1<<gfxCodecAVC420) != 0 && g.HardwareDecoders > 0 && cpu.Load()+native.Load() >= 10 {
+			if g.Version >= gfxVersion81 && g.CodecMask&(1<<gfxCodecAVC420) != 0 && g.HardwareDecoders > 0 && cpu.Load()+native.Load() >= 10 {
 				t.Logf("Windows protocol/native acceptance: graphics=%+v frames=%+v CPU callbacks=%d native callbacks=%d", g, c.FrameStats(), cpu.Load(), native.Load())
 				return
 			}

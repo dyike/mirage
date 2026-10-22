@@ -3,50 +3,81 @@ package rdp
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"strings"
 	"testing"
 )
 
-func TestGFX81And80CapabilitiesGolden(t *testing.T) {
+// gfxConfirmBody is the CAPS_CONFIRM body for advertised capability set i.
+func gfxConfirmBody(wire []byte, i int) []byte { return bytes.Clone(wire[10+12*i : 22+12*i]) }
+
+func TestGFXCapabilitiesGolden(t *testing.T) {
+	want := "12000000520000000600" +
+		"04000800" + "04000000" + "02000000" + // 8.0: SMALL_CACHE
+		"05010800" + "04000000" + "%02x000000" + // 8.1: SMALL_CACHE, AVC420 when enabled
+		"02000a00" + "04000000" + "%02x000000" + // 10.0, 10.2, 10.4: AVC_DISABLED unless enabled
+		"00020a00" + "04000000" + "%02x000000" +
+		"00040a00" + "04000000" + "%02x000000" +
+		"01070a00" + "04000000" + "%02x000000" // 10.7 adds SCALEDMAP_DISABLE
 	for _, avc := range []bool{false, true} {
-		wire := appendGFXCapabilities(nil, avc)
-		want := unhex("12000000220000000200050108000400000002000000040008000400000002000000")
+		f81, f10 := 0x02, 0x22
 		if avc {
-			want[18] = 0x12
+			f81, f10 = 0x12, 0x02
 		}
-		if !bytes.Equal(wire, want) {
-			t.Fatalf("GFX caps avc=%v: %x, want %x", avc, wire, want)
+		wire := appendGFXCapabilities(nil, avc)
+		if exp := unhex(fmt.Sprintf(want, f81, f10, f10, f10, f10|0x80)); !bytes.Equal(wire, exp) {
+			t.Fatalf("GFX caps avc=%v: %x, want %x", avc, wire, exp)
 		}
-		g := gfxNegotiation{avc: avc}
-		if err := g.confirm(wire[10:22]); err != nil {
-			t.Fatal(err)
-		}
-		if g.version != gfxVersion81 || g.flags&1 != 0 {
-			t.Fatal("wrong GFX version/THINCLIENT")
-		}
-		for _, codec := range []uint16{0, 3, 8, 9, 0xa, 0xc} {
-			if err := g.codecAllowed(codec); err != nil {
-				t.Fatal(err)
+		for i, set := range gfxCapSets(avc) {
+			g := gfxNegotiation{avc: avc}
+			if err := g.confirm(gfxConfirmBody(wire, i)); err != nil || g.version != set[0] {
+				t.Fatalf("confirm %#x: %v", set[0], err)
+			}
+			for _, codec := range []uint16{0, 3, 8, 9, 0xa, 0xc} {
+				if err := g.codecAllowed(codec); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := g.codecAllowed(gfxCodecAVC420); (err == nil) != (avc && i > 0) {
+				t.Fatalf("AVC420 under %#x avc=%v: %v", set[0], avc, err)
+			}
+			for _, codec := range []uint16{gfxCodecAVC444, gfxCodecAVC444v2} {
+				if err := g.codecAllowed(codec); err == nil || !strings.Contains(err.Error(), "AVC444") {
+					t.Fatalf("AVC444 codec %#x: %v", codec, err)
+				}
+			}
+			for _, codec := range []uint16{0xb0, 0xff} {
+				if err := g.codecAllowed(codec); err == nil || !strings.Contains(err.Error(), "unnegotiated") {
+					t.Fatalf("accepted codec %#x", codec)
+				}
+			}
+			if err := g.confirm(gfxConfirmBody(wire, i)); err == nil {
+				t.Fatal("duplicate CAPS_CONFIRM accepted")
 			}
 		}
-		if err := g.codecAllowed(0xb); (err == nil) != avc {
-			t.Fatal("AVC420 flag ignored")
-		}
-		for _, codec := range []uint16{0xe, 0xf, 0xb0, 0xff} {
-			if err := g.codecAllowed(codec); err == nil || !strings.Contains(err.Error(), "unnegotiated") {
-				t.Fatalf("accepted codec %#x", codec)
-			}
-		}
-		if err := g.confirm(wire[10:22]); err == nil {
-			t.Fatal("duplicate CAPS_CONFIRM accepted")
-		}
-		g = gfxNegotiation{avc: avc}
-		if err := g.confirm(wire[22:]); err != nil {
+	}
+}
+
+// A server without H.264 turns AVC off, which the client then honours.
+func TestGFXServerDisablesAVC(t *testing.T) {
+	wire := appendGFXCapabilities(nil, true)
+	for i, flags := range map[int]uint32{1: gfxSmallCache, 2: gfxSmallCache | gfxAVCDisabled, 5: gfxSmallCache | gfxScaledMapDisable | gfxAVCDisabled} {
+		body := gfxConfirmBody(wire, i)
+		binary.LittleEndian.PutUint32(body[8:], flags)
+		g := gfxNegotiation{avc: true}
+		if err := g.confirm(body); err != nil {
 			t.Fatal(err)
 		}
-		if err := g.codecAllowed(0xb); err == nil {
-			t.Fatal("AVC420 allowed under 8.0")
+		if g.codecAllowed(gfxCodecAVC420) == nil || g.codecAllowed(gfxCodecPlanar) != nil {
+			t.Fatalf("set %d with flags %#x", i, flags)
 		}
+	}
+	// The server may not enable AVC that the client disabled.
+	off := appendGFXCapabilities(nil, false)
+	body := gfxConfirmBody(off, 5)
+	binary.LittleEndian.PutUint32(body[8:], gfxSmallCache|gfxScaledMapDisable)
+	if err := (&gfxNegotiation{}).confirm(body); err == nil {
+		t.Fatal("server enabled disabled AVC")
 	}
 }
 
@@ -64,7 +95,7 @@ func TestGFXRejectsMalformedHeadersVersionsAndFlags(t *testing.T) {
 			t.Fatal("accepted nonzero flags or bad length")
 		}
 	}
-	for _, version := range []uint32{0x80000, 0xa0002, 0xa0100, 0xa0200, 0xa0701} {
+	for _, version := range []uint32{0x80000, 0xa0100, 0xa0301, 0xa0502, 0xa0600} {
 		body := bytes.Clone(wire[10:22])
 		binary.LittleEndian.PutUint32(body, version)
 		g := gfxNegotiation{avc: true}
@@ -79,19 +110,6 @@ func TestGFXRejectsMalformedHeadersVersionsAndFlags(t *testing.T) {
 		if err := g.confirm(body); err == nil {
 			t.Fatalf("accepted changed flags %#x", flags)
 		}
-	}
-	// Windows without H.264 enabled confirms 8.1 with only SMALL_CACHE.
-	body := bytes.Clone(wire[10:22])
-	binary.LittleEndian.PutUint32(body[8:], gfxSmallCache)
-	noAVC := gfxNegotiation{avc: true}
-	if err := noAVC.confirm(body); err != nil {
-		t.Fatal(err)
-	}
-	if err := noAVC.codecAllowed(gfxCodecAVC420); err == nil {
-		t.Fatal("AVC420 allowed after the server cleared it")
-	}
-	if err := noAVC.codecAllowed(gfxCodecPlanar); err != nil {
-		t.Fatal(err)
 	}
 	var g gfxNegotiation
 	if err := g.codecAllowed(0); err == nil {

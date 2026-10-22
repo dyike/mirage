@@ -270,7 +270,7 @@ func (c *Client) channelData(channel uint16, data []byte) error {
 			return c.audioMessage(&c.soundDVC, e.data, c.sendSoundDVC)
 		case dvcOpened:
 			c.gfxID.Store(uint64(e.id) + 1)
-			var caps [34]byte
+			var caps [gfxCapsSize]byte
 			return c.sender.send(e.id, appendGFXCapabilities(caps[:0], c.cfg.AVC), c.emitDVC)
 		case dvcMessage:
 			return c.gfx.receive(e.data)

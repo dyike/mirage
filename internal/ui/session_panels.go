@@ -35,10 +35,15 @@ func (s *sessionView) connectionInfo(cx *el.Context) el.Element {
 		height -= s.keyBarHeight()
 	}
 	stream := "RFB"
-	if s.screen.video {
-		stream = "VideoToolbox (codec pending)"
+	videoActive := s.screen.video || s.media.State == "Video active" && s.media.Fallback == ""
+	backend := s.media.Video.Backend
+	if backend == "" {
+		backend = "Video decoder"
+	}
+	if videoActive {
+		stream = backend + " (codec pending)"
 		if s.media.Video.Codec != "" {
-			stream = "VideoToolbox / " + s.media.Video.Codec
+			stream = backend + " / " + s.media.Video.Codec
 		}
 		if b := s.media.MaxBitrate; b > 0 {
 			stream += fmt.Sprintf(" · up to %.1f Mbit/s", float64(b)/1e6)
@@ -67,20 +72,22 @@ func (s *sessionView) connectionInfo(cx *el.Context) el.Element {
 		row("Stream", stream),
 		s.helpButton(cx),
 	)
-	if os.Getenv("MIRAGE_DIAGNOSTICS") == "1" {
-		d := s.media
+	if videoActive {
 		hardware := "Unknown (awaiting decoder query)"
-		if !s.screen.video {
-			hardware = "Not applicable (RFB)"
-		}
-		if s.screen.video && d.Video.HardwareKnown {
+		if s.media.Video.HardwareKnown {
 			hardware = "No — software decoder"
-			if d.Video.Hardware {
-				hardware = "Yes — confirmed by VideoToolbox"
+			if s.media.Video.Hardware {
+				hardware = "Yes — confirmed by " + backend
 			}
 		}
+		card.Child(row("Hardware decode", hardware))
+		if s.media.Video.Name != "" {
+			card.Child(row("Decoder", s.media.Video.Name))
+		}
+	}
+	if os.Getenv("MIRAGE_DIAGNOSTICS") == "1" {
+		d := s.media
 		card.Child(el.Div().H(el.Dp(1)).Bg(theme.RGB(0x34363B)),
-			row("Hardware decode", hardware),
 			row("Video frames / packets / bad", fmt.Sprintf("%d / %d / %d", d.VideoUnits, d.VideoPackets, d.VideoBad)),
 			row("Media state", d.State),
 			row("Audio stream", fmt.Sprintf("%s (port %d)", d.AudioState, d.AudioPort)),

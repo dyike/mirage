@@ -138,6 +138,7 @@ func (c *Client) openVideo(m *mediaState) error {
 		dec       *video.Decoder
 		lastAsk   time.Time
 		decodeErr int
+		submitted int64
 	)
 	askKeyframe := func() {
 		if time.Since(lastAsk) >= 250*time.Millisecond {
@@ -155,7 +156,15 @@ func (c *Client) openVideo(m *mediaState) error {
 			default:
 				return
 			}
-			d, err := video.NewDecoder(codec, c.showFrame)
+			d, err := video.NewDecoder(codec, func(f video.Frame) {
+				c.showFrame(f)
+				leg.arrived.Store(true)
+				if n := m.units.Add(1); n <= 3 {
+					c.updateMediaDiagnostics(func(d *MediaDiagnostics) {
+						d.State, d.VideoUnits = "Video active", n
+					})
+				}
+			})
 			if err != nil {
 				c.trace("media decoder: %v", err)
 				c.updateMediaDiagnostics(func(d *MediaDiagnostics) { d.VideoError = err.Error() })
@@ -188,14 +197,14 @@ func (c *Client) openVideo(m *mediaState) error {
 			return
 		}
 		asm.synced = true
-		leg.arrived.Store(true)
-		if n := m.units.Add(1); n <= 3 {
+		submitted++
+		if n := submitted; n <= 3 {
 			status := dec.Status()
-			c.updateMediaDiagnostics(func(d *MediaDiagnostics) { d.Video = status; d.State = "Video active" })
-			c.trace("media decoded access unit %d (%d NAL units)", n, len(au))
+			c.updateMediaDiagnostics(func(d *MediaDiagnostics) { d.Video = status })
+			c.trace("media submitted access unit %d (%d NAL units)", n, len(au))
 		}
 		// Parameter sets may reconfigure the decoder later in the session.
-		if m.units.Load()%120 == 0 {
+		if submitted%120 == 0 {
 			status := dec.Status()
 			c.updateMediaDiagnostics(func(d *MediaDiagnostics) { d.Video = status })
 		}

@@ -1,5 +1,5 @@
 // Package video decodes H.264 and HEVC access units with the platform's
-// hardware decoder (VideoToolbox on Apple devices), for macOS Screen
+// hardware decoder (VideoToolbox on Apple devices, MediaCodec on Android), for macOS Screen
 // Sharing's high-performance mode and RDP's H.264 graphics.
 package video
 
@@ -40,6 +40,8 @@ var ErrUnsupported = errors.New("video: no hardware decoder on this platform")
 // hardware state. Codec names or IOSurface output alone do not prove hardware use.
 type DecoderStatus struct {
 	Codec         string
+	Backend       string
+	Name          string
 	HardwareKnown bool
 	Hardware      bool
 	Error         string

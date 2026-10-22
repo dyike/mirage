@@ -97,12 +97,18 @@ func (w *appWindow) keepRemoteKeyboard(gtx core.C) {
 	}
 	a := w.app
 	s := a.sess
-	keep := s != nil && !s.connecting && s.screen.textEvents && s.screen.keyboard &&
+	keep := s != nil && !s.connecting && s.screen.keyboard &&
 		a.editor == nil && a.prompt == nil && a.settings == nil && a.deleting == nil
-	if a.softwareKeyboardActive != keep {
-		a.softwareKeyboardActive = keep
+	if window := core.CurrentWindow(); window != nil && !window.Focused() {
+		keep = false
+	}
+	// Focus belongs to the expanded key dock on every platform. The native
+	// composition policy is only needed for software text input.
+	software := keep && s.screen.textEvents
+	if a.softwareKeyboardActive != software {
+		a.softwareKeyboardActive = software
 		if a.softwareKeyboard != nil {
-			a.softwareKeyboard(keep)
+			a.softwareKeyboard(software)
 		}
 	}
 	if keep && (pressed || !gtx.Source.Focused(s.screen)) {

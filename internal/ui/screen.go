@@ -98,8 +98,8 @@ type screen struct {
 	keyboardCapture func(bool)
 	latch           map[uint32]bool
 
-	// Keep the iPad desktop at its original scale when UIKit reduces the
-	// visible area for the keyboard. Only the vertical viewport scrolls.
+	// Keep the desktop at its original scale while the software keyboard or
+	// extra key rows cover it; local panning reveals obscured content.
 	keyboardPanning   bool
 	keyboardView      image.Point
 	keyboardVisible   image.Point
@@ -129,7 +129,7 @@ type tileImage struct {
 // newScreen makes a screen; connect it to a client with attach before Run.
 func newScreen() *screen {
 	mobile := runtime.GOOS == "ios" || runtime.GOOS == "android"
-	s := &screen{clipboard: true, textEvents: mobile, touchPointer: mobile, keyboardPanning: runtime.GOOS == "ios"}
+	s := &screen{clipboard: true, textEvents: mobile, touchPointer: mobile, keyboardPanning: true, viewMode: displayFill}
 	s.surfOp = paint.NewSurfaceOp(&s.surf)
 	return s
 }
@@ -288,8 +288,8 @@ func (s *screen) remoteClipboard(text string) {
 	s.clipOut = &text
 }
 
-// Layout draws the framebuffer fitted into the available space (never
-// enlarged, so a small remote screen stays sharp) and handles input.
+// Layout draws the framebuffer with the selected viewport transform and
+// handles input. New sessions fill the viewport; Fit remains available in Zoom.
 func (s *screen) Layout(gtx core.C) core.D {
 	size := gtx.Constraints.Max
 	s.transform(size)
@@ -312,7 +312,9 @@ func (s *screen) Layout(gtx core.C) core.D {
 	s.selectionTick(gtx)
 	s.applyKeyboard(gtx)
 	if s.keyboardCapture != nil && gtx.Source.Enabled() {
-		s.keyboardCapture(!s.textEvents && (s.focused || s.refocusing))
+		window := core.CurrentWindow()
+		active := window == nil || window.Focused()
+		s.keyboardCapture(active && !s.textEvents && (s.focused || s.refocusing))
 	}
 	s.draw(gtx)
 	s.drawCursor(gtx)

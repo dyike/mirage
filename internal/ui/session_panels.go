@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/dyike/keel/gio/f32"
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/keel/ui/theme"
 
@@ -12,7 +13,7 @@ import (
 
 // Connection details live independently of the movable toolbar. Expanding or
 // collapsing this local HUD must not dismiss an active software keyboard.
-func (s *sessionView) connectionInfo(cx *el.Context) el.Element {
+func (s *sessionView) connectionInfo(cx *el.Context, bar toolbarBox) el.Element {
 	name, ic := "Show connection information", "info"
 	if s.showInfo {
 		name, ic = "Hide connection information", "close"
@@ -26,14 +27,11 @@ func (s *sessionView) connectionInfo(cx *el.Context) el.Element {
 				s.screen.focusKeyboard()
 			}
 		}).Child(icon(cx, ic, 22, colOnChrome))
-	root := el.Div().Absolute().Left(12).Top(12).Gap(12).Child(toggle)
+	root := el.Div().Absolute().Left(12).Top(12).Child(toggle)
 	if !s.showInfo {
 		return root
 	}
-	width, height := cx.ViewportSize()
-	if s.screen.keyboard {
-		height -= s.keyBarHeight()
-	}
+	at, size := s.informationGeometry(cx, bar)
 	stream := "RFB"
 	videoActive := s.screen.video || s.media.State == "Video active" && s.media.Fallback == ""
 	backend := s.media.Video.Backend
@@ -49,18 +47,19 @@ func (s *sessionView) connectionInfo(cx *el.Context) el.Element {
 			stream += fmt.Sprintf(" · up to %.1f Mbit/s", float64(b)/1e6)
 		}
 	}
-	card := el.Div().ID("session-info").Name("Connection information").W(el.Dp(min(300, width-24))).
-		MaxH(el.Dp(max(44, height-88))).ScrollY().P(16).Gap(12).Rounded(14).Bg(colChrome).
+	card := el.Div().ID("session-info").Name("Connection information").W(el.Dp(size.X)).
+		MaxH(el.Dp(size.Y)).ScrollY().P(12).Gap(8).Rounded(14).Bg(colChrome).
 		Border(1, theme.RGB(0x2E3034)).Shadow(theme.ElevationLg).Child(
 		el.Div().Row().Gap(8).Child(
 			el.Div().Size(el.Dp(7)).Rounded(4).Bg(theme.RGB(0x4CC27A)),
 			el.Text(s.conn.Title()).TextSize(15).Medium().MaxLines(1),
 		),
+		s.helpButton(cx),
 	)
 	row := func(label, value string) el.Element {
-		return el.Div().Gap(3).Child(
-			el.Text(label).TextSize(11).TextColor(colChromeDim),
-			el.Text(value).TextSize(13).MaxLines(2),
+		return el.Div().Row().Gap(8).Child(
+			el.Div().W(el.Dp(76)).NoShrink().Child(el.Text(label).TextSize(11).TextColor(colChromeDim)),
+			el.Text(value).Grow().TextSize(12).MaxLines(2),
 		)
 	}
 	if s.conn.Host != "" {
@@ -70,7 +69,6 @@ func (s *sessionView) connectionInfo(cx *el.Context) el.Element {
 		row("Resolution", fmt.Sprintf("%d × %d", s.size.X, s.size.Y)),
 		row("Frame rate", fmt.Sprintf("%.0f fps", s.rate)),
 		row("Stream", stream),
-		s.helpButton(cx),
 	)
 	if videoActive {
 		hardware := "Unknown (awaiting decoder query)"
@@ -104,7 +102,41 @@ func (s *sessionView) connectionInfo(cx *el.Context) el.Element {
 			}
 		}
 	}
-	return root.Child(card)
+	return el.Div().Absolute().Left(0).Top(0).Child(root,
+		el.Div().Absolute().Left(at.X).Top(at.Y).Child(card))
+}
+
+// Bound the information card to half the remaining height. Choose space beside
+// or below a docked toolbar so neither panel covers the other's controls.
+func (s *sessionView) informationGeometry(cx *el.Context, bar toolbarBox) (f32.Point, f32.Point) {
+	space := s.toolbarSpace(cx)
+	left, top, right, bottom := float32(12), float32(72), space.X+12, space.Y+12
+	maxHeight := min(float32(224), max(24, space.Y/2))
+	type region struct{ left, top, right, bottom float32 }
+	// Prefer below the information toggle. A short landscape viewport may
+	// only have useful space beside it, above the keyboard dock.
+	bases := []region{{left, top, right, bottom}, {72, 12, right, bottom}}
+	var candidates []region
+	for _, base := range bases {
+		if bar.at.X < base.right && bar.at.X+bar.size.X > base.left && bar.at.Y < base.bottom && bar.at.Y+bar.size.Y > base.top {
+			candidates = append(candidates,
+				region{base.left, base.top, min(base.right, bar.at.X-12), base.bottom},
+				region{max(base.left, bar.at.X+bar.size.X+12), base.top, base.right, base.bottom},
+				region{base.left, base.top, base.right, min(base.bottom, bar.at.Y-12)},
+				region{base.left, max(base.top, bar.at.Y+bar.size.Y+12), base.right, base.bottom},
+			)
+		} else {
+			candidates = append(candidates, base)
+		}
+	}
+	best, bestSize, area := bases[0], f32.Point{}, float32(-1)
+	for _, candidate := range candidates {
+		w, h := min(float32(260), candidate.right-candidate.left), min(maxHeight, candidate.bottom-candidate.top)
+		if w >= 160 && h > 0 && w*h > area {
+			best, bestSize, area = candidate, f32.Pt(w, h), w*h
+		}
+	}
+	return f32.Pt(best.left, best.top), bestSize
 }
 
 func (s *sessionView) choices(title string, options [][2]string, selected string, change func(string)) el.Element {

@@ -37,11 +37,9 @@ func (s *screen) transform(size image.Point) {
 			}
 		default:
 			canvas = s.keyboardView
-			if size == canvas {
+			if size == canvas && !s.keyboard {
 				s.keyboardOffset = 0
-				if !s.keyboard {
-					s.keyboardView = image.Point{}
-				}
+				s.keyboardView = image.Point{}
 			}
 		}
 	}
@@ -62,10 +60,10 @@ func (s *screen) transform(size image.Point) {
 	s.pan.X = max(-excessX, min(excessX, s.pan.X))
 	s.pan.Y = max(-excessY, min(excessY, s.pan.Y))
 	s.origin = f32.Pt((float32(canvas.X)-float32(s.uiW)*s.scale)/2+s.pan.X, (float32(canvas.Y)-float32(s.uiH)*s.scale)/2+s.pan.Y)
-	if canvas.Y > size.Y {
+	if canvas.Y > size.Y || s.keyboard && s.keyboardInset > 0 {
 		bottom := float32(max(1, size.Y-s.keyboardInset))
 		minimum := min(0, bottom-(s.origin.Y+float32(s.uiH)*s.scale))
-		if s.keyboardVisible != size || s.keyboardLastInset != s.keyboardInset {
+		if canvas.Y > size.Y && (s.keyboardVisible != size || s.keyboardLastInset != s.keyboardInset) {
 			// The protocol reports a pointer, not the text insertion caret.
 			// Reveal the bottom of the desktop predictably rather than
 			// assuming the last pointer position is the active input field.
@@ -96,7 +94,8 @@ func (s *screen) transform(size image.Point) {
 }
 
 func (s *screen) keyboardViewportActive() bool {
-	return s.keyboardView.X == s.viewSize.X && s.keyboardView.Y > s.viewSize.Y
+	return s.keyboardView.X == s.viewSize.X &&
+		(s.keyboardView.Y > s.viewSize.Y || s.keyboard && s.keyboardInset > 0)
 }
 
 // Reveal a trackpad pointer that reaches an obscured part of the desktop,

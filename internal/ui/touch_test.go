@@ -18,6 +18,7 @@ import (
 
 func touchScreen() *screen {
 	s := newScreen()
+	s.viewMode = displayFit // gesture fixtures use a fully visible 1024×768 desktop
 	s.uiW, s.uiH, s.scale = 1024, 768, 1
 	s.input = &recordedInput{}
 	return s

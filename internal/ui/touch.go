@@ -119,7 +119,7 @@ func (s *screen) setKeyboard(on bool) {
 		s.cancelTouch()
 	}
 	if on && !s.keyboard && s.keyboardPanning {
-		// Capture the unobscured viewport before UIKit's keyboard animation.
+		// Capture the unobscured viewport before the keyboard animation.
 		// Keep it until the hide animation restores the full viewport too.
 		if s.keyboardView == (image.Point{}) {
 			s.keyboardView = s.viewSize
@@ -389,6 +389,7 @@ func (s *screen) touchEvent(gtx core.C, ev pointer.Event) {
 					return
 				}
 				t.scrollFrom = c
+				s.pan.X += d.X
 				s.keyboardOffset += d.Y
 				s.transform(s.viewSize)
 				return

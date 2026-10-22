@@ -116,6 +116,9 @@ func TestToolbarStaysVisibleAcrossRotationKeyboardAndHide(t *testing.T) {
 			s.screen.keyboard = size.Y <= 400
 			s.showFn = s.screen.keyboard
 			h.frame()
+			if !hidden && hasSessionControl(h, "Show toolbar") {
+				tapToolbarControl(t, h, "Show toolbar")
+			}
 			name, class := "Session toolbar", semantic.Unknown
 			if hidden {
 				name, class = "Show toolbar", semantic.Button

@@ -45,6 +45,9 @@ func Run() {
 	tuneGC()
 	host := flag.String("host", "", "prefill the host field")
 	user := flag.String("user", "", "prefill the username field")
+	proto := flag.String("proto", "", "prefill the protocol: vnc, mac or rdp")
+	rdpCert := flag.String("rdp-cert", "", "trusted RDP certificate SHA-256 for -host")
+	connect := flag.Bool("connect", false, "connect to -host on startup without saving (development)")
 	rdpCheckUI := flag.Bool("rdp-check-ui", false, "run credential-free RDP checks after UI startup")
 	rdpCheckCert := flag.String("rdp-check-cert", "", "trusted SHA-256 pin for -rdp-check-ui")
 	flag.Parse()
@@ -53,7 +56,7 @@ func Run() {
 	if *rdpCheckUI {
 		prefillHost = ""
 	}
-	a := ui.New(ui.Options{Host: prefillHost, User: *user, Password: os.Getenv("MIRAGE_PASSWORD"), KeyboardCapture: keyboardCapture.setActive, Appearance: setAppearance, SoftwareKeyboard: setSoftwareKeyboard, Haptic: haptic}, store.Open(), credentials.New())
+	a := ui.New(ui.Options{Host: prefillHost, User: *user, Proto: *proto, RDPCert: *rdpCert, Connect: *connect, Password: os.Getenv("MIRAGE_PASSWORD"), KeyboardCapture: keyboardCapture.setActive, Appearance: setAppearance, SoftwareKeyboard: setSoftwareKeyboard, Haptic: haptic}, store.Open(), credentials.New())
 	a.Start()
 	window.Open(window.Options{
 		Title:   "Mirage",

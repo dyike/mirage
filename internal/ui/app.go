@@ -46,12 +46,19 @@ type App struct {
 	// frame. RDP requests a desktop that fills it at native resolution.
 	viewPx  image.Point
 	pxPerDp float32
+	// -connect: dialled once on Start, never saved.
+	autoConnect  *connection.Profile
+	autoPassword string
 }
 
 type Options struct {
 	Host, User, Password string
-	KeyboardCapture      func(bool)
-	Appearance           func(dark bool)
+	// Proto overrides the prefilled protocol (vnc, mac, rdp) and RDPCert
+	// trusts that certificate. Connect dials on startup without saving.
+	Proto, RDPCert  string
+	Connect         bool
+	KeyboardCapture func(bool)
+	Appearance      func(dark bool)
 	// SoftwareKeyboard scopes native composition retention to a remote session.
 	SoftwareKeyboard func(keepOpen bool)
 	// Haptic taps the Taptic Engine when a touch selection starts; nil
@@ -67,14 +74,26 @@ func New(options Options, storage *store.Store, vault credentials.Vault) *App {
 		if options.User != "" {
 			protocol = connection.ProtocolMac
 		}
-		a.openEditor(connection.Profile{Host: options.Host, User: options.User, Proto: protocol, Quality: connection.QualityAuto, Clip: true})
-		a.editor.password = options.Password
+		if options.Proto != "" {
+			protocol = options.Proto
+		}
+		c := connection.Profile{Host: options.Host, User: options.User, Proto: protocol, Quality: connection.QualityAuto, Clip: true, RDPCert: options.RDPCert}
+		if options.Connect {
+			a.autoConnect, a.autoPassword = &c, options.Password
+		} else {
+			a.openEditor(c)
+			a.editor.password = options.Password
+		}
 	}
 	return a
 }
 
 func (a *App) Start() {
 	a.scan()
+	if c := a.autoConnect; c != nil {
+		a.autoConnect = nil
+		core.Update(func() { a.dial(*c, a.autoPassword) })
+	}
 }
 
 func (a *App) Close() {

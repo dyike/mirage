@@ -25,6 +25,7 @@ type Client struct {
 	static          staticChannel
 	dvc             dvcManager
 	sender          dvcSender
+	display         displayControl
 	controlQueue    [64][1600]byte
 	controlSizes    [64]uint16
 	controlCount    int
@@ -106,6 +107,9 @@ func (c *Client) cleanupOwned() {
 	}
 	c.static = staticChannel{}
 	c.dvc = dvcManager{}
+	c.display.mu.Lock()
+	c.display.open, c.display.ready, c.display.pending = false, false, false
+	c.display.mu.Unlock()
 	c.fast = fastOutput{}
 	clear(c.controlQueue[:])
 	clear(c.controlSizes[:])

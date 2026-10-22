@@ -60,6 +60,28 @@ type sessionView struct {
 	notice         string
 	introDismissed bool
 	showHelp       bool
+	// The RDP desktop follows the view; resizes settle before one is sent.
+	resizeTimer *time.Timer
+	resizeTo    image.Point
+}
+
+const remoteResizeDelay = 400 * time.Millisecond
+
+// remoteCanvas runs under the frame lock when the view's canvas changes.
+func (s *sessionView) remoteCanvas(size image.Point) {
+	s.resizeTo = size
+	if s.resizeTimer != nil {
+		s.resizeTimer.Stop()
+	}
+	s.resizeTimer = time.AfterFunc(remoteResizeDelay, func() { core.Update(s.resizeRemote) })
+}
+
+func (s *sessionView) resizeRemote() {
+	if s.a.sess != s || s.client == nil {
+		return
+	}
+	client, size, scale := s.client, s.resizeTo, s.a.pxPerDp
+	go client.Resize(size, scale) // a busy socket must not stall the UI
 }
 
 func (s *sessionView) Render(cx *el.Context) el.Element {

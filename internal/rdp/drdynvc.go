@@ -6,13 +6,20 @@ import (
 	"sync"
 )
 
-const gfxChannelName = "Microsoft::Windows::RDS::Graphics"
+const (
+	gfxChannelName     = "Microsoft::Windows::RDS::Graphics"
+	displayChannelName = "Microsoft::Windows::RDS::DisplayControl"
+	maxDisplayMessage  = 1024 // MS-RDPEDISP PDUs are tens of bytes
+)
 
 const (
 	dvcCapabilities byte = iota + 1
 	dvcOpened
 	dvcMessage
 	dvcClosed
+	dvcDisplayOpened
+	dvcDisplayMessage
+	dvcDisplayClosed
 )
 
 var errDVC = &ProtocolError{"invalid dynamic virtual channel PDU or sequence"}
@@ -23,9 +30,9 @@ type dvcEvent struct {
 	data, response []byte
 }
 
-// dvcManager has one reader owner. Phase 1 accepts only the graphics
-// listener. Version 2 deliberately avoids an extra RDP8-Lite compression
-// layer around GFX's already required ZGFX compression.
+// dvcManager has one reader owner. It accepts the graphics and display
+// control listeners. Version 2 deliberately avoids an extra RDP8-Lite
+// compression layer around GFX's already required ZGFX compression.
 type dvcManager struct {
 	version    uint16
 	open       bool
@@ -35,6 +42,14 @@ type dvcManager struct {
 	assembling bool
 	buf        []byte
 	control    [9]byte
+	display    dvcStream
+}
+
+// dvcStream reassembles one small channel's fragmented messages.
+type dvcStream struct {
+	open, assembling bool
+	id, total        uint32
+	buf              []byte
 }
 
 func readDVCInteger(r *wireReader, width byte) uint32 {
@@ -112,24 +127,33 @@ func (d *dvcManager) accept(data []byte) (dvcEvent, error) {
 	switch cmd {
 	case 1:
 		name := r.b
-		if len(name) < 2 || name[len(name)-1] != 0 || bytes.IndexByte(name[:len(name)-1], 0) >= 0 || d.open && id == d.id {
+		if len(name) < 2 || name[len(name)-1] != 0 || bytes.IndexByte(name[:len(name)-1], 0) >= 0 || d.open && id == d.id || d.display.open && id == d.display.id {
 			return dvcEvent{}, errDVC
 		}
 		status := uint32(0x80004002) // E_NOINTERFACE: unsupported listener
 		kind := byte(0)
-		if bytes.Equal(name[:len(name)-1], []byte(gfxChannelName)) && !d.open {
+		switch listener := name[:len(name)-1]; {
+		case bytes.Equal(listener, []byte(gfxChannelName)) && !d.open:
 			if d.limit <= 0 {
 				return dvcEvent{}, errDVC
 			}
 			d.id, d.open, d.assembling = id, true, false
 			d.buf = d.buf[:0]
 			status, kind = 0, dvcOpened
+		case bytes.Equal(listener, []byte(displayChannelName)) && !d.display.open:
+			d.display = dvcStream{open: true, id: id, buf: d.display.buf[:0]}
+			status, kind = 0, dvcDisplayOpened
 		}
 		b := append(d.control[:0], 0x10|idWidth)
 		b = appendDVCInteger(b, id, idWidth)
 		b = binary.LittleEndian.AppendUint32(b, status)
 		return dvcEvent{kind: kind, id: id, response: b}, nil
 	case 4:
+		if d.display.open && id == d.display.id && len(r.b) == 0 {
+			d.display = dvcStream{buf: d.display.buf[:0]}
+			b := appendDVCInteger(append(d.control[:0], 0x40|idWidth), id, idWidth)
+			return dvcEvent{kind: dvcDisplayClosed, id: id, response: b}, nil
+		}
 		if !d.open || id != d.id || len(r.b) != 0 {
 			return dvcEvent{}, errDVC
 		}
@@ -138,6 +162,9 @@ func (d *dvcManager) accept(data []byte) (dvcEvent, error) {
 		b := appendDVCInteger(append(d.control[:0], 0x40|idWidth), id, idWidth)
 		return dvcEvent{kind: dvcClosed, id: id, response: b}, nil
 	case 2, 3:
+		if d.display.open && id == d.display.id {
+			return d.display.accept(cmd, header, &r)
+		}
 		if !d.open || id != d.id {
 			return dvcEvent{}, errDVC
 		}
@@ -174,6 +201,30 @@ func (d *dvcManager) accept(data []byte) (dvcEvent, error) {
 	default:
 		return dvcEvent{}, &ProtocolError{"server sent an unsupported dynamic channel command"}
 	}
+}
+
+func (s *dvcStream) accept(cmd, header byte, r *wireReader) (dvcEvent, error) {
+	if cmd == 2 {
+		n := readDVCInteger(r, (header>>2)&3)
+		if s.assembling || r.err != nil || n == 0 || n > maxDisplayMessage || uint64(len(r.b)) > uint64(n) || len(r.b) == 0 {
+			return dvcEvent{}, errDVC
+		}
+		s.total, s.assembling, s.buf = n, true, s.buf[:0]
+	} else if !s.assembling {
+		if len(r.b) > maxDisplayMessage {
+			return dvcEvent{}, errDVC
+		}
+		return dvcEvent{kind: dvcDisplayMessage, id: s.id, data: r.b}, nil
+	}
+	if len(r.b) == 0 || uint64(len(s.buf))+uint64(len(r.b)) > uint64(s.total) {
+		return dvcEvent{}, errDVC
+	}
+	s.buf = append(s.buf, r.b...)
+	if uint64(len(s.buf)) < uint64(s.total) {
+		return dvcEvent{}, nil
+	}
+	s.assembling = false
+	return dvcEvent{kind: dvcDisplayMessage, id: s.id, data: s.buf}, nil
 }
 
 // dvcSender is independent of receive state and serializes timer/reader

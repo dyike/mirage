@@ -66,6 +66,20 @@ func dialRDP(ctx context.Context, p connection.Profile, password string, cb Call
 	return &Client{Name: cl.Name, Input: newInput(cl), client: cl}, nil
 }
 
+// Resize asks the remote desktop to fill a view of view pixels at
+// pxPerPoint pixels per point. Only RDP supports it; others ignore it.
+func (c *Client) Resize(view image.Point, pxPerPoint float32) error {
+	r, ok := c.client.(interface{ Resize(int, int, uint32) error })
+	if !ok {
+		return nil
+	}
+	size, scale := rdpDesktop(view, pxPerPoint)
+	if size == (image.Point{}) {
+		return nil
+	}
+	return r.Resize(size.X, size.Y, scale)
+}
+
 func (c *Client) RDPStats() (rdp.GraphicsStats, rdp.FrameStats, bool) {
 	if r, ok := c.client.(*rdp.Client); ok {
 		return r.GraphicsStats(), r.FrameStats(), true

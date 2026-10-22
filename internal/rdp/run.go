@@ -71,6 +71,12 @@ func newClient(tr *transport, cfg Config, channels mcsChannels, a *activation) *
 	c.inputFlags.Store(uint32(a.demand.inputFlags))
 	c.refreshRect.Store(a.demand.refreshRect)
 	c.desktop.Store(uint64(uint32(a.demand.size.X))<<32 | uint64(uint32(a.demand.size.Y)))
+	scale := cfg.DesktopScale
+	if scale == 0 {
+		scale = 100
+	}
+	// The connection already requested this layout; Resize skips repeats.
+	c.display.sent = normalizeDisplay(a.demand.size.X, a.demand.size.Y, scale)
 	c.active.Store(true)
 	return c
 }
@@ -201,6 +207,7 @@ func (c *Client) channelData(channel uint16, data []byte) error {
 		if err == nil && wasSuspended != c.static.suspended {
 			if c.static.suspended {
 				c.frames.suspend(true)
+				err = c.displaySuspend(true)
 			} else {
 				for i := 0; i < c.controlCount; i++ {
 					if err = c.writeDVC(c.controlQueue[i][:c.controlSizes[i]]); err != nil {
@@ -211,6 +218,7 @@ func (c *Client) channelData(channel uint16, data []byte) error {
 				}
 				c.controlCount = 0
 				c.frames.suspend(false)
+				err = c.displaySuspend(false)
 			}
 		}
 		if err != nil || !complete {
@@ -247,6 +255,8 @@ func (c *Client) channelData(channel uint16, data []byte) error {
 			}
 		}
 		switch e.kind {
+		case dvcDisplayOpened, dvcDisplayMessage, dvcDisplayClosed:
+			return c.displayEvent(e)
 		case dvcOpened:
 			c.gfxID.Store(uint64(e.id) + 1)
 			var caps [34]byte

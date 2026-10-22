@@ -46,6 +46,32 @@ func TestRDPDesktopFollowsDisplay(t *testing.T) {
 	}
 }
 
+type resizeRemote struct {
+	remote
+	w, h  int
+	scale uint32
+}
+
+func (r *resizeRemote) Resize(w, h int, scale uint32) error {
+	r.w, r.h, r.scale = w, h, scale
+	return nil
+}
+
+func TestClientResizeFollowsView(t *testing.T) {
+	r := &resizeRemote{}
+	c := &Client{client: r}
+	if err := c.Resize(image.Pt(1669, 2388), 2); err != nil || r.w != 1668 || r.h != 2388 || r.scale != 200 {
+		t.Fatal(err, r)
+	}
+	r.w = 0
+	if err := c.Resize(image.Pt(100, 100), 2); err != nil || r.w != 0 {
+		t.Fatal("tiny view resized", err, r)
+	}
+	if err := (&Client{client: struct{ remote }{}}).Resize(image.Pt(1280, 800), 1); err != nil {
+		t.Fatal("protocol without resize", err)
+	}
+}
+
 func TestProtocolIndependentAuthRejection(t *testing.T) {
 	for _, err := range []error{&rdp.AuthError{Err: errors.New("credentials")}, &rfb.AuthError{Reason: "credentials"}} {
 		var auth *AuthError

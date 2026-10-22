@@ -45,6 +45,14 @@ func (s *screen) transform(size image.Point) {
 			}
 		}
 	}
+	if canvas != s.canvas {
+		// The keyboard keeps its pre-keyboard canvas, so showing it does
+		// not resize the remote desktop.
+		s.canvas = canvas
+		if s.onCanvas != nil {
+			s.onCanvas(canvas)
+		}
+	}
 	x, y := float32(canvas.X)/float32(s.uiW), float32(canvas.Y)/float32(s.uiH)
 	base := min(1, x, y)
 	if s.upscale {

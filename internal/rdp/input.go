@@ -3,6 +3,7 @@ package rdp
 import (
 	"encoding/binary"
 	"errors"
+	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
 )
@@ -153,7 +154,23 @@ func scanCode(sym uint32) (scan uint16, extended bool) {
 	return 0, false
 }
 
-func keyEvents(dst []inputEvent, sym uint32, down bool, unicode bool) ([]inputEvent, error) {
+// shiftedASCII lists printable characters typed with Shift on a US
+// layout; they share a scancode with their unshifted key.
+const shiftedASCII = `~!@#$%^&*()_+{}|:"<>?`
+
+// needsShift reports whether sym's scancode would type a different
+// character unless Shift is held.
+func needsShift(sym uint32) bool {
+	return sym >= 'A' && sym <= 'Z' || sym < 0x80 && strings.ContainsRune(shiftedASCII, rune(sym))
+}
+
+// keyEvents converts a keysym. shifted reports whether a Shift key is down:
+// without it, characters that need Shift are sent as Unicode so that a
+// software keyboard's "A" or "(" is not typed as "a" or "9".
+func keyEvents(dst []inputEvent, sym uint32, down, unicode, shifted bool) ([]inputEvent, error) {
+	if unicode && !shifted && needsShift(sym) {
+		sym |= 0x01000000 // the Unicode keysym of the same character
+	}
 	flags := uint16(0)
 	if !down {
 		flags = 0x8000

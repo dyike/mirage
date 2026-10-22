@@ -452,11 +452,19 @@ func (c *Client) KeyEvent(sym uint32, down bool) error {
 	c.inputMu.Lock()
 	defer c.inputMu.Unlock()
 	var ev [4]inputEvent
-	events, err := keyEvents(ev[:0], sym, down, c.inputFlags.Load()&0x10 != 0)
+	events, err := keyEvents(ev[:0], sym, down, c.inputFlags.Load()&0x10 != 0, c.shift != 0)
 	if err != nil {
 		return err
 	}
-	return c.writeInput(events)
+	if err = c.writeInput(events); err == nil && (sym == 0xffe1 || sym == 0xffe2) {
+		bit := uint8(1) << (sym - 0xffe1)
+		if down {
+			c.shift |= bit
+		} else {
+			c.shift &^= bit
+		}
+	}
+	return err
 }
 
 func (c *Client) PointerEvent(buttons uint8, x, y int) error {

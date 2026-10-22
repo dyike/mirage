@@ -40,6 +40,7 @@ type Client struct {
 	refreshRect     atomic.Bool
 	inputMu         sync.Mutex
 	buttons         uint8
+	shift           uint8 // left/right Shift held; guarded by inputMu
 	mu              sync.Mutex
 	running, closed bool
 	failure         error

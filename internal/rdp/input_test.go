@@ -20,7 +20,7 @@ func TestFastInputGolden(t *testing.T) {
 	} {
 		var ev [15]inputEvent
 		var buf [128]byte
-		events, err := keyEvents(ev[:0], tt.sym, tt.down, true)
+		events, err := keyEvents(ev[:0], tt.sym, tt.down, true, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -33,22 +33,22 @@ func TestFastInputGolden(t *testing.T) {
 			t.Fatalf("keysym %x: %x want %x", tt.sym, got, want)
 		}
 	}
-	if ev, err := keyEvents(nil, 0xff13, false, true); err != nil || len(ev) != 0 {
+	if ev, err := keyEvents(nil, 0xff13, false, true, false); err != nil || len(ev) != 0 {
 		t.Fatal(ev, err)
 	}
 	for _, sym := range []uint32{0x100d800, 0x1110000, 0x2004e2d, 0x1008ff12} {
-		if _, err := keyEvents(nil, sym, true, true); err == nil {
+		if _, err := keyEvents(nil, sym, true, true, false); err == nil {
 			t.Fatalf("unsupported keysym %x", sym)
 		}
 	}
-	if _, err := keyEvents(nil, 0x1004e2d, true, false); err == nil {
+	if _, err := keyEvents(nil, 0x1004e2d, true, false, false); err == nil {
 		t.Fatal("unnegotiated Unicode")
 	}
 }
 
 func TestSlowInputGolden(t *testing.T) {
 	var ev [4]inputEvent
-	events, _ := keyEvents(ev[:0], 0xffe4, false, true)
+	events, _ := keyEvents(ev[:0], 0xffe4, false, true, false)
 	got, err := appendSlowInput(nil, 0x11223344, 1005, events)
 	want, _ := hex.DecodeString("22001700ed0344332211000114001c0000000100000000000000040000811d000000")
 	if err != nil || !bytes.Equal(got, want) {
@@ -94,7 +94,7 @@ func BenchmarkInputEncoding(b *testing.B) {
 	var buf [256]byte
 	b.ReportAllocs()
 	for b.Loop() {
-		events, err := keyEvents(ev[:0], 0x101f600, true, true)
+		events, err := keyEvents(ev[:0], 0x101f600, true, true, false)
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -103,6 +103,23 @@ func BenchmarkInputEncoding(b *testing.B) {
 		}
 		if _, err = appendSlowInput(buf[:0], 0x11223344, 1005, events); err != nil {
 			b.Fatal(err)
+		}
+	}
+}
+
+// A software keyboard sends "A" or "(" without Shift: those become Unicode
+// so Windows does not type "a" or "9". With Shift held, or for characters
+// that need none, scancodes keep shortcuts such as Ctrl+V working.
+func TestKeyEventsWithoutShift(t *testing.T) {
+	for _, tt := range []struct {
+		sym     uint32
+		shifted bool
+		kind    uint16
+		code    uint16
+	}{{'A', false, 5, 'A'}, {'(', false, 5, '('}, {'"', false, 5, '"'}, {'A', true, 4, 0x1e}, {'(', true, 4, 0x0a}, {'v', false, 4, 0x2f}, {'9', false, 4, 0x0a}} {
+		events, err := keyEvents(nil, tt.sym, true, true, tt.shifted)
+		if err != nil || len(events) != 1 || events[0].kind != tt.kind || events[0].a != tt.code {
+			t.Fatalf("%q shifted=%v: %+v %v", rune(tt.sym), tt.shifted, events, err)
 		}
 	}
 }

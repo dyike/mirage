@@ -34,7 +34,7 @@ func (c *Client) publishGraphics() {
 	}
 	v := [17]uint64{uint64(g.neg.version), uint64(g.codecMask), g.surfaces.used, 0, 0, g.progressive.store.used, uint64(len(g.fb.Pix)), uint64(len(g.surfaces.items)), uint64(g.avcCount)}
 	if g.cache != nil {
-		v[3], v[4] = uint64(g.cache.used), uint64(len(g.cache.arena))
+		v[3], v[4] = uint64(g.cache.used), uint64(g.cache.limit)
 	}
 	var buffers [17]uintptr
 	count := 0

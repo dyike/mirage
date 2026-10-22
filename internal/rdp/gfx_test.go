@@ -225,7 +225,7 @@ func FuzzGFXDispatch(f *testing.F) {
 		// Set up a tiny bounded engine directly; fuzz command parsing without
 		// allocating the negotiated 16 MB cache for each malformed input.
 		g.neg.version, g.neg.flags = gfxVersion81, gfxSmallCache
-		g.cache = &gfxCache{slots: make([]cacheBitmap, 5), arena: make([]byte, 256)}
+		g.cache = &gfxCache{slots: make([]cacheBitmap, 5), limit: 256, free: make(map[int][][]byte)}
 		g.surfaces.limit = 256
 		g.fb.Resize(4, 4)
 		_, _ = g.surfaces.create(1, 4, 4, gfxFormatARGB)

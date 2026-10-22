@@ -6,7 +6,9 @@ import (
 	"testing"
 )
 
-func tinyCache() *gfxCache { return &gfxCache{slots: make([]cacheBitmap, 5), arena: make([]byte, 64)} }
+func tinyCache() *gfxCache {
+	return &gfxCache{slots: make([]cacheBitmap, 5), limit: 64, free: make(map[int][][]byte)}
+}
 
 func TestCacheNegotiatedLimitsAndSlotBounds(t *testing.T) {
 	for _, tc := range []struct {
@@ -29,8 +31,8 @@ func TestCacheNegotiatedLimitsAndSlotBounds(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.close()
-	if c.used != 0 || c.arena != nil || c.slots != nil {
-		t.Fatal("closed cache retained its arena")
+	if c.used != 0 || c.idle != 0 || c.free != nil || c.slots != nil {
+		t.Fatal("closed cache retained its buffers")
 	}
 	if _, err := c.get(4096); err == nil {
 		t.Fatal("closed cache entry was usable")
@@ -81,7 +83,7 @@ func TestCacheOverwriteBudgetAndNoLocalEviction(t *testing.T) {
 	}
 }
 
-func TestCacheCompactionPreservesAllLiveSlots(t *testing.T) {
+func TestCacheReusesAndBoundsIdleBuffers(t *testing.T) {
 	c := tinyCache()
 	src := testBitmap(4, 4)
 	r := image.Rect(0, 0, 2, 2)
@@ -95,29 +97,29 @@ func TestCacheCompactionPreservesAllLiveSlots(t *testing.T) {
 		b, _ := c.get(slot)
 		want[slot] = bytes.Clone(b.pix)
 	}
+	freed := c.slots[2].pix
 	c.evict(2)
-	if err := c.put(4, 4, src, image.Rect(0, 0, 4, 2)); err != nil {
-		t.Fatal(err)
+	if c.used != 32 || c.idle != 16 {
+		t.Fatal("eviction accounting", c.used, c.idle)
+	}
+	// A same-sized put reuses the idle buffer.
+	if err := c.put(4, 4, src, r); err != nil || &c.slots[4].pix[0] != &freed[0] || c.idle != 0 {
+		t.Fatalf("idle buffer not reused: %v", err)
+	}
+	// A larger put that would exceed live+idle drops idle buffers first.
+	c.evict(4)
+	if err := c.put(2, 5, src, image.Rect(0, 0, 4, 2)); err != nil || c.used != 64 || c.idle != 0 || c.used+c.idle > c.limit {
+		t.Fatalf("budget with idle buffers: %v used=%d idle=%d", err, c.used, c.idle)
 	}
 	for _, slot := range []uint16{1, 3} {
 		b, err := c.get(slot)
 		if err != nil || !bytes.Equal(b.pix, want[slot]) {
-			t.Fatalf("compaction damaged slot %d", slot)
+			t.Fatalf("live slot %d damaged", slot)
 		}
 	}
-	if c.used != 64 || c.bump != 64 || c.slots[3].at != 16 {
-		t.Fatal("arena did not reclaim its hole")
-	}
-	// Shrink one slot, then force compaction again; retained capacities must
-	// not keep the old 16-byte allocation charged or pin an extra arena.
-	if err := c.put(1, 5, src, image.Rect(0, 0, 1, 1)); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.put(2, 6, src, image.Rect(0, 0, 3, 1)); err != nil || c.used != 64 || len(c.arena) != 64 {
-		t.Fatalf("shrunk cache arena accounting: %v", err)
-	}
-	if c.slots[1].key != 5 || c.slots[3].key != 3 || c.slots[4].key != 4 {
-		t.Fatal("compaction changed slot identities")
+	// Shrinking a slot releases its old buffer instead of keeping it charged.
+	if err := c.put(2, 6, src, image.Rect(0, 0, 1, 1)); err != nil || c.used != 36 || len(c.slots[2].pix) != 4 {
+		t.Fatalf("shrunk slot accounting: %v used=%d", err, c.used)
 	}
 }
 
@@ -136,7 +138,7 @@ func TestCacheCopiesSourceAndSteadyStateDoesNotAllocate(t *testing.T) {
 	}
 	allocs := testing.AllocsPerRun(100, func() {
 		for _, slot := range []uint16{1, 2, 3, 4} {
-			if c.slots[slot].size != 0 {
+			if c.slots[slot].pix != nil {
 				if err := c.evict(slot); err != nil {
 					panic(err)
 				}
@@ -164,11 +166,11 @@ func FuzzBitmapCache(f *testing.F) {
 				n := int(data[i+1]%4) + 1
 				c.put(slot, uint64(i), src, image.Rect(0, 0, n, n))
 			}
-			if c.used < 0 || c.used > len(c.arena) || c.bump > len(c.arena) {
-				t.Fatal("cache arena escaped its budget")
+			if c.used < 0 || c.idle < 0 || c.used+c.idle > c.limit {
+				t.Fatal("cache escaped its budget")
 			}
 			for slot := uint16(1); slot <= 4; slot++ {
-				if c.slots[slot].size != 0 {
+				if c.slots[slot].pix != nil {
 					b, err := c.get(slot)
 					if err != nil || len(b.pix) != b.w*b.h*4 {
 						t.Fatal("corrupt cache slot")
@@ -190,6 +192,30 @@ func BenchmarkGFXCache(b *testing.B) {
 			if err := c.put(slot, 1, src, r); err != nil {
 				b.Fatal(err)
 			}
+		}
+	}
+}
+
+// BenchmarkCacheFullChurn models Windows keeping the 16 MiB cache full:
+// each operation evicts a scattered old tile and caches a new one.
+func BenchmarkCacheFullChurn(b *testing.B) {
+	c := newGFXCache(gfxSmallCache)
+	src := &gfxBitmap{w: 64, h: 64, pix: make([]byte, 64*64*4)}
+	tile := image.Rect(0, 0, 64, 64)
+	slots := 16 << 20 / (64 * 64 * 4) // fill the budget with 64×64 tiles
+	for s := 1; s < slots; s++ {
+		if err := c.put(uint16(s), uint64(s), src, tile); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		s := uint16(1 + (i*7919)%(slots-1))
+		if err := c.evict(s); err != nil {
+			b.Fatal(err)
+		}
+		if err := c.put(s, uint64(i), src, tile); err != nil {
+			b.Fatal(err)
 		}
 	}
 }

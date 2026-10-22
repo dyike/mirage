@@ -16,6 +16,7 @@ type fakeAVCBackend struct {
 	refs                                              [32]int
 	next, decoded, copied, created, closed, cpuFrames int
 	copyError                                         error
+	failDecode                                        int // next Decodes that fail, as an invalidated VideoToolbox session does
 }
 
 func newFakeAVC(w, h int) *fakeAVCBackend {
@@ -71,6 +72,10 @@ type fakeAVCDecoder struct {
 
 func (d *fakeAVCDecoder) Decode(_ [][]byte) error {
 	b := d.b
+	if b.failDecode > 0 {
+		b.failDecode--
+		return errors.New("video: decode: -12903")
+	}
 	for tries := 0; b.refs[b.next] != 0; tries++ {
 		if tries >= 32 {
 			return errors.New("all fake native buffers retained")
@@ -346,4 +351,46 @@ func FuzzAVCMetadata(f *testing.F) {
 			t.Fatal("AVC bounds")
 		}
 	})
+}
+
+func avcFrameNAL(t *testing.T, g *gfxEngine, id uint32, nal byte) {
+	t.Helper()
+	s, _ := g.surfaces.get(1)
+	data := avcData(s.bounds())
+	data[len(data)-2] = nal
+	dispatchOK(t, g, gfxStart(id), gfxWire(1, gfxCodecAVC420, gfxFormatXRGB, s.bounds(), data), gfxEnd(id))
+}
+
+// A failed decoder is replaced, P pictures wait for the next IDR, and the
+// session survives; only repeated failures end it.
+func TestAVCDecoderFailureRecovers(t *testing.T) {
+	g, b := fakeAVCEngine(t, 4, 4, 4, 4)
+	defer g.close()
+	refreshes := 0
+	g.refresh = func() { refreshes++ }
+	avcFrameNAL(t, g, 1, 0x65)
+	b.failDecode = 1
+	avcFrameNAL(t, g, 2, 0x65)
+	if b.created != 2 || refreshes != 1 {
+		t.Fatalf("decoder not replaced: created=%d refreshes=%d", b.created, refreshes)
+	}
+	decoded := b.decoded
+	avcFrameNAL(t, g, 3, 0x41) // P picture: skipped
+	if b.decoded != decoded {
+		t.Fatal("decoded a P picture without its references")
+	}
+	avcFrameNAL(t, g, 4, 0x65) // IDR: decoding resumes
+	if b.decoded != decoded+1 {
+		t.Fatal("IDR did not resume decoding")
+	}
+	b.failDecode = maxAVCFailures
+	for i := uint32(0); i < maxAVCFailures-1; i++ {
+		avcFrameNAL(t, g, 10+i, 0x65)
+	}
+	s, _ := g.surfaces.get(1)
+	data := avcData(s.bounds())
+	b.failDecode = 1
+	if err := g.dispatch(gfxBlock(gfxStart(30), gfxWire(1, gfxCodecAVC420, gfxFormatXRGB, s.bounds(), data), gfxEnd(30))); err == nil {
+		t.Fatal("endless decoder failures did not end the session")
+	}
 }

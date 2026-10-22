@@ -5,6 +5,7 @@ import (
 	"image"
 	"math/bits"
 	"sync"
+	"time"
 
 	"github.com/dyike/mirage/internal/video"
 )
@@ -95,9 +96,15 @@ func parseAVC(data []byte, surface, bounds image.Rectangle) (p avcPacket, err er
 }
 
 type surfaceAVC struct {
-	surface                *gfxSurface
-	backend                avcBackend
-	decoder                avcDecoder
+	surface *gfxSurface
+	backend avcBackend
+	decoder avcDecoder
+	// After a decoder failure (iOS invalidates VideoToolbox sessions in the
+	// background), a new decoder waits for the next IDR picture; refresh
+	// asks the server to send one. Too many failures end the session.
+	needIDR                bool
+	failures               []time.Time
+	refresh                func()
 	nals                   [][]byte
 	coverage               pixelCoverage
 	video, cpuFresh        bool
@@ -203,9 +210,15 @@ func (a *surfaceAVC) decode(p avcPacket, nativeOnly bool) error {
 			}
 		}
 	}
+	if a.needIDR {
+		if !hasIDR(a.nals) {
+			return nil // P pictures need references the new decoder lacks
+		}
+		a.needIDR = false
+	}
 	a.decoder.SetCPUFrames(!nativeOnly)
 	if err := a.decoder.Decode(a.nals); err != nil {
-		return err
+		return a.recover(err)
 	}
 	a.mu.Lock()
 	err, got := a.callbackErr, a.got
@@ -214,13 +227,55 @@ func (a *surfaceAVC) decode(p avcPacket, nativeOnly bool) error {
 		return err
 	}
 	if !got {
-		return errAVC
+		return a.recover(errAVC) // the decoder dropped the picture
 	}
 	if !p.dirty.Empty() {
 		a.avcWritten = true
 		for rest := p.rects; len(rest) > 0; rest = rest[8:] {
 			a.coverage.mark(gfxRect(rest))
 		}
+	}
+	return nil
+}
+
+func hasIDR(nals [][]byte) bool {
+	for _, nal := range nals {
+		if nal[0]&31 == 5 {
+			return true
+		}
+	}
+	return false
+}
+
+const (
+	maxAVCFailures   = 8
+	avcFailureWindow = time.Minute
+)
+
+// recover replaces a failed decoder instead of ending the session. The
+// surface keeps its last picture until the next IDR decodes.
+func (a *surfaceAVC) recover(cause error) error {
+	now := time.Now()
+	recent := a.failures[:0]
+	for _, at := range a.failures {
+		if now.Sub(at) < avcFailureWindow {
+			recent = append(recent, at)
+		}
+	}
+	a.failures = append(recent, now)
+	if len(a.failures) > maxAVCFailures {
+		return cause
+	}
+	a.decoder.Close()
+	d, err := a.backend.decoder(a.onFrame)
+	if err != nil {
+		return err
+	}
+	a.decoder, a.needIDR = d, true
+	a.video, a.consecutive = false, 0 // the native picture is stale
+	a.coverage.reset()
+	if a.refresh != nil {
+		a.refresh()
 	}
 	return nil
 }

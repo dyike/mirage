@@ -70,6 +70,7 @@ func newClient(tr *transport, cfg Config, channels mcsChannels, a *activation) *
 	c.cfg = cfg
 	c.frames = newFrameControl(cfg.MaxPendingFrames, c.sendAck, c.fail)
 	c.gfx = newGFXEngine(cfg, c.frames)
+	c.gfx.refresh = c.refreshAfterReset
 	c.classic = newClassicOutput(c.gfx)
 	c.shareID.Store(a.demand.shareID)
 	c.inputFlags.Store(uint32(a.demand.inputFlags))
@@ -252,6 +253,7 @@ func (c *Client) channelData(channel uint16, data []byte) error {
 			c.frames.sendMu.Unlock()
 			c.gfx.close()
 			c.gfx = newGFXEngine(c.cfg, c.frames)
+			c.gfx.refresh = c.refreshAfterReset
 			c.classic.g = c.gfx
 			if err = c.classic.resize(c.activation.demand.size.X, c.activation.demand.size.Y); err != nil {
 				return err
@@ -523,6 +525,11 @@ func (c *Client) SetServerScale(float64) error {
 func (c *Client) SelectDisplay(uint32) error {
 	return errors.New("rdp: monitor selection is not implemented")
 }
+
+// refreshAfterReset asks for a repaint, and so a new IDR picture, after a
+// video decoder was replaced. Without Refresh Rect the decoder still waits
+// for the server's next IDR picture.
+func (c *Client) refreshAfterReset() { c.Refresh() }
 
 func (c *Client) Refresh() error {
 	if !c.active.Load() || !c.refreshRect.Load() {

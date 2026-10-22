@@ -27,6 +27,7 @@ type gfxEngine struct {
 	rfx                     rfxDecoder
 	progressive             progressiveDecoder
 	avcBackend              avcBackend
+	refresh                 func() // asks the server to repaint; may be nil
 	avcCount                int
 	codecMask               uint32
 	outputVideo             video.Frame
@@ -538,6 +539,7 @@ func (g *gfxEngine) wireAVC(s *gfxSurface, bounds image.Rectangle, data []byte) 
 		if err != nil {
 			return err
 		}
+		a.refresh = g.refresh
 		s.avc = a
 		g.avcCount++
 	}

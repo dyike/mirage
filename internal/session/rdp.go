@@ -6,7 +6,9 @@ import (
 	"image"
 	"os"
 	"strings"
+	"sync"
 
+	"github.com/dyike/mirage/internal/audio"
 	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/internal/rdp"
 	"github.com/dyike/mirage/internal/rfb"
@@ -40,7 +42,9 @@ func rdpConfig(p connection.Profile, password string, cb Callbacks) (rdp.Config,
 	return rdp.Config{Username: user, Domain: domain, Password: password, DesktopSize: size, DesktopScale: scale, AVC: p.Quality != connection.QualityClear, CertFingerprint: p.RDPCert, OnCertificate: cb.OnCertificate,
 		ConnectionDiagnostics: os.Getenv("MIRAGE_CONNECTION_DIAGNOSTICS") == "1",
 		FramebufferLock:       cb.FramebufferLock, OnPixels: cb.OnPixels, OnUpdate: cb.OnUpdate, OnVideoFrame: cb.OnVideoFrame, OnResize: cb.OnResize, OnCursor: cb.OnCursor,
-		Clipboard: p.Clip, OnCutText: cb.OnCutText}, nil
+		Clipboard: p.Clip, OnCutText: cb.OnCutText,
+		// Like Microsoft's clients, play the remote audio on this device.
+		Audio: os.Getenv("MIRAGE_RDP_AUDIO") != "0"}, nil
 }
 
 // rdpDesktop requests a desktop at the viewport's native pixel size, with
@@ -60,11 +64,15 @@ func dialRDP(ctx context.Context, p connection.Profile, password string, cb Call
 	if err != nil {
 		return nil, err
 	}
+	out := &pcmOutput{}
+	if cfg.Audio {
+		cfg.OnAudio = out.push
+	}
 	cl, err := rdp.Dial(ctx, p.Host, cfg)
 	if err != nil {
 		return nil, authenticationError(err)
 	}
-	return &Client{Name: cl.Name, Input: newInput(cl), client: cl}, nil
+	return &Client{Name: cl.Name, Input: newInput(cl), client: cl, audio: out}, nil
 }
 
 // Resize asks the remote desktop to fill a view of view pixels at
@@ -86,4 +94,43 @@ func (c *Client) RDPStats() (rdp.GraphicsStats, rdp.FrameStats, bool) {
 		return r.GraphicsStats(), r.FrameStats(), true
 	}
 	return rdp.GraphicsStats{}, rdp.FrameStats{}, false
+}
+
+// pcmOutput plays RDP audio, creating a player for each new PCM format.
+// The player is not safe for concurrent Push and Close, hence the lock.
+type pcmOutput struct {
+	mu        sync.Mutex
+	player    *audio.Player
+	rate, chs int
+	closed    bool
+}
+
+func (o *pcmOutput) push(rate, channels int, pcm []byte) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.closed {
+		return
+	}
+	if o.player == nil || rate != o.rate || channels != o.chs {
+		if o.player != nil {
+			o.player.Close()
+			o.player = nil
+		}
+		p, err := audio.NewPCM(rate, channels)
+		if err != nil {
+			return // no audio output on this platform: drop the sound
+		}
+		o.player, o.rate, o.chs = p, rate, channels
+	}
+	o.player.Push(pcm)
+}
+
+func (o *pcmOutput) close() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.closed = true
+	if o.player != nil {
+		o.player.Close()
+		o.player = nil
+	}
 }

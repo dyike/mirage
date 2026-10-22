@@ -27,6 +27,9 @@ type Client struct {
 	sender          dvcSender
 	display         displayControl
 	clipboard       clipboardChannel
+	devices         deviceRedirection
+	soundStatic     audioOutput
+	soundDVC        audioOutput
 	controlQueue    [64][1600]byte
 	controlSizes    [64]uint16
 	controlCount    int
@@ -112,6 +115,7 @@ func (c *Client) cleanupOwned() {
 	c.display.mu.Lock()
 	c.display.open, c.display.ready, c.display.pending = false, false, false
 	c.display.mu.Unlock()
+	c.devices, c.soundStatic, c.soundDVC = deviceRedirection{}, audioOutput{}, audioOutput{}
 	c.clipboard.mu.Lock()
 	c.clipboard.static = staticChannel{}
 	c.clipboard.ready, c.clipboard.local, c.clipboard.hasLocal = false, "", false

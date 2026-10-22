@@ -156,8 +156,22 @@ func TestServerGCC(t *testing.T) {
 	}
 	// Two requested channels: drdynvc then cliprdr, with no padding.
 	two := unhex(strings.Replace(serverGCCGolden, "eb030100ec030000", "eb030200ec03ed03", 1))
-	if channels, err = serverGCC(two, false); err != nil || channels.drdynvc != 1004 || channels.cliprdr != 1005 {
+	if channels, err = serverGCC(two, false); err != nil || channels.drdynvc != 1004 || channels.staticCount != 2 {
 		t.Fatalf("two channels %+v, %v", channels, err)
+	}
+	if err = channels.assign(staticChannels(Config{Clipboard: true})); err != nil || channels.cliprdr != 1005 || channels.rdpsnd != 0 {
+		t.Fatalf("assigned %+v, %v", channels, err)
+	}
+	if err = channels.assign(staticChannels(Config{Clipboard: true, Audio: true})); err == nil {
+		t.Fatal("accepted fewer channels than requested")
+	}
+	// Four channels: clipboard and audio, with rdpsnd and rdpdr last.
+	four := unhex(strings.Replace(strings.Replace(serverGCCGolden, "030c0c00eb030100ec030000", "030c1000eb030400ec03ed03ee03ef03", 1), "4d63446e24", "4d63446e28", 1))
+	if channels, err = serverGCC(four, false); err != nil {
+		t.Fatalf("four channels: %v", err)
+	}
+	if err = channels.assign(staticChannels(Config{Clipboard: true, Audio: true})); err != nil || channels.cliprdr != 1005 || channels.rdpsnd != 1006 || channels.rdpdr != 1007 {
+		t.Fatalf("assigned %+v, %v", channels, err)
 	}
 	if _, err = serverGCC(unhex(strings.Replace(serverGCCGolden, "eb030100ec030000", "eb030200ec03eb03", 1)), false); err == nil {
 		t.Fatal("accepted cliprdr on the I/O channel")

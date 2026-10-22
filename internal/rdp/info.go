@@ -40,7 +40,10 @@ func clientInfo(cfg Config, address netip.Addr, utcOffset int) ([]byte, error) {
 	packet := make([]byte, 22, 512)
 	le.PutUint16(packet, 0x40) // mandatory SEC_INFO_PKT Basic Security Header
 	// INFO_UNICODE makes CodePage unused; keep it zero.
-	flags := uint32(1 | 2 | 0x10 | 0x20 | 0x40 | 0x100 | 0x10000 | 0x20000 | 0x80000)
+	flags := uint32(1 | 2 | 0x10 | 0x20 | 0x40 | 0x100 | 0x10000 | 0x20000)
+	if !cfg.Audio {
+		flags |= 0x80000 // INFO_NOAUDIOPLAYBACK: Windows then sends no audio at all
+	}
 	if cfg.Username != "" {
 		flags |= 8 // INFO_AUTOLOGON
 	}

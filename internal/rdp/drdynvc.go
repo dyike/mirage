@@ -9,7 +9,9 @@ import (
 const (
 	gfxChannelName     = "Microsoft::Windows::RDS::Graphics"
 	displayChannelName = "Microsoft::Windows::RDS::DisplayControl"
-	maxDisplayMessage  = 1024 // MS-RDPEDISP PDUs are tens of bytes
+	audioChannelName   = "AUDIO_PLAYBACK_DVC"
+	maxDisplayMessage  = 1024    // MS-RDPEDISP PDUs are tens of bytes
+	maxAudioMessage    = 1 << 20 // a Wave2 PDU carries one PCM block
 )
 
 const (
@@ -20,6 +22,9 @@ const (
 	dvcDisplayOpened
 	dvcDisplayMessage
 	dvcDisplayClosed
+	dvcAudioOpened
+	dvcAudioMessage
+	dvcAudioClosed
 )
 
 var errDVC = &ProtocolError{"invalid dynamic virtual channel PDU or sequence"}
@@ -43,13 +48,18 @@ type dvcManager struct {
 	buf        []byte
 	control    [9]byte
 	display    dvcStream
+	audio      dvcStream // opened only when audio is enabled
+	audioOn    bool
 }
 
-// dvcStream reassembles one small channel's fragmented messages.
+// dvcStream reassembles one small channel's fragmented messages. Its
+// events are the opened kind plus one (message) and plus two (closed).
 type dvcStream struct {
 	open, assembling bool
 	id, total        uint32
 	buf              []byte
+	limit            int
+	opened           byte
 }
 
 func readDVCInteger(r *wireReader, width byte) uint32 {
@@ -127,7 +137,8 @@ func (d *dvcManager) accept(data []byte) (dvcEvent, error) {
 	switch cmd {
 	case 1:
 		name := r.b
-		if len(name) < 2 || name[len(name)-1] != 0 || bytes.IndexByte(name[:len(name)-1], 0) >= 0 || d.open && id == d.id || d.display.open && id == d.display.id {
+		if len(name) < 2 || name[len(name)-1] != 0 || bytes.IndexByte(name[:len(name)-1], 0) >= 0 || d.open && id == d.id ||
+			d.display.open && id == d.display.id || d.audio.open && id == d.audio.id {
 			return dvcEvent{}, errDVC
 		}
 		status := uint32(0x80004002) // E_NOINTERFACE: unsupported listener
@@ -141,18 +152,24 @@ func (d *dvcManager) accept(data []byte) (dvcEvent, error) {
 			d.buf = d.buf[:0]
 			status, kind = 0, dvcOpened
 		case bytes.Equal(listener, []byte(displayChannelName)) && !d.display.open:
-			d.display = dvcStream{open: true, id: id, buf: d.display.buf[:0]}
+			d.display = dvcStream{open: true, id: id, buf: d.display.buf[:0], limit: maxDisplayMessage, opened: dvcDisplayOpened}
 			status, kind = 0, dvcDisplayOpened
+		case bytes.Equal(listener, []byte(audioChannelName)) && d.audioOn && !d.audio.open:
+			d.audio = dvcStream{open: true, id: id, buf: d.audio.buf[:0], limit: maxAudioMessage, opened: dvcAudioOpened}
+			status, kind = 0, dvcAudioOpened
 		}
 		b := append(d.control[:0], 0x10|idWidth)
 		b = appendDVCInteger(b, id, idWidth)
 		b = binary.LittleEndian.AppendUint32(b, status)
 		return dvcEvent{kind: kind, id: id, response: b}, nil
 	case 4:
-		if d.display.open && id == d.display.id && len(r.b) == 0 {
-			d.display = dvcStream{buf: d.display.buf[:0]}
-			b := appendDVCInteger(append(d.control[:0], 0x40|idWidth), id, idWidth)
-			return dvcEvent{kind: dvcDisplayClosed, id: id, response: b}, nil
+		for _, stream := range [...]*dvcStream{&d.display, &d.audio} {
+			if stream.open && id == stream.id && len(r.b) == 0 {
+				kind := stream.opened + 2
+				*stream = dvcStream{buf: stream.buf[:0]}
+				b := appendDVCInteger(append(d.control[:0], 0x40|idWidth), id, idWidth)
+				return dvcEvent{kind: kind, id: id, response: b}, nil
+			}
 		}
 		if !d.open || id != d.id || len(r.b) != 0 {
 			return dvcEvent{}, errDVC
@@ -164,6 +181,9 @@ func (d *dvcManager) accept(data []byte) (dvcEvent, error) {
 	case 2, 3:
 		if d.display.open && id == d.display.id {
 			return d.display.accept(cmd, header, &r)
+		}
+		if d.audio.open && id == d.audio.id {
+			return d.audio.accept(cmd, header, &r)
 		}
 		if !d.open || id != d.id {
 			return dvcEvent{}, errDVC
@@ -206,15 +226,15 @@ func (d *dvcManager) accept(data []byte) (dvcEvent, error) {
 func (s *dvcStream) accept(cmd, header byte, r *wireReader) (dvcEvent, error) {
 	if cmd == 2 {
 		n := readDVCInteger(r, (header>>2)&3)
-		if s.assembling || r.err != nil || n == 0 || n > maxDisplayMessage || uint64(len(r.b)) > uint64(n) || len(r.b) == 0 {
+		if s.assembling || r.err != nil || n == 0 || n > uint32(s.limit) || uint64(len(r.b)) > uint64(n) || len(r.b) == 0 {
 			return dvcEvent{}, errDVC
 		}
 		s.total, s.assembling, s.buf = n, true, s.buf[:0]
 	} else if !s.assembling {
-		if len(r.b) > maxDisplayMessage {
+		if len(r.b) > s.limit {
 			return dvcEvent{}, errDVC
 		}
-		return dvcEvent{kind: dvcDisplayMessage, id: s.id, data: r.b}, nil
+		return dvcEvent{kind: s.opened + 1, id: s.id, data: r.b}, nil
 	}
 	if len(r.b) == 0 || uint64(len(s.buf))+uint64(len(r.b)) > uint64(s.total) {
 		return dvcEvent{}, errDVC
@@ -224,7 +244,7 @@ func (s *dvcStream) accept(cmd, header byte, r *wireReader) (dvcEvent, error) {
 		return dvcEvent{}, nil
 	}
 	s.assembling = false
-	return dvcEvent{kind: dvcDisplayMessage, id: s.id, data: s.buf}, nil
+	return dvcEvent{kind: s.opened + 1, id: s.id, data: s.buf}, nil
 }
 
 // dvcSender is independent of receive state and serializes timer/reader

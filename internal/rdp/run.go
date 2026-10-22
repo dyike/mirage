@@ -57,6 +57,9 @@ func Dial(ctx context.Context, address string, cfg Config) (*Client, error) {
 func newClient(tr *transport, cfg Config, channels mcsChannels, a *activation) *Client {
 	c := &Client{transport: tr, cfg: cfg, channels: channels, activation: a, static: staticChannel{limit: 1600}, dvc: dvcManager{limit: maxGFXMessage}}
 	c.clipboard.static.limit = maxClipboardMessage
+	c.devices.static.limit = maxRDPDRMessage
+	c.soundStatic.static.limit = maxAudioMessage
+	c.dvc.audioOn = cfg.Audio
 	onResize := cfg.OnResize
 	cfg.OnResize = func(w, h int) {
 		c.desktop.Store(uint64(uint32(w))<<32 | uint64(uint32(h)))
@@ -198,6 +201,9 @@ func (c *Client) channelData(channel uint16, data []byte) error {
 		return nil
 	}
 	c.activation.autoDetect.received(len(data))
+	if channel == 0 { // optional channels that are off have ID zero
+		return &ProtocolError{"data received on an unjoined channel"}
+	}
 	switch channel {
 	case c.channels.io:
 		defer c.publishGraphics()
@@ -258,6 +264,10 @@ func (c *Client) channelData(channel uint16, data []byte) error {
 		switch e.kind {
 		case dvcDisplayOpened, dvcDisplayMessage, dvcDisplayClosed:
 			return c.displayEvent(e)
+		case dvcAudioOpened, dvcAudioClosed:
+			c.soundDVC = audioOutput{scratch: c.soundDVC.scratch[:0]}
+		case dvcAudioMessage:
+			return c.audioMessage(&c.soundDVC, e.data, c.sendSoundDVC)
 		case dvcOpened:
 			c.gfxID.Store(uint64(e.id) + 1)
 			var caps [34]byte
@@ -267,10 +277,11 @@ func (c *Client) channelData(channel uint16, data []byte) error {
 		}
 		return nil
 	case c.channels.cliprdr:
-		if channel == 0 { // clipboard sharing is off
-			return &ProtocolError{"data received on an unjoined channel"}
-		}
 		return c.clipboardData(data)
+	case c.channels.rdpsnd:
+		return c.rdpsndData(data)
+	case c.channels.rdpdr:
+		return c.rdpdrData(data)
 	default:
 		return &ProtocolError{"data received on an unjoined channel"}
 	}

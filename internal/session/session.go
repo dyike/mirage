@@ -38,6 +38,7 @@ type Client struct {
 	ServerScale float64
 	Input       *Input
 	client      remote
+	audio       *pcmOutput // RDP sound, closed when the session ends
 }
 
 // remote is the session lifecycle and control API shared by protocols.
@@ -123,6 +124,9 @@ func sessionConfig(profile connection.Profile, password string, callbacks Callba
 
 func (c *Client) Run() error {
 	defer c.Input.Close()
+	if c.audio != nil {
+		defer c.audio.close()
+	}
 	return c.client.Run()
 }
 

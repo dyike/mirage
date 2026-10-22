@@ -53,6 +53,9 @@ func load() error {
 
 const (
 	formatAACELD  = 0x61616365 // 'aace'
+	formatLPCM    = 0x6c70636d // 'lpcm'
+	pcmFlags      = 0x4 | 0x8  // kLinearPCMFormatFlagIsSignedInteger | IsPacked
+	pcmBufferSize = 32 << 10   // ~170 ms of 48 kHz stereo; larger pushes are split
 	propCookie    = 0x61716d63 // 'aqmc', kAudioQueueProperty_MagicCookie
 	propRunning   = 0x6171726e // 'aqrn', kAudioQueueProperty_IsRunning
 	bufferCount   = 16
@@ -98,36 +101,60 @@ type Player struct {
 	runningKnown   atomic.Bool
 	running        atomic.Bool
 	lastError      atomic.Pointer[string]
+	pcm            bool // constant bit rate: no packet descriptions
+	size           int  // bytes per buffer
 }
 
 // NewAACELD returns a player for an AAC-ELD stream.
 func NewAACELD(f Format) (*Player, error) {
+	asbd := streamDescription{
+		SampleRate: f.SampleRate, FormatID: formatAACELD,
+		FramesPerPacket: uint32(f.FramesPerPacket), ChannelsPerFrame: uint32(f.Channels),
+	}
+	return newPlayer(asbd, f.Cookie, false, bufferSize)
+}
+
+// NewPCM returns a player for interleaved signed 16-bit little-endian PCM.
+func NewPCM(sampleRate, channels int) (*Player, error) {
+	if sampleRate <= 0 || channels < 1 || channels > 2 {
+		return nil, fmt.Errorf("audio: unsupported PCM format %d Hz × %d", sampleRate, channels)
+	}
+	frame := uint32(2 * channels)
+	asbd := streamDescription{
+		SampleRate: float64(sampleRate), FormatID: formatLPCM, FormatFlags: pcmFlags,
+		BytesPerPacket: frame, FramesPerPacket: 1, BytesPerFrame: frame,
+		ChannelsPerFrame: uint32(channels), BitsPerChannel: 16,
+	}
+	return newPlayer(asbd, nil, true, pcmBufferSize)
+}
+
+func newPlayer(asbd streamDescription, cookie []byte, pcm bool, size int) (*Player, error) {
 	if err := load(); err != nil {
 		return nil, fmt.Errorf("audio: AudioToolbox: %w", err)
 	}
-	p := &Player{free: make(chan uintptr, bufferCount)}
+	p := &Player{free: make(chan uintptr, bufferCount), pcm: pcm, size: size}
 	playersMu.Lock()
 	nextID++
 	p.id = nextID
 	players[p.id] = p
 	playersMu.Unlock()
-	asbd := streamDescription{
-		SampleRate: f.SampleRate, FormatID: formatAACELD,
-		FramesPerPacket: uint32(f.FramesPerPacket), ChannelsPerFrame: uint32(f.Channels),
-	}
 	if st := aq.newOutput(unsafe.Pointer(&asbd), aq.callback, p.id, 0, 0, 0, &p.queue); st != 0 {
 		p.unregister()
 		return nil, fmt.Errorf("audio: AudioQueueNewOutput: %d", st)
 	}
-	if len(f.Cookie) > 0 {
-		if st := aq.setProperty(p.queue, propCookie, unsafe.Pointer(&f.Cookie[0]), uint32(len(f.Cookie))); st != 0 {
+	if len(cookie) > 0 {
+		if st := aq.setProperty(p.queue, propCookie, unsafe.Pointer(&cookie[0]), uint32(len(cookie))); st != 0 {
 			p.Close()
 			return nil, fmt.Errorf("audio: magic cookie rejected: %d", st)
 		}
 	}
+	descs := uint32(1)
+	if pcm {
+		descs = 0
+	}
 	for range bufferCount {
 		var b uintptr
-		if st := aq.allocBuffer(p.queue, bufferSize, 1, &b); st != 0 {
+		if st := aq.allocBuffer(p.queue, uint32(size), descs, &b); st != 0 {
 			p.Close()
 			return nil, fmt.Errorf("audio: AudioQueueAllocateBuffer: %d", st)
 		}
@@ -141,9 +168,24 @@ func ptr(u uintptr) unsafe.Pointer { return *(*unsafe.Pointer)(unsafe.Pointer(&u
 // Push queues one compressed packet. When every buffer is still queued the
 // packet is dropped, which bounds the latency at 16 packets.
 func (p *Player) Push(pkt []byte) error {
-	if len(pkt) == 0 || len(pkt) > bufferSize {
+	if p.pcm {
+		// PCM has no packet boundaries: split it across buffers.
+		for len(pkt) > 0 {
+			n := min(len(pkt), p.size)
+			if err := p.push(pkt[:n]); err != nil {
+				return err
+			}
+			pkt = pkt[n:]
+		}
 		return nil
 	}
+	if len(pkt) == 0 || len(pkt) > p.size {
+		return nil
+	}
+	return p.push(pkt)
+}
+
+func (p *Player) push(pkt []byte) error {
 	var b uintptr
 	select {
 	case b = <-p.free:
@@ -152,13 +194,15 @@ func (p *Player) Push(pkt []byte) error {
 		return nil
 	}
 	buf := ptr(b)
-	copy(unsafe.Slice((*byte)(*(*unsafe.Pointer)(unsafe.Add(buf, offData))), bufferSize), pkt)
+	copy(unsafe.Slice((*byte)(*(*unsafe.Pointer)(unsafe.Add(buf, offData))), p.size), pkt)
 	*(*uint32)(unsafe.Add(buf, offByteSize)) = uint32(len(pkt))
-	desc := *(*unsafe.Pointer)(unsafe.Add(buf, offDescs))
-	*(*int64)(desc) = 0                                 // mStartOffset
-	*(*uint32)(unsafe.Add(desc, 8)) = 0                 // mVariableFramesInPacket
-	*(*uint32)(unsafe.Add(desc, 12)) = uint32(len(pkt)) // mDataByteSize
-	*(*uint32)(unsafe.Add(buf, offDescsCount)) = 1
+	if !p.pcm {
+		desc := *(*unsafe.Pointer)(unsafe.Add(buf, offDescs))
+		*(*int64)(desc) = 0                                 // mStartOffset
+		*(*uint32)(unsafe.Add(desc, 8)) = 0                 // mVariableFramesInPacket
+		*(*uint32)(unsafe.Add(desc, 12)) = uint32(len(pkt)) // mDataByteSize
+		*(*uint32)(unsafe.Add(buf, offDescsCount)) = 1
+	}
 	if st := aq.enqueue(p.queue, b, 0, 0); st != 0 {
 		p.free <- b
 		return p.recordError(fmt.Errorf("audio: AudioQueueEnqueueBuffer: %d", st))

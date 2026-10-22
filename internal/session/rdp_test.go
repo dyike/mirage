@@ -88,3 +88,19 @@ func TestProtocolIndependentAuthRejection(t *testing.T) {
 		t.Fatal("certificate error became credential failure")
 	}
 }
+
+// Audio arriving after the session ends is dropped, and a format change
+// replaces the player; neither may panic on platforms without audio.
+func TestPCMOutputLifecycle(t *testing.T) {
+	o := &pcmOutput{}
+	o.push(48000, 2, make([]byte, 3840))
+	o.push(44100, 1, make([]byte, 1764))
+	if o.player != nil && (o.rate != 44100 || o.chs != 1) {
+		t.Fatal("player kept the old format", o.rate, o.chs)
+	}
+	o.close()
+	o.push(48000, 2, make([]byte, 3840))
+	if o.player != nil {
+		t.Fatal("audio played after close")
+	}
+}

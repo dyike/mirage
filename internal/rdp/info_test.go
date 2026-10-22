@@ -9,6 +9,16 @@ import (
 	"testing"
 )
 
+func TestClientInfoEnablesAudio(t *testing.T) {
+	wire, err := clientInfo(Config{Username: "u", Audio: true}, netip.MustParseAddr("192.0.2.1"), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if flags := binary.LittleEndian.Uint32(wire[8:]); flags&0x80000 != 0 || flags&0x2000 != 0 {
+		t.Fatalf("audio flags %#x: playback must come to the client", flags)
+	}
+}
+
 func TestClientInfoUnicodeLengthsAndExtendedInfo(t *testing.T) {
 	le := binary.LittleEndian
 	for _, address := range []string{"192.0.2.12", "2001:db8::1234", "fe80::1%en0", "::ffff:192.0.2.12"} {
@@ -22,6 +32,9 @@ func TestClientInfoUnicodeLengthsAndExtendedInfo(t *testing.T) {
 		flags := le.Uint32(wire[8:])
 		if le.Uint32(wire) != 0x40 || flags&0x18 != 0x18 || flags&0xe00 != 0 {
 			t.Fatal("missing security/Unicode/autologon flags, or enabled bulk compression")
+		}
+		if flags&0x80000 == 0 || flags&0x2000 != 0 {
+			t.Fatal("audio playback must be off unless requested, and never left on the server")
 		}
 		at := 22
 		for i, text := range []string{cfg.Domain, cfg.Username, cfg.Password, "", ""} {

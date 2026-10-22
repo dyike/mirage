@@ -33,7 +33,11 @@ type Config struct {
 	OnCutText       func(string)
 	// Clipboard joins the cliprdr channel; OnCutText receives remote text
 	// and Client.CutText publishes local text.
-	Clipboard        bool
+	Clipboard bool
+	// Audio joins rdpsnd, rdpdr and the audio DVC. OnAudio receives signed
+	// 16-bit interleaved PCM, borrowed for the duration of the call.
+	Audio            bool
+	OnAudio          func(sampleRate, channels int, pcm []byte)
 	MaxPendingFrames int
 
 	// Reserved for a future RDP-aware trace/replay format. Dial rejects

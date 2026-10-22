@@ -126,3 +126,29 @@ func TestRemoteDesktopCookie(t *testing.T) {
 	}
 	p.Close()
 }
+
+// TestPlayPCM queues 0.25 s of silent 48 kHz stereo in uneven pushes, one
+// larger than a buffer, and checks the queue starts without errors.
+func TestPlayPCM(t *testing.T) {
+	p, err := NewPCM(48000, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	for _, n := range []int{3840, 40000, 3840} { // 20 ms, ~208 ms, 20 ms
+		if err := p.Push(make([]byte, n)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && p.Status().Completed == 0 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	s := p.Status()
+	if s.Error != "" || s.Enqueued != 4 || !s.StartRequested || s.Completed == 0 {
+		t.Fatalf("PCM playback %+v", s)
+	}
+	if _, err := NewPCM(48000, 3); err == nil {
+		t.Fatal("accepted 3 channels")
+	}
+}

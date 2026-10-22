@@ -148,7 +148,7 @@ func TestProgressiveFirstUpgradeAndContextDeletion(t *testing.T) {
 	if !bytes.Equal(dst.pix, bytes.Repeat([]byte{128, 128, 128, 255}, 64*64)) {
 		t.Fatal("upgraded pixels")
 	}
-	if err := d.store.deleteContext(1, 9); err != nil || tile.state != nil || !tile.initialized {
+	if err := d.store.deleteContext(1, 9); err != nil || tile.state == nil || !tile.initialized {
 		t.Fatal("context lifetime", err)
 	}
 	difference := gfxBlock(progressiveContextBlock(1), progressiveFrame(progressiveRegion(true, []image.Rectangle{dst.bounds()}, quant, nil, progressiveFirst(0xccc5, 0, 0, 1, 255))))
@@ -220,6 +220,29 @@ func TestProgressiveUpgradeInAnotherContext(t *testing.T) {
 }
 
 // A region over tiles never received leaves the surface unchanged.
+// Windows deletes the encoding context of a tile's first pass and then
+// upgrades the tile in a new context.
+func TestProgressiveUpgradeAfterContextDeletion(t *testing.T) {
+	d := progressiveDecoder{}
+	pool := rfxDecoder{}
+	defer pool.close()
+	defer d.close()
+	dst := testBitmap(64, 64)
+	quant := bytes.Repeat([]byte{0x11}, 5)
+	prog := append([]byte{50}, bytes.Repeat([]byte{0x11}, 15)...)
+	first := progressiveFrame(progressiveRegion(true, []image.Rectangle{dst.bounds()}, quant, prog, progressiveFirst(0xccc6, 0, 0, 0, 0)))
+	if _, err := d.decode(&pool, 1, *dst, 9, 1, gfxBlock(progressiveContextBlock(1), first)); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.store.deleteContext(1, 9); err != nil {
+		t.Fatal(err)
+	}
+	upgrade := progressiveFrame(progressiveRegion(true, []image.Rectangle{dst.bounds()}, quant, nil, progressiveUpgrade(255, true)))
+	if _, err := d.decode(&pool, 1, *dst, 10, 2, gfxBlock(progressiveContextBlock(1), upgrade)); err != nil {
+		t.Fatal("upgrade after deleting the first pass's context", err)
+	}
+}
+
 func TestProgressiveRegionWithoutTilesKeepsSurface(t *testing.T) {
 	d := progressiveDecoder{}
 	pool := rfxDecoder{}

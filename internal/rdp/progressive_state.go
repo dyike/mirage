@@ -112,17 +112,15 @@ func (s *progressiveStore) deleteContext(surface uint16, id uint32) error {
 	c := p.contexts[id]
 	for _, tile := range c.refs {
 		tile.state.refs--
-		if tile.state.refs == 0 {
-			tile.state = nil
-			s.used -= progressiveStateCharge
-		}
 		s.used -= progressiveReferenceCharge
 	}
 	clear(c.refs)
 	delete(p.contexts, id)
 	s.used -= progressiveContextCharge
 	// MS-RDPEGFX 3.3.1.3: the sub-band-diffing DWT reference belongs to
-	// the surface and survives deletion of all encoding contexts.
+	// the surface and survives deletion of all encoding contexts. Windows
+	// also upgrades tiles in a new context after deleting the one of their
+	// first pass, so sign state stays with the tile until the surface goes.
 	return nil
 }
 

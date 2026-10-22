@@ -29,11 +29,23 @@ func TestProgressiveContextReferencesPreserveDiffingState(t *testing.T) {
 	if err := s.deleteContext(1, 11); err != nil || tile.state == nil || tile.state.refs != 1 || tile.current[0][0] != 123 {
 		t.Fatal("premature state release", err)
 	}
-	if err := s.deleteContext(1, 12); err != nil || tile.state != nil || tile.current[0][0] != 123 || !tile.initialized {
-		t.Fatal("encoding context deleted the persistent DWT reference", err)
+	// Windows upgrades tiles in a new context after deleting the old one:
+	// sign state and the DWT reference outlive every encoding context.
+	if err := s.deleteContext(1, 12); err != nil || tile.state == nil || tile.state.refs != 0 || tile.current[0][0] != 123 || !tile.initialized {
+		t.Fatal("encoding context deleted persistent tile state", err)
 	}
-	if s.used != progressiveSurfaceCharge+progressiveTileCharge {
-		t.Fatal("state quota not released", s.used)
+	if s.used != progressiveSurfaceCharge+progressiveTileCharge+progressiveStateCharge {
+		t.Fatal("context quota not released", s.used)
+	}
+	c, err := func() (*progressiveContext, error) { _, c, err := s.context(1, 128, 128, 13); return c, err }()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := s.tile(p, c, 0); err != nil || again != tile || tile.state.refs != 1 {
+		t.Fatal("new context did not adopt the tile state", err)
+	}
+	if err := s.deleteContext(1, 13); err != nil {
+		t.Fatal(err)
 	}
 	if s.deleteContext(1, 12) == nil {
 		t.Fatal("missing context ignored")

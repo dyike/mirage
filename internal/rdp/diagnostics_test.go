@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"image"
 	"io"
 	"log"
@@ -70,6 +71,19 @@ func TestConnectionDiagnosticsRedactPeerAndCredentials(t *testing.T) {
 	}
 	if strings.Contains(line, "private-") || strings.Contains(line, "peer reason") {
 		t.Fatal("diagnostic log disclosed private data", line)
+	}
+}
+
+// A decoder failure is this client's own fixed text and is logged as such.
+func TestConnectionDiagnosticsLogOwnErrors(t *testing.T) {
+	var out bytes.Buffer
+	old := log.Writer()
+	log.SetOutput(&out)
+	defer log.SetOutput(old)
+	p := newConnectionProgress(Config{ConnectionDiagnostics: true}, "run")
+	p.finish(fmt.Errorf("decode surface: %w", errors.New("video: decode: -12909")))
+	if !strings.Contains(out.String(), `"video: decode: -12909"`) || strings.Contains(out.String(), "decode surface") {
+		t.Fatal(out.String())
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"strings"
 	"syscall"
 	"time"
 
@@ -118,13 +119,15 @@ func (p *connectionProgress) log(status string, err error) {
 			detail = fmt.Sprintf("%q", protocol.Reason)
 		} else if errors.As(err, &server) {
 			detail = fmt.Sprintf("server_error=%#x", server.Code)
-		} else if err != nil && network == nil {
-			// Errors raised by this client (rdp:, video:, nla:) are fixed
-			// text plus numbers; network errors, which name addresses, are
-			// only classified above.
-			detail = fmt.Sprintf("type=%T %q", innermost(err), err.Error())
 		} else if err != nil {
-			detail = fmt.Sprintf("type=%T", innermost(err))
+			// Only this client's own fixed messages (rdp:, video:) are
+			// logged verbatim; anything else may carry account names,
+			// addresses or peer text and is reduced to its type.
+			inner := innermost(err)
+			detail = fmt.Sprintf("type=%T", inner)
+			if text := inner.Error(); network == nil && (strings.HasPrefix(text, "rdp: ") || strings.HasPrefix(text, "video: ")) {
+				detail += fmt.Sprintf(" %q", text)
+			}
 		}
 		log.Printf("MIRAGE_CONNECTION protocol=rdp stage=%s status=%s stage_ms=%d error=%s network_op=%s errno=%d tls_alert=%d detail=%s", p.stage, status, time.Since(p.started).Milliseconds(), connectionErrorClass(err), op, uint64(errno), alertCode, detail)
 	}

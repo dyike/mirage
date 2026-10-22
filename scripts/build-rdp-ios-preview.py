@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Build a separate, signed device app with experimental RDP enabled."""
+"""Build a separate, signed device app (Mirage RDP) for testing, optionally
+with extra Go build tags such as pprof. Normal builds already include RDP."""
 
 import argparse
 import json
@@ -22,7 +23,7 @@ def main():
     provision = args.provision.resolve(strict=True)
     out = args.out.resolve()
     # Snapshot sources and edit only this temporary config. The regular app's
-    # identity, data directory, and default RDP gate remain unchanged.
+    # identity and data directory remain unchanged.
     with tempfile.TemporaryDirectory(prefix="mirage-rdp-preview-") as temp:
         stage = Path(temp)
         for name in ("cmd", "internal"):
@@ -33,8 +34,9 @@ def main():
         config.update(name="Mirage RDP", appid="com.dyike.mirage.rdppreview")
         (stage / "keel.json").write_text(json.dumps(config, indent=2) + "\n")
         env = os.environ.copy()
-        tags = ",".join(["rdp_preview"] + [t for t in args.tags.split(",") if t])
-        env["GOFLAGS"] = (env.get("GOFLAGS", "") + " -tags=" + tags).strip()
+        tags = ",".join(t for t in args.tags.split(",") if t)
+        if tags:
+            env["GOFLAGS"] = (env.get("GOFLAGS", "") + " -tags=" + tags).strip()
         env["GOWORK"] = "off"
         subprocess.run(["keel", "build", "-target", "ios", "-device",
                         "-sign", args.sign, "-provision", str(provision),

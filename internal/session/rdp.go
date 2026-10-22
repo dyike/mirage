@@ -44,7 +44,7 @@ func rdpConfig(p connection.Profile, password string, cb Callbacks) (rdp.Config,
 		FramebufferLock:       cb.FramebufferLock, OnPixels: cb.OnPixels, OnUpdate: cb.OnUpdate, OnVideoFrame: cb.OnVideoFrame, OnResize: cb.OnResize, OnCursor: cb.OnCursor,
 		Clipboard: p.Clip, OnCutText: cb.OnCutText,
 		// Like Microsoft's clients, play the remote audio on this device.
-		Audio: os.Getenv("MIRAGE_RDP_AUDIO") != "0"}, nil
+		Audio: !p.NoAudio && os.Getenv("MIRAGE_RDP_AUDIO") != "0"}, nil
 }
 
 // rdpDesktop requests a desktop at the viewport's native pixel size, with

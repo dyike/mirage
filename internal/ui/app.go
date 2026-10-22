@@ -192,10 +192,6 @@ func (a *App) closeEditor()                    { a.editor = nil }
 
 // connect asks for the password of a saved connection, then dials.
 func (a *App) connect(c connection.Profile) {
-	if c.Proto == connection.ProtocolRDP && !rdpPreviewEnabled {
-		a.status = "Windows Remote Desktop (RDP) isn't supported yet."
-		return
-	}
 	if c.Remember && a.vault != nil {
 		go func() {
 			password, err := a.vault.Get(c.ID)
@@ -215,10 +211,6 @@ func (a *App) connect(c connection.Profile) {
 
 // dial opens a session for c.
 func (a *App) dial(c connection.Profile, password string) {
-	if c.Proto == connection.ProtocolRDP && !rdpPreviewEnabled {
-		a.status = "Connection saved. RDP isn't supported yet."
-		return
-	}
 	if a.sess != nil {
 		return
 	}

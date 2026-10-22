@@ -29,6 +29,12 @@ func TestRDPConfigUserQualityAndPin(t *testing.T) {
 	if cfg, _ = rdpConfig(connection.Profile{Clip: true}, "", Callbacks{OnCutText: func(string) {}}); !cfg.Clipboard || cfg.OnCutText == nil {
 		t.Fatal("clipboard sharing not passed to RDP")
 	}
+	if cfg, _ = rdpConfig(connection.Profile{}, "", Callbacks{}); !cfg.Audio {
+		t.Fatal("RDP audio must play here by default")
+	}
+	if cfg, _ = rdpConfig(connection.Profile{NoAudio: true}, "", Callbacks{}); cfg.Audio {
+		t.Fatal("NoAudio still redirected audio")
+	}
 }
 
 func TestRDPDesktopFollowsDisplay(t *testing.T) {

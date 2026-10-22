@@ -19,6 +19,7 @@ type editor struct {
 	c            connection.Profile
 	password     string
 	clip         *kit.SwitchView
+	sound        *kit.SwitchView // RDP: play the PC's audio here
 	remember     *kit.SwitchView
 	err          string
 	focusedField string
@@ -34,7 +35,7 @@ func newEditor(a *App, c connection.Profile) *editor {
 			c.Quality = connection.QualityAuto
 		}
 	}
-	return &editor{a: a, c: c, clip: kit.Switch("", c.Clip).Color(colOnline).FocusRing(false), remember: kit.Switch("", c.Remember).Color(colOnline).FocusRing(false)}
+	return &editor{a: a, c: c, clip: kit.Switch("", c.Clip).Color(colOnline).FocusRing(false), sound: kit.Switch("", !c.NoAudio).Color(colOnline).FocusRing(false), remember: kit.Switch("", c.Remember).Color(colOnline).FocusRing(false)}
 }
 
 func (e *editor) Render(cx *el.Context) el.Element {
@@ -79,23 +80,19 @@ func (e *editor) Render(cx *el.Context) el.Element {
 		login = append(login, e.row("Remember password", e.remember.Render(cx)))
 	}
 	body.Child(e.group("Sign In", login...))
-	if e.c.Proto == connection.ProtocolRDP {
-		message := "RDP isn't supported yet. You can save this connection for later."
-		if rdpPreviewEnabled {
-			message = "Experimental RDP. Windows compatibility and performance are being tested."
-		}
-		body.Child(el.Text(message).TextSize(13).TextColor(colMuted))
-	}
 	if e.c.Proto == connection.ProtocolVNC {
 		body.Child(el.Text("VNC passwords use only the first 8 characters. Sessions may be unencrypted. Use a trusted network or VPN.").
 			TextSize(12).TextColor(colMuted).Px(4).LineHeight(1.5))
 	}
-	if e.c.Proto != connection.ProtocolRDP || rdpPreviewEnabled {
+	{
 		rows := []el.Element{e.quality()}
 		if e.c.Proto == connection.ProtocolMac && e.c.Quality == connection.QualityAuto {
 			rows = append(rows, el.Div().P(16).Child(videoPresetPicker("ed-video-", e.c.VideoPreset, false, false, func(value string) { e.c.VideoPreset = value })))
 		}
 		rows = append(rows, e.row("Share clipboard", e.clip.Render(cx)))
+		if e.c.Proto == connection.ProtocolRDP {
+			rows = append(rows, e.row("Play sound", e.sound.Render(cx)))
+		}
 		body.Child(e.group("Display", rows...))
 	}
 	body.Child(e.group("Keyboard", e.inputSwitch()))
@@ -170,14 +167,10 @@ func (e *editor) hostHint() string {
 
 func (e *editor) protocols() el.Element {
 	seg := el.Div().Grid(3).Gap(4).P(4).Rounded(12).Bg(theme.RGB(0xE6E3DC))
-	rdpSubtitle := "Not yet supported"
-	if rdpPreviewEnabled {
-		rdpSubtitle = "Experimental"
-	}
 	for _, p := range []struct{ id, label, sub string }{
 		{connection.ProtocolMac, "Screen Sharing", "Mac account"},
 		{connection.ProtocolVNC, "VNC", "Linux, Raspberry Pi & more"},
-		{connection.ProtocolRDP, "Remote Desktop", rdpSubtitle},
+		{connection.ProtocolRDP, "Remote Desktop", "Windows PCs"},
 	} {
 		on := e.c.Proto == p.id
 		b := el.Div().ID("proto-" + p.id).H(el.Dp(56)).Rounded(9).Center().Gap(1).Name(p.label).Selected(on)
@@ -259,6 +252,7 @@ func (e *editor) save(connect bool) {
 	e.c.User = strings.TrimSpace(e.c.User)
 	e.c.Group = strings.TrimSpace(e.c.Group)
 	e.c.Clip = e.clip.Value()
+	e.c.NoAudio = !e.sound.Value()
 	e.c.InputSwitch = e.c.InputSwitchKey()
 	switch {
 	case e.c.Host == "":

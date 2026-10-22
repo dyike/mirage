@@ -10,7 +10,7 @@ import (
 const (
 	ProtocolMac = "mac" // macOS Screen Sharing (Apple dialect, account login)
 	ProtocolVNC = "vnc" // any VNC server (VNC password)
-	ProtocolRDP = "rdp" // Windows Remote Desktop (not yet supported)
+	ProtocolRDP = "rdp" // Windows Remote Desktop
 )
 
 // Picture qualities.
@@ -56,6 +56,7 @@ type Profile struct {
 	VideoPreset string    `json:"video_preset,omitempty"`
 	Group       string    `json:"group,omitempty"`
 	Clip        bool      `json:"clipboard"`
+	NoAudio     bool      `json:"no_audio,omitempty"` // RDP: leave the PC's audio there; plays here by default
 	Shortcut    string    `json:"shortcut,omitempty"` // ShortcutCommand, ShortcutControl or "" for the protocol's
 	InputSwitch string    `json:"input_switch,omitempty"`
 	Favorite    bool      `json:"favorite,omitempty"`

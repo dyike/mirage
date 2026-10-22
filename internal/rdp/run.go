@@ -79,6 +79,7 @@ func newClient(tr *transport, cfg Config, channels mcsChannels, a *activation) *
 	if scale == 0 {
 		scale = 100
 	}
+	c.wheelScale.Store(scale)
 	// The connection already requested this layout; Resize skips repeats.
 	c.display.sent = normalizeDisplay(a.demand.size.X, a.demand.size.Y, scale)
 	c.active.Store(true)
@@ -492,9 +493,28 @@ func (c *Client) PointerEvent(buttons uint8, x, y int) error {
 	return err
 }
 
-func (c *Client) SmoothScroll() bool { return false }
+// SmoothScroll: RDP wheel events carry fine rotations, so touch and
+// trackpad scrolling follow the finger instead of jumping a notch at a time.
+func (c *Client) SmoothScroll() bool { return true }
+
+// Scroll scrolls by dx, dy remote pixels at (x, y); positive dy scrolls
+// down, positive dx right. See wheelUnits for the conversion.
 func (c *Client) Scroll(x, y int, dx, dy float64) error {
-	return errors.New("rdp: use discrete pointer wheel events")
+	c.inputMu.Lock()
+	defer c.inputMu.Unlock()
+	units := wheelUnits(&c.wheelRest, dx, dy, c.wheelScale.Load())
+	var ev [15]inputEvent
+	events := ev[:0]
+	for axis, n := range units {
+		if n == 0 || axis == 1 && c.inputFlags.Load()&0x100 == 0 {
+			continue
+		}
+		events = wheelEvents(events, x, y, n, axis == 1)
+	}
+	if len(events) == 0 {
+		return nil
+	}
+	return c.writeInput(events)
 }
 func (c *Client) ReceivedBytes() int64 { return c.received.Load() }
 func (c *Client) SetServerScale(float64) error {

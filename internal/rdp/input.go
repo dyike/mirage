@@ -231,6 +231,41 @@ func pointerEvents(dst []inputEvent, old, buttons uint8, x, y int, horizontal bo
 	return dst, nil
 }
 
+// wheelUnits converts a scroll of dx, dy remote pixels (positive: right,
+// down) into whole vertical and horizontal wheel units (positive: up,
+// right), keeping fractions in rest. Chrome and Edge scroll 100 CSS pixels
+// per notch (120), so a pixel is 120/scale units and pages follow the
+// finger; other apps scroll three lines per notch, a little less.
+func wheelUnits(rest *[2]float64, dx, dy float64, scale uint32) [2]int {
+	k := 120 / float64(max(100, scale))
+	rest[0] -= dy * k
+	rest[1] += dx * k
+	var units [2]int
+	for axis := range units {
+		units[axis] = int(rest[axis]) // truncates toward zero
+		rest[axis] -= float64(units[axis])
+	}
+	return units
+}
+
+// wheelEvents moves the pointer to (x, y) and rotates the wheel by units,
+// where 120 is one notch (three lines in Windows). Positive is up, or right
+// when horizontal. Each event carries at most 255 units in its 9-bit field.
+func wheelEvents(dst []inputEvent, x, y, units int, horizontal bool) []inputEvent {
+	x, y = max(0, min(x, 65535)), max(0, min(y, 65535))
+	dst = append(dst, inputEvent{0x8001, 0x800, uint16(x), uint16(y)})
+	axis := uint16(0x200) // PTRFLAGS_WHEEL
+	if horizontal {
+		axis = 0x400 // PTRFLAGS_HWHEEL
+	}
+	for units != 0 && len(dst) < 15 {
+		n := max(-255, min(255, units))
+		units -= n
+		dst = append(dst, inputEvent{0x8001, axis | uint16(n)&0x1ff, uint16(x), uint16(y)})
+	}
+	return dst
+}
+
 func appendFastInput(dst []byte, events []inputEvent) ([]byte, error) {
 	if len(events) == 0 || len(events) > 15 {
 		return dst, errInput

@@ -3,6 +3,7 @@ package rdp
 import (
 	"bytes"
 	"encoding/hex"
+	"slices"
 	"testing"
 )
 
@@ -121,5 +122,37 @@ func TestKeyEventsWithoutShift(t *testing.T) {
 		if err != nil || len(events) != 1 || events[0].kind != tt.kind || events[0].a != tt.code {
 			t.Fatalf("%q shifted=%v: %+v %v", rune(tt.sym), tt.shifted, events, err)
 		}
+	}
+}
+
+func TestWheelUnitsFollowTheFinger(t *testing.T) {
+	var rest [2]float64
+	// At 100%, 100 pixels down is one notch down: 100 CSS pixels in Chrome.
+	if u := wheelUnits(&rest, 0, 100, 100); u != [2]int{-120, 0} {
+		t.Fatal(u)
+	}
+	// Fractions accumulate instead of being lost or rounded up.
+	for i := 0; i < 3; i++ {
+		if u := wheelUnits(&rest, 0.25, 0, 100); u[1] != 0 {
+			t.Fatal("early unit", i, u)
+		}
+	}
+	if u := wheelUnits(&rest, 0.25, 0, 100); u != [2]int{0, 1} {
+		t.Fatal(u, rest)
+	}
+	// At 200% a notch spans 200 pixels; scrolling up is positive.
+	if u := wheelUnits(&[2]float64{}, 0, -200, 200); u != [2]int{120, 0} {
+		t.Fatal(u)
+	}
+}
+
+func TestWheelEventsSplitRotation(t *testing.T) {
+	events := wheelEvents(nil, 10, 20, -300, false)
+	want := []inputEvent{{0x8001, 0x800, 10, 20}, {0x8001, 0x200 | 0x101, 10, 20}, {0x8001, 0x200 | 0x1d3, 10, 20}}
+	if !slices.Equal(events, want) {
+		t.Fatalf("%x", events)
+	}
+	if e := wheelEvents(nil, 0, 0, 120, true); len(e) != 2 || e[1].flags != 0x400|120 {
+		t.Fatalf("%x", e)
 	}
 }

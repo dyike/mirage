@@ -112,6 +112,7 @@ func (c *Client) sendDisplayLocked() error {
 		return err
 	}
 	d.sent = d.want
+	c.wheelScale.Store(d.want.scale)
 	return nil
 }
 

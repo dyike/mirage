@@ -43,7 +43,9 @@ type Client struct {
 	refreshRect     atomic.Bool
 	inputMu         sync.Mutex
 	buttons         uint8
-	shift           uint8 // left/right Shift held; guarded by inputMu
+	shift           uint8         // left/right Shift held; guarded by inputMu
+	wheelRest       [2]float64    // unsent vertical/horizontal wheel units; inputMu
+	wheelScale      atomic.Uint32 // desktop scale percent for wheel units
 	mu              sync.Mutex
 	running, closed bool
 	failure         error

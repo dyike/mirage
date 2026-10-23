@@ -2,6 +2,7 @@ package ui
 
 import (
 	"image"
+	"runtime"
 
 	"github.com/dyike/keel/gio/io/event"
 	"github.com/dyike/keel/gio/io/pointer"
@@ -58,6 +59,13 @@ func (w *appWindow) Layout(gtx core.C) core.D {
 		paint.Fill(gtx.Ops, colSidebar)
 		strip.Pop()
 	}
+	if runtime.GOOS == "android" {
+		// Android's default system-bar icons are white. The content fills
+		// the safe area, so paint a dark backing for the status bar above it
+		// on light pages as well as during a remote session.
+		const extent = 1 << 20
+		paint.FillShape(gtx.Ops, black, clip.Rect(image.Rect(-extent, -extent, extent, 0)).Op())
+	}
 	// el.Modal dims only the safe content rectangle. Paint the same scrims
 	// behind that content too, so the exposed status/home-indicator regions
 	// match it. The opaque page then replaces this underlay inside el.Root;
@@ -97,12 +105,18 @@ func (w *appWindow) keepRemoteKeyboard(gtx core.C) {
 	}
 	a := w.app
 	s := a.sess
-	keep := s != nil && !s.connecting && s.screen.textEvents && s.screen.keyboard &&
+	keep := s != nil && !s.connecting && s.screen.keyboard &&
 		a.editor == nil && a.prompt == nil && a.settings == nil && a.deleting == nil
-	if a.softwareKeyboardActive != keep {
-		a.softwareKeyboardActive = keep
+	if window := core.CurrentWindow(); window != nil && !window.Focused() {
+		keep = false
+	}
+	// Focus belongs to the expanded key dock on every platform. The native
+	// composition policy is only needed for software text input.
+	software := keep && s.screen.textEvents
+	if a.softwareKeyboardActive != software {
+		a.softwareKeyboardActive = software
 		if a.softwareKeyboard != nil {
-			a.softwareKeyboard(keep)
+			a.softwareKeyboard(software)
 		}
 	}
 	if keep && (pressed || !gtx.Source.Focused(s.screen)) {

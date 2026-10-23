@@ -165,7 +165,14 @@ func (l *library) main(cx *el.Context, conns []connection.Profile, width float32
 	if width >= 700 {
 		header.Child(el.Div().Row().Gap(12).Child(l.toggleSidebar(cx, width), el.Div().Grow(), actions))
 	}
-	header.Child(el.Text(title).Name("Connection section title").TextSize(28).Bold())
+	titleRow := el.Div().Row().Gap(12).Child(
+		el.Text(title).Name("Connection section title").TextSize(28).Bold().Grow().W(el.Dp(0)).MaxLines(1),
+	)
+	if !l.sidebarVisible(width) {
+		titleRow.Child(control().ID("compact-settings").NoShrink().Size(el.Dp(44)).Rounded(10).Bg(colField).Center().CursorPointer().
+			Name("Settings").OnClick(l.a.openSettings).Child(icon(cx, "settings", 20, colInk)))
+	}
+	header.Child(titleRow)
 	if width < 700 {
 		header.Child(el.Div().Row().Child(actions))
 	}
@@ -282,7 +289,7 @@ func (l *library) cardMenu(c connection.Profile) el.Element {
 }
 
 func (l *library) viewPicker(cx *el.Context) el.Element {
-	row := el.Div().Row().P(3).Rounded(10).Bg(theme.RGB(0xE3E1DB))
+	row := el.Div().Name("View layout").Row().W(el.Dp(94)).NoShrink().P(3).Rounded(10).Bg(theme.RGB(0xE3E1DB))
 	for _, view := range []struct{ id, label string }{{"grid", "Grid view"}, {"list", "List view"}} {
 		on := l.a.store.Preferences().View == view.id || l.a.store.Preferences().View == "" && view.id == "grid"
 		button := control().ID("view-" + view.id).W(el.Dp(44)).H(el.Dp(38)).Rounded(8).Center().CursorPointer().Name(view.label).Selected(on).OnClick(func() {
@@ -315,8 +322,7 @@ func (l *library) compactNavigation(conns []connection.Profile) el.Element {
 		}
 		row.Child(button)
 	}
-	row.Child(control().NoShrink().H(el.Dp(36)).Px(12).Center().CursorPointer().Name("Settings").OnClick(l.a.openSettings).Child(el.Text("Settings").TextSize(14)))
-	return el.Div().ScrollX().Child(row)
+	return el.Div().ScrollX().Scrollbars(el.ScrollbarHidden).Child(row)
 }
 
 func (l *library) listCard(cx *el.Context, c connection.Profile) el.Element {

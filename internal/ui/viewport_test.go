@@ -9,6 +9,7 @@ import (
 
 func TestViewportModesAndPointerCoordinates(t *testing.T) {
 	s := newScreen()
+	s.viewMode = displayFit
 	s.uiW, s.uiH = 2000, 1000
 	s.transform(image.Pt(1000, 750))
 	if s.scale != 0.5 || s.origin != f32.Pt(0, 125) {
@@ -29,6 +30,44 @@ func TestViewportModesAndPointerCoordinates(t *testing.T) {
 	}
 	if point := s.remotePoint(f32.Pt(100, 100)); point != image.Pt(100, 350) {
 		t.Fatalf("pointer: %v", point)
+	}
+}
+
+func TestNewSessionsFillViewportAcrossRotationAndRemoteResize(t *testing.T) {
+	for _, remote := range []image.Point{{1920, 1080}, {1024, 768}, {640, 480}} {
+		for _, viewport := range []image.Point{{1080, 2200}, {2264, 944}, {1194, 834}, {834, 1194}} {
+			s := newScreen()
+			s.uiW, s.uiH = remote.X, remote.Y
+			s.transform(viewport)
+			assertFilled := func() {
+				t.Helper()
+				const tolerance = 0.001
+				if s.origin.X > tolerance || s.origin.Y > tolerance || s.origin.X+float32(s.uiW)*s.scale < float32(s.viewSize.X)-tolerance || s.origin.Y+float32(s.uiH)*s.scale < float32(s.viewSize.Y)-tolerance {
+					t.Fatalf("uncovered viewport: remote=%v view=%v origin=%v scale=%v", image.Pt(s.uiW, s.uiH), s.viewSize, s.origin, s.scale)
+				}
+				// Every visible point must map to the remote image, not to a
+				// letterbox that would be clamped to an unrelated input point.
+				for _, at := range []f32.Point{f32.Pt(1, 1), f32.Pt(float32(s.viewSize.X-1), float32(s.viewSize.Y-1))} {
+					p := s.remoteF(at)
+					if p.X < 0 || p.Y < 0 || p.X >= float32(s.uiW) || p.Y >= float32(s.uiH) {
+						t.Fatalf("visible point maps outside desktop: %v -> %v", at, p)
+					}
+				}
+			}
+			assertFilled()
+			s.pan = f32.Pt(1e6, -1e6)
+			s.transform(viewport)
+			assertFilled()
+			s.transform(image.Pt(viewport.Y, viewport.X))
+			assertFilled()
+			s.uiW, s.uiH = remote.Y, remote.X
+			s.transform(s.viewSize)
+			assertFilled()
+			s.setDisplayMode(displayFit)
+			if s.origin.X < -0.001 || s.origin.Y < -0.001 || float32(s.uiW)*s.scale > float32(s.viewSize.X)+0.001 || float32(s.uiH)*s.scale > float32(s.viewSize.Y)+0.001 {
+				t.Fatal("Fit no longer shows the entire desktop")
+			}
+		}
 	}
 }
 
@@ -128,7 +167,7 @@ func TestKeyboardTrackpadRevealsPointerWithoutRemoteScroll(t *testing.T) {
 	}
 }
 
-func TestHardwareKeyboardDoesNotShiftViewport(t *testing.T) {
+func TestKeyDockWithoutSoftwareKeyboardOnlyPansOnRequest(t *testing.T) {
 	s := touchScreen()
 	s.keyboardPanning = true
 	full := image.Pt(1024, 768)
@@ -136,7 +175,18 @@ func TestHardwareKeyboardDoesNotShiftViewport(t *testing.T) {
 	s.setKeyboard(true)
 	s.keyboardInset = 70
 	s.transform(full)
-	if s.scale != 1 || s.origin != (f32.Point{}) || s.keyboardViewportActive() {
+	if s.scale != 1 || s.origin != (f32.Point{}) || !s.keyboardViewportActive() {
 		t.Fatalf("hardware keyboard moved the picture: %v %v", s.scale, s.origin)
+	}
+	s.keyboardOffset = -1000
+	s.transform(full)
+	if s.scale != 1 || s.origin.Y != -70 {
+		t.Fatalf("key dock prevented revealing the desktop bottom: %v %v", s.scale, s.origin)
+	}
+	s.setKeyboard(false)
+	s.keyboardInset = 0
+	s.transform(full)
+	if s.origin != (f32.Point{}) || s.keyboardViewportActive() {
+		t.Fatal("closing the key dock did not restore the viewport")
 	}
 }

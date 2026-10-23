@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dyike/keel/gio/f32"
+	"github.com/dyike/keel/gio/io/pointer"
 	"github.com/dyike/keel/gio/io/semantic"
 	"github.com/dyike/keel/gio/unit"
 	"github.com/dyike/keel/ui/el"
@@ -15,6 +17,60 @@ import (
 	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/internal/store"
 )
+
+func TestCompactLibraryControlsRemainReachable(t *testing.T) {
+	for _, width := range []int{320, 360, 393, 411, 600} {
+		for _, density := range []int{1, 2} {
+			t.Run(fmt.Sprintf("%d@%dx", width, density), func(t *testing.T) {
+				a := testApp(t)
+				_, err := a.store.Put(connection.Profile{Name: "Fixture", Host: "unused.invalid", Group: "A long group name that must never hide the settings button"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				h := &appHarness{root: el.Root(a), size: image.Pt(width, 834).Mul(density), metric: unit.Metric{PxPerDp: float32(density), PxPerSp: float32(density)}}
+				h.frame()
+				settings := h.control(t, "Settings", semantic.Button)
+				if !settings.In(image.Rectangle{Max: h.size}) || settings.Dx() < 44*density || settings.Dy() < 44*density {
+					t.Fatalf("settings is clipped or too small: %v", settings)
+				}
+				search := h.control(t, "Search connections", semantic.Editor)
+				if settings.Max.Y > search.Min.Y {
+					t.Fatalf("settings must stay in the header above search: settings=%v search=%v", settings, search)
+				}
+				picker := h.control(t, "View layout", semantic.Unknown)
+				grid, list := h.control(t, "Grid view", semantic.Button), h.control(t, "List view", semantic.Button)
+				if picker.Dx() > 100*density || !grid.In(picker) || !list.In(picker) || grid.Overlaps(list) {
+					t.Fatalf("view picker stretches or clips its controls: picker=%v grid=%v list=%v", picker, grid, list)
+				}
+				h.click(t, "List view", semantic.Button)
+				if a.store.Preferences().View != "list" {
+					t.Fatal("compact view picker lost list switching")
+				}
+				h.click(t, "Grid view", semantic.Button)
+				if a.store.Preferences().View != "grid" {
+					t.Fatal("compact view picker lost grid switching")
+				}
+				h.click(t, "Recent", semantic.Button)
+				if a.lib.section != "recent" {
+					t.Fatal("compact navigation lost category switching")
+				}
+				// Scroll far enough to reveal the long group name. Settings
+				// remains pinned and keeps its original hit area.
+				recent := h.control(t, "Recent", semantic.Button)
+				at := f32.Pt(float32(recent.Min.X+recent.Dx()/2), float32(recent.Min.Y+recent.Dy()/2))
+				h.router.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: at, Scroll: f32.Pt(2000, 0)})
+				h.frame()
+				if after := h.control(t, "Settings", semantic.Button); after != settings {
+					t.Fatalf("settings moved with categories: before=%v after=%v", settings, after)
+				}
+				h.click(t, "Settings", semantic.Button)
+				if a.settings == nil {
+					t.Fatal("visible settings button did not open settings")
+				}
+			})
+		}
+	}
+}
 
 func TestSidebarCollapsesRestoresAndRemembersPreference(t *testing.T) {
 	for _, width := range []int{834, 1194} {

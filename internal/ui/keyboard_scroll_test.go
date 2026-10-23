@@ -3,12 +3,38 @@ package ui
 import (
 	"image"
 	"testing"
+	"time"
 
 	"github.com/dyike/keel/gio/f32"
 	"github.com/dyike/keel/gio/io/pointer"
 	"github.com/dyike/keel/gio/unit"
 	"github.com/dyike/keel/ui/core"
 )
+
+func TestFilledDesktopCanPanHorizontallyWhileTyping(t *testing.T) {
+	for _, mode := range []pointerMode{modeTrackpad, modeTouch} {
+		s := touchScreen()
+		s.uiW, s.uiH, s.viewMode, s.mode = 1920, 1080, displayFill, mode
+		s.transform(image.Pt(390, 844))
+		s.setKeyboard(true)
+		s.keyboardInset = 70
+		s.transform(image.Pt(390, 410))
+		pan, scale := s.pan, s.scale
+		for i, ev := range []pointer.Event{
+			{Kind: pointer.Press, PointerID: 1, Position: f32.Pt(80, 150)},
+			{Kind: pointer.Press, PointerID: 2, Position: f32.Pt(150, 150)},
+			{Kind: pointer.Drag, PointerID: 1, Position: f32.Pt(180, 150)},
+			{Kind: pointer.Drag, PointerID: 2, Position: f32.Pt(250, 150)},
+			{Kind: pointer.Release, PointerID: 1, Position: f32.Pt(180, 150)},
+			{Kind: pointer.Release, PointerID: 2, Position: f32.Pt(250, 150)},
+		} {
+			sendTouch(s, ev.Kind, ev.PointerID, ev.Position.X, ev.Position.Y, time.Second+time.Duration(i)*20*time.Millisecond)
+		}
+		if s.pan.X != pan.X+100 || s.scale != scale || !s.keyboard || len(s.input.(*recordedInput).q) != 0 {
+			t.Fatalf("mode=%v: horizontal pan moved remote input or lost keyboard/scale: pan=%v scale=%v keyboard=%v input=%+v", mode, s.pan, s.scale, s.keyboard, s.input.(*recordedInput).q)
+		}
+	}
+}
 
 func TestKeyboardScrollbarDragIsLocalAndBounded(t *testing.T) {
 	s := keyboardViewportScreen()

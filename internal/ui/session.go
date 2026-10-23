@@ -48,6 +48,8 @@ type sessionView struct {
 	scaleSwitch    *kit.SwitchView
 	scaleRemote    func(float64) error // tests; nil sends to the client
 	hideBar        bool
+	autoHideBar    bool
+	chromeSpace    f32.Point
 	barPosition    f32.Point // horizontal centre and top edge, in dp
 	barEdge        toolbarEdge
 	barPlaced      bool
@@ -63,10 +65,11 @@ type sessionView struct {
 }
 
 func (s *sessionView) Render(cx *el.Context) el.Element {
+	s.updateChromeLayout(cx)
 	s.screen.keyboardInset = 0
 	s.screen.keyboardTopInset = 0
 	bar := s.toolbarGeometry(cx)
-	if !s.hideBar && bar.at.Y <= 56 {
+	if !bar.collapsed && bar.at.Y <= 56 {
 		s.screen.keyboardTopInset = int((bar.at.Y + bar.size.Y + 12) * cx.PixelScale())
 	}
 	if s.screen.keyboard {
@@ -87,7 +90,7 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 	if b := s.selectionBubble(cx); b != nil {
 		root.Child(b)
 	}
-	root.Child(s.connectionInfo(cx))
+	root.Child(s.connectionInfo(cx, bar))
 	root.Child(s.floatingToolbar(cx, bar))
 	if s.showHelp {
 		root.Child(s.sessionHelp(cx))
@@ -153,18 +156,21 @@ func (s *sessionView) toolbar(cx *el.Context, box toolbarBox) el.Element {
 	case toolbarBottom:
 		hideIcon = "hide-toolbar-bottom"
 	}
-	bar := el.Div().ID("session-toolbar").Name("Session toolbar").Grid(box.columns).W(el.Dp(box.size.X)).H(el.Dp(box.size.Y)).P(6).Gap(2).Rounded(16).Bg(colChrome).Border(1, theme.RGB(0x2E3034)).Shadow(theme.ElevationLg).Child(
-		control().ID("tb-drag").Name("Move toolbar").Size(el.Dp(44)).NoShrink().Rounded(11).Center().Cursor(pointer.CursorGrab).
-			DragAccept(acceptToolbarDrag).OnDrag(s.dragToolbar(cx, box)).Child(el.Div().Disabled(true).Child(icon(cx, "grip", 22, colChromeDim))),
-	)
-	return bar.Child(
+	bar := el.Div().ID("session-toolbar").Name("Session toolbar").W(el.Dp(box.size.X)).H(el.Dp(box.size.Y)).P(6).Gap(2).Rounded(16).Bg(colChrome).Border(1, theme.RGB(0x2E3034)).Shadow(theme.ElevationLg)
+	grip := control().ID("tb-drag").Name("Move toolbar").Size(el.Dp(44)).NoShrink().Rounded(11).Center().Cursor(pointer.CursorGrab).
+		DragAccept(acceptToolbarDrag).OnDrag(s.dragToolbar(cx, box)).Child(el.Div().Disabled(true).Child(icon(cx, "grip", 22, colChromeDim)))
+	actions := []el.Element{
 		s.tool(cx, "tb-input", "Input mode", modeIcon, s.panel == "input", func() { s.toggle("input") }),
 		s.tool(cx, "tb-display", "Display settings", "monitor", s.panel == "display", func() { s.toggle("display") }),
 		s.tool(cx, "tb-zoom", "Zoom", "zoom", s.panel == "zoom", func() { s.toggle("zoom") }),
 		s.tool(cx, "tb-refresh", "Refresh screen", "refresh", false, s.refresh),
 		s.tool(cx, "tb-close", "Disconnect", "disconnect", false, s.a.disconnect),
-		s.tool(cx, "tb-hide", "Hide toolbar", hideIcon, false, func() { s.setToolbarHidden(true) }),
-	)
+	}
+	hide := s.tool(cx, "tb-hide", "Hide toolbar", hideIcon, false, func() { s.setToolbarHidden(true) })
+	if box.scroll {
+		return bar.Row().Child(grip, el.Div().Grow().ScrollX().Child(el.Div().Row().Gap(2).Child(actions...)), hide)
+	}
+	return bar.Grid(box.columns).Child(grip).Child(actions...).Child(hide)
 }
 
 func (s *sessionView) toggle(p string) {

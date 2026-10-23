@@ -156,7 +156,7 @@ func NewDecoder(c Codec, onFrame func(Frame)) (*Decoder, error) {
 	if err := load(); err != nil {
 		return nil, fmt.Errorf("video: VideoToolbox: %w", err)
 	}
-	d := &Decoder{codec: c, onFrame: onFrame, status: DecoderStatus{Codec: c.String()}}
+	d := &Decoder{codec: c, onFrame: onFrame, status: DecoderStatus{Codec: c.String(), Backend: "VideoToolbox"}}
 	decodersMu.Lock()
 	nextID++
 	d.id = nextID
@@ -332,7 +332,7 @@ func (d *Decoder) configure(sets [][]byte) error {
 }
 
 func (d *Decoder) queryHardware() {
-	d.status = DecoderStatus{Codec: d.codec.String()}
+	d.status = DecoderStatus{Codec: d.codec.String(), Backend: "VideoToolbox"}
 	var value uintptr
 	st := vt.copyProperty(d.session, vt.hardwareKey, 0, &value)
 	if st == 0 && value != 0 {

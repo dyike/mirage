@@ -19,15 +19,23 @@ import (
 // Controls keep their safe insets; the status/home-indicator regions use the
 // current page background instead of the window framework's default colour.
 func (a *App) WindowContent() core.Widget {
-	return &appWindow{app: a, content: el.Root(a)}
+	return &appWindow{
+		app:                   a,
+		content:               el.Root(a),
+		reconnectOnActivation: runtime.GOOS == "ios",
+		onActivation:          a.resumeSession,
+	}
 }
 
 type appWindow struct {
-	app           *App
-	content       core.Widget
-	appearanceSet bool
-	dark          bool
-	keyboardPress struct{}
+	app                   *App
+	content               core.Widget
+	reconnectOnActivation bool
+	inactive              bool
+	onActivation          func()
+	appearanceSet         bool
+	dark                  bool
+	keyboardPress         struct{}
 }
 
 func (*appWindow) FillsWindow() bool { return true }
@@ -36,6 +44,11 @@ func (w *appWindow) Layout(gtx core.C) core.D {
 	// Routing can change while processing input inside el.Root. Record its
 	// drawing first so the backdrop uses the destination page in this frame.
 	w.app.viewPx, w.app.pxPerDp = gtx.Constraints.Max, gtx.Metric.PxPerDp
+	focused := true
+	if window := core.CurrentWindow(); window != nil {
+		focused = window.Focused()
+	}
+	w.activationChanged(focused)
 	recording := op.Record(gtx.Ops)
 	inputArea := clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops)
 	event.Op(gtx.Ops, &w.keyboardPress)
@@ -85,6 +98,27 @@ func (w *appWindow) Layout(gtx core.C) core.D {
 		}
 	}
 	return dims
+}
+
+// activationChanged turns an iOS foreground transition into a fresh network
+// session. UIKit freezes the process in the background, and the suspended TCP
+// connection can look open after returning even though it no longer carries
+// pictures or input. Desktop focus changes do not use this policy.
+func (w *appWindow) activationChanged(focused bool) {
+	if !w.reconnectOnActivation {
+		return
+	}
+	if !focused {
+		w.inactive = true
+		return
+	}
+	if !w.inactive {
+		return
+	}
+	w.inactive = false
+	if w.onActivation != nil {
+		w.onActivation()
+	}
 }
 
 // el.Root clears focus on background presses and local buttons can take it.

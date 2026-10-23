@@ -158,6 +158,24 @@ func (a *App) cancelReconnect() {
 	}
 }
 
+// resumeSession replaces a connection that may have gone half-open while iOS
+// suspended the process. Reusing sessionView.next preserves the normal orderly
+// shutdown path and redials with the same credentials once Run returns.
+func (a *App) resumeSession() {
+	a.resumeSessionWith(func(client *session.Client) { _ = client.Close() })
+}
+
+func (a *App) resumeSessionWith(closeClient func(*session.Client)) {
+	s := a.sess
+	if s == nil || s.connecting || s.client == nil || s.next != nil {
+		return
+	}
+	profile := s.conn
+	s.next = &profile
+	s.notice = "Restoring connection after returning to the app…"
+	go closeClient(s.client)
+}
+
 func (a *App) Render(cx *el.Context) el.Element {
 	if a.keyboardCapture != nil && (a.sess == nil || a.sess.connecting) {
 		a.keyboardCapture(false)

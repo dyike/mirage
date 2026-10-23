@@ -247,6 +247,7 @@ func (a *App) dial(c connection.Profile, password string) {
 		scr.onCanvas = s.remoteCanvas
 	}
 	callbacks := session.Callbacks{
+		OnAudioError: func(err error) { s.report("Audio playback failed: " + err.Error()) },
 		OnCertificate: func(ctx context.Context, fingerprint string) bool {
 			return a.confirmRDPCertificate(s, ctx, fingerprint)
 		},

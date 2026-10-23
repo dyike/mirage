@@ -92,6 +92,7 @@ func (e *editor) Render(cx *el.Context) el.Element {
 		rows = append(rows, e.row("Share clipboard", e.clip.Render(cx)))
 		if e.c.Proto == connection.ProtocolRDP {
 			rows = append(rows, e.row("Play sound", e.sound.Render(cx)))
+			rows = append(rows, el.Div().P(16).Child(rdpScalePicker("ed-rdp-scale-", e.c.RDPScale, false, false, func(value uint32) { e.c.RDPScale = value })))
 		}
 		body.Child(e.group("Display", rows...))
 	}

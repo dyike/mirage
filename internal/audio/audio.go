@@ -1,6 +1,7 @@
 // Package audio plays audio from a remote session through the platform's
 // audio stack: AAC-ELD from macOS's high-performance mode and PCM from RDP,
-// via AudioQueue on Apple devices, which decodes AAC itself.
+// via AudioQueue on Apple devices and Oto for PCM on Windows, Linux and
+// Android. Apple AudioQueue also decodes AAC itself.
 package audio
 
 import "errors"

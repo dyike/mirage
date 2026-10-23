@@ -69,6 +69,11 @@ func (s *sessionView) connectionInfo(cx *el.Context, bar toolbarBox) el.Element 
 			el.Text(value).Grow().TextSize(12).MaxLines(2),
 		)
 	}
+	if s.client != nil {
+		if sound, ok := s.client.RDPAudioStatus(); ok {
+			card.Child(el.Div().Name("RDP audio status").Child(row("Audio", rdpAudioDescription(sound))))
+		}
+	}
 	if s.conn.Host != "" {
 		card.Child(row("Computer", s.conn.Host))
 	}

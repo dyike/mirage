@@ -50,7 +50,8 @@ type Profile struct {
 	Name        string    `json:"name"`
 	Host        string    `json:"host"`
 	User        string    `json:"user,omitempty"`
-	RDPCert     string    `json:"rdp_cert,omitempty"` // explicitly trusted SHA-256 leaf certificate
+	RDPCert     string    `json:"rdp_cert,omitempty"`  // explicitly trusted SHA-256 leaf certificate
+	RDPScale    uint32    `json:"rdp_scale,omitempty"` // Windows desktop percentage; 0 chooses automatically
 	Proto       string    `json:"proto"`
 	Quality     string    `json:"quality"`
 	VideoPreset string    `json:"video_preset,omitempty"`
@@ -62,6 +63,13 @@ type Profile struct {
 	Favorite    bool      `json:"favorite,omitempty"`
 	Remember    bool      `json:"remember,omitempty"`
 	LastUsed    time.Time `json:"lastUsed,omitzero"`
+}
+
+func (c Profile) RDPScalePercent() uint32 {
+	if c.RDPScale >= 100 && c.RDPScale <= 500 {
+		return c.RDPScale
+	}
+	return 0
 }
 
 func (c Profile) VideoPresetKey() string {

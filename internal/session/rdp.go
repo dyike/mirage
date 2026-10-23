@@ -38,7 +38,7 @@ func rdpConfig(p connection.Profile, password string, cb Callbacks) (rdp.Config,
 			return rdp.Config{}, errors.New("session: RDP username must be user, user@domain, or DOMAIN\\user")
 		}
 	}
-	size, scale := rdpDesktop(cb.DisplaySize, cb.DisplayScale)
+	size, scale := rdpDesktop(cb.DisplaySize, cb.DisplayScale, p.RDPScalePercent())
 	return rdp.Config{Username: user, Domain: domain, Password: password, DesktopSize: size, DesktopScale: scale, AVC: p.Quality != connection.QualityClear, CertFingerprint: p.RDPCert, OnCertificate: cb.OnCertificate,
 		ConnectionDiagnostics: os.Getenv("MIRAGE_CONNECTION_DIAGNOSTICS") == "1",
 		FramebufferLock:       cb.FramebufferLock, OnPixels: cb.OnPixels, OnUpdate: cb.OnUpdate, OnVideoFrame: cb.OnVideoFrame, OnResize: cb.OnResize, OnCursor: cb.OnCursor,
@@ -48,15 +48,22 @@ func rdpConfig(p connection.Profile, password string, cb Callbacks) (rdp.Config,
 }
 
 // rdpDesktop requests a desktop at the viewport's native pixel size, with
-// Windows scaling matching the local display so text keeps its usual size.
+// Windows scaling independent of the viewer's zoom. Auto caps the local
+// density at 200%: phone densities of 263–350% otherwise leave too little
+// logical desktop space. An explicit preference also survives rotation.
 // Widths are even (MS-RDPEDISP); sizes outside 200..8192 use the default.
-func rdpDesktop(view image.Point, pxPerPoint float32) (image.Point, uint32) {
+func rdpDesktop(view image.Point, pxPerPoint float32, requested uint32) (image.Point, uint32) {
 	w, h := view.X&^1, view.Y
 	if w < 200 || h < 200 || w > 8192 || h > 8192 {
 		return image.Point{}, 0
 	}
-	scale := uint32(pxPerPoint*100 + 0.5)
-	return image.Pt(w, h), min(500, max(100, scale))
+	if requested >= 100 && requested <= 500 {
+		return image.Pt(w, h), requested
+	}
+	// Clamp before conversion so unknown/negative density cannot wrap to a
+	// huge unsigned value. Zero means a standard-density display.
+	scale := uint32(min(float32(2), max(float32(1), pxPerPoint))*100 + 0.5)
+	return image.Pt(w, h), scale
 }
 
 func dialRDP(ctx context.Context, p connection.Profile, password string, cb Callbacks) (*Client, error) {
@@ -64,7 +71,7 @@ func dialRDP(ctx context.Context, p connection.Profile, password string, cb Call
 	if err != nil {
 		return nil, err
 	}
-	out := &pcmOutput{}
+	out := &pcmOutput{enabled: cfg.Audio, onError: cb.OnAudioError}
 	if cfg.Audio {
 		cfg.OnAudio = out.push
 	}
@@ -72,7 +79,7 @@ func dialRDP(ctx context.Context, p connection.Profile, password string, cb Call
 	if err != nil {
 		return nil, authenticationError(err)
 	}
-	return &Client{Name: cl.Name, Input: newInput(cl), client: cl, audio: out}, nil
+	return &Client{Name: cl.Name, Input: newInput(cl), client: cl, audio: out, rdpScale: p.RDPScalePercent()}, nil
 }
 
 // Resize asks the remote desktop to fill a view of view pixels at
@@ -82,7 +89,7 @@ func (c *Client) Resize(view image.Point, pxPerPoint float32) error {
 	if !ok {
 		return nil
 	}
-	size, scale := rdpDesktop(view, pxPerPoint)
+	size, scale := rdpDesktop(view, pxPerPoint, c.rdpScale)
 	if size == (image.Point{}) {
 		return nil
 	}
@@ -96,33 +103,93 @@ func (c *Client) RDPStats() (rdp.GraphicsStats, rdp.FrameStats, bool) {
 	return rdp.GraphicsStats{}, rdp.FrameStats{}, false
 }
 
-// pcmOutput plays RDP audio, creating a player for each new PCM format.
-// The player is not safe for concurrent Push and Close, hence the lock.
+// RDPAudioStatus distinguishes receiving PCM from successful local playback.
+type RDPAudioStatus struct {
+	Enabled              bool
+	SampleRate, Channels int
+	ReceivedBytes        int64
+	Playback             audio.PlaybackStatus
+}
+
+func (c *Client) RDPAudioStatus() (RDPAudioStatus, bool) {
+	if c.audio == nil {
+		return RDPAudioStatus{}, false
+	}
+	return c.audio.status(), true
+}
+
+type pcmPlayback interface {
+	Push([]byte) error
+	Close()
+	Status() audio.PlaybackStatus
+}
+
+// The output lock serializes format changes and shutdown with incoming PCM.
+// Error callbacks run outside it so UI readers cannot deadlock the receiver.
 type pcmOutput struct {
-	mu        sync.Mutex
-	player    *audio.Player
-	rate, chs int
-	closed    bool
+	mu              sync.Mutex
+	player          pcmPlayback
+	newPlayer       func(int, int) (pcmPlayback, error)
+	onError         func(error)
+	rate, chs       int
+	received        int64
+	enabled, closed bool
+	err             error
 }
 
 func (o *pcmOutput) push(rate, channels int, pcm []byte) {
 	o.mu.Lock()
-	defer o.mu.Unlock()
-	if o.closed {
+	if o.closed || len(pcm) == 0 {
+		o.mu.Unlock()
 		return
 	}
+	o.received += int64(len(pcm))
+	err := o.pushLocked(rate, channels, pcm)
+	report := err != nil && (o.err == nil || o.err.Error() != err.Error())
+	o.err = err
+	callback := o.onError
+	o.mu.Unlock()
+	if report && callback != nil {
+		callback(err)
+	}
+}
+
+func (o *pcmOutput) pushLocked(rate, channels int, pcm []byte) error {
 	if o.player == nil || rate != o.rate || channels != o.chs {
 		if o.player != nil {
 			o.player.Close()
 			o.player = nil
 		}
-		p, err := audio.NewPCM(rate, channels)
-		if err != nil {
-			return // no audio output on this platform: drop the sound
+		o.rate, o.chs = rate, channels
+		create := o.newPlayer
+		if create == nil {
+			create = func(rate, channels int) (pcmPlayback, error) { return audio.NewPCM(rate, channels) }
 		}
-		o.player, o.rate, o.chs = p, rate, channels
+		p, err := create(rate, channels)
+		if err != nil {
+			return err
+		}
+		o.player = p
 	}
-	o.player.Push(pcm)
+	if err := o.player.Push(pcm); err != nil {
+		o.player.Close()
+		o.player = nil
+		return err
+	}
+	return nil
+}
+
+func (o *pcmOutput) status() RDPAudioStatus {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	s := RDPAudioStatus{Enabled: o.enabled, SampleRate: o.rate, Channels: o.chs, ReceivedBytes: o.received}
+	if o.player != nil {
+		s.Playback = o.player.Status()
+	}
+	if o.err != nil {
+		s.Playback.Error = o.err.Error()
+	}
+	return s
 }
 
 func (o *pcmOutput) close() {

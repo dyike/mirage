@@ -25,6 +25,7 @@ type Callbacks struct {
 	OnCursor           func(*image.RGBA, image.Point)
 	OnCutText          func(string)
 	OnMediaDiagnostics func(rfb.MediaDiagnostics)
+	OnAudioError       func(error)
 	OnCertificate      func(context.Context, string) bool
 	// DisplaySize is the local viewport in pixels and DisplayScale its
 	// pixels per point. RDP sizes the remote desktop to match; zero keeps
@@ -39,6 +40,7 @@ type Client struct {
 	Input       *Input
 	client      remote
 	audio       *pcmOutput // RDP sound, closed when the session ends
+	rdpScale    uint32     // explicit Windows scale; 0 follows the automatic policy
 }
 
 // remote is the session lifecycle and control API shared by protocols.

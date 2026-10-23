@@ -4,6 +4,7 @@ go 1.27.1
 
 require (
 	github.com/dyike/keel v0.3.6
+	github.com/ebitengine/oto/v3 v3.5.1
 	github.com/ebitengine/purego v0.11.1
 	github.com/klauspost/compress v1.20.3
 	github.com/pion/rtcp v1.2.16
@@ -19,6 +20,7 @@ require (
 	gioui.org/shader v1.0.9 // indirect
 	github.com/godbus/dbus/v5 v5.2.2 // indirect
 	github.com/jezek/xgb v1.3.1 // indirect
+	github.com/jfreymuth/pulse v0.1.3 // indirect
 	github.com/pion/logging v0.2.4 // indirect
 	github.com/pion/randutil v0.1.0 // indirect
 	github.com/pion/transport/v3 v3.0.7 // indirect

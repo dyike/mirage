@@ -48,8 +48,8 @@ func TestRDPDesktopFollowsDisplay(t *testing.T) {
 		want  image.Point
 		pct   uint32
 	}{{image.Point{}, 2, image.Point{}, 0}, {image.Pt(150, 800), 2, image.Point{}, 0}, {image.Pt(9000, 800), 1, image.Point{}, 0},
-		{image.Pt(1280, 800), 0, image.Pt(1280, 800), 100}, {image.Pt(1280, 800), 9, image.Pt(1280, 800), 500}} {
-		if size, pct := rdpDesktop(tt.view, tt.scale); size != tt.want || pct != tt.pct {
+		{image.Pt(1280, 800), 0, image.Pt(1280, 800), 100}, {image.Pt(1280, 800), 9, image.Pt(1280, 800), 200}} {
+		if size, pct := rdpDesktop(tt.view, tt.scale, 0); size != tt.want || pct != tt.pct {
 			t.Fatal(tt.view, tt.scale, size, pct)
 		}
 	}
@@ -78,6 +78,40 @@ func TestClientResizeFollowsView(t *testing.T) {
 	}
 	if err := (&Client{client: struct{ remote }{}}).Resize(image.Pt(1280, 800), 1); err != nil {
 		t.Fatal("protocol without resize", err)
+	}
+}
+
+func TestRDPPhoneDensityKeepsNativePixelsWithMoreDesktopSpace(t *testing.T) {
+	// The reported phone is 1080px wide at 420dpi (2.625 pixels/dp).
+	// Matching that density used to request 263%, leaving only 410 logical
+	// pixels for Windows. Auto now gives it 540 without reducing resolution.
+	for _, view := range []image.Point{image.Pt(1080, 2200), image.Pt(2200, 1080)} {
+		cfg, err := rdpConfig(connection.Profile{}, "", Callbacks{DisplaySize: view, DisplayScale: 2.625})
+		if err != nil || cfg.DesktopSize != view || cfg.DesktopScale != 200 {
+			t.Fatalf("phone desktop: size=%v scale=%d error=%v", cfg.DesktopSize, cfg.DesktopScale, err)
+		}
+		r := &resizeRemote{}
+		c := &Client{client: r}
+		if err := c.Resize(view, 2.625); err != nil || image.Pt(r.w, r.h) != cfg.DesktopSize || r.scale != cfg.DesktopScale {
+			t.Fatalf("resize disagrees with initial negotiation: %+v %v", r, err)
+		}
+	}
+}
+
+func TestRDPExplicitScaleSurvivesRotationAndDensityChanges(t *testing.T) {
+	for _, scale := range []uint32{100, 150, 200, 300, 500} {
+		profile := connection.Profile{RDPScale: scale}
+		cfg, err := rdpConfig(profile, "", Callbacks{DisplaySize: image.Pt(1080, 2200), DisplayScale: 2.625})
+		if err != nil || cfg.DesktopScale != scale {
+			t.Fatalf("explicit scale ignored at connect: %d %v", cfg.DesktopScale, err)
+		}
+		r := &resizeRemote{}
+		c := &Client{client: r, rdpScale: profile.RDPScalePercent()}
+		for _, density := range []float32{1, 2, 2.625, 3.5} {
+			if err := c.Resize(image.Pt(2200, 1080), density); err != nil || r.scale != scale || r.w != 2200 || r.h != 1080 {
+				t.Fatalf("rotation/density replaced user scale: %+v %v", r, err)
+			}
+		}
 	}
 }
 

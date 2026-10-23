@@ -9,7 +9,6 @@ import (
 
 func TestViewportModesAndPointerCoordinates(t *testing.T) {
 	s := newScreen()
-	s.viewMode = displayFit
 	s.uiW, s.uiH = 2000, 1000
 	s.transform(image.Pt(1000, 750))
 	if s.scale != 0.5 || s.origin != f32.Pt(0, 125) {
@@ -33,10 +32,11 @@ func TestViewportModesAndPointerCoordinates(t *testing.T) {
 	}
 }
 
-func TestNewSessionsFillViewportAcrossRotationAndRemoteResize(t *testing.T) {
+func TestFillViewportAcrossRotationAndRemoteResize(t *testing.T) {
 	for _, remote := range []image.Point{{1920, 1080}, {1024, 768}, {640, 480}} {
 		for _, viewport := range []image.Point{{1080, 2200}, {2264, 944}, {1194, 834}, {834, 1194}} {
 			s := newScreen()
+			s.setDisplayMode(displayFill)
 			s.uiW, s.uiH = remote.X, remote.Y
 			s.transform(viewport)
 			assertFilled := func() {

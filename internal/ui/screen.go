@@ -143,7 +143,7 @@ type presentationTarget interface {
 // newScreen makes a screen; connect it to a client with attach before Run.
 func newScreen() *screen {
 	mobile := runtime.GOOS == "ios" || runtime.GOOS == "android"
-	s := &screen{clipboard: true, textEvents: mobile, touchPointer: mobile, keyboardPanning: true, viewMode: displayFill}
+	s := &screen{clipboard: true, textEvents: mobile, touchPointer: mobile, keyboardPanning: true, viewMode: displayFit}
 	s.surfOp = paint.NewSurfaceOp(&s.surf)
 	return s
 }
@@ -330,8 +330,8 @@ func (s *screen) remoteClipboard(text string) {
 }
 
 // Layout draws the framebuffer with the selected viewport transform and
-// handles input. New sessions fill the viewport; Fit remains available in Zoom
-// and only enlarges a small remote screen when upscale is set.
+// handles input. New sessions fit the entire desktop in the viewport and only
+// enlarge a small remote screen when upscale is set.
 func (s *screen) Layout(gtx core.C) core.D {
 	size := gtx.Constraints.Max
 	s.transform(size)

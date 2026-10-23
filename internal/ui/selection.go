@@ -270,13 +270,20 @@ func (s *screen) bubblePoint() (f32.Point, bool) {
 // shortcut presses modifier+letter on the remote, then hides the bubble.
 func (s *screen) shortcut(modifier, letter uint32) {
 	s.dismissSelection()
+	s.chord(modifier, letter)
+}
+
+// chord presses the keys in order and releases them in reverse order.
+func (s *screen) chord(keys ...uint32) {
 	if s.input == nil {
 		return
 	}
-	s.input.Key(modifier, true)
-	s.input.Key(letter, true)
-	s.input.Key(letter, false)
-	s.input.Key(modifier, false)
+	for _, sym := range keys {
+		s.input.Key(sym, true)
+	}
+	for i := len(keys) - 1; i >= 0; i-- {
+		s.input.Key(keys[i], false)
+	}
 }
 
 // drawMagnifier shows the pixels around the selection point, enlarged,

@@ -151,13 +151,52 @@ func BenchmarkDecode4K(b *testing.B) {
 func encodeOnly(b *testing.B, c Codec, w, h, frames int) ([]byte, error) {
 	dir := b.TempDir()
 	es := filepath.Join(dir, "clip.es")
-	out, err := exec.Command("ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
-		"-i", "testsrc2=size="+itoa(w)+"x"+itoa(h)+":rate=30", "-frames:v", itoa(frames), "-pix_fmt", "yuv420p",
-		"-c:v", "libx265", "-x265-params", "aud=1:bframes=0:log-level=error", "-preset", "ultrafast", "-f", "hevc", es).CombinedOutput()
+	args := []string{"-hide_banner", "-loglevel", "error", "-f", "lavfi",
+		"-i", "testsrc2=size=" + itoa(w) + "x" + itoa(h) + ":rate=30", "-frames:v", itoa(frames), "-pix_fmt", "yuv420p",
+		"-preset", "ultrafast"}
+	if c == HEVC {
+		args = append(args, "-c:v", "libx265", "-x265-params", "aud=1:bframes=0:log-level=error", "-f", "hevc")
+	} else {
+		args = append(args, "-c:v", "libx264", "-bf", "0", "-x264-params", "aud=1", "-f", "h264")
+	}
+	out, err := exec.Command("ffmpeg", append(args, es)...).CombinedOutput()
 	if err != nil {
 		b.Skipf("ffmpeg: %v %s", err, out)
 	}
 	return os.ReadFile(es)
+}
+
+// BenchmarkDecodeSteadyState repeats one independently decodable picture
+// after warming the session. It includes purego and VideoToolbox calls,
+// excluding stream splitting, decoder creation and format changes.
+func BenchmarkDecodeSteadyState(b *testing.B) {
+	for _, codec := range []Codec{H264, HEVC} {
+		b.Run(codec.String(), func(b *testing.B) {
+			stream, err := encodeOnly(b, codec, 320, 240, 1)
+			if err != nil {
+				b.Fatal(err)
+			}
+			aus := accessUnits(codec, SplitAnnexB(stream))
+			if len(aus) != 1 {
+				b.Fatalf("encoded %d access units, want 1", len(aus))
+			}
+			decoder, err := NewDecoder(codec, func(Frame) {})
+			if err != nil {
+				b.Fatal(err)
+			}
+			defer decoder.Close()
+			decoder.SetCPUFrames(false)
+			if err := decoder.Decode(aus[0]); err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				if err := decoder.Decode(aus[0]); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
 }
 
 // TestSurfaceFrames: frames carry an IOSurface a renderer can draw, and

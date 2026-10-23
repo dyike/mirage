@@ -121,7 +121,9 @@ func TestPasswordSubmitUsesLatestEdit(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			a := testApp(t)
-			a.prompt = &prompt{a: a, c: connection.Profile{ID: "submit", Host: "unused.local", Proto: connection.ProtocolRDP, Remember: true}}
+			// Invalid RDP identity keeps this password-submission test local,
+			// including in preview builds where dialing is enabled.
+			a.prompt = &prompt{a: a, c: connection.Profile{ID: "submit", Host: "unused.local", User: "\\", Proto: connection.ProtocolRDP, Remember: true}}
 			harness := &appHarness{root: el.Root(a)}
 			harness.frame()
 			harness.router.Queue(key.EditEvent{Text: test.edit})

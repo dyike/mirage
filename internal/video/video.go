@@ -3,7 +3,10 @@
 // Sharing's high-performance mode and RDP's H.264 graphics.
 package video
 
-import "errors"
+import (
+	"errors"
+	"image"
+)
 
 // Codec is a video compression format.
 type Codec int
@@ -31,6 +34,10 @@ type Frame struct {
 	Pix     []byte
 	Buffer  uintptr
 	Surface uintptr
+	// SurfaceSize, when nonzero, is the backing texture size. W/H then
+	// describe the visible top-left crop, e.g. an RDP image padded to a
+	// 16-pixel macroblock boundary. Zero retains the usual W/H size.
+	SurfaceSize image.Point
 }
 
 // ErrUnsupported means this platform has no decoder.
@@ -69,11 +76,36 @@ func IsParameterSet(c Codec, nal []byte) bool {
 
 // SplitAnnexB splits a byte stream at 3- and 4-byte start codes.
 func SplitAnnexB(b []byte) [][]byte {
-	var nals [][]byte
+	return AppendAnnexB(nil, b)
+}
+
+// AppendAnnexB appends borrowed NAL slices to reusable descriptor storage.
+// The descriptors and input bytes must remain valid until Decode returns.
+func AppendAnnexB(nals [][]byte, b []byte) [][]byte {
+	nals, _ = appendAnnexB(nals, b, 0)
+	return nals
+}
+
+var ErrNALCount = errors.New("video: access unit contains too many NAL units")
+
+// AppendAnnexBBounded limits descriptor growth for untrusted access units.
+// On error, the returned descriptors still borrow b and must be cleared by
+// callers that retain their backing storage.
+func AppendAnnexBBounded(nals [][]byte, b []byte, limit int) ([][]byte, error) {
+	if limit <= 0 || len(nals) > limit {
+		return nals, ErrNALCount
+	}
+	return appendAnnexB(nals, b, limit)
+}
+
+func appendAnnexB(nals [][]byte, b []byte, limit int) ([][]byte, error) {
 	start := -1
 	for i := 0; i+2 < len(b); {
 		if b[i] == 0 && b[i+1] == 0 && b[i+2] == 1 {
 			if start >= 0 {
+				if limit > 0 && len(nals) == limit {
+					return nals, ErrNALCount
+				}
 				end := i
 				if end > start && b[end-1] == 0 {
 					end--
@@ -87,7 +119,10 @@ func SplitAnnexB(b []byte) [][]byte {
 		i++
 	}
 	if start >= 0 && start < len(b) {
+		if limit > 0 && len(nals) == limit {
+			return nals, ErrNALCount
+		}
 		nals = append(nals, b[start:])
 	}
-	return nals
+	return nals, nil
 }

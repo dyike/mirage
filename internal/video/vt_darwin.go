@@ -148,6 +148,12 @@ type Decoder struct {
 	err     error   // last decode error from the callback
 	noCPU   bool    // frames without Pix
 	status  DecoderStatus
+	unit    accessUnit // reusable parameter-set list and length-prefixed sample
+	// Native output arguments live with the decoder so passing their
+	// addresses through purego does not allocate Go objects for every frame.
+	block, sample uintptr
+	sampleSize    uint
+	decodeInfo    uint32
 }
 
 // NewDecoder returns a decoder that calls onFrame, on a decoder thread,
@@ -221,56 +227,69 @@ func Snapshot(buffer uintptr) *image.RGBA {
 	return img
 }
 
+// CopyBGRA copies a retained native picture's visible top-left region into
+// caller-owned storage. It allocates no Go image or pixel slice; purego's
+// native call overhead remains subject to the decoder boundary budget.
+func CopyBGRA(buffer uintptr, dst []byte, stride, w, h int) error {
+	if buffer == 0 || w <= 0 || h <= 0 || stride <= 0 || w > stride/4 || uint64(stride) > uint64(len(dst))/uint64(h) {
+		return errors.New("video: invalid native frame copy destination")
+	}
+	if err := load(); err != nil {
+		return err
+	}
+	if vt.lock(buffer, 1) != 0 {
+		return errors.New("video: could not map native frame")
+	}
+	defer vt.unlock(buffer, 1)
+	width, height := int(vt.width(buffer)), int(vt.height(buffer))
+	sourceStride, base := int(vt.rowBytes(buffer)), vt.base(buffer)
+	if width < w || height < h || sourceStride < width*4 || base == 0 {
+		return errors.New("video: native frame does not cover requested copy")
+	}
+	pixels := unsafe.Slice((*byte)(*(*unsafe.Pointer)(unsafe.Pointer(&base))), sourceStride*height)
+	for y := range h {
+		copy(dst[y*stride:][:w*4], pixels[y*sourceStride:][:w*4])
+	}
+	return nil
+}
+
 // ErrNoParameterSets means a picture came before the stream's SPS/PPS.
 var ErrNoParameterSets = errors.New("video: no parameter sets yet")
 
 // Decode decodes one access unit, given as NAL units without start codes.
 // Parameter sets in it (re)configure the session.
 func (d *Decoder) Decode(nals [][]byte) error {
-	var sets [][]byte
-	size := 0
-	for _, n := range nals {
-		if IsParameterSet(d.codec, n) {
-			sets = append(sets, n)
-		} else {
-			size += 4 + len(n)
-		}
-	}
-	if len(sets) > 0 && !sameSets(sets, d.sets) {
-		if err := d.configure(sets); err != nil {
+	d.unit.prepare(d.codec, nals)
+	defer d.unit.clearSets()
+	if len(d.unit.sets) > 0 && !sameSets(d.unit.sets, d.sets) {
+		if err := d.configure(d.unit.sets); err != nil {
 			return err
 		}
 	}
+	size := len(d.unit.data)
 	if size == 0 {
 		return nil
 	}
 	if d.session == 0 {
 		return ErrNoParameterSets
 	}
-	// Length-prefixed sample, as CMSampleBuffer wants.
-	buf := make([]byte, 0, size)
-	for _, n := range nals {
-		if !IsParameterSet(d.codec, n) {
-			buf = append(buf, byte(len(n)>>24), byte(len(n)>>16), byte(len(n)>>8), byte(len(n)))
-			buf = append(buf, n...)
-		}
-	}
-	var bb, sample uintptr
-	if st := vt.blockCreate(0, 0, uint(size), 0, 0, 0, uint(size), 0, &bb); st != 0 {
+	d.block, d.sample = 0, 0
+	if st := vt.blockCreate(0, 0, uint(size), 0, 0, 0, uint(size), 0, &d.block); st != 0 {
 		return fmt.Errorf("video: CMBlockBufferCreate: %d", st)
 	}
-	defer vt.cfRelease(bb)
-	if st := vt.blockFill(unsafe.Pointer(&buf[0]), bb, 0, uint(size)); st != 0 {
+	defer vt.cfRelease(d.block)
+	// blockFill copies the bytes into CoreMedia-owned memory before returning.
+	if st := vt.blockFill(unsafe.Pointer(&d.unit.data[0]), d.block, 0, uint(size)); st != 0 {
 		return fmt.Errorf("video: CMBlockBufferReplaceDataBytes: %d", st)
 	}
-	sz := uint(size)
-	if st := vt.sampleReady(0, bb, d.desc, 1, 0, 0, 1, &sz, &sample); st != 0 {
+	d.sampleSize = uint(size)
+	if st := vt.sampleReady(0, d.block, d.desc, 1, 0, 0, 1, &d.sampleSize, &d.sample); st != 0 {
 		return fmt.Errorf("video: CMSampleBufferCreateReady: %d", st)
 	}
-	defer vt.cfRelease(sample)
+	defer vt.cfRelease(d.sample)
 	d.err = nil
-	var info uint32
-	if st := vt.decodeFrame(d.session, sample, 0, 0, &info); st != 0 {
+	d.decodeInfo = 0
+	if st := vt.decodeFrame(d.session, d.sample, 0, 0, &d.decodeInfo); st != 0 {
 		return fmt.Errorf("video: decode: %d", st)
 	}
 	return d.err
@@ -360,6 +379,8 @@ func (d *Decoder) closeSession() {
 // Close ends the session.
 func (d *Decoder) Close() {
 	d.closeSession()
+	d.unit = accessUnit{}
+	d.sets = nil
 	if d.attrs != 0 {
 		vt.cfRelease(d.attrs)
 		d.attrs = 0

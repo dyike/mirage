@@ -1,6 +1,6 @@
-// Package audio plays compressed audio from a remote session through the
-// platform's audio stack: AAC-ELD from macOS's high-performance mode, via
-// AudioQueue on Apple devices, which decodes it itself.
+// Package audio plays audio from a remote session through the platform's
+// audio stack: AAC-ELD from macOS's high-performance mode and PCM from RDP,
+// via AudioQueue on Apple devices, which decodes AAC itself.
 package audio
 
 import "errors"

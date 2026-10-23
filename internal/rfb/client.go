@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/dyike/mirage/internal/audio"
+	"github.com/dyike/mirage/internal/frame"
 	"github.com/dyike/mirage/internal/video"
 )
 
@@ -38,7 +39,7 @@ type Config struct {
 
 	// OnUpdate receives the framebuffer and the rectangles changed by one
 	// FramebufferUpdate. fb is only valid during the call.
-	OnUpdate func(fb *Framebuffer, dirty []image.Rectangle)
+	OnUpdate func(fb *frame.Framebuffer, dirty []image.Rectangle)
 	// OnResize runs after the remote desktop changed size, before the
 	// OnUpdate that repaints it.
 	OnResize  func(w, h int)
@@ -63,7 +64,7 @@ type Config struct {
 	// held, right after the client wrote the pixels in r and before it
 	// releases the lock. A viewer that renders straight from the
 	// framebuffer marks r changed here, one rectangle at a time.
-	OnPixels func(fb *Framebuffer, r image.Rectangle)
+	OnPixels func(fb *frame.Framebuffer, r image.Rectangle)
 
 	// Record, when set, receives every byte the server sends, for replaying
 	// a session offline (see cmd/replay). It contains the remote screen.
@@ -158,7 +159,7 @@ type Client struct {
 	// take turns at the framebuffer, its bookkeeping and the picture
 	// callbacks (OnUpdate, OnResize), which therefore never overlap.
 	pictureMu sync.Mutex
-	fb        Framebuffer
+	fb        frame.Framebuffer
 	// received counts bytes read from the connection, for tracing.
 	received atomic.Int64
 	// mediaReceived counts all incoming UDP media datagrams across restarts.
@@ -476,7 +477,7 @@ func (c *Client) readString(n uint32) (string, error) {
 func (c *Client) resizeFB(w, h int) {
 	c.lockFB()
 	defer c.unlockFB()
-	c.fb.resize(w, h)
+	c.fb.Resize(w, h)
 	c.cov.reset(w, h)
 	c.size.Store(uint64(w)<<32 | uint64(h))
 	c.wrote(c.fb.Bounds()) // resize clears the pixels

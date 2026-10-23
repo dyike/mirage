@@ -35,6 +35,7 @@ func (*appWindow) FillsWindow() bool { return true }
 func (w *appWindow) Layout(gtx core.C) core.D {
 	// Routing can change while processing input inside el.Root. Record its
 	// drawing first so the backdrop uses the destination page in this frame.
+	w.app.viewPx, w.app.pxPerDp = gtx.Constraints.Max, gtx.Metric.PxPerDp
 	recording := op.Record(gtx.Ops)
 	inputArea := clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops)
 	event.Op(gtx.Ops, &w.keyboardPress)

@@ -71,6 +71,13 @@ type touchState struct {
 	pinchZoom     float32
 	pinchAnchor   f32.Point
 	pinching      bool
+	// Two-finger remote scrolling, for momentum after the lift.
+	scrollVel     f32.Point
+	scrollPending f32.Point // movement not yet in scrollVel
+	scrollAt      time.Time // start of the pending interval
+	scrollLast    time.Time // latest scroll sample
+	scrollPos     image.Point
+	remoteScroll  bool
 
 	pressedAt  time.Time // wall clock of the first finger, for the hold timer
 	selecting  bool      // a hold or a handle started this drag: magnifier on, actions on lift
@@ -111,6 +118,7 @@ func (s *screen) cancelTouch() {
 	s.touch.lastTapAt = time.Time{}
 	s.touch.tapAt = time.Time{}
 	clear(s.touch.fingers)
+	s.stopGlide()
 }
 
 // setKeyboard shows or hides the on-screen keyboard at the next layout.
@@ -261,6 +269,8 @@ func (s *screen) touchEvent(gtx core.C, ev pointer.Event) {
 		s.refocusing = s.keyboard
 		gtx.Execute(key.FocusCmd{Tag: s})
 		if len(t.fingers) == 0 {
+			s.stopGlide() // touching stops a glide, as in UIKit
+			t.scrollVel, t.scrollPending, t.scrollAt, t.scrollLast, t.remoteScroll = f32.Point{}, f32.Point{}, time.Time{}, time.Time{}, false
 			t.most, t.moved, t.startAt = 0, false, at
 			t.pinching, t.selecting = false, false
 			t.handle, t.grab = 0, f32.Point{}
@@ -426,6 +436,7 @@ func (s *screen) touchEvent(gtx core.C, ev pointer.Event) {
 			x, y := ptOf(t.cursor)
 			// Fingers up scroll the content up, as on a Mac's trackpad.
 			s.wheel(gtx, d.Mul(-1), imagePt(x, y))
+			s.trackScroll(d.Mul(-1), imagePt(x, y), at)
 		}
 	case pointer.Release, pointer.Cancel:
 		if ev.Kind == pointer.Cancel {
@@ -466,6 +477,7 @@ func (s *screen) touchEvent(gtx core.C, ev pointer.Event) {
 				s.offerSelection(t.selectFrom, t.cursor)
 			}
 		case t.moved:
+			s.flick(gtx, at)
 		case t.most == 2 && held < twoFingerTapTime:
 			if s.mode == modeTrackpad {
 				t.cursor = t.tapCursor

@@ -42,6 +42,8 @@ func (s *sessionView) extensionButton(cx *el.Context, id, label, ic string, sele
 		caption = "#+="
 	case "Numbers":
 		caption = "123"
+	case "Input source":
+		caption = "中/英"
 	}
 	var face el.Element = el.Text(caption).TextSize(14).Medium()
 	if ic != "" {
@@ -131,6 +133,9 @@ func (s *sessionView) keyBar(cx *el.Context) el.Element {
 		key("k-cmd", "Super", rfb.XKSuperL, true)
 		key("k-shift", "Shift", rfb.XKShiftL, true)
 	}
+	keys.Child(s.extensionButton(cx, "k-ime", "Input source", "", false, func() {
+		s.screen.switchInput(s.conn.InputSwitchKey())
+	}))
 	sep()
 	key("k-left", "←", rfb.XKLeft, false)
 	key("k-up", "↑", rfb.XKUp, false)

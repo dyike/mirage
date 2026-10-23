@@ -5,11 +5,12 @@ import (
 	"image"
 	"testing"
 
-	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/internal/frame"
+	"github.com/dyike/mirage/internal/video"
 )
 
-func testFramebuffer(w, h int) *rfb.Framebuffer {
-	fb := &rfb.Framebuffer{W: w, H: h, Pix: make([]byte, w*h*4)}
+func testFramebuffer(w, h int) *frame.Framebuffer {
+	fb := &frame.Framebuffer{W: w, H: h, Pix: make([]byte, w*h*4)}
 	for i := range fb.Pix {
 		fb.Pix[i] = byte(i * 7)
 	}
@@ -25,7 +26,7 @@ func tilePixel(s *screen, idx int, p image.Point) []byte {
 	return img.Pix[img.PixOffset(p.X, p.Y):][:4]
 }
 
-func fbPixel(fb *rfb.Framebuffer, p image.Point) []byte {
+func fbPixel(fb *frame.Framebuffer, p image.Point) []byte {
 	i := (p.Y*fb.W + p.X) * 4
 	return fb.Pix[i : i+4]
 }
@@ -203,7 +204,7 @@ func TestVideoReleasesTiles(t *testing.T) {
 	fb := testFramebuffer(300, 200)
 	s.commit(fb, []image.Rectangle{fb.Bounds()})
 	s.drain()
-	s.vidW, s.vidH = 1920, 1080
+	s.videoFrame(video.Frame{W: 1920, H: 1080})
 	s.showVideo()
 	if s.tiles != nil {
 		t.Fatal("tiles kept while the media stream is drawn")

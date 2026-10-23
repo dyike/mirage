@@ -3,13 +3,10 @@
 //
 // The client decodes straight into one RGBA framebuffer and reports the
 // rectangles each update changed. It never draws: callers copy the dirty
-// regions out (see Framebuffer) on their own schedule.
+// regions out (see frame.Framebuffer) on their own schedule.
 package rfb
 
-import (
-	"fmt"
-	"image"
-)
+import "fmt"
 
 // Encoding numbers from RFC 6143 §7.7 and the community registry.
 const (
@@ -93,28 +90,6 @@ func boolByte(v bool) byte {
 	}
 	return 0
 }
-
-// Framebuffer is the remote screen as tightly packed RGBA (stride W*4,
-// alpha always 0xFF). Only the client's reader goroutine writes it. Read it
-// from Config.OnUpdate, which runs on that goroutine between updates, or
-// from any goroutine while holding Config.FramebufferLock.
-type Framebuffer struct {
-	W, H int
-	Pix  []byte
-}
-
-func (f *Framebuffer) resize(w, h int) {
-	f.W, f.H = w, h
-	if n := w * h * 4; cap(f.Pix) >= n {
-		f.Pix = f.Pix[:n]
-		clear(f.Pix)
-	} else {
-		f.Pix = make([]byte, n)
-	}
-}
-
-// Bounds returns the framebuffer rectangle.
-func (f *Framebuffer) Bounds() image.Rectangle { return image.Rect(0, 0, f.W, f.H) }
 
 // ProtocolError reports a malformed or unsupported server message.
 type ProtocolError struct{ Msg string }

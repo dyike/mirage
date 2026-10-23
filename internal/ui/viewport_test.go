@@ -71,6 +71,35 @@ func TestNewSessionsFillViewportAcrossRotationAndRemoteResize(t *testing.T) {
 	}
 }
 
+func TestFitEnlargesOnlyWhenUpscaling(t *testing.T) {
+	s := newScreen()
+	s.viewMode = displayFit
+	s.uiW, s.uiH = 1280, 720
+	s.transform(image.Pt(2560, 1600))
+	if s.scale != 1 {
+		t.Fatalf("Mac/VNC fit enlarged a small desktop: %v", s.scale)
+	}
+	s.upscale = true
+	s.transform(s.viewSize)
+	if s.scale != 2 || s.origin != f32.Pt(0, 80) {
+		t.Fatalf("RDP fit: %v %v", s.scale, s.origin)
+	}
+}
+
+func TestCanvasChangesNotifyOnce(t *testing.T) {
+	s := newScreen()
+	var got []image.Point
+	s.onCanvas = func(p image.Point) { got = append(got, p) }
+	s.transform(image.Pt(1024, 768)) // no remote size yet
+	s.uiW, s.uiH = 1280, 720
+	s.transform(image.Pt(1024, 768))
+	s.transform(image.Pt(1024, 768))
+	s.transform(image.Pt(768, 1024))
+	if len(got) != 2 || got[0] != image.Pt(1024, 768) || got[1] != image.Pt(768, 1024) {
+		t.Fatal(got)
+	}
+}
+
 func keyboardViewportScreen() *screen {
 	s := touchScreen()
 	s.keyboardPanning = true

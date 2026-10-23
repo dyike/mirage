@@ -3,15 +3,23 @@ package session
 import (
 	"image"
 	"sync"
-
-	"github.com/dyike/mirage/internal/rfb"
 )
+
+// inputTarget is implemented by each remote desktop protocol. Coordinates
+// and scroll deltas are in remote pixels; keyboard symbols are X keysyms.
+type inputTarget interface {
+	KeyEvent(keysym uint32, down bool) error
+	PointerEvent(buttons uint8, x, y int) error
+	Scroll(x, y int, dx, dy float64) error
+	CutText(text string) error
+	SmoothScroll() bool
+}
 
 // Input writes input events from its own goroutine, so a stalled
 // network never blocks the UI thread. Consecutive pointer moves collapse
 // into the latest position.
 type Input struct {
-	c    *rfb.Client
+	c    inputTarget
 	mu   sync.Mutex
 	cond *sync.Cond
 	q    []inputEvent
@@ -31,7 +39,7 @@ type inputEvent struct {
 	pos            image.Point
 }
 
-func newInput(c *rfb.Client) *Input {
+func newInput(c inputTarget) *Input {
 	s := &Input{c: c}
 	s.cond = sync.NewCond(&s.mu)
 	go s.run()

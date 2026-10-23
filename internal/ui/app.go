@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/internal/credentials"
 	"github.com/dyike/mirage/internal/discovery"
+	"github.com/dyike/mirage/internal/frame"
 	"github.com/dyike/mirage/internal/rfb"
 	"github.com/dyike/mirage/internal/session"
 	"github.com/dyike/mirage/internal/store"
@@ -27,6 +29,7 @@ type App struct {
 	lib                    *library
 	editor                 *editor
 	prompt                 *prompt
+	certificate            *rdpCertificatePrompt
 	sess                   *sessionView
 	status                 string // error or notice shown on the library
 	settings               *settings
@@ -40,12 +43,25 @@ type App struct {
 	softwareKeyboard       func(bool)
 	softwareKeyboardActive bool
 	haptic                 func()
+	// The window's content size in pixels and pixels per dp, from the last
+	// frame. RDP requests a desktop that fills it at native resolution.
+	viewPx  image.Point
+	pxPerDp float32
+	// A dropped session redials after a backoff; nil when none is pending.
+	pending *reconnect
+	// -connect: dialled once on Start, never saved.
+	autoConnect  *connection.Profile
+	autoPassword string
 }
 
 type Options struct {
 	Host, User, Password string
-	KeyboardCapture      func(bool)
-	Appearance           func(dark bool)
+	// Proto overrides the prefilled protocol (vnc, mac, rdp) and RDPCert
+	// trusts that certificate. Connect dials on startup without saving.
+	Proto, RDPCert  string
+	Connect         bool
+	KeyboardCapture func(bool)
+	Appearance      func(dark bool)
 	// SoftwareKeyboard scopes native composition retention to a remote session.
 	SoftwareKeyboard func(keepOpen bool)
 	// Haptic taps the Taptic Engine when a touch selection starts; nil
@@ -61,14 +77,26 @@ func New(options Options, storage *store.Store, vault credentials.Vault) *App {
 		if options.User != "" {
 			protocol = connection.ProtocolMac
 		}
-		a.openEditor(connection.Profile{Host: options.Host, User: options.User, Proto: protocol, Quality: connection.QualityAuto, Clip: true})
-		a.editor.password = options.Password
+		if options.Proto != "" {
+			protocol = options.Proto
+		}
+		c := connection.Profile{Host: options.Host, User: options.User, Proto: protocol, Quality: connection.QualityAuto, Clip: true, RDPCert: options.RDPCert}
+		if options.Connect {
+			a.autoConnect, a.autoPassword = &c, options.Password
+		} else {
+			a.openEditor(c)
+			a.editor.password = options.Password
+		}
 	}
 	return a
 }
 
 func (a *App) Start() {
 	a.scan()
+	if c := a.autoConnect; c != nil {
+		a.autoConnect = nil
+		core.Update(func() { a.dial(*c, a.autoPassword) })
+	}
 }
 
 func (a *App) Close() {
@@ -78,9 +106,55 @@ func (a *App) Close() {
 	if a.scanCancel != nil {
 		a.scanCancel()
 	}
+	a.cancelReconnect()
 	a.disconnect()
 	if a.keyboardCapture != nil {
 		a.keyboardCapture(false)
+	}
+}
+
+const maxReconnects = 10
+
+type reconnect struct{ timer *time.Timer }
+
+// reconnectDelay is 0 for the first attempt, then 1, 2, 4… seconds up to 30.
+func reconnectDelay(attempt int) time.Duration {
+	if attempt <= 1 {
+		return 0
+	}
+	return min(30*time.Second, time.Second<<min(attempt-2, 5))
+}
+
+// reconnectLater redials a session that dropped for a network reason, such
+// as iOS suspending the app. Windows reattaches the same desktop. Opening
+// another connection, disconnecting or closing the app cancels it.
+func (a *App) reconnectLater(c connection.Profile, password string, attempt int, cause error) {
+	if attempt > maxReconnects {
+		a.status = "Disconnected from " + c.Title() + ": " + cause.Error()
+		return
+	}
+	a.cancelReconnect()
+	r := &reconnect{}
+	a.pending = r
+	a.status = fmt.Sprintf("Reconnecting to %s…", c.Title())
+	r.timer = time.AfterFunc(reconnectDelay(attempt), func() {
+		core.Update(func() {
+			if a.pending != r || a.sess != nil {
+				return
+			}
+			a.pending = nil
+			a.dial(c, password)
+			if a.sess != nil {
+				a.sess.reconnect = attempt
+			}
+		})
+	})
+}
+
+func (a *App) cancelReconnect() {
+	if a.pending != nil {
+		a.pending.timer.Stop()
+		a.pending = nil
 	}
 }
 
@@ -106,6 +180,10 @@ func (a *App) Render(cx *el.Context) el.Element {
 	if a.deleting != nil {
 		cx.Overlay("delete", el.Modal(a.deleteDialog(cx)).OnDismiss(func() { a.deleting = nil }))
 	}
+	if a.certificate != nil {
+		p := a.certificate
+		cx.Overlay("rdp-certificate", el.Modal(p.Render(cx)).OnDismiss(func() { p.resolve(false) }))
+	}
 	return root
 }
 
@@ -114,10 +192,6 @@ func (a *App) closeEditor()                    { a.editor = nil }
 
 // connect asks for the password of a saved connection, then dials.
 func (a *App) connect(c connection.Profile) {
-	if c.Proto == connection.ProtocolRDP {
-		a.status = "Windows Remote Desktop (RDP) isn't supported yet."
-		return
-	}
 	if c.Remember && a.vault != nil {
 		go func() {
 			password, err := a.vault.Get(c.ID)
@@ -137,13 +211,10 @@ func (a *App) connect(c connection.Profile) {
 
 // dial opens a session for c.
 func (a *App) dial(c connection.Profile, password string) {
-	if c.Proto == connection.ProtocolRDP {
-		a.status = "Connection saved. RDP isn't supported yet."
-		return
-	}
 	if a.sess != nil {
 		return
 	}
+	a.cancelReconnect() // a new connection supersedes a pending redial
 	a.status = ""
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	scr := newScreen()
@@ -152,10 +223,20 @@ func (a *App) dial(c connection.Profile, password string) {
 	scr.haptic = a.haptic
 	s := &sessionView{a: a, conn: c, password: password, screen: scr, cancel: cancel, connecting: true, started: time.Now(), rateAt: time.Now(), hideBar: true, barEdge: toolbarRight, showInfo: os.Getenv("MIRAGE_DIAGNOSTICS") == "1"}
 	a.sess = s
+	if c.Proto == connection.ProtocolRDP {
+		scr.upscale = true       // the desktop is sized to this view
+		scr.localMomentum = true // Windows wheel events carry no inertia
+		scr.onCanvas = s.remoteCanvas
+	}
 	callbacks := session.Callbacks{
+		OnCertificate: func(ctx context.Context, fingerprint string) bool {
+			return a.confirmRDPCertificate(s, ctx, fingerprint)
+		},
+		DisplaySize:     a.viewPx,
+		DisplayScale:    a.pxPerDp,
 		FramebufferLock: &scr.fbLock,
 		OnPixels:        scr.pixels,
-		OnUpdate:        func(fb *rfb.Framebuffer, dirty []image.Rectangle) { scr.commit(fb, dirty) },
+		OnUpdate:        func(fb *frame.Framebuffer, dirty []image.Rectangle) { scr.commit(fb, dirty) },
 		OnVideoFrame:    scr.videoFrame,
 		OnMediaDiagnostics: func(d rfb.MediaDiagnostics) {
 			core.Update(func() {
@@ -193,12 +274,12 @@ func (a *App) dial(c connection.Profile, password string) {
 			core.Update(func() { a.fail(s, err) })
 			return
 		}
-		scr.attach(cl)
 		core.Update(func() {
 			if a.sess != s { // cancelled meanwhile
 				cl.Close()
 				return
 			}
+			scr.attach(cl)
 			a.store.Touch(c.ID)
 			s.client, s.name, s.connecting = cl, cl.Name, false
 			s.serverScale = cl.ServerScale > 0 && cl.ServerScale < 1
@@ -220,6 +301,10 @@ func (a *App) dial(c connection.Profile, password string) {
 				a.dial(*s.next, s.password)
 				return
 			}
+			if session.Retryable(err) {
+				a.reconnectLater(c, s.password, 1, err)
+				return
+			}
 			if err != nil {
 				a.status = "Disconnected from " + c.Title() + ": " + err.Error()
 			}
@@ -232,7 +317,11 @@ func (a *App) fail(s *sessionView, err error) {
 		return
 	}
 	a.sess = nil
-	var ae *rfb.AuthError
+	if s.reconnect > 0 && session.Retryable(err) {
+		a.reconnectLater(s.conn, s.password, s.reconnect+1, err)
+		return
+	}
+	var ae *session.AuthError
 	switch {
 	case errors.As(err, &ae):
 		a.status = "Couldn't sign in: " + ae.Error()
@@ -240,6 +329,11 @@ func (a *App) fail(s *sessionView, err error) {
 	case errors.Is(err, context.Canceled):
 	case errors.Is(err, context.DeadlineExceeded):
 		a.status = "Connection timed out: " + s.conn.Host
+		// RDP wraps deadline errors with the handshake stage and elapsed
+		// time. Keep that evidence visible instead of discarding it here.
+		if err != context.DeadlineExceeded {
+			a.status += "\n" + err.Error()
+		}
 	default:
 		a.status = "Couldn't connect: " + err.Error()
 	}
@@ -256,6 +350,9 @@ func (a *App) disconnect() {
 		s.screen.keyboardCapture(false)
 	}
 	a.sess = nil
+	if a.certificate != nil && a.certificate.s == s {
+		a.certificate.resolve(false)
+	}
 	if s.connecting {
 		s.cancel()
 		return

@@ -5,6 +5,9 @@
   "build": 1,
   "binary": "mirage",
   "icon": "appicon.png",
+  "icons": {
+    "android": "appicon-android.png"
+  },
   "main": "./cmd/mirage",
   "macos": {
     "info_plist": {

@@ -50,7 +50,7 @@ var iconPaths = map[string]string{
 	"info":                `<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/>`,
 	"zoom":                `<circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5M7 10.5h7M10.5 7v7"/>`,
 	"grip":                `<circle cx="8" cy="5" r="1"/><circle cx="16" cy="5" r="1"/><circle cx="8" cy="12" r="1"/><circle cx="16" cy="12" r="1"/><circle cx="8" cy="19" r="1"/><circle cx="16" cy="19" r="1"/>`,
-	"toolbar":             `<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M8 8v8M12 8v8M16 8v8M6 11h4M10 14h4M14 10h4"/>`,
+	"toolbar":             `<circle cx="8" cy="8" r="1.5"/><circle cx="16" cy="8" r="1.5"/><circle cx="8" cy="16" r="1.5"/><circle cx="16" cy="16" r="1.5"/>`,
 	"hide-toolbar":        `<path d="m6 15 6-6 6 6"/>`,
 	"hide-toolbar-right":  `<path d="m9 6 6 6-6 6"/>`,
 	"hide-toolbar-left":   `<path d="m15 6-6 6 6 6"/>`,

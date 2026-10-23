@@ -39,9 +39,12 @@ func (s *sessionView) updateChromeLayout(cx *el.Context) {
 	space := s.toolbarSpace(cx)
 	if space != s.chromeSpace {
 		s.chromeSpace = space
-		s.autoHideBar = space.X < 336 || space.Y < 180
+		s.autoHideBar = space.X < 480 || space.Y < 300
 		if s.autoHideBar {
 			s.panel = ""
+		}
+		if space.Y < 56 {
+			s.showHelp = false
 		}
 	}
 }
@@ -49,27 +52,19 @@ func (s *sessionView) updateChromeLayout(cx *el.Context) {
 func (s *sessionView) toolbarGeometry(cx *el.Context) toolbarBox {
 	width, _ := cx.ViewportSize()
 	available := s.toolbarSpace(cx)
+	// One strip avoids a multi-row slab over the remote desktop. Keep the
+	// 44 dp targets, but remove the gaps and excess padding between them.
+	const fullLength = 7*44 + 10 // toggle, six actions, padding and border
 	columns := 7
-	if s.barEdge == toolbarLeft || s.barEdge == toolbarRight {
-		verticalSpace := available.Y
-		if s.barEdge == toolbarLeft {
-			verticalSpace -= 64
-		}
-		rows := max(1, min(7, int((verticalSpace-10)/46)))
-		columns = (7 + rows - 1) / rows
+	size := f32.Pt(fullLength, 54)
+	if (s.barEdge == toolbarLeft || s.barEdge == toolbarRight) && available.Y >= fullLength {
+		columns = 1
+		size = f32.Pt(54, fullLength)
 	}
-	columns = min(columns, max(1, int((available.X-10)/46)))
-	for columns < 7 && float32(((7+columns-1)/columns)*46+10) > available.Y && float32((columns+1)*46+10) <= available.X {
-		columns++
-	}
-	rows := (7 + columns - 1) / columns
-	size := f32.Pt(float32(columns*46+10), float32(rows*46+10))
 	collapsed := s.hideBar || s.autoHideBar
-	scroll := size.X > available.X || size.Y > available.Y
+	scroll := size.X > available.X
 	if scroll {
-		// A very short/narrow window cannot fit a multi-row toolbar. Keep
-		// its grip and hide button pinned around horizontally scrolling tools.
-		size = f32.Pt(min(332, available.X), 56)
+		size.X = max(0, available.X)
 	}
 	if collapsed {
 		size = f32.Pt(48, 48)
@@ -82,32 +77,16 @@ func (s *sessionView) toolbarGeometry(cx *el.Context) toolbarBox {
 	if !s.barDrag.active {
 		switch s.barEdge {
 		case toolbarLeft:
-			box.at.X, box.at.Y = 12, max(76, box.at.Y)
+			box.at.X = 12
 		case toolbarRight:
 			box.at.X = max(12, width-size.X-12)
 		case toolbarTop:
 			box.at.Y = 12
-			if box.at.X < 76 {
-				box.at.Y = 76
-			}
 		case toolbarBottom:
 			box.at.Y = available.Y + 12 - size.Y
 		}
 	}
 	box = s.clampToolbar(cx, box)
-	if !s.barDrag.active && box.at.X < 72 && box.at.Y < 72 {
-		if box.collapsed {
-			box.at.X = width - 60
-		} else if box.size.Y+64 <= available.Y {
-			box.at.Y = 76
-		} else {
-			// Leave the information toggle accessible even when there is no
-			// room for another row below it.
-			box.scroll = true
-			box.size = f32.Pt(min(332, available.X-64), 56)
-			box.at = f32.Pt(76, 12)
-		}
-	}
 	return box
 }
 
@@ -119,7 +98,6 @@ func (s *sessionView) keyboardButton(cx *el.Context) el.Element {
 		CursorPointer().OnClick(func() {
 		s.panel = ""
 		s.introDismissed = true
-		s.showNumbers, s.showSymbols, s.showFn = false, false, false
 		s.screen.setKeyboard(true)
 	}).Child(icon(cx, "keyboard", 24, colOnChrome))
 	return el.Div().Absolute().Right(12).Bottom(12).Child(button)
@@ -128,7 +106,7 @@ func (s *sessionView) keyboardButton(cx *el.Context) el.Element {
 func (s *sessionView) toolbarSpace(cx *el.Context) f32.Point {
 	width, height := cx.ViewportSize()
 	if s.screen.keyboard {
-		height -= s.keyBarHeight()
+		height -= s.keyboardDockHeight(cx)
 	} else {
 		height -= 60 // leave the collapsed keyboard launcher unobstructed
 	}
@@ -156,16 +134,28 @@ func (s *sessionView) dockToolbar(cx *el.Context, box toolbarBox) {
 	s.barEdge = edge
 }
 
+// The same four-dot handle toggles the toolbar and drags it in either state.
+func (s *sessionView) toolbarHandle(cx *el.Context, box toolbarBox) el.Element {
+	name, size := "Hide toolbar", float32(44)
+	if box.collapsed {
+		name, size = "Show toolbar", 48
+	}
+	button := control().ID("tb-toggle").Name(name).Size(el.Dp(size)).NoShrink().Rounded(11).Center().Cursor(pointer.CursorGrab).
+		DragAccept(acceptToolbarDrag).OnDrag(s.dragToolbar(cx, box)).OnClick(func() {
+		if !s.barDrag.active || !s.barDrag.moved {
+			s.setToolbarHidden(!box.collapsed)
+		}
+	}).Child(el.Div().Disabled(true).Child(icon(cx, "toolbar", 24, colOnChrome)))
+	if box.collapsed {
+		button.Rounded(24).Bg(colChrome).Border(1, colChromeHi).Shadow(theme.ElevationLg)
+	}
+	return button
+}
+
 func (s *sessionView) floatingToolbar(cx *el.Context, box toolbarBox) el.Element {
 	var content el.Element
 	if box.collapsed {
-		content = control().ID("show-bar").Size(el.Dp(48)).Rounded(24).Center().Cursor(pointer.CursorGrab).
-			Name("Show toolbar").Bg(colChrome).Border(1, colChromeHi).Shadow(theme.ElevationLg).
-			DragAccept(acceptToolbarDrag).OnDrag(s.dragToolbar(cx, box)).OnClick(func() {
-			if !s.barDrag.active || !s.barDrag.moved {
-				s.setToolbarHidden(false)
-			}
-		}).Child(el.Div().Disabled(true).Child(icon(cx, "toolbar", 24, colOnChrome)))
+		content = s.toolbarHandle(cx, box)
 	} else {
 		content = s.toolbar(cx, box)
 	}
@@ -174,6 +164,9 @@ func (s *sessionView) floatingToolbar(cx *el.Context, box toolbarBox) el.Element
 
 func (s *sessionView) setToolbarHidden(hidden bool) {
 	s.hideBar, s.panel = hidden, ""
+	if hidden {
+		s.showInfo = false
+	}
 	s.autoHideBar = false
 	s.introDismissed = true
 	s.barDrag.active = false

@@ -56,6 +56,9 @@ func TestReceiveBitrateLivesInInfoPanelAtTabletAndCompactSizes(t *testing.T) {
 		if hasSessionControl(h, "Receive bitrate") {
 			t.Fatal("bitrate leaked outside the collapsed information panel")
 		}
+		if hasSessionControl(h, "Show toolbar") {
+			tapToolbarControl(t, h, "Show toolbar")
+		}
 		tapToolbarControl(t, h, "Show connection information")
 		card := h.control(t, "Connection information", semantic.Unknown)
 		metric := h.control(t, "Receive bitrate", semantic.Unknown)

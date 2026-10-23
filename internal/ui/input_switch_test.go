@@ -125,6 +125,9 @@ func TestInputSourcePanelPersistsPerDeviceInTwoRows(t *testing.T) {
 				}
 				h.size = image.Pt(390, 844).Mul(density)
 				h.frame()
+				if hasSessionControl(h, "Show toolbar") {
+					tapToolbarControl(t, h, "Show toolbar")
+				}
 				tapToolbarControl(t, h, "Input mode")
 				superSpace := "Win+Space"
 				if proto == connection.ProtocolMac {

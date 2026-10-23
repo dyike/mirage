@@ -5,6 +5,7 @@ import (
 	"runtime"
 
 	"github.com/dyike/keel/gio/io/event"
+	"github.com/dyike/keel/gio/io/key"
 	"github.com/dyike/keel/gio/io/pointer"
 	"github.com/dyike/keel/gio/op"
 	"github.com/dyike/keel/gio/op/clip"
@@ -35,6 +36,8 @@ type appWindow struct {
 	onActivation          func()
 	appearanceSet         bool
 	dark                  bool
+	remoteKeyboardActive  bool
+	keyboardViewport      image.Point
 	keyboardPress         struct{}
 }
 
@@ -141,7 +144,7 @@ func (w *appWindow) keepRemoteKeyboard(gtx core.C) {
 	a := w.app
 	s := a.sess
 	keep := s != nil && !s.connecting && s.screen.keyboard &&
-		a.editor == nil && a.prompt == nil && a.settings == nil && a.deleting == nil
+		a.editor == nil && a.prompt == nil && a.settings == nil && a.deleting == nil && a.certificate == nil
 	if window := core.CurrentWindow(); window != nil && !window.Focused() {
 		keep = false
 	}
@@ -154,8 +157,19 @@ func (w *appWindow) keepRemoteKeyboard(gtx core.C) {
 			a.softwareKeyboard(software)
 		}
 	}
-	if keep && (pressed || !gtx.Source.Focused(s.screen)) {
+	// The OS may dismiss its keyboard while the app is inactive without
+	// changing Gio's focused tag. Restore the expanded dock on activation too.
+	restore := keep && !w.remoteKeyboardActive
+	// Native keyboard dismissal and rotation can resize the content while
+	// leaving Gio's focus tag intact. Reassert the expanded dock's intent on
+	// that transition, without repeatedly restarting the IME on video frames.
+	resized := keep && w.keyboardViewport != gtx.Constraints.Max
+	w.keyboardViewport = gtx.Constraints.Max
+	w.remoteKeyboardActive = keep
+	if keep && (restore || pressed || !gtx.Source.Focused(s.screen)) {
 		s.screen.focusKeyboard()
 		s.screen.applyKeyboard(gtx)
+	} else if resized {
+		gtx.Execute(key.SoftKeyboardCmd{Show: true})
 	}
 }

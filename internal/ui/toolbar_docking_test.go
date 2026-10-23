@@ -22,7 +22,7 @@ func TestToolbarStartsCollapsedAtUpperRight(t *testing.T) {
 		}
 		tapToolbarControl(t, h, "Show toolbar")
 		bar := h.control(t, "Session toolbar", semantic.Unknown)
-		if bar.Dx() != 56*density || bar.Dy() != 332*density || bar.Max.X != 1182*density {
+		if bar.Dx() != 54*density || bar.Dy() != 318*density || bar.Max.X != 1182*density {
 			t.Fatalf("right toolbar did not expand vertically: %v", bar)
 		}
 		tapToolbarControl(t, h, "Hide toolbar")
@@ -59,8 +59,8 @@ func TestToolbarAllEdgesExposeEveryActionWithoutScrolling(t *testing.T) {
 						t.Fatalf("%s requires scrolling or is undersized: %v in %v", label, button, bar)
 					}
 				}
-				if bar.Overlaps(h.control(t, "Show connection information", semantic.Button)) {
-					t.Fatal("toolbar obscures information button")
+				if !h.control(t, "Show connection information", semantic.Button).In(bar) {
+					t.Fatal("information button is outside the toolbar")
 				}
 				if size.X >= 834 && size.Y >= 834 {
 					vertical := edge == toolbarLeft || edge == toolbarRight
@@ -73,9 +73,11 @@ func TestToolbarAllEdgesExposeEveryActionWithoutScrolling(t *testing.T) {
 				if panel := h.control(t, "Input mode panel", semantic.Unknown); !panel.In(image.Rectangle{Max: size}) {
 					t.Fatalf("input popover escaped viewport: %v", panel)
 				}
-				for _, label := range []string{"Touch mode", "Trackpad mode"} {
-					if button := h.control(t, label, semantic.Button); size.Y >= 400 && !button.In(image.Rectangle{Max: size}) {
-						t.Fatalf("%s popover escaped viewport: %v", label, button)
+				if size.Y >= 400 {
+					for _, label := range []string{"Touch mode", "Trackpad mode"} {
+						if button := h.control(t, label, semantic.Button); !button.In(image.Rectangle{Max: size}) {
+							t.Fatalf("%s popover escaped viewport: %v", label, button)
+						}
 					}
 				}
 			})
@@ -92,7 +94,7 @@ func TestToolbarDragToEachEdgeChangesOrientation(t *testing.T) {
 	} {
 		t.Run(fmt.Sprint(drop.edge), func(t *testing.T) {
 			s, h := toolbarHarness(t, 1)
-			grip := h.control(t, "Move toolbar", semantic.Unknown)
+			grip := h.control(t, "Hide toolbar", semantic.Button)
 			at := f32.Pt(float32(grip.Min.X+22), float32(grip.Min.Y+22))
 			for _, ev := range []pointer.Event{
 				{Kind: pointer.Press, Position: at}, {Kind: pointer.Move, Position: drop.at}, {Kind: pointer.Release, Position: drop.at},

@@ -26,13 +26,19 @@ func TestKeyboardButtonStaysOutsideToolbarAcrossViewportChanges(t *testing.T) {
 						t.Fatalf("hidden=%v: keyboard button moved: got=%v want=%v", hidden, button, want)
 					}
 					name, class := "Session toolbar", semantic.Unknown
-					if hidden {
+					if hidden || s.autoHideBar {
 						name, class = "Show toolbar", semantic.Button
 					}
 					bar := h.control(t, name, class)
-					info := h.control(t, "Show connection information", semantic.Button)
-					if button.Overlaps(bar) || button.Overlaps(info) {
-						t.Fatalf("keyboard button overlaps default chrome: button=%v bar=%v info=%v", button, bar, info)
+					if button.Overlaps(bar) {
+						t.Fatalf("keyboard button overlaps default chrome: button=%v bar=%v", button, bar)
+					}
+					if hidden || s.autoHideBar {
+						if hasSessionControl(h, "Show connection information") {
+							t.Fatal("collapsed toolbar left a fixed information launcher")
+						}
+					} else if info := h.control(t, "Show connection information", semantic.Button); !info.In(bar) {
+						t.Fatal("information launcher escaped toolbar")
 					}
 				}
 			})

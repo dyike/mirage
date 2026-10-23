@@ -148,7 +148,12 @@ func (s *screen) focusKeyboard() {
 
 // applyKeyboard runs in Layout, where commands can be executed.
 func (s *screen) applyKeyboard(gtx core.C) {
-	if !s.kbdPending || !gtx.Source.Enabled() {
+	if !s.kbdPending || !gtx.Enabled() {
+		return
+	}
+	// Keep the user's request pending while another app owns the window.
+	// A resize or reconnect can otherwise reopen the IME in the background.
+	if window := core.CurrentWindow(); window != nil && !window.Focused() {
 		return
 	}
 	s.kbdPending = false

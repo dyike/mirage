@@ -7,11 +7,53 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dyike/keel/gio/f32"
 	"github.com/dyike/keel/gio/io/key"
+	"github.com/dyike/keel/gio/io/pointer"
 	"github.com/dyike/keel/gio/io/semantic"
 	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/internal/rfb"
 )
+
+func TestKeyboardRowsStayReachableInShortViewport(t *testing.T) {
+	for _, density := range []int{1, 2} {
+		s, h := retentionHarness(t, density)
+		tapToolbarControl(t, h, "Numbers")
+		tapToolbarControl(t, h, "Function keys")
+		h.size = image.Pt(640, 210).Mul(density)
+		h.frame()
+		extra := h.control(t, "Additional keyboard rows", semantic.Unknown)
+		if extra.Dy() != keyRowHeight*density {
+			t.Fatalf("optional rows did not shrink to one scrollable row: %v", extra)
+		}
+		h.router.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse,
+			Position: f32.Pt(float32(extra.Min.X+extra.Dx()/2), float32(extra.Min.Y+extra.Dy()/2)),
+			Scroll:   f32.Pt(0, float32(keyRowHeight*density))})
+		h.frame()
+		if digit := h.control(t, "1", semantic.Button); !digit.In(extra) {
+			t.Fatalf("scrolling did not expose digits: %v in %v", digit, extra)
+		}
+		h.size = image.Pt(640, 100).Mul(density)
+		h.frame()
+		dock := h.control(t, "Keyboard extensions", semantic.Unknown)
+		if !dock.In(image.Rectangle{Max: h.size}) || dock.Dy() != keyRowHeight*density {
+			t.Fatalf("primary row escaped the viewport: %v", dock)
+		}
+		if hide := h.control(t, "Hide keyboard", semantic.Button); !hide.In(dock) {
+			t.Fatalf("keyboard cannot be closed: %v", hide)
+		}
+		assertRemoteKeyboardOpen(t, s, h)
+		h.size = image.Pt(640, 430).Mul(density)
+		h.frame()
+		if dock := h.control(t, "Keyboard extensions", semantic.Unknown); dock.Dy() != 3*keyRowHeight*density || !s.showNumbers || !s.showFn {
+			t.Fatalf("growing the viewport lost expanded rows: %v", dock)
+		}
+		tapToolbarControl(t, h, "Hide keyboard")
+		if s.screen.keyboard {
+			t.Fatal("explicit hide failed")
+		}
+	}
+}
 
 func TestExtensionSymbolsCoverASCIIPunctuationExactlyOnce(t *testing.T) {
 	seen := map[rune]bool{}
@@ -137,8 +179,7 @@ func TestKeyboardExtensionRowsShareGeometryAndKeepDigitsReachable(t *testing.T) 
 				if q := s.screen.input.(*recordedInput).q; len(q) != 0 {
 					t.Fatalf("local row toggles sent remote input: %+v", q)
 				}
-				// Closing the entire keyboard while expanded must not make the
-				// next keyboard opening start with all those rows again.
+				// Explicit hide/show preserves the session's chosen key rows.
 				tapToolbarControl(t, h, "Numbers")
 				tapToolbarControl(t, h, "Symbols")
 				tapToolbarControl(t, h, "Hide keyboard")
@@ -146,10 +187,10 @@ func TestKeyboardExtensionRowsShareGeometryAndKeepDigitsReachable(t *testing.T) 
 					t.Fatal("collapse did not leave a single launcher")
 				}
 				tapToolbarControl(t, h, "Keyboard")
-				if s.showNumbers || s.showSymbols || s.showFn {
-					t.Fatal("reopening keyboard retained expanded rows")
+				if !s.showNumbers || !s.showSymbols || s.showFn {
+					t.Fatal("reopening keyboard forgot the expanded rows")
 				}
-				check(1)
+				check(3)
 			})
 		}
 	}

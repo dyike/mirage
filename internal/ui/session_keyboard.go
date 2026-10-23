@@ -29,6 +29,14 @@ func (s *sessionView) keyBarHeight() float32 {
 	return float32(rows * keyRowHeight)
 }
 
+// Leave room for the remote desktop after the native IME resizes the window.
+// Keep the primary row pinned; optional rows scroll in the remaining space.
+func (s *sessionView) keyboardDockHeight(cx *el.Context) float32 {
+	_, height := cx.ViewportSize()
+	rows := max(1, int((height-72)/keyRowHeight))
+	return min(s.keyBarHeight(), float32(rows*keyRowHeight))
+}
+
 func (s *sessionView) extensionButton(cx *el.Context, id, label, ic string, selected bool, fn func()) el.Element {
 	bg, fg, border := colChromeKey, colOnChrome, theme.RGB(0x34363B)
 	if selected {
@@ -85,7 +93,7 @@ func (s *sessionView) characterKey(cx *el.Context, ch rune) el.Element {
 }
 
 func keyboardRow(name string, keys el.Element, trailing ...el.Element) el.Element {
-	row := el.Div().Name(name).Row().H(el.Dp(keyRowHeight)).Px(10).Gap(6).Bg(colChrome).Border(1, theme.RGB(0x2E3034)).
+	row := el.Div().Name(name).Row().NoShrink().H(el.Dp(keyRowHeight)).Px(10).Gap(6).Bg(colChrome).Border(1, theme.RGB(0x2E3034)).
 		Child(el.Div().Grow().ScrollX().Child(keys))
 	return row.Child(trailing...)
 }
@@ -95,18 +103,19 @@ func keyboardRow(name string, keys el.Element, trailing ...el.Element) el.Elemen
 func (s *sessionView) keyBar(cx *el.Context) el.Element {
 	newKeys := func() *el.DivEl { return el.Div().Row().H(el.Dp(keyRowHeight)).Gap(6) }
 	column := el.Div().Name("Keyboard extensions")
+	extra := el.Div()
 	if s.showSymbols {
 		keys := newKeys()
 		for _, ch := range moreKeyboardSymbols {
 			keys.Child(s.characterKey(cx, ch))
 		}
-		column.Child(keyboardRow("More symbols", keys))
+		extra.Child(keyboardRow("More symbols", keys))
 	} else if s.showFn {
 		keys := newKeys()
 		for index := range 12 {
 			keys.Child(s.extensionKey(cx, fmt.Sprint("function-", index), fmt.Sprint("F", index+1), rfb.XKF1+uint32(index), false))
 		}
-		column.Child(keyboardRow("Function key row", keys))
+		extra.Child(keyboardRow("Function key row", keys))
 	}
 	if s.showNumbers {
 		characters := newKeys()
@@ -116,7 +125,10 @@ func (s *sessionView) keyBar(cx *el.Context) el.Element {
 		symbols := s.extensionButton(cx, "k-symbols", "Symbols", "", s.showSymbols, func() {
 			s.showSymbols, s.showFn = !s.showSymbols, false
 		})
-		column.Child(keyboardRow("Numbers and symbols", characters, symbols))
+		extra.Child(keyboardRow("Numbers and symbols", characters, symbols))
+	}
+	if height := s.keyboardDockHeight(cx) - keyRowHeight; height > 0 {
+		column.Child(el.Div().Name("Additional keyboard rows").H(el.Dp(height)).NoShrink().ScrollY().Child(extra))
 	}
 	keys := newKeys()
 	key := func(id, label string, sym uint32, modifier bool) {

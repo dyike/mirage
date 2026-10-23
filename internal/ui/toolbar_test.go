@@ -34,7 +34,7 @@ func TestToolbarDragFollowsFingerWithoutFeedbackOrRemoteInput(t *testing.T) {
 			t.Run(fmt.Sprintf("%v@%dx", source, density), func(t *testing.T) {
 				s, h := toolbarHarness(t, density)
 				before := h.control(t, "Session toolbar", semantic.Unknown)
-				grip := h.control(t, "Move toolbar", semantic.Unknown)
+				grip := h.control(t, "Hide toolbar", semantic.Button)
 				start := f32.Pt(float32(grip.Min.X+grip.Dx()/2), float32(grip.Min.Y+grip.Dy()/2))
 				send := func(kind pointer.Kind, delta image.Point) {
 					pos := start.Add(f32.Pt(float32(delta.X*density), float32(delta.Y*density)))
@@ -132,11 +132,8 @@ func TestToolbarStaysVisibleAcrossRotationKeyboardAndHide(t *testing.T) {
 				t.Fatalf("hidden=%v size=%v: toolbar became unreachable: %v bottom=%v", hidden, size, bounds, bottom)
 			}
 			if !hidden {
-				for _, label := range []string{"Move toolbar", "Input mode", "Display settings", "Zoom", "Refresh screen", "Disconnect", "Hide toolbar"} {
+				for _, label := range []string{"Input mode", "Display settings", "Zoom", "Refresh screen", "Disconnect", "Hide toolbar"} {
 					class := semantic.Button
-					if label == "Move toolbar" {
-						class = semantic.Unknown
-					}
 					if control := h.control(t, label, class); !control.In(bounds) {
 						t.Fatalf("%s outside toolbar: control=%v bar=%v", label, control, bounds)
 					}
@@ -148,7 +145,7 @@ func TestToolbarStaysVisibleAcrossRotationKeyboardAndHide(t *testing.T) {
 
 func TestToolbarDragCancellationDocksLastPosition(t *testing.T) {
 	s, h := toolbarHarness(t, 1)
-	grip := h.control(t, "Move toolbar", semantic.Unknown)
+	grip := h.control(t, "Hide toolbar", semantic.Button)
 	at := f32.Pt(float32(grip.Min.X+20), float32(grip.Min.Y+20))
 	h.router.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Touch, PointerID: 1, Position: at})
 	h.frame()
@@ -168,7 +165,7 @@ func TestToolbarMoveHideAndShowPreserveKeyboardInput(t *testing.T) {
 	h.click(t, "Keyboard", semantic.Button)
 	h.size.Y = 430
 	h.frame()
-	grip := h.control(t, "Move toolbar", semantic.Unknown)
+	grip := h.control(t, "Hide toolbar", semantic.Button)
 	at := f32.Pt(float32(grip.Min.X+22), float32(grip.Min.Y+22))
 	s.screen.input.(*recordedInput).q = nil
 	for _, ev := range []pointer.Event{

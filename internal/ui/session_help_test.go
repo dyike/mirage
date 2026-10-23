@@ -13,7 +13,7 @@ func TestConnectionIntroIsBriefDismissibleAndClearOfCornerControls(t *testing.T)
 	s.started, s.hideBar, s.barEdge = time.Now(), true, toolbarRight
 	h.frame()
 	intro := h.control(t, "Connection quick tips", semantic.Unknown)
-	for _, label := range []string{"Show toolbar", "Show connection information", "Keyboard"} {
+	for _, label := range []string{"Show toolbar", "Keyboard"} {
 		if intro.Overlaps(h.control(t, label, semantic.Button)) {
 			t.Fatalf("intro obscures %s", label)
 		}
@@ -50,5 +50,27 @@ func TestControlsGuideCanBeReopenedAndPreservesKeyboard(t *testing.T) {
 	}
 	if q := s.screen.input.(*recordedInput).q; len(q) != 0 {
 		t.Fatalf("guide interactions sent remote input: %+v", q)
+	}
+}
+
+func TestControlsGuideFitsResizedKeyboardViewport(t *testing.T) {
+	for _, density := range []int{1, 2} {
+		s, h := retentionHarness(t, density)
+		s.showNumbers, s.showFn, s.showHelp = true, true, true
+		for _, size := range []image.Point{{640, 210}, {640, 160}, {390, 360}} {
+			h.size = size.Mul(density)
+			h.frame()
+			guide := h.control(t, "Session controls guide", semantic.Unknown)
+			dock := h.control(t, "Keyboard extensions", semantic.Unknown)
+			close := h.control(t, "Close controls guide", semantic.Button)
+			if !guide.In(image.Rectangle{Max: h.size}) || guide.Overlaps(dock) || !close.In(guide) {
+				t.Fatalf("guide obstructs dock or loses close control: guide=%v dock=%v close=%v", guide, dock, close)
+			}
+			assertRemoteKeyboardOpen(t, s, h)
+		}
+		tapToolbarControl(t, h, "Close controls guide")
+		if s.showHelp {
+			t.Fatal("guide close control is not reachable")
+		}
 	}
 }

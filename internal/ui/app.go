@@ -128,7 +128,8 @@ func reconnectDelay(attempt int) time.Duration {
 // reconnectLater redials a session that dropped for a network reason, such
 // as iOS suspending the app. Windows reattaches the same desktop. Opening
 // another connection, disconnecting or closing the app cancels it.
-func (a *App) reconnectLater(c connection.Profile, password string, attempt int, cause error) {
+func (a *App) reconnectLater(previous *sessionView, attempt int, cause error) {
+	c := previous.conn
 	if attempt > maxReconnects {
 		a.status = "Disconnected from " + c.Title() + ": " + cause.Error()
 		return
@@ -143,12 +144,29 @@ func (a *App) reconnectLater(c connection.Profile, password string, attempt int,
 				return
 			}
 			a.pending = nil
-			a.dial(c, password)
+			a.redial(previous, c)
 			if a.sess != nil {
 				a.sess.reconnect = attempt
 			}
 		})
 	})
+}
+
+// A replacement connection keeps the user's local controls. Decoder, input
+// composition and held modifiers belong to the old connection and start fresh.
+func (a *App) redial(previous *sessionView, profile connection.Profile) {
+	a.dial(profile, previous.password)
+	if s := a.sess; s != nil && s != previous {
+		s.restoreControls(previous)
+	}
+}
+
+func (s *sessionView) restoreControls(previous *sessionView) {
+	s.screen.setKeyboard(previous.screen.keyboard)
+	s.showNumbers, s.showSymbols, s.showFn = previous.showNumbers, previous.showSymbols, previous.showFn
+	s.hideBar, s.showInfo = previous.hideBar, previous.showInfo
+	s.barEdge, s.barPosition, s.barPlaced = previous.barEdge, previous.barPosition, previous.barPlaced
+	s.introDismissed = previous.introDismissed
 }
 
 func (a *App) cancelReconnect() {
@@ -317,11 +335,11 @@ func (a *App) dial(c connection.Profile, password string) {
 			}
 			a.sess = nil
 			if s.next != nil {
-				a.dial(*s.next, s.password)
+				a.redial(s, *s.next)
 				return
 			}
 			if session.Retryable(err) {
-				a.reconnectLater(c, s.password, 1, err)
+				a.reconnectLater(s, 1, err)
 				return
 			}
 			if err != nil {
@@ -337,7 +355,7 @@ func (a *App) fail(s *sessionView, err error) {
 	}
 	a.sess = nil
 	if s.reconnect > 0 && session.Retryable(err) {
-		a.reconnectLater(s.conn, s.password, s.reconnect+1, err)
+		a.reconnectLater(s, s.reconnect+1, err)
 		return
 	}
 	var ae *session.AuthError

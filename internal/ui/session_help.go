@@ -43,13 +43,17 @@ func (s *sessionView) connectionIntro(cx *el.Context) el.Element {
 }
 
 func (s *sessionView) sessionHelp(cx *el.Context) el.Element {
-	width, height := cx.ViewportSize()
-	if s.screen.keyboard {
-		height -= s.keyBarHeight()
+	space := s.toolbarSpace(cx)
+	top := float32(76)
+	if space.Y < 180 {
+		top = 12
 	}
-	card := el.Div().Name("Session controls guide").W(el.Dp(min(440, width-24))).MaxH(el.Dp(max(48, height-88))).ScrollY().
-		P(16).Gap(14).Rounded(14).Bg(colChrome).Border(1, theme.RGB(0x34363B)).Shadow(theme.ElevationLg)
-	card.Child(el.Div().Row().Gap(8).Child(
+	height := space.Y + 12 - top
+	// Pin the close control outside the scrollable text, including when an
+	// IME leaves room for only the header. Use the dock's actual visible size.
+	card := el.Div().Name("Session controls guide").W(el.Dp(min(440, space.X))).MaxH(el.Dp(height)).
+		Rounded(14).Bg(colChrome).Border(1, theme.RGB(0x34363B)).Shadow(theme.ElevationLg)
+	card.Child(el.Div().Row().NoShrink().H(el.Dp(46)).Px(8).Gap(8).Child(
 		el.Text("Controls & gestures").TextSize(16).Bold().Grow(),
 		control().Name("Close controls guide").Size(el.Dp(44)).NoShrink().Center().CursorPointer().OnClick(func() {
 			s.showHelp = false
@@ -58,10 +62,11 @@ func (s *sessionView) sessionHelp(cx *el.Context) el.Element {
 			}
 		}).Child(icon(cx, "close", 18, colOnChrome)),
 	))
+	body := el.Div().MaxH(el.Dp(max(0, height-48))).ScrollY().P(12).Gap(14)
 	section := func(title, text string) {
-		card.Child(el.Div().Gap(4).Child(el.Text(title).TextSize(13).Medium(), el.Text(text).TextSize(12).TextColor(colChromeDim).LineHeight(1.4)))
+		body.Child(el.Div().Gap(4).Child(el.Text(title).TextSize(13).Medium(), el.Text(text).TextSize(12).TextColor(colChromeDim).LineHeight(1.4)))
 	}
-	section("Toolbar", "Tap the upper-right tool button to expand. Drag the grip or collapsed button to any edge: vertical on the sides, horizontal at the top or bottom. The arrow hides it again.")
+	section("Toolbar", "Tap the four-dot button to expand or collapse. Drag the same button to any edge: vertical on the sides, horizontal at the top or bottom. Connection information is inside the toolbar and moves with it.")
 	section("Keyboard", "Tap the lower-right keyboard button. The extra keys start as one row: 123 opens digits, #+= opens symbols, and fn opens function keys. The keyboard stays open while you click the desktop; use its hide button to close it.")
 	if s.screen.mode == modeTouch {
 		section("Touch mode", "Tap to click where you touch. Two-finger tap opens the remote context menu. Pinch to zoom; two fingers pan or scroll.")
@@ -71,5 +76,8 @@ func (s *sessionView) sessionHelp(cx *el.Context) el.Element {
 	section("Select, copy & paste", "Touch mode: touch and hold, then drag to select. Trackpad mode: move three fingers. Use the Cut / Copy / Paste bubble. Input mode settings choose Command or Ctrl shortcuts for the remote computer.")
 	section("While typing", "The picture keeps its scale. Use two fingers or the right-hand scroll handle to reveal an obscured area. Change English / Chinese with the system keyboard's language switch.")
 	section("Disconnect", "The leave icon ends the remote connection and returns to your connections. It does not quit the remote computer's apps.")
-	return el.Div().Absolute().Left(12).Top(76).Child(card)
+	if height > 48 {
+		card.Child(body)
+	}
+	return el.Div().Absolute().Left(12).Top(top).Child(card)
 }

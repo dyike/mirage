@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/dyike/keel/gio/f32"
-	"github.com/dyike/keel/gio/io/pointer"
 	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/keel/ui/kit"
@@ -96,7 +95,7 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 		s.screen.keyboardTopInset = int((bar.at.Y + bar.size.Y + 12) * cx.PixelScale())
 	}
 	if s.screen.keyboard {
-		inset := s.keyBarHeight() + 12 // extension rows and a little caret clearance
+		inset := s.keyboardDockHeight(cx) + 12 // extension rows and a little caret clearance
 		s.screen.keyboardInset = int(inset * cx.PixelScale())
 	}
 	root := el.Div().Grow().Bg(color.NRGBA{A: 255}).TextColor(colOnChrome)
@@ -117,11 +116,18 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 	if b := s.selectionBubble(cx); b != nil {
 		root.Child(b)
 	}
-	root.Child(s.connectionInfo(cx, bar))
-	root.Child(s.floatingToolbar(cx, bar))
+	// Some landscape IMEs leave less than one touch target above the dock.
+	// Keep the keyboard's hide control reachable; restore floating chrome as
+	// soon as the viewport can contain it without covering the key rows.
+	if s.toolbarSpace(cx).Y >= 56 {
+		if info := s.connectionInfo(cx, bar); info != nil {
+			root.Child(info)
+		}
+		root.Child(s.floatingToolbar(cx, bar))
+	}
 	if s.showHelp {
 		root.Child(s.sessionHelp(cx))
-	} else if s.introVisible(cx.Now()) {
+	} else if space := s.toolbarSpace(cx); space.X >= 576 && space.Y >= 360 && s.introVisible(cx.Now()) {
 		cx.After(s, 8*time.Second, func() { s.introDismissed = true })
 		root.Child(s.connectionIntro(cx))
 	}
@@ -130,11 +136,8 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 	} else {
 		root.Child(s.keyboardButton(cx))
 	}
-	if s.notice != "" {
-		width, _ := cx.ViewportSize()
-		root.Child(el.Div().Absolute().Top(80).Left(0).Right(0).Row().Justify(el.Center).Child(
-			el.Div().Row().MaxW(el.Dp(width-24)).P(12).Gap(12).Rounded(10).Bg(colChrome).Child(el.Text(s.notice).TextSize(13), control().Size(el.Dp(24)).Center().CursorPointer().Name("Dismiss session message").OnClick(func() { s.notice = "" }).Child(icon(cx, "close", 14, colOnChrome))),
-		))
+	if notice := s.sessionNotice(cx, bar); notice != nil {
+		root.Child(notice)
 	}
 	placement := el.Bottom
 	switch s.barEdge {
@@ -145,16 +148,29 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 	case toolbarBottom:
 		placement = el.Top
 	}
+	// Anchored layers clamp to the entire root, which includes our key dock.
+	// With an expanded keyboard, even a large viewport can place a panel
+	// across the dock when the toolbar is near its edge. Pin panels inside
+	// the usable area whenever the dock is open, as well as in tight windows.
+	pinnedPanel := s.screen.keyboard || s.toolbarSpace(cx).X < 480 || s.toolbarSpace(cx).Y < 300
+	if pinnedPanel && s.panel != "" {
+		root.Child(el.Div().ID("session-panel-anchor").Absolute().Left(12).Top(12).Size(el.Dp(0)))
+	}
+	showPanel := func(id string, content el.Element) {
+		anchor, side, align, gap := "tb-"+id, placement, el.Center, float32(10)
+		if pinnedPanel {
+			anchor, side, align, gap = "session-panel-anchor", el.Bottom, el.Start, 0
+		}
+		cx.Overlay(id, el.Anchored(anchor, content).Placement(side, align).
+			Offset(gap).OnDismiss(func() { s.panel = "" }))
+	}
 	switch s.panel {
 	case "display":
-		cx.Overlay("display", el.Anchored("tb-display", s.displayPanel(cx)).Placement(placement, el.Center).
-			Offset(10).OnDismiss(func() { s.panel = "" }))
+		showPanel("display", s.displayPanel(cx))
 	case "input":
-		cx.Overlay("input", el.Anchored("tb-input", s.inputPanel(cx)).Placement(placement, el.Center).
-			Offset(10).OnDismiss(func() { s.panel = "" }))
+		showPanel("input", s.inputPanel(cx))
 	case "zoom":
-		cx.Overlay("zoom", el.Anchored("tb-zoom", s.zoomPanel(cx)).Placement(placement, el.Center).
-			Offset(10).OnDismiss(func() { s.panel = "" }))
+		showPanel("zoom", s.zoomPanel(cx))
 	}
 	return root
 }
@@ -174,33 +190,24 @@ func (s *sessionView) toolbar(cx *el.Context, box toolbarBox) el.Element {
 	if s.screen.mode == modeTouch {
 		modeIcon = "hand"
 	}
-	hideIcon := "hide-toolbar"
-	switch s.barEdge {
-	case toolbarRight:
-		hideIcon = "hide-toolbar-right"
-	case toolbarLeft:
-		hideIcon = "hide-toolbar-left"
-	case toolbarBottom:
-		hideIcon = "hide-toolbar-bottom"
-	}
-	bar := el.Div().ID("session-toolbar").Name("Session toolbar").W(el.Dp(box.size.X)).H(el.Dp(box.size.Y)).P(6).Gap(2).Rounded(16).Bg(colChrome).Border(1, theme.RGB(0x2E3034)).Shadow(theme.ElevationLg)
-	grip := control().ID("tb-drag").Name("Move toolbar").Size(el.Dp(44)).NoShrink().Rounded(11).Center().Cursor(pointer.CursorGrab).
-		DragAccept(acceptToolbarDrag).OnDrag(s.dragToolbar(cx, box)).Child(el.Div().Disabled(true).Child(icon(cx, "grip", 22, colChromeDim)))
+	bar := el.Div().ID("session-toolbar").Name("Session toolbar").W(el.Dp(box.size.X)).H(el.Dp(box.size.Y)).P(4).Rounded(14).Bg(colChrome).Border(1, theme.RGB(0x2E3034)).Shadow(theme.ElevationLg)
+	grip := s.toolbarHandle(cx, box)
 	actions := []el.Element{
+		s.informationButton(cx),
 		s.tool(cx, "tb-input", "Input mode", modeIcon, s.panel == "input", func() { s.toggle("input") }),
 		s.tool(cx, "tb-display", "Display settings", "monitor", s.panel == "display", func() { s.toggle("display") }),
 		s.tool(cx, "tb-zoom", "Zoom", "zoom", s.panel == "zoom", func() { s.toggle("zoom") }),
 		s.tool(cx, "tb-refresh", "Refresh screen", "refresh", false, s.refresh),
 		s.tool(cx, "tb-close", "Disconnect", "disconnect", false, s.a.disconnect),
 	}
-	hide := s.tool(cx, "tb-hide", "Hide toolbar", hideIcon, false, func() { s.setToolbarHidden(true) })
 	if box.scroll {
-		return bar.Row().Child(grip, el.Div().Grow().ScrollX().Child(el.Div().Row().Gap(2).Child(actions...)), hide)
+		return bar.Row().Child(grip, el.Div().Grow().ScrollX().Child(el.Div().Row().Child(actions...)))
 	}
-	return bar.Grid(box.columns).Child(grip).Child(actions...).Child(hide)
+	return bar.Grid(box.columns).Child(grip).Child(actions...)
 }
 
 func (s *sessionView) toggle(p string) {
+	s.showInfo, s.showHelp = false, false
 	s.introDismissed = true
 	if s.panel == p {
 		s.panel = ""
@@ -214,8 +221,8 @@ func (s *sessionView) toggle(p string) {
 
 func (s *sessionView) displayPanel(cx *el.Context) el.Element {
 	label := func(t string) el.Element { return el.Text(t).TextSize(12).TextColor(colChromeDim) }
-	width, height := cx.ViewportSize()
-	panel := el.Div().Name("Display settings panel").W(el.Dp(min(380, width-24))).MaxH(el.Dp(height-100)).ScrollY().P(18).Gap(18).Rounded(16).Bg(theme.RGB(0x1E1F23)).Border(1, theme.RGB(0x34363B)).
+	width, _ := cx.ViewportSize()
+	panel := el.Div().Name("Display settings panel").W(el.Dp(min(380, width-24))).MaxH(el.Dp(s.panelHeight(cx))).ScrollY().P(18).Gap(18).Rounded(16).Bg(theme.RGB(0x1E1F23)).Border(1, theme.RGB(0x34363B)).
 		TextColor(colOnChrome).Shadow(theme.ElevationLg).Child(el.Text("Display").TextSize(16).Bold())
 	if s.conn.Proto == connection.ProtocolRDP {
 		panel.Child(rdpScalePicker("session-rdp-scale-", s.conn.RDPScale, true, s.next != nil, s.changeRDPScale))
@@ -300,6 +307,11 @@ func (s *sessionView) refresh() {
 	if s.screen.keyboard {
 		s.screen.focusKeyboard()
 	}
+	if s.canRetryMedia() {
+		s.a.resumeSession()
+		s.notice = "Retrying high-performance streaming…"
+		return
+	}
 	if c := s.client; c != nil {
 		go func() {
 			if err := c.Refresh(); err != nil {
@@ -307,6 +319,12 @@ func (s *sessionView) refresh() {
 			}
 		}()
 	}
+}
+
+// A failed media negotiation disables the media encoding for that connection.
+// Start a fresh connection on an explicit refresh so Auto can negotiate again.
+func (s *sessionView) canRetryMedia() bool {
+	return s.conn.Proto == connection.ProtocolMac && s.conn.Quality == connection.QualityAuto && s.media.Fallback != "" && s.client != nil && !s.connecting
 }
 
 func (s *sessionView) report(message string) {

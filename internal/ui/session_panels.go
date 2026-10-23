@@ -12,30 +12,36 @@ import (
 	"github.com/dyike/mirage/internal/connection"
 )
 
-// Connection details live independently of the movable toolbar. Expanding or
-// collapsing this local HUD must not dismiss an active software keyboard.
-func (s *sessionView) connectionInfo(cx *el.Context, bar toolbarBox) el.Element {
+// Information shares the toolbar's drag and collapse controls, so no fixed
+// launcher is left covering a corner of the remote screen.
+func (s *sessionView) informationButton(cx *el.Context) el.Element {
 	name, ic := "Show connection information", "info"
 	if s.showInfo {
 		name, ic = "Hide connection information", "close"
 	}
-	toggle := control().ID("session-info-toggle").Name(name).Size(el.Dp(48)).Rounded(14).
-		Center().Bg(colChrome).Border(1, theme.RGB(0x2E3034)).CursorPointer().Selected(s.showInfo).
-		OnClick(func() {
-			s.showInfo = !s.showInfo
-			s.introDismissed = true
-			if s.screen.keyboard {
-				s.screen.focusKeyboard()
-			}
-		}).Child(icon(cx, ic, 22, colOnChrome))
-	root := el.Div().Absolute().Left(12).Top(12).Child(toggle)
-	if !s.showInfo {
-		return root
+	return s.tool(cx, "session-info-toggle", name, ic, s.showInfo, func() {
+		s.showInfo = !s.showInfo
+		s.panel, s.showHelp, s.introDismissed = "", false, true
+		if s.screen.keyboard {
+			s.screen.focusKeyboard()
+		}
+	})
+}
+
+func (s *sessionView) connectionInfo(cx *el.Context, bar toolbarBox) el.Element {
+	if !s.showInfo || bar.collapsed || s.panel != "" || s.showHelp || s.barDrag.active {
+		return nil
 	}
 	// A still desktop may produce no frames. Poll only while details are
 	// visible so its actual receive rate can fall to zero without animation.
-	cx.Poll(&s.bitrate, time.Second, func() bool { return s.sampleRates(time.Now()) })
+	cx.Poll(&s.bitrate, time.Second, func() bool {
+		changed := s.sampleRates(time.Now())
+		return changed || s.conn.Proto == connection.ProtocolRDP
+	})
 	at, size := s.informationGeometry(cx, bar)
+	if size.X <= 0 || size.Y <= 0 {
+		return nil
+	}
 	stream := "RFB"
 	if s.conn.Proto == connection.ProtocolRDP {
 		stream = "RDPGFX / CPU"
@@ -46,22 +52,36 @@ func (s *sessionView) connectionInfo(cx *el.Context, bar toolbarBox) el.Element 
 		backend = "Video decoder"
 	}
 	if videoActive {
-		stream = backend + " (codec pending)"
+		stream = "Codec pending · " + backend
 		if s.media.Video.Codec != "" {
-			stream = backend + " / " + s.media.Video.Codec
-		}
-		if b := s.media.MaxBitrate; b > 0 {
-			stream += fmt.Sprintf(" · up to %.1f Mbit/s", float64(b)/1e6)
+			stream = s.media.Video.Codec + " · " + backend
 		}
 	}
+	encoding := func(size float32) el.Element {
+		return el.Div().Name("Stream encoding").Child(el.Text(stream).TextSize(size).Medium().MaxLines(1))
+	}
+	if size.Y < 80 {
+		// Encoding is the first line even when only a compact summary fits.
+		card := el.Div().ID("session-info").Name("Connection information").W(el.Dp(size.X)).MaxH(el.Dp(size.Y)).
+			Px(8).Py(4).Rounded(8).Bg(colChrome).Child(encoding(11))
+		if size.Y >= 40 {
+			card.Child(el.Div().Row().Gap(6).Child(
+				el.Text(fmt.Sprintf("%d × %d · %.0f fps", s.size.X, s.size.Y, s.rate)).Grow().TextSize(11).MaxLines(1),
+				el.Div().Name("Receive bitrate").NoShrink().Child(el.Text(formatBitrate(s.bitrate)).TextSize(11).MaxLines(1)),
+			))
+		}
+		return el.Div().Absolute().Left(at.X).Top(at.Y).Child(card)
+	}
 	card := el.Div().ID("session-info").Name("Connection information").W(el.Dp(size.X)).
-		MaxH(el.Dp(size.Y)).ScrollY().P(12).Gap(8).Rounded(14).Bg(colChrome).
+		MaxH(el.Dp(size.Y)).ScrollY().P(8).Gap(6).Rounded(14).Bg(colChrome).
 		Border(1, theme.RGB(0x2E3034)).Shadow(theme.ElevationLg).Child(
+		encoding(12),
+		el.Div().Name("Receive bitrate").Child(el.Text("Receive · "+formatBitrate(s.bitrate)).TextSize(12).MaxLines(1)),
+		s.helpButton(cx),
 		el.Div().Row().Gap(8).Child(
 			el.Div().Size(el.Dp(7)).Rounded(4).Bg(theme.RGB(0x4CC27A)),
 			el.Text(s.conn.Title()).TextSize(15).Medium().MaxLines(1),
 		),
-		s.helpButton(cx),
 	)
 	row := func(label, value string) el.Element {
 		return el.Div().Row().Gap(8).Child(
@@ -78,17 +98,17 @@ func (s *sessionView) connectionInfo(cx *el.Context, bar toolbarBox) el.Element 
 		card.Child(row("Computer", s.conn.Host))
 	}
 	card.Child(
-		el.Div().Grid(2).Gap(12).Child(
-			row("Resolution", fmt.Sprintf("%d × %d", s.size.X, s.size.Y)),
-			row("Frame rate", fmt.Sprintf("%.0f fps", s.rate)),
-		),
-		el.Div().Name("Receive bitrate").Gap(3).Child(
-			row("Receive bitrate", formatBitrate(s.bitrate)),
-			el.Text("Video, audio and RFB · 1 s average").TextSize(11).TextColor(colChromeDim),
-		),
-		row("Stream", stream),
+		row("Resolution", fmt.Sprintf("%d × %d", s.size.X, s.size.Y)),
+		row("Frame rate", fmt.Sprintf("%.0f fps", s.rate)),
+		el.Text("Receive: video, audio and RFB · 1 s average").TextSize(11).TextColor(colChromeDim),
 	)
+	if s.notice != "" {
+		card.Child(el.Text(s.notice).TextSize(12).TextColor(colChromeDim))
+	}
 	if videoActive {
+		if b := s.media.MaxBitrate; b > 0 {
+			card.Child(row("Bitrate limit", fmt.Sprintf("%.1f Mbit/s", float64(b)/1e6)))
+		}
 		hardware := "Unknown (awaiting decoder query)"
 		if s.media.Video.HardwareKnown {
 			hardware = "No — software decoder"
@@ -135,20 +155,42 @@ func (s *sessionView) connectionInfo(cx *el.Context, bar toolbarBox) el.Element 
 			}
 		}
 	}
-	return el.Div().Absolute().Left(0).Top(0).Child(root,
-		el.Div().Absolute().Left(at.X).Top(at.Y).Child(card))
+	return el.Div().Absolute().Left(at.X).Top(at.Y).Child(card)
 }
 
-// Bound the information card to half the remaining height. Choose space beside
+// Messages use the same free regions as connection details. Keep their dismiss
+// button fixed while long errors scroll, and defer them while another panel is
+// open instead of stacking several opaque cards over the remote desktop.
+func (s *sessionView) sessionNotice(cx *el.Context, bar toolbarBox) el.Element {
+	if s.notice == "" || s.showInfo || s.showHelp || s.panel != "" {
+		return nil
+	}
+	at, size := s.informationGeometry(cx, bar)
+	if size.Y < 48 {
+		return nil
+	}
+	return el.Div().Absolute().Left(at.X).Top(at.Y).Child(
+		el.Div().Name("Session message").W(el.Dp(size.X)).MaxH(el.Dp(min(96, size.Y))).Row().P(2).Gap(4).Rounded(10).Bg(colChrome).Child(
+			el.Div().Grow().MaxH(el.Dp(min(92, size.Y-4))).ScrollY().P(6).Child(el.Text(s.notice).TextSize(12)),
+			control().NoShrink().Size(el.Dp(44)).Center().CursorPointer().Name("Dismiss session message").OnClick(func() { s.notice = "" }).Child(icon(cx, "close", 18, colOnChrome)),
+		),
+	)
+}
+
+// Bound the information card to a third of the remaining height. Choose space beside
 // or below a docked toolbar so neither panel covers the other's controls.
 func (s *sessionView) informationGeometry(cx *el.Context, bar toolbarBox) (f32.Point, f32.Point) {
 	space := s.toolbarSpace(cx)
-	left, top, right, bottom := float32(12), float32(72), space.X+12, space.Y+12
-	maxHeight := min(float32(224), max(24, space.Y/2))
+	left, top, right, bottom := float32(12), float32(12), space.X+12, space.Y+12
+	maxHeight := min(float32(192), max(24, space.Y/3))
+	if space.X < 480 || space.Y < 300 {
+		// A full card's title and help button alone can fill this space.
+		// Keep encoding visible in a compact summary on small viewports.
+		maxHeight = min(maxHeight, 48)
+	}
 	type region struct{ left, top, right, bottom float32 }
-	// Prefer below the information toggle. A short landscape viewport may
-	// only have useful space beside it, above the keyboard dock.
-	bases := []region{{left, top, right, bottom}, {72, 12, right, bottom}}
+	// Consider the free regions around the toolbar, with no reserved corner.
+	bases := []region{{left, top, right, bottom}}
 	var candidates []region
 	for _, base := range bases {
 		if bar.at.X < base.right && bar.at.X+bar.size.X > base.left && bar.at.Y < base.bottom && bar.at.Y+bar.size.Y > base.top {
@@ -162,14 +204,18 @@ func (s *sessionView) informationGeometry(cx *el.Context, bar toolbarBox) (f32.P
 			candidates = append(candidates, base)
 		}
 	}
-	best, bestSize, area := bases[0], f32.Point{}, float32(-1)
+	bestAt, bestSize, area, distance := f32.Point{}, f32.Point{}, float32(-1), float32(0)
 	for _, candidate := range candidates {
-		w, h := min(float32(260), candidate.right-candidate.left), min(maxHeight, candidate.bottom-candidate.top)
-		if w >= 160 && h > 0 && w*h > area {
-			best, bestSize, area = candidate, f32.Pt(w, h), w*h
+		maxWidth := min(float32(260), max(160, space.X*0.6))
+		w, h := min(maxWidth, candidate.right-candidate.left), min(maxHeight, candidate.bottom-candidate.top)
+		at := f32.Pt(max(candidate.left, min(bar.at.X, candidate.right-w)), max(candidate.top, min(bar.at.Y, candidate.bottom-h)))
+		delta := at.Sub(bar.at)
+		d := delta.X*delta.X + delta.Y*delta.Y
+		if w >= 112 && h >= 22 && (w*h > area || w*h == area && d < distance) {
+			bestAt, bestSize, area, distance = at, f32.Pt(w, h), w*h, d
 		}
 	}
-	return f32.Pt(best.left, best.top), bestSize
+	return bestAt, bestSize
 }
 
 func (s *sessionView) choices(title string, options [][2]string, selected string, change func(string)) el.Element {
@@ -191,8 +237,8 @@ func (s *sessionView) choices(title string, options [][2]string, selected string
 }
 
 func (s *sessionView) inputPanel(cx *el.Context) el.Element {
-	width, height := cx.ViewportSize()
-	panel := el.Div().Name("Input mode panel").W(el.Dp(min(320, width-24))).MaxH(el.Dp(height-100)).ScrollY().P(12).Gap(8).
+	width, _ := cx.ViewportSize()
+	panel := el.Div().Name("Input mode panel").W(el.Dp(min(320, width-24))).MaxH(el.Dp(s.panelHeight(cx))).ScrollY().P(12).Gap(8).
 		Rounded(14).Bg(colChrome).Border(1, theme.RGB(0x34363B)).TextColor(colOnChrome).Shadow(theme.ElevationLg).
 		Child(el.Text("Input mode").TextSize(16).Bold().P(4))
 	for _, option := range []struct {
@@ -255,7 +301,7 @@ func (s *sessionView) changeShortcut(key string) {
 }
 
 func (s *sessionView) zoomPanel(cx *el.Context) el.Element {
-	width, height := cx.ViewportSize()
+	width, _ := cx.ViewportSize()
 	zoom := s.screen.zoom
 	if zoom == 0 {
 		zoom = 1
@@ -269,7 +315,7 @@ func (s *sessionView) zoomPanel(cx *el.Context) el.Element {
 		return control().ID(id).Name(name).H(el.Dp(44)).MinW(el.Dp(44)).Px(12).Rounded(10).Center().
 			Bg(colChromeKey).CursorPointer().Disabled(disabled).OnClick(fn).Child(el.Text(label).TextSize(15))
 	}
-	return el.Div().W(el.Dp(min(340, width-24))).MaxH(el.Dp(height-100)).ScrollY().P(16).Gap(16).
+	return el.Div().Name("Zoom panel").W(el.Dp(min(340, width-24))).MaxH(el.Dp(s.panelHeight(cx))).ScrollY().P(16).Gap(16).
 		Rounded(14).Bg(colChrome).Border(1, theme.RGB(0x34363B)).TextColor(colOnChrome).Shadow(theme.ElevationLg).Child(
 		el.Text("Zoom").TextSize(16).Bold(),
 		s.choices("Scaling", [][2]string{{"0", "Fit"}, {"1", "Fill"}, {"2", "Actual Size"}}, fmt.Sprint(s.screen.viewMode), func(value string) {
@@ -288,4 +334,10 @@ func (s *sessionView) zoomPanel(cx *el.Context) el.Element {
 			button("zoom-reset", "Reset zoom", "Reset", zoom == 1, func() { adjust(1) }),
 		),
 	)
+}
+
+// Popovers share the same usable space as the toolbar and information card.
+func (s *sessionView) panelHeight(cx *el.Context) float32 {
+	_, height := cx.ViewportSize()
+	return max(0, min(height-100, s.toolbarSpace(cx).Y))
 }

@@ -50,7 +50,7 @@ func hasSessionControl(h *appHarness, name string) bool {
 	return false
 }
 
-func TestSessionInfoIsTopLeftAndIndependentOfToolbar(t *testing.T) {
+func TestSessionInformationMovesAndCollapsesWithToolbar(t *testing.T) {
 	for _, density := range []int{1, 2} {
 		t.Run(fmt.Sprint(density), func(t *testing.T) {
 			s, h := toolbarHarness(t, density)
@@ -58,29 +58,31 @@ func TestSessionInfoIsTopLeftAndIndependentOfToolbar(t *testing.T) {
 				t.Fatal("connection details should start collapsed")
 			}
 			button := h.control(t, "Show connection information", semantic.Button)
-			if button != image.Rect(12*density, 12*density, 60*density, 60*density) {
-				t.Fatalf("information button is not top-left: %v", button)
-			}
 			bar := h.control(t, "Session toolbar", semantic.Unknown)
-			if button.Overlaps(bar) || bar.Dx() != 332*density {
-				t.Fatalf("toolbar overlaps information or retains the old title: button=%v bar=%v", button, bar)
+			if !button.In(bar) || bar.Dx() != 318*density || bar.Dy() != 54*density {
+				t.Fatalf("information is outside the compact toolbar: button=%v bar=%v", button, bar)
 			}
 			tapToolbarControl(t, h, "Show connection information")
 			card := h.control(t, "Connection information", semantic.Unknown)
-			if card.Min.X != button.Min.X || card.Min.Y < button.Max.Y || !s.showInfo {
-				t.Fatalf("details did not expand below the button: button=%v card=%v", button, card)
+			if card.Overlaps(bar) || !s.showInfo {
+				t.Fatalf("details obscure their toolbar: bar=%v card=%v", bar, card)
+			}
+			s.barPlaced, s.barEdge, s.barPosition = true, toolbarLeft, f32.Pt(38, 100)
+			h.frame()
+			moved := h.control(t, "Hide connection information", semantic.Button)
+			bar = h.control(t, "Session toolbar", semantic.Unknown)
+			if moved == button || !moved.In(bar) || h.control(t, "Connection information", semantic.Unknown) == card {
+				t.Fatal("information did not follow the toolbar")
 			}
 			tapToolbarControl(t, h, "Hide toolbar")
-			if !s.hideBar || !s.showInfo || h.control(t, "Connection information", semantic.Unknown) != card {
-				t.Fatal("hiding toolbar also hid or moved connection details")
-			}
-			tapToolbarControl(t, h, "Hide connection information")
-			if s.showInfo || hasSessionControl(h, "Connection information") || !s.hideBar {
-				t.Fatal("collapsing information changed the hidden toolbar")
+			if !s.hideBar || s.showInfo || hasSessionControl(h, "Connection information") || hasSessionControl(h, "Show connection information") || hasSessionControl(h, "Hide connection information") {
+				t.Fatal("collapsing toolbar left information covering the desktop")
 			}
 			tapToolbarControl(t, h, "Show toolbar")
-			if after := h.control(t, "Session toolbar", semantic.Unknown); after != bar {
-				t.Fatalf("toolbar restore changed its position: %v != %v", after, bar)
+			tapToolbarControl(t, h, "Show connection information")
+			tapToolbarControl(t, h, "Hide connection information")
+			if s.showInfo || hasSessionControl(h, "Connection information") {
+				t.Fatal("information toggle cannot close the card")
 			}
 			if q := s.screen.input.(*recordedInput).q; len(q) != 0 {
 				t.Fatalf("information controls sent remote input: %+v", q)
@@ -94,9 +96,12 @@ func TestToolbarActionsHaveRequestedOrderAndTouchTargets(t *testing.T) {
 		_, h := toolbarHarness(t, 1)
 		h.size = size
 		h.frame()
+		if hasSessionControl(h, "Show toolbar") {
+			tapToolbarControl(t, h, "Show toolbar")
+		}
 		bar := h.control(t, "Session toolbar", semantic.Unknown)
 		last := bar.Min.X
-		for _, name := range []string{"Input mode", "Display settings", "Zoom", "Refresh screen", "Disconnect", "Hide toolbar"} {
+		for _, name := range []string{"Hide toolbar", "Input mode", "Display settings", "Zoom", "Refresh screen", "Disconnect"} {
 			button := h.control(t, name, semantic.Button)
 			if !button.In(bar) || button.Dx() < 44 || button.Dy() < 44 || button.Min.X < last {
 				// Compact phone windows can scroll the bar horizontally, but
@@ -108,8 +113,29 @@ func TestToolbarActionsHaveRequestedOrderAndTouchTargets(t *testing.T) {
 			last = button.Max.X
 		}
 		info := h.control(t, "Show connection information", semantic.Button)
-		if info.Overlaps(bar) || hasSessionControl(h, "Move toolbar by title") || hasSessionControl(h, "More options") {
+		if !info.In(bar) || hasSessionControl(h, "Move toolbar by title") || hasSessionControl(h, "More options") {
 			t.Fatalf("size=%v: obsolete title/menu or overlapping info", size)
+		}
+	}
+}
+
+func TestInformationAndToolPanelsDoNotStackWhileTyping(t *testing.T) {
+	for _, textEvents := range []bool{false, true} {
+		s, h := retentionHarness(t, 1)
+		s.screen.textEvents = textEvents
+		for _, panel := range []string{"Input mode", "Display settings", "Zoom"} {
+			tapToolbarControl(t, h, "Show connection information")
+			tapToolbarControl(t, h, panel)
+			if s.showInfo || hasSessionControl(h, "Connection information") || s.panel == "" {
+				t.Fatalf("%s stacked over connection information", panel)
+			}
+			assertRemoteKeyboardOpen(t, s, h)
+			// Dismiss the popover through the remote canvas.
+			for _, kind := range []pointer.Kind{pointer.Press, pointer.Release} {
+				h.router.Queue(pointer.Event{Kind: kind, Source: pointer.Touch, PointerID: 1, Position: f32.Pt(1050, 220)})
+				h.frame()
+			}
+			assertRemoteKeyboardOpen(t, s, h)
 		}
 	}
 }

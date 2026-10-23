@@ -328,7 +328,9 @@ func (c *Client) handshake() (err error) {
 		return err
 	}
 	progress.next("security-selection")
-	if minor != 3 {
+	// SRP sends the selection and initial identity together. Some macOS
+	// servers discard a standalone SRP selector without advancing auth state.
+	if minor != 3 && sec != SecAppleSRP {
 		if _, err := c.conn.Write([]byte{sec}); err != nil {
 			return err
 		}
@@ -361,7 +363,7 @@ func (c *Client) handshake() (err error) {
 		copy(c.wrapKey[:], key)
 	case SecAppleSRP:
 		progress.next("srp-authentication")
-		key, err := srpAuth(c.r, c.conn, c.cfg.Username, c.cfg.Password)
+		key, err := srpAuth(c.r, c.conn, c.cfg.Username, c.cfg.Password, minor != 3)
 		if err != nil {
 			return err
 		}

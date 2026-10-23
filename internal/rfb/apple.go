@@ -382,14 +382,21 @@ func (c *Client) selectDisplay(id uint32) error {
 // srpAuth runs Apple's SRP-6a login (security type 36), which current
 // macOS prefers: SHA-512, a 3072-bit or larger group, and a password key
 // stretched with PBKDF2. Its session key wraps the record-layer keys.
-// The type byte has already been sent.
-func srpAuth(r io.Reader, w io.Writer, username, password string) (key []byte, err error) {
+// For RFB 3.7+, selectType sends the security selector with the identity in
+// one write. macOS can discard a selector received on its own and then read
+// the identity's leading zero as another security type instead of an SRP frame.
+func srpAuth(r io.Reader, w io.Writer, username, password string, selectType bool) (key []byte, err error) {
 	id := be.AppendUint16(nil, 0)
 	id = be.AppendUint16(id, uint16(len(username)))
 	id = append(id, username...)
 	id = append(id, 0, 0, 0)
 	id = append(be.AppendUint32(nil, uint32(len(id))), id...)
-	if _, err := w.Write(append(be.AppendUint32(nil, uint32(len(id))), id...)); err != nil {
+	var request []byte
+	if selectType {
+		request = append(request, SecAppleSRP)
+	}
+	request = append(be.AppendUint32(request, uint32(len(id))), id...)
+	if _, err := w.Write(request); err != nil {
 		return nil, err
 	}
 	read := func() ([]byte, error) {

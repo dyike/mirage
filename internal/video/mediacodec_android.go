@@ -16,6 +16,7 @@ import (
 	"image"
 	"log"
 	"sync"
+	"time"
 	"unsafe"
 )
 
@@ -53,6 +54,10 @@ func (*Decoder) SetCPUFrames(bool) {}
 func RetainBuffer(uintptr)         {}
 func ReleaseBuffer(uintptr)        {}
 func Snapshot(uintptr) *image.RGBA { return nil }
+
+// MediaCodec delivers CPU pixels in Frame.Pix and exposes no retained native
+// buffer. RDP uses those pixels directly, so native-buffer readback is unavailable.
+func CopyBGRA(uintptr, []byte, int, int, int) error { return ErrUnsupported }
 
 func (d *Decoder) Status() DecoderStatus {
 	d.mu.Lock()
@@ -138,12 +143,39 @@ func (d *Decoder) configure() error {
 	d.mu.Unlock()
 	log.Printf("video: %s / %s / %s %dx%d hardware=%v known=%v", status.Backend, status.Codec, status.Name, w, h, status.Hardware, status.HardwareKnown)
 	d.stop, d.exited = make(chan struct{}), make(chan struct{})
-	go d.output()
+	go func() {
+		defer close(d.exited)
+		drained := make(chan struct{})
+		go func() { defer close(drained); d.drain() }()
+		d.output()
+		<-drained
+	}()
 	return nil
 }
 
+func (d *Decoder) outputError(result int) {
+	err := fmt.Sprintf("video: MediaCodec output: %d", result)
+	d.mu.Lock()
+	d.status.Error = err
+	d.mu.Unlock()
+	log.Print(err)
+}
+
+func (d *Decoder) drain() {
+	for {
+		select {
+		case <-d.stop:
+			return
+		default:
+		}
+		if result := int(C.mirage_codec_drain(d.native)); result < 0 {
+			d.outputError(result)
+			return
+		}
+	}
+}
+
 func (d *Decoder) output() {
-	defer close(d.exited)
 	for {
 		select {
 		case <-d.stop:
@@ -153,16 +185,20 @@ func (d *Decoder) output() {
 		var picture C.MiragePicture
 		result := C.mirage_codec_output(d.native, &picture)
 		if result < 0 {
-			err := fmt.Sprintf("video: MediaCodec output: %d", result)
-			d.mu.Lock()
-			d.status.Error = err
-			d.mu.Unlock()
-			log.Print(err)
+			d.outputError(int(result))
 			return
 		}
 		if result > 0 {
 			w, h := int(picture.width), int(picture.height)
 			d.onFrame(Frame{W: w, H: h, Stride: w * 4, Pix: unsafe.Slice((*byte)(unsafe.Pointer(picture.pixels)), w*h*4)})
+		} else {
+			// Surface delivery is asynchronous. Poll for the final image even
+			// when no subsequent input arrives, without spinning on an idle screen.
+			select {
+			case <-d.stop:
+				return
+			case <-time.After(5 * time.Millisecond):
+			}
 		}
 	}
 }

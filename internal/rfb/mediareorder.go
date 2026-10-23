@@ -21,6 +21,7 @@ const (
 type reorderPacket struct {
 	h       rtp.Header
 	payload []byte
+	arrived time.Time
 	held    bool
 }
 
@@ -59,19 +60,32 @@ func (b *reorderBuffer) push(h *rtp.Header, payload []byte, now time.Time, emit 
 	if s.held {
 		return // duplicate
 	}
-	*s = reorderPacket{h: *h, payload: payload, held: true}
+	*s = reorderPacket{h: *h, payload: payload, arrived: now, held: true}
 	b.held++
 	if int16(h.SequenceNumber-b.top) > 0 {
 		b.top = h.SequenceNumber
 	}
 	b.drain(emit)
+	b.expire(now, emit)
+}
+
+// deadline lets the socket wake up even if this was the desktop's last frame.
+// Waiting for another RTP packet to check the gap can otherwise stall forever.
+func (b *reorderBuffer) deadline() time.Time {
 	if b.held == 0 {
-		return
+		return time.Time{}
 	}
-	if b.gapAt.IsZero() {
-		b.gapAt = now
-	}
-	if int(int16(b.top-b.next)) >= reorderDepth || now.Sub(b.gapAt) >= reorderDelay {
+	return b.gapAt.Add(reorderDelay)
+}
+
+func (b *reorderBuffer) expire(now time.Time, emit func(*rtp.Header, []byte)) {
+	for b.held > 0 {
+		// Use arrival time rather than restarting the wait at every gap.
+		// Several missing packets in a final frame share the same wait budget.
+		b.gapAt = b.slots[b.oldest()%reorderSlots].arrived
+		if int(int16(b.top-b.next)) < reorderDepth && now.Before(b.deadline()) {
+			return
+		}
 		b.skipTo(b.oldest(), emit)
 	}
 }

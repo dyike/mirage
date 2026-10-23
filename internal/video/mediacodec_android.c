@@ -41,7 +41,7 @@ static void load_api(void) {
     LOAD(reader_new, "AImageReader_new");
     LOAD(reader_delete, "AImageReader_delete");
     LOAD(reader_window, "AImageReader_getWindow");
-    LOAD(reader_acquire, "AImageReader_acquireNextImage");
+    LOAD(reader_acquire, "AImageReader_acquireLatestImage");
     LOAD(image_delete, "AImage_delete");
     LOAD(image_width, "AImage_getWidth");
     LOAD(image_height, "AImage_getHeight");
@@ -67,6 +67,8 @@ struct MirageCodec {
     uint8_t *pixels;
     size_t capacity;
     int started, hardware;
+    pthread_mutex_t output_mu;
+    ssize_t pending; // newest decoded buffer, owned until rendered or replaced
     char name[256];
     // Only written during configuration/input. Output errors are returned as
     // numeric codes so the two codec threads never race on this string.
@@ -77,7 +79,11 @@ MirageCodec *mirage_codec_new(void) {
     pthread_once(&api_once, load_api);
     if (!api.available) return NULL;
     MirageCodec *d = calloc(1, sizeof(*d));
-    if (d) d->hardware = -1;
+    if (d) {
+        d->hardware = -1;
+        d->pending = -1;
+        pthread_mutex_init(&d->output_mu, NULL);
+    }
     return d;
 }
 
@@ -221,14 +227,33 @@ static int picture(MirageCodec *d, AImage *image, MiragePicture *out) {
     return 1;
 }
 
-int mirage_codec_output(MirageCodec *d, MiragePicture *out) {
+// Drain independently of CPU conversion and the framebuffer callback. Keeping
+// exactly one pending decoded buffer allows input/reference decoding to proceed
+// while a slow renderer works, and preserves the final frame of a still screen.
+int mirage_codec_drain(MirageCodec *d) {
     AMediaCodecBufferInfo info;
     ssize_t idx = AMediaCodec_dequeueOutputBuffer(d->codec, &info, 10000);
     if (idx >= 0) {
-        int status = AMediaCodec_releaseOutputBuffer(d->codec, (size_t)idx, true);
-        if (status != AMEDIA_OK) return status;
+        pthread_mutex_lock(&d->output_mu);
+        ssize_t previous = d->pending;
+        d->pending = idx;
+        pthread_mutex_unlock(&d->output_mu);
+        if (previous >= 0)
+            return AMediaCodec_releaseOutputBuffer(d->codec, (size_t)previous, false);
     } else if (idx < AMEDIACODEC_INFO_OUTPUT_BUFFERS_CHANGED) {
         return (int)idx;
+    }
+    return 0;
+}
+
+int mirage_codec_output(MirageCodec *d, MiragePicture *out) {
+    pthread_mutex_lock(&d->output_mu);
+    ssize_t idx = d->pending;
+    d->pending = -1;
+    pthread_mutex_unlock(&d->output_mu);
+    if (idx >= 0) {
+        int status = AMediaCodec_releaseOutputBuffer(d->codec, (size_t)idx, true);
+        if (status != AMEDIA_OK) return status;
     }
     AImage *image = NULL;
     int status = api.reader_acquire(d->reader, &image);
@@ -249,6 +274,7 @@ void mirage_codec_delete(MirageCodec *d) {
         AMediaCodec_delete(d->codec);
     }
     if (d->reader) api.reader_delete(d->reader);
+    pthread_mutex_destroy(&d->output_mu);
     free(d->pixels);
     free(d);
 }

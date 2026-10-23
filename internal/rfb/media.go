@@ -211,6 +211,11 @@ func (c *Client) openVideo(m *mediaState) error {
 		}
 	}
 	var reorder reorderBuffer
+	leg.readDeadline = reorder.deadline
+	leg.onTimeout = func(now time.Time) {
+		reorder.expire(now, onVideo)
+		m.lost.Store(reorder.lost)
+	}
 	leg.onPacket = func(h *rtp.Header, payload []byte) {
 		reorder.push(h, payload, time.Now(), onVideo)
 		m.lost.Store(reorder.lost)

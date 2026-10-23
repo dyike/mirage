@@ -11,6 +11,7 @@ MirageCodec *mirage_codec_new(void);
 int mirage_codec_configure(MirageCodec *, const char *, int, int,
                           const void *, size_t, const void *, size_t);
 int mirage_codec_input(MirageCodec *, const void *, size_t, uint64_t);
+int mirage_codec_drain(MirageCodec *);
 int mirage_codec_output(MirageCodec *, MiragePicture *);
 const char *mirage_codec_name(MirageCodec *);
 const char *mirage_codec_error(MirageCodec *);

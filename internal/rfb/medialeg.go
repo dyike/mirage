@@ -36,6 +36,9 @@ type mediaLeg struct {
 	rate     rateFeedback
 	err      atomic.Value // string: why run stopped
 	onPacket func(h *rtp.Header, payload []byte)
+	// Both callbacks run on the reader goroutine, like onPacket.
+	readDeadline func() time.Time
+	onTimeout    func(time.Time)
 }
 
 func newSRTP(key []byte) (*srtp.Context, error) {
@@ -111,7 +114,17 @@ func (l *mediaLeg) run(done <-chan struct{}) {
 	go l.feedback(done)
 	buf := make([]byte, 65536)
 	var h rtp.Header
+	var deadline time.Time
 	for {
+		if l.readDeadline != nil {
+			if next := l.readDeadline(); !next.Equal(deadline) {
+				if err := l.conn.SetReadDeadline(next); err != nil {
+					l.err.Store(err.Error())
+					return
+				}
+				deadline = next
+			}
+		}
 		n, err := l.conn.Read(buf)
 		if err != nil {
 			select {
@@ -126,6 +139,9 @@ func (l *mediaLeg) run(done <-chan struct{}) {
 				continue
 			}
 			if ne, ok := err.(net.Error); ok && ne.Timeout() {
+				if l.onTimeout != nil {
+					l.onTimeout(time.Now())
+				}
 				continue
 			}
 			l.err.Store(err.Error())

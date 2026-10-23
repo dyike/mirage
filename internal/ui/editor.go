@@ -12,8 +12,8 @@ import (
 	"github.com/dyike/mirage/internal/connection"
 )
 
-// editor adds or edits a connection in a modal sheet. The password typed
-// here is used for this connection only; it is not saved.
+// editor adds or edits a connection in a modal sheet. Remembered passwords
+// go to the platform vault, never to the connection profile.
 type editor struct {
 	a            *App
 	c            connection.Profile
@@ -70,7 +70,7 @@ func (e *editor) Render(cx *el.Context) el.Element {
 	}
 	passwordHint := "Not saved"
 	if e.remember.Value() {
-		passwordHint = "Save in Keychain"
+		passwordHint = "Save securely on this device"
 		if e.c.Remember {
 			passwordHint = "Leave blank to keep saved password"
 		}
@@ -264,7 +264,7 @@ func (e *editor) save(connect bool) {
 	}
 	remember := e.a.vault != nil && e.remember.Value()
 	if remember && e.password == "" && !e.c.Remember {
-		e.err = "Enter a password to save in Keychain."
+		e.err = "Enter a password to save on this device."
 		return
 	}
 	if e.c.ID == "" {

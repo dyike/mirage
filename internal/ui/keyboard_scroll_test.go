@@ -36,6 +36,31 @@ func TestFilledDesktopCanPanHorizontallyWhileTyping(t *testing.T) {
 	}
 }
 
+func TestKeyDockPreservesTwoFingerGestures(t *testing.T) {
+	for _, mode := range []pointerMode{modeTouch, modeTrackpad} {
+		s := touchScreen()
+		s.mode = mode
+		s.transform(image.Pt(1024, 768))
+		s.setKeyboard(true)
+		s.keyboardInset = 70
+		s.transform(s.viewSize) // hardware keyboard: only the key dock is visible
+		sendTouch(s, pointer.Press, 1, 200, 200, time.Second)
+		sendTouch(s, pointer.Press, 2, 300, 200, time.Second+20*time.Millisecond)
+		if mode == modeTouch {
+			sendTouch(s, pointer.Drag, 2, 400, 200, time.Second+40*time.Millisecond)
+			if s.zoom <= 1 {
+				t.Fatal("key dock swallowed pinch-to-zoom")
+			}
+		} else {
+			sendTouch(s, pointer.Drag, 1, 200, 260, time.Second+40*time.Millisecond)
+			sendTouch(s, pointer.Drag, 2, 300, 260, time.Second+60*time.Millisecond)
+			if wheelClicks(s) == 0 {
+				t.Fatal("key dock swallowed remote scrolling")
+			}
+		}
+	}
+}
+
 func TestKeyboardScrollbarDragIsLocalAndBounded(t *testing.T) {
 	s := keyboardViewportScreen()
 	gtx := core.C{Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}}

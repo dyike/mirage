@@ -390,10 +390,11 @@ func (s *screen) touchEvent(gtx core.C, ev pointer.Event) {
 		case 2:
 			c := s.centroid()
 			d := c.Sub(t.scrollFrom)
-			if s.keyboardViewportActive() {
+			if s.keyboardViewportActive() && s.keyboardView.Y > s.viewSize.Y {
 				// With the keyboard covering part of the desktop, two fingers
 				// always move the local viewport, in either input mode. Do not
 				// interpret sequential finger events as a pinch or remote wheel.
+				// The key dock alone must leave zoom and remote scrolling usable.
 				// UIKit can send tiny move samples even during a tap. Wait
 				// for scroll intent before consuming the right-click gesture.
 				if !t.moved {

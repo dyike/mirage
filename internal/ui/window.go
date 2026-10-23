@@ -2,6 +2,7 @@ package ui
 
 import (
 	"image"
+	"image/color"
 	"runtime"
 
 	"github.com/dyike/keel/gio/io/event"
@@ -36,6 +37,7 @@ type appWindow struct {
 	onActivation          func()
 	appearanceSet         bool
 	dark                  bool
+	barBackground         color.NRGBA
 	remoteKeyboardActive  bool
 	keyboardViewport      image.Point
 	keyboardPress         struct{}
@@ -60,12 +62,19 @@ func (w *appWindow) Layout(gtx core.C) core.D {
 	content := recording.Stop()
 	w.keepRemoteKeyboard(gtx)
 	dark := w.app.sess != nil
+	width := float32(gtx.Metric.PxToDp(gtx.Constraints.Max.X))
+	fullForm := width < 600 && (w.app.editor != nil || w.app.settings != nil)
 	bg := colGround
 	if dark {
 		bg = black
 	}
+	if fullForm {
+		bg = colGround
+		if w.app.settings == nil {
+			bg = colEditor
+		}
+	}
 	paint.Fill(gtx.Ops, bg)
-	width := float32(gtx.Metric.PxToDp(gtx.Constraints.Max.X))
 	if !dark && w.app.lib.sidebarVisible(width) {
 		// The drawing origin is already shifted into the safe area. Extend
 		// this background strip beyond it on the left, top and bottom; the
@@ -76,24 +85,28 @@ func (w *appWindow) Layout(gtx core.C) core.D {
 		paint.Fill(gtx.Ops, colSidebar)
 		strip.Pop()
 	}
-	if runtime.GOOS == "android" {
-		// Android's default system-bar icons are white. The content fills
-		// the safe area, so paint a dark backing for the status bar above it
-		// on light pages as well as during a remote session.
-		const extent = 1 << 20
-		paint.FillShape(gtx.Ops, black, clip.Rect(image.Rect(-extent, -extent, extent, 0)).Op())
-	}
 	// el.Modal dims only the safe content rectangle. Paint the same scrims
 	// behind that content too, so the exposed status/home-indicator regions
 	// match it. The opaque page then replaces this underlay inside el.Root;
 	// it is not dimmed twice and the dialog itself keeps its normal colour.
 	// These correspond to the modal layers declared by App.Render.
-	for _, open := range [...]bool{w.app.editor != nil, w.app.prompt != nil, w.app.settings != nil, w.app.deleting != nil} {
+	for _, open := range [...]bool{w.app.editor != nil && !fullForm, w.app.prompt != nil, w.app.settings != nil && !fullForm, w.app.deleting != nil, w.app.certificate != nil} {
 		if open {
 			paint.Fill(gtx.Ops, theme.Scrim)
+			// Older Android versions paint their own system-bar backgrounds.
+			// Match the scrim as well as the undimmed page behind it.
+			a := uint32(theme.Scrim.A)
+			blend := func(fg, base uint8) uint8 { return uint8((uint32(fg)*a + uint32(base)*(255-a) + 127) / 255) }
+			bg = color.NRGBA{R: blend(theme.Scrim.R, bg.R), G: blend(theme.Scrim.G, bg.G), B: blend(theme.Scrim.B, bg.B), A: 255}
 		}
 	}
 	content.Add(gtx.Ops)
+	if !w.appearanceSet || w.barBackground != bg {
+		w.barBackground = bg
+		if w.app.systemBars != nil {
+			w.app.systemBars(bg)
+		}
+	}
 	if !w.appearanceSet || w.dark != dark {
 		w.appearanceSet, w.dark = true, dark
 		if w.app.appearance != nil {

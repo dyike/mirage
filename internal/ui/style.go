@@ -16,6 +16,7 @@ import (
 // Colours of the design (light library, dark session chrome).
 var (
 	colGround    = theme.RGB(0xF3F2EE)
+	colEditor    = theme.RGB(0xF7F6F3)
 	colSidebar   = theme.RGB(0xE8E6E0)
 	colSurface   = theme.RGB(0xFFFFFF)
 	colInk       = theme.RGB(0x1A1B1E)

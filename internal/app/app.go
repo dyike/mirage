@@ -5,8 +5,10 @@ import (
 	"flag"
 	"os"
 	"os/exec"
+	"runtime"
 
 	"github.com/dyike/keel/ui/core"
+	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/keel/ui/window"
 
 	"github.com/dyike/mirage/internal/credentials"
@@ -16,6 +18,9 @@ import (
 )
 
 func Run() {
+	if runtime.GOOS == "android" || runtime.GOOS == "ios" {
+		el.SetScrollbarDefault(el.ScrollbarHidden)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "-rdp-check" {
 		if err := probe.RunRDPSecurity(os.Args[2:], os.Stdout); err != nil {
 			os.Exit(1)
@@ -56,7 +61,7 @@ func Run() {
 	if *rdpCheckUI {
 		prefillHost = ""
 	}
-	a := ui.New(ui.Options{Host: prefillHost, User: *user, Proto: *proto, RDPCert: *rdpCert, Connect: *connect, Password: os.Getenv("MIRAGE_PASSWORD"), KeyboardCapture: keyboardCapture.setActive, Appearance: setAppearance, SoftwareKeyboard: setSoftwareKeyboard, Haptic: haptic}, store.Open(), credentials.New())
+	a := ui.New(ui.Options{Host: prefillHost, User: *user, Proto: *proto, RDPCert: *rdpCert, Connect: *connect, Password: os.Getenv("MIRAGE_PASSWORD"), KeyboardCapture: keyboardCapture.setActive, Appearance: setAppearance, SystemBars: setSystemBars, SoftwareKeyboard: setSoftwareKeyboard, Haptic: haptic}, store.Open(), credentials.New())
 	a.Start()
 	window.Open(window.Options{
 		Title:   "Mirage",

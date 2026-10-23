@@ -151,32 +151,46 @@ func (l *library) main(cx *el.Context, conns []connection.Profile, width float32
 	case strings.HasPrefix(l.section, "group:"):
 		title = strings.TrimPrefix(l.section, "group:")
 	}
-	body := el.Div().Grow().W(el.Dp(0)).ScrollY().Pt(28).Px(32).Pb(32).Gap(22)
+	page := el.Div().Grow().W(el.Dp(0))
+	padding := float32(32)
+	if width < 700 {
+		padding = 20
+	}
+	body := el.Div().ID("library-content").Name("Connection list").H(el.Dp(0)).Grow().ScrollY().Px(padding).Pb(24).Gap(22)
 	actions := el.Div().Row().Gap(12)
 	if width >= 700 {
 		actions.Child(l.viewPicker(cx))
 	}
-	actions.Child(
-		control().ID("new").Row().Gap(8).H(el.Dp(44)).Px(18).Rounded(10).Bg(colAccent).TextColor(colSurface).
-			CursorPointer().Name("New Connection").OnClick(func() { l.a.openEditor(connection.Profile{}) }).
-			Child(icon(cx, "plus", 16, colSurface), el.Text("New Connection").TextSize(15).Medium()),
-	)
-	header := el.Div().Gap(16)
+	newConnection := control().ID("new").Row().Gap(8).H(el.Dp(44)).Px(18).Rounded(10).Bg(colAccent).TextColor(colSurface).
+		CursorPointer().Name("New Connection").OnClick(func() { l.a.openEditor(connection.Profile{}) }).
+		Child(icon(cx, "plus", 20, colSurface))
+	if width >= 700 {
+		newConnection.Child(el.Text("New Connection").TextSize(15).Medium())
+	} else {
+		newConnection.Size(el.Dp(44)).Px(0).Center().NoShrink()
+	}
+	actions.Child(newConnection)
+	header := el.Div().Name("Connection header").NoShrink().Pt(28).Px(padding).Pb(22).Gap(16).Bg(colGround)
 	if width >= 700 {
 		header.Child(el.Div().Row().Gap(12).Child(l.toggleSidebar(cx, width), el.Div().Grow(), actions))
 	}
-	titleRow := el.Div().Row().Gap(12).Child(
-		el.Text(title).Name("Connection section title").TextSize(28).Bold().Grow().W(el.Dp(0)).MaxLines(1),
+	titleSize := float32(28)
+	if width < 700 {
+		titleSize = 22
+		header.Pt(12).Pb(16)
+	}
+	titleRow := el.Div().Row().Gap(8).MinH(el.Dp(44)).Child(
+		el.Text(title).Name("Connection section title").TextSize(titleSize).Bold().Grow().W(el.Dp(0)).MaxLines(1),
 	)
+	if width < 700 {
+		titleRow.Child(actions)
+	}
 	if !l.sidebarVisible(width) {
 		titleRow.Child(control().ID("compact-settings").NoShrink().Size(el.Dp(44)).Rounded(10).Bg(colField).Center().CursorPointer().
 			Name("Settings").OnClick(l.a.openSettings).Child(icon(cx, "settings", 20, colInk)))
 	}
 	header.Child(titleRow)
-	if width < 700 {
-		header.Child(el.Div().Row().Child(actions))
-	}
-	body.Child(header)
+	page.Child(header, body)
 	if !l.sidebarVisible(width) {
 		body.Child(l.search(cx), l.compactNavigation(conns))
 		if width < 700 {
@@ -192,7 +206,7 @@ func (l *library) main(cx *el.Context, conns []connection.Profile, width float32
 	if l.section == "" || l.section == "all" || l.section == "nearby" {
 		body.Child(l.discoverySection(cx, width))
 		if l.section == "nearby" {
-			return body
+			return page
 		}
 	}
 	shown := l.visible(conns)
@@ -201,16 +215,18 @@ func (l *library) main(cx *el.Context, conns []connection.Profile, width float32
 		if len(conns) > 0 {
 			msg = "No connections found."
 		}
-		return body.Child(el.Div().Py(80).Center().Child(el.Text(msg).TextSize(15).TextColor(colMuted)))
+		body.Child(el.Div().Py(80).Center().Child(el.Text(msg).TextSize(15).TextColor(colMuted)))
+		return page
 	}
 	if l.a.store.Preferences().View == "list" {
 		list := el.Div().Gap(8)
 		for _, profile := range shown {
 			list.Child(l.listCard(cx, profile))
 		}
-		return body.Child(list)
+		body.Child(list)
+		return page
 	}
-	available := width - 64
+	available := width - 2*padding
 	if l.sidebarVisible(width) {
 		available -= sidebarWidth
 	}
@@ -219,7 +235,8 @@ func (l *library) main(cx *el.Context, conns []connection.Profile, width float32
 	for _, c := range shown {
 		grid.Child(l.card(cx, c))
 	}
-	return body.Child(grid)
+	body.Child(grid)
+	return page
 }
 
 func (l *library) card(cx *el.Context, c connection.Profile) el.Element {

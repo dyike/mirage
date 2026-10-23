@@ -40,6 +40,7 @@ type App struct {
 	vault                  credentials.Vault
 	keyboardCapture        func(bool)
 	appearance             func(bool)
+	systemBars             func(color.NRGBA)
 	softwareKeyboard       func(bool)
 	softwareKeyboardActive bool
 	haptic                 func()
@@ -62,6 +63,7 @@ type Options struct {
 	Connect         bool
 	KeyboardCapture func(bool)
 	Appearance      func(dark bool)
+	SystemBars      func(background color.NRGBA)
 	// SoftwareKeyboard scopes native composition retention to a remote session.
 	SoftwareKeyboard func(keepOpen bool)
 	// Haptic taps the Taptic Engine when a touch selection starts; nil
@@ -70,7 +72,7 @@ type Options struct {
 }
 
 func New(options Options, storage *store.Store, vault credentials.Vault) *App {
-	a := &App{store: storage, vault: vault, keyboardCapture: options.KeyboardCapture, appearance: options.Appearance, softwareKeyboard: options.SoftwareKeyboard, haptic: options.Haptic}
+	a := &App{store: storage, vault: vault, keyboardCapture: options.KeyboardCapture, appearance: options.Appearance, systemBars: options.SystemBars, softwareKeyboard: options.SoftwareKeyboard, haptic: options.Haptic}
 	a.lib = &library{a: a}
 	if options.Host != "" || options.User != "" {
 		protocol := connection.ProtocolVNC

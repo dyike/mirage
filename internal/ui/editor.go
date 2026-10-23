@@ -110,7 +110,11 @@ func (e *editor) Render(cx *el.Context) el.Element {
 			CursorPointer().Name("Save & Connect").FocusStyle(noFocusOutline).OnClick(func() { e.save(true) }).
 			Child(el.Text("Save & Connect").TextSize(16).Medium()),
 	)
-	return el.Div().ID("connection-editor").Name("Connection editor").W(el.Dp(min(580, width-32))).H(el.Dp(min(760, height-32))).Rounded(16).Bg(theme.RGB(0xF7F6F3)).TextColor(colInk).
+	w, h, radius := min(580, width-32), min(760, height-32), float32(16)
+	if width < 600 {
+		w, h, radius = width, height, 0
+	}
+	return el.Div().ID("connection-editor").Name("Connection editor").W(el.Dp(w)).H(el.Dp(h)).Rounded(radius).Bg(colEditor).TextColor(colInk).
 		Shadow(theme.ElevationLg).Child(header, body, footer)
 }
 

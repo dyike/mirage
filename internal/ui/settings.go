@@ -31,13 +31,20 @@ func (settings *settings) Render(cx *el.Context) el.Element {
 		defaults = append(defaults, el.Div().P(16).Child(videoPresetPicker("default-video-", settings.prefs.VideoPreset, false, false, func(value string) { settings.prefs.VideoPreset = value })))
 	}
 	defaults = append(defaults, form.row("Share clipboard", settings.clip.Render(cx)))
-	return el.Div().W(el.Dp(min(580, width-32))).MaxH(el.Dp(height-32)).ScrollY().P(24).Gap(22).Rounded(16).Bg(colGround).TextColor(colInk).Child(
-		el.Text("Settings").TextSize(20).Bold(),
+	body := el.Div().ID("settings-content").Name("Settings content").H(el.Dp(0)).Grow().ScrollY().Px(24).Pb(16).Gap(22).Child(
 		form.group("New Connection Defaults", defaults...),
-		el.Div().Gap(8).Child(el.Text("Supported Connections").TextSize(13).TextColor(colMuted), el.Text("Mac Screen Sharing · VNC").TextSize(15), el.Text("Windows Remote Desktop (RDP) isn't supported yet.").TextSize(13).TextColor(colMuted)),
-		el.Div().Gap(8).Child(el.Text("Local Storage").TextSize(13).TextColor(colMuted), el.Text(settings.a.store.Directory()).TextSize(12).Mono(), el.Text("Connections are stored on this device. Enable Remember password to store passwords securely in Keychain.").TextSize(13).TextColor(colMuted)),
+		el.Div().Gap(8).Child(el.Text("Supported Connections").TextSize(13).TextColor(colMuted), el.Text("Mac Screen Sharing · VNC · Windows Remote Desktop").TextSize(15)),
+		el.Div().Gap(8).Child(el.Text("Local Storage").TextSize(13).TextColor(colMuted), el.Text(settings.a.store.Directory()).TextSize(12).Mono(), el.Text("Connections are stored on this device. Enable Remember password to save passwords securely on this device.").TextSize(13).TextColor(colMuted)),
 		el.Text(settings.err).TextSize(13),
-		el.Div().Row().Justify(el.End).Gap(10).Child(
+	)
+	w, h, radius := min(580, width-32), min(760, height-32), float32(16)
+	if width < 600 {
+		w, h, radius = width, height, 0
+	}
+	return el.Div().Name("Settings page").W(el.Dp(w)).H(el.Dp(h)).Rounded(radius).Bg(colGround).TextColor(colInk).Child(
+		el.Div().Name("Settings header").NoShrink().P(24).Pb(18).Child(el.Text("Settings").TextSize(20).Bold()),
+		body,
+		el.Div().Name("Settings actions").NoShrink().Px(24).Pt(12).Pb(24).Row().Justify(el.End).Gap(10).Child(
 			kit.Button("Cancel", func() { settings.a.settings = nil }).Variant(kit.ButtonSecondary).Appearance(quietButtonAppearance).Render(cx),
 			kit.Button("Save", func() {
 				settings.prefs.Clipboard = settings.clip.Value()

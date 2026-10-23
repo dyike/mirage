@@ -68,6 +68,7 @@ func (s *sessionView) extensionKey(cx *el.Context, id, label string, sym uint32,
 		if modifier {
 			s.screen.toggleLatch(sym)
 		} else {
+			s.screen.resetTextInput()
 			s.screen.tap(sym)
 		}
 	})
@@ -77,7 +78,10 @@ func (s *sessionView) characterKey(cx *el.Context, ch rune) el.Element {
 	label := string(ch)
 	// Send directly to RFB, not through UIKit's marked-text buffer. typeText
 	// also supplies Shift for ASCII symbols and consumes latched modifiers.
-	return s.extensionButton(cx, fmt.Sprintf("k-char-%02x", ch), label, "", false, func() { s.screen.typeText(label) })
+	return s.extensionButton(cx, fmt.Sprintf("k-char-%02x", ch), label, "", false, func() {
+		s.screen.resetTextInput()
+		s.screen.typeText(label)
+	})
 }
 
 func keyboardRow(name string, keys el.Element, trailing ...el.Element) el.Element {

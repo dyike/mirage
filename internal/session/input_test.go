@@ -37,3 +37,23 @@ func TestInputQueueCoalescesScrollWithoutCrossingKeyEvents(t *testing.T) {
 		t.Fatal("closing input did not stop the sender")
 	}
 }
+
+func TestTextCommitQueueOwnsKeysAndPreservesEventBoundaries(t *testing.T) {
+	s := &Input{}
+	s.cond = sync.NewCond(&s.mu)
+	s.Pointer(0, image.Pt(1, 2), true)
+	keys := []rfb.Key{{Keysym: rfb.XKShiftL, Down: true}, {Keysym: 'A', Down: true}, {Keysym: 'A'}, {Keysym: rfb.XKShiftL}}
+	s.Keys(keys)
+	s.CutText("clipboard")
+	s.Key('b', true)
+	keys[1].Keysym = 'x'
+	if len(s.q) != 7 || !s.q[0].move || s.q[2].sym != 'A' || !s.q[2].down || s.q[3].down || !s.q[5].isText || s.q[6].sym != 'b' {
+		t.Fatalf("text commit changed ownership or event order: %+v", s.q)
+	}
+	s.Close()
+	s.Key('z', true)
+	s.Keys(keys)
+	if len(s.q) != 7 {
+		t.Fatal("closed input kept accumulating unsendable keys")
+	}
+}

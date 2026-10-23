@@ -106,6 +106,16 @@ func init() {
 		panic("mirage: Keel iOS text input view is unavailable")
 	}
 	methods := []objc.MethodDef{
+		{Cmd: iosInputSel("insertText:"), Fn: func(self objc.ID, cmd objc.SEL, text objc.ID) {
+			// Ordinary typing is already committed. Forward it without
+			// inserting into UITextView and resetting its text/selection on
+			// every character. Marked text still follows UIKit's IME path.
+			if v := iosInputState(self); v != nil && !v.resetting && self.Send(iosInputSel("markedTextRange")) == 0 {
+				v.owner.Send(cmd, text)
+				return
+			}
+			self.SendSuper(cmd, text)
+		}},
 		{Cmd: iosInputSel("textInputMode"), Fn: func(self objc.ID, cmd objc.SEL) objc.ID {
 			if remoteSoftwareKeyboard.active.Load() {
 				if mode := preferredEnglishInputMode(); mode != 0 {

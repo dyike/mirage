@@ -3,6 +3,8 @@ package session
 import (
 	"image"
 	"sync"
+
+	"github.com/dyike/mirage/internal/rfb"
 )
 
 // inputTarget is implemented by each remote desktop protocol. Coordinates
@@ -48,6 +50,10 @@ func newInput(c inputTarget) *Input {
 
 func (s *Input) push(e inputEvent) {
 	s.mu.Lock()
+	if s.done {
+		s.mu.Unlock()
+		return
+	}
 	if n := len(s.q); e.move && n > 0 && s.q[n-1].move {
 		s.q[n-1] = e
 	} else if n > 0 && e.isScroll && s.q[n-1].isScroll {
@@ -74,6 +80,19 @@ func (s *Input) Key(sym uint32, down bool) {
 	s.push(inputEvent{isKey: true, sym: sym, down: down})
 }
 
+// Keys enqueues a complete text commit under one lock. The sender can then
+// write its presses, releases and modifiers together without waiting for more.
+func (s *Input) Keys(keys []rfb.Key) {
+	s.mu.Lock()
+	if !s.done {
+		for _, key := range keys {
+			s.q = append(s.q, inputEvent{isKey: true, sym: key.Keysym, down: key.Down})
+		}
+	}
+	s.mu.Unlock()
+	s.cond.Signal()
+}
+
 func (s *Input) CutText(text string) {
 	s.push(inputEvent{isText: true, text: text})
 }
@@ -98,7 +117,8 @@ func (s *Input) run() {
 		}
 		batch, s.q = s.q, batch[:0]
 		s.mu.Unlock()
-		for _, e := range batch {
+		for i := 0; i < len(batch); i++ {
+			e := batch[i]
 			var err error
 			switch {
 			case e.isScroll:
@@ -106,7 +126,24 @@ func (s *Input) run() {
 			case e.isText:
 				err = s.c.CutText(e.text)
 			case e.isKey:
-				err = s.c.KeyEvent(e.sym, e.down)
+				var keys [128]rfb.Key
+				n := 0
+				for i < len(batch) && batch[i].isKey && n < len(keys) {
+					keys[n] = rfb.Key{Keysym: batch[i].sym, Down: batch[i].down}
+					n++
+					i++
+				}
+				i--
+				if target, ok := s.c.(interface{ KeyEvents([]rfb.Key) error }); ok {
+					err = target.KeyEvents(keys[:n])
+				} else {
+					// Protocols without a batch API retain their ordered key path.
+					for _, key := range keys[:n] {
+						if err = s.c.KeyEvent(key.Keysym, key.Down); err != nil {
+							break
+						}
+					}
+				}
 			default:
 				err = s.c.PointerEvent(e.buttons, e.pos.X, e.pos.Y)
 			}

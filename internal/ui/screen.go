@@ -103,6 +103,7 @@ type screen struct {
 	kbdPending      bool     // keyboard state changed; applied in Layout
 	refocusing      bool
 	textEvents      bool
+	textInput       *remoteTextInput // Android's editable InputConnection state
 	focused         bool
 	keyboardCapture func(bool)
 	latch           map[uint32]bool
@@ -144,6 +145,9 @@ type presentationTarget interface {
 func newScreen() *screen {
 	mobile := runtime.GOOS == "ios" || runtime.GOOS == "android"
 	s := &screen{clipboard: true, textEvents: mobile, touchPointer: mobile, keyboardPanning: true, viewMode: displayFit}
+	if runtime.GOOS == "android" {
+		s.textInput = &remoteTextInput{}
+	}
 	s.surfOp = paint.NewSurfaceOp(&s.surf)
 	return s
 }
@@ -514,8 +518,21 @@ func (s *screen) handleInput(gtx core.C) {
 				s.pointer(gtx, ev)
 			}
 		case key.EditEvent:
-			if s.textEvents {
+			if s.textInput != nil {
+				s.textInput.edit(ev)
+			} else if s.textEvents {
 				s.typeText(ev.Text)
+			}
+		case key.SelectionEvent:
+			if s.textInput != nil {
+				s.textInput.selection = key.Range(ev)
+			}
+		case key.CompositionEvent:
+			if s.textInput != nil {
+				s.textInput.composing = ev.Start >= 0 && ev.End > ev.Start
+				if !s.textInput.composing {
+					s.textInput.flush(s)
+				}
 			}
 		case key.FocusEvent:
 			if ev.Focus {
@@ -540,6 +557,10 @@ func (s *screen) handleInput(gtx core.C) {
 	if lostFocus && !s.refocusing {
 		s.focused = false
 		s.releaseAll()
+	}
+	if s.textInput != nil && gtx.Enabled() {
+		s.textInput.flush(s)
+		s.textInput.sync(gtx, s)
 	}
 }
 
@@ -603,6 +624,7 @@ func (s *screen) pointer(gtx core.C, ev pointer.Event) {
 	case pointer.Press:
 		// Clicking back into the window is when a viewer usually brings
 		// text copied elsewhere, so offer the local clipboard then.
+		s.resetTextInput()
 		s.refocusing = true
 		gtx.Execute(key.FocusCmd{Tag: s})
 		if s.textEvents {
@@ -692,6 +714,9 @@ func (s *screen) wheel(gtx core.C, d f32.Point, pos image.Point) {
 func (s *screen) key(ev key.Event) {
 	s.dismissSelection() // typing changes or replaces the selection
 	down := ev.State == key.Press
+	if down && ev.Name != key.NameShift && ev.Name != key.NameCtrl && ev.Name != key.NameAlt && ev.Name != key.NameSuper && ev.Name != key.NameCommand {
+		s.resetTextInput()
+	}
 	sym, ok := s.keys.keysym(ev, down)
 	if ok {
 		s.input.Key(sym, down)

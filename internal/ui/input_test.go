@@ -4,6 +4,7 @@ import (
 	"image"
 
 	"github.com/dyike/keel/gio/f32"
+	"github.com/dyike/mirage/internal/rfb"
 )
 
 type inputEvent struct {
@@ -35,6 +36,12 @@ func (input *recordedInput) Scroll(pos image.Point, deltaX, deltaY float32) {
 
 func (input *recordedInput) Key(sym uint32, down bool) {
 	input.q = append(input.q, inputEvent{isKey: true, sym: sym, down: down})
+}
+
+func (input *recordedInput) Keys(keys []rfb.Key) {
+	for _, key := range keys {
+		input.Key(key.Keysym, key.Down)
+	}
 }
 
 func (input *recordedInput) CutText(text string) {

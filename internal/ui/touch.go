@@ -181,9 +181,17 @@ func (s *screen) releaseLatched() {
 
 // tap presses and releases a key, then the latched modifiers.
 func (s *screen) tap(sym uint32) {
-	s.input.Key(sym, true)
-	s.input.Key(sym, false)
-	s.releaseLatched()
+	keys := []rfb.Key{{Keysym: sym, Down: true}, {Keysym: sym}}
+	s.sendTypedKeys(keys)
+}
+
+// Include latched modifier releases in the same ordered input batch.
+func (s *screen) sendTypedKeys(keys []rfb.Key) {
+	for sym := range s.latch {
+		keys = append(keys, rfb.Key{Keysym: sym})
+	}
+	clear(s.latch)
+	s.input.Keys(keys)
 }
 
 // shifted are the US-layout characters typed with Shift. Apple's key
@@ -193,28 +201,31 @@ const shifted = `~!@#$%^&*()_+{}|:"<>?`
 // typeText types text from the on-screen keyboard.
 func (s *screen) typeText(text string) {
 	s.dismissSelection() // typing replaces the selection
+	keys := make([]rfb.Key, 0, 2*len(text))
 	for _, r := range text {
+		sym := rfb.RuneKeysym(r)
 		switch r {
 		case '\n', '\r':
-			s.tap(rfb.XKReturn)
-			continue
+			sym = rfb.XKReturn
 		case '\t':
-			s.tap(rfb.XKTab)
-			continue
+			sym = rfb.XKTab
 		}
-		shift := unicode.IsUpper(r) || r < 0x80 && containsRune(shifted, r)
-		temporaryShift := shift && !s.latch[rfb.XKShiftL] && !s.keys.pressed(rfb.XKShiftL)
-		if temporaryShift {
-			s.input.Key(rfb.XKShiftL, true)
+		shift := (unicode.IsUpper(r) || r < 0x80 && containsRune(shifted, r)) && !s.latch[rfb.XKShiftL] && !s.keys.pressed(rfb.XKShiftL)
+		if shift {
+			keys = append(keys, rfb.Key{Keysym: rfb.XKShiftL, Down: true})
 		}
-		sym := rfb.RuneKeysym(r)
-		s.input.Key(sym, true)
-		s.input.Key(sym, false)
-		if temporaryShift {
-			s.input.Key(rfb.XKShiftL, false)
+		keys = append(keys, rfb.Key{Keysym: sym, Down: true}, rfb.Key{Keysym: sym})
+		if shift {
+			keys = append(keys, rfb.Key{Keysym: rfb.XKShiftL})
+		}
+		if r == '\n' || r == '\r' || r == '\t' {
+			for sym := range s.latch {
+				keys = append(keys, rfb.Key{Keysym: sym})
+			}
+			clear(s.latch)
 		}
 	}
-	s.releaseLatched()
+	s.sendTypedKeys(keys)
 }
 
 func containsRune(set string, r rune) bool {
@@ -520,6 +531,7 @@ func (s *screen) touchEvent(gtx core.C, ev pointer.Event) {
 }
 
 func (s *screen) click(b uint8, p f32.Point) {
+	s.resetTextInput()
 	x, y := ptOf(p)
 	s.input.Pointer(0, imagePt(x, y), true)
 	s.input.Pointer(b, imagePt(x, y), false)

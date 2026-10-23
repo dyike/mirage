@@ -46,8 +46,7 @@ func TestSessionWithoutUI(t *testing.T) {
 	if client.ReceivedBytes() <= 0 {
 		t.Fatal("session did not expose received RFB traffic")
 	}
-	client.Input.Key('a', true)
-	client.Input.Key('a', false)
+	client.Input.Keys([]rfb.Key{{Keysym: 'a', Down: true}, {Keysym: 'a'}})
 	client.Input.Pointer(rfb.ButtonLeft, image.Pt(1, 1), false)
 	client.Input.CutText("synthetic")
 	select {

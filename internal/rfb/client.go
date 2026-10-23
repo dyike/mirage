@@ -151,6 +151,7 @@ type Client struct {
 
 	wmu         sync.Mutex
 	wbuf        [20]byte
+	keybuf      []byte          // reused keyboard message batch; wmu
 	lastButtons uint8           // last mask sent; wmu
 	held        map[uint32]bool // keysyms pressed and not released (as sent); wmu
 	scroll      scrollGesture
@@ -971,40 +972,72 @@ func (c *Client) requestRect(incremental bool, r image.Rectangle) error {
 	return c.send(b)
 }
 
+// Key is one ordered press or release in a keyboard input sequence.
+type Key struct {
+	Keysym uint32
+	Down   bool
+}
+
 // KeyEvent presses or releases an X11 keysym (see keysym.go).
 func (c *Client) KeyEvent(keysym uint32, down bool) error {
-	if c.apple {
-		keysym = appleKeysym(keysym)
+	return c.KeyEvents([]Key{{Keysym: keysym, Down: down}})
+}
+
+// KeyEvents sends an already available sequence without a batching delay.
+// Bound each write so a long paste cannot monopolize the connection lock.
+func (c *Client) KeyEvents(keys []Key) error {
+	for len(keys) > 0 {
+		n := min(len(keys), 128)
+		// macOS Screen Sharing can ignore a record containing multiple
+		// keyboard messages. Preserve one message per record/write, as in
+		// KeyEvent; batching remains safe for standard VNC's byte stream.
+		if c.apple {
+			n = 1
+		}
+		if err := c.sendKeys(keys[:n]); err != nil {
+			return err
+		}
+		keys = keys[n:]
 	}
+	return nil
+}
+
+func (c *Client) sendKeys(keys []Key) error {
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
 	if c.inputBlocked() {
 		return nil
 	}
-	if down {
-		if c.held == nil {
-			c.held = map[uint32]bool{}
-		}
-		c.held[keysym] = true
-	} else {
-		delete(c.held, keysym)
+	if c.held == nil {
+		c.held = map[uint32]bool{}
 	}
-	if c.apple && c.appleAccepts(msgApplePointer) && !c.cfg.PlainKeys {
-		m, err := c.appleKeyMessage(keysym, down)
-		if err != nil {
-			return err
+	c.keybuf = slices.Grow(c.keybuf[:0], len(keys)*18)
+	message := c.keybuf
+	released := false
+	for _, key := range keys {
+		sym := key.Keysym
+		if c.apple {
+			sym = appleKeysym(sym)
 		}
-		err = c.send(m)
-		if err == nil && !down {
-			c.pictureWatch.input(time.Now())
+		if key.Down {
+			c.held[sym] = true
+		} else {
+			delete(c.held, sym)
+			released = true
 		}
-		return err
+		if c.apple && c.appleAccepts(msgApplePointer) && !c.cfg.PlainKeys {
+			m, err := c.appleKeyMessage(sym, key.Down)
+			if err != nil {
+				return err
+			}
+			message = append(message, m...)
+		} else {
+			message = append(message, 4, boolByte(key.Down), 0, 0)
+			message = be.AppendUint32(message, sym)
+		}
 	}
-	b := c.wbuf[:8]
-	b[0], b[1], b[2], b[3] = 4, boolByte(down), 0, 0
-	be.PutUint32(b[4:], keysym)
-	err := c.send(b)
-	if err == nil && !down {
+	err := c.send(message)
+	if err == nil && released {
 		c.pictureWatch.input(time.Now())
 	}
 	return err

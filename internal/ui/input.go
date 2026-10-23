@@ -15,6 +15,7 @@ type inputSink interface {
 	Pointer(buttons uint8, pos image.Point, move bool)
 	Scroll(pos image.Point, deltaX, deltaY float32)
 	Key(sym uint32, down bool)
+	Keys([]rfb.Key)
 	CutText(text string)
 	SmoothScroll() bool
 	Close()

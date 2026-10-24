@@ -10,3 +10,11 @@ converted from XRGB words to little-endian BGRA with opaque alpha.
 Source: [Microsoft MS-RDPRFX, April 23, 2024](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdprfx/).
 Microsoft's Open Specifications copyright permission allows distributing
 portions of these documents in implementations of the described technologies.
+
+`hover-mask.h264` is a synthetic 320×240, two-picture H.264 stream. The first
+picture is a red desktop. The second has a blue rectangle at (96,80)-(224,144)
+over alternating 16-pixel green columns; only that rectangle is a valid RDP
+update. It checks that switching from native video to a tooltip update never
+exposes the unmasked columns. RGB24 input was encoded with libx264, baseline,
+YUV420p, ultrafast, zerolatency, CRF 12, no B frames, GOP 60, and
+`aud=1:scenecut=0`. It contains no captured desktop content.

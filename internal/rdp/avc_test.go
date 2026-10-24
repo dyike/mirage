@@ -166,14 +166,72 @@ func TestAVCNativeToCompositePreservesMaskedPixels(t *testing.T) {
 	if native != 2 || !bytes.Equal(g.fb.Pix[20:24], []byte{0x11, 0x22, 0x33, 255}) {
 		t.Fatal("partial AVC overwrote non-AVC pixels or ignored coverage holes")
 	}
-	// Coverage from the current AVC-only run now covers the entire surface.
-	avcFrame(t, g, 63, image.Rect(0, 0, 4, 4))
+	// Only a sustained run of individually complete pictures restores
+	// native mode; historical partial masks cannot authorize it.
+	for id := uint32(63); id < 93; id++ {
+		avcFrame(t, g, id, image.Rect(0, 0, 4, 4))
+	}
 	if native != 3 {
 		t.Fatal("full coverage did not restore native mode")
 	}
 	g.close()
 	if b.outstanding() != 0 || b.closed != 1 {
 		t.Fatal("native buffers/decoder leaked", b.outstanding(), b.closed)
+	}
+}
+
+func TestAVCPartialUpdateAfterVideoPreservesOutsideMask(t *testing.T) {
+	for _, rects := range [][]image.Rectangle{
+		{image.Rect(1, 1, 3, 3)},                         // a hover highlight or tooltip
+		{image.Rect(0, 0, 1, 4), image.Rect(2, 0, 4, 4)}, // full bounding box, one-column hole
+	} {
+		g, b := fakeAVCEngine(t, 4, 4, 4, 4)
+		cpu, native := 0, 0
+		g.cfg.OnUpdate = func(*frame.Framebuffer, []image.Rectangle) { cpu++ }
+		g.cfg.OnVideoFrame = func(video.Frame) { native++ }
+		for id := uint32(1); id <= 31; id++ {
+			avcFrame(t, g, id, image.Rect(0, 0, 4, 4))
+		}
+		avcFrame(t, g, 32, rects...)
+		if native != 2 || cpu != 30 {
+			t.Fatalf("partial mask displayed a complete native picture: CPU=%d native=%d", cpu, native)
+		}
+		for y := range 4 {
+			for x := range 4 {
+				want := byte(31)
+				for _, r := range rects {
+					if image.Pt(x, y).In(r) {
+						want = 32
+					}
+				}
+				if got := g.fb.Pix[(y*4+x)*4+2]; got != want {
+					t.Fatalf("pixel (%d,%d) changed outside the current mask: %d want %d", x, y, got, want)
+				}
+			}
+		}
+		g.close()
+		if b.outstanding() != 0 {
+			t.Fatal("masked transition retained native buffers")
+		}
+	}
+}
+
+func TestAVCMasksFromDifferentPicturesNeverEnableNativeOutput(t *testing.T) {
+	g, _ := fakeAVCEngine(t, 4, 4, 4, 4)
+	defer g.close()
+	native := 0
+	g.cfg.OnVideoFrame = func(video.Frame) { native++ }
+	for id := uint32(1); id <= 60; id++ {
+		x := int(id%2) * 2
+		avcFrame(t, g, id, image.Rect(x, 0, x+2, 4))
+	}
+	if native != 0 {
+		t.Fatalf("historical coverage exposed pixels outside the latest mask: %d native pictures", native)
+	}
+	for x, want := range []byte{60, 60, 59, 59} {
+		if got := g.fb.Pix[x*4+2]; got != want {
+			t.Fatalf("column %d: %d want %d", x, got, want)
+		}
 	}
 }
 

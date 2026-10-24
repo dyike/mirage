@@ -40,9 +40,8 @@ func (nativeAVCBackend) copy(b uintptr, dst *gfxBitmap) error {
 	return video.CopyBGRA(b, dst.pix, dst.w*4, dst.w, dst.h)
 }
 
-// pixelCoverage is exact, including unions of partial macroblocks. A
-// bounding box or one-bit-per-tile approximation could hide holes and allow
-// stale H.264 reference pixels into the zero-copy presentation path.
+// pixelCoverage tests the union of masks within one decoded picture. Masks
+// from different pictures cannot establish validity for the latest one.
 type pixelCoverage struct {
 	words             []uint64
 	covered, total, w int
@@ -108,6 +107,7 @@ type surfaceAVC struct {
 	nals                   [][]byte
 	coverage               pixelCoverage
 	video, cpuFresh        bool
+	fullPicture            bool // every surface pixel is valid in the last native picture
 	avcWritten, cpuWritten bool
 	consecutive            int
 
@@ -186,6 +186,8 @@ func (a *surfaceAVC) nonAVCWrite() error {
 }
 
 func (a *surfaceAVC) decode(p avcPacket, nativeOnly bool) error {
+	full := a.coversSurface(p)
+	nativeOnly = nativeOnly && full
 	if !nativeOnly {
 		if err := a.materialize(); err != nil {
 			return err
@@ -229,13 +231,30 @@ func (a *surfaceAVC) decode(p avcPacket, nativeOnly bool) error {
 	if !got {
 		return a.recover(errAVC) // the decoder dropped the picture
 	}
+	a.fullPicture = full
+	if !full {
+		// RDP's mask applies to this picture, even after a long full-screen
+		// video. Its unmasked pixels may contain arbitrary encoder scratch.
+		a.video, a.consecutive = false, 0
+	}
 	if !p.dirty.Empty() {
 		a.avcWritten = true
-		for rest := p.rects; len(rest) > 0; rest = rest[8:] {
-			a.coverage.mark(gfxRect(rest))
-		}
 	}
 	return nil
+}
+
+func (a *surfaceAVC) coversSurface(p avcPacket) bool {
+	if p.dirty != a.surface.bounds() {
+		return false
+	}
+	if len(p.rects) == 8 {
+		return true // one rectangle covering the surface
+	}
+	a.coverage.reset()
+	for rest := p.rects; len(rest) > 0; rest = rest[8:] {
+		a.coverage.mark(gfxRect(rest))
+	}
+	return a.coverage.covered == a.coverage.total
 }
 
 func hasIDR(nals [][]byte) bool {
@@ -284,11 +303,11 @@ func (a *surfaceAVC) endFrame() {
 	if a.cpuWritten {
 		a.consecutive = 0
 		a.coverage.reset()
-	} else if a.avcWritten {
+	} else if a.avcWritten && a.fullPicture {
 		if a.consecutive < 30 {
 			a.consecutive++
 		}
-		if a.consecutive >= 30 && a.coverage.covered == a.coverage.total {
+		if a.consecutive >= 30 {
 			a.video = true
 		}
 	}

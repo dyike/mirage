@@ -39,6 +39,9 @@ func TestControlsGuideCanBeReopenedAndPreservesKeyboard(t *testing.T) {
 	}
 	for range 2 {
 		tapToolbarControl(t, h, "Show connection information")
+		if !h.control(t, "Controls and gestures", semantic.Button).In(h.control(t, "Session toolbar", semantic.Unknown)) {
+			t.Fatal("controls guide is not directly accessible from the toolbar")
+		}
 		tapToolbarControl(t, h, "Controls and gestures")
 		guide := h.control(t, "Session controls guide", semantic.Unknown)
 		if !guide.In(image.Rect(0, 0, 1194, 430-int(s.keyBarHeight()))) || !s.showHelp || s.showInfo {
@@ -50,6 +53,29 @@ func TestControlsGuideCanBeReopenedAndPreservesKeyboard(t *testing.T) {
 	}
 	if q := s.screen.input.(*recordedInput).q; len(q) != 0 {
 		t.Fatalf("guide interactions sent remote input: %+v", q)
+	}
+}
+
+func TestControlsGuideToolbarToggleStaysReachableAtEveryEdge(t *testing.T) {
+	for _, edge := range []toolbarEdge{toolbarTop, toolbarRight, toolbarBottom, toolbarLeft} {
+		for _, size := range []image.Point{{1194, 834}, {390, 600}, {600, 280}} {
+			s, h := toolbarHarness(t, 1)
+			h.size, s.barEdge = size, edge
+			h.frame()
+			if hasSessionControl(h, "Show toolbar") {
+				tapToolbarControl(t, h, "Show toolbar")
+			}
+			tapToolbarControl(t, h, "Controls and gestures")
+			guide := h.control(t, "Session controls guide", semantic.Unknown)
+			bar := h.control(t, "Session toolbar", semantic.Unknown)
+			if guide.Overlaps(bar) || !guide.In(image.Rect(12, 12, size.X-12, size.Y-72)) {
+				t.Fatalf("edge=%v size=%v: guide obstructs toolbar or escapes viewport: guide=%v bar=%v", edge, size, guide, bar)
+			}
+			tapToolbarControl(t, h, "Controls and gestures")
+			if s.showHelp || hasSessionControl(h, "Session controls guide") {
+				t.Fatal("toolbar button did not close the guide")
+			}
+		}
 	}
 }
 

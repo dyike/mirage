@@ -16,6 +16,18 @@ const (
 	moreKeyboardSymbols   = "()[]{}<>\"'`~!@#$%^&*?|"
 )
 
+func (s *sessionView) keyBarVisible() bool { return s.screen.keyBarPinned || s.screen.keyboard }
+
+func (s *sessionView) setKeyBarPinned(pinned bool) {
+	prefs := s.a.store.Preferences()
+	prefs.KeyBarPinned = pinned
+	if err := s.a.store.SetPreferences(prefs); err != nil {
+		s.report("Couldn't save key bar preference: " + err.Error())
+		return
+	}
+	s.screen.keyBarPinned = pinned
+}
+
 // Keep screen panning, information cards and draggable chrome in agreement
 // with the actual dock, including either optional row.
 func (s *sessionView) keyBarHeight() float32 {
@@ -175,11 +187,18 @@ func (s *sessionView) keyBar(cx *el.Context) el.Element {
 			s.showSymbols = false
 		}
 	})
-	// Expand and collapse controls are pinned; scrolling long key rows never
-	// hides the controls needed to change or close the dock.
-	column.Child(keyboardRow("Modifier and navigation keys", keys, numbers, fn,
-		control().ID("k-hide").NoShrink().Size(el.Dp(48)).Rounded(12).Bg(colChromeKey).Center().CursorPointer().Name("Hide keyboard").
-			OnClick(func() { s.screen.setKeyboard(false) }).Child(icon(cx, "hidekbd", 24, colOnChrome)),
+	pin := s.extensionButton(cx, "k-pin", "Keep key bar open", "pin", s.screen.keyBarPinned, func() {
+		s.setKeyBarPinned(!s.screen.keyBarPinned)
+	})
+	name, keyboardIcon := "Keyboard", "keyboard"
+	if s.screen.keyboard {
+		name, keyboardIcon = "Hide keyboard", "hidekbd"
+	}
+	// Row toggles and the keyboard launcher stay outside the scrolling keys.
+	// A pinned dock remains available after the system keyboard is hidden.
+	column.Child(keyboardRow("Modifier and navigation keys", keys, numbers, fn, pin,
+		control().ID("k-keyboard").NoShrink().Size(el.Dp(48)).Rounded(12).Bg(colChromeKey).Center().CursorPointer().Name(name).
+			OnClick(func() { s.screen.setKeyboard(!s.screen.keyboard) }).Child(icon(cx, keyboardIcon, 24, colOnChrome)),
 	))
 	return column
 }

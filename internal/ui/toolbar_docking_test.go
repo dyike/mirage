@@ -22,7 +22,7 @@ func TestToolbarStartsCollapsedAtUpperRight(t *testing.T) {
 		}
 		tapToolbarControl(t, h, "Show toolbar")
 		bar := h.control(t, "Session toolbar", semantic.Unknown)
-		if bar.Dx() != 54*density || bar.Dy() != 318*density || bar.Max.X != 1182*density {
+		if bar.Dx() != 54*density || bar.Dy() != 362*density || bar.Max.X != 1182*density {
 			t.Fatalf("right toolbar did not expand vertically: %v", bar)
 		}
 		tapToolbarControl(t, h, "Hide toolbar")
@@ -53,7 +53,7 @@ func TestToolbarAllEdgesExposeEveryActionWithoutScrolling(t *testing.T) {
 				if !bar.In(image.Rect(12, 12, size.X-12, bottom)) {
 					t.Fatalf("toolbar outside unobscured viewport: %v", bar)
 				}
-				for _, label := range []string{"Input mode", "Display settings", "Zoom", "Refresh screen", "Disconnect", "Hide toolbar"} {
+				for _, label := range []string{"Controls and gestures", "Input mode", "Display settings", "Zoom", "Refresh screen", "Disconnect", "Hide toolbar"} {
 					button := h.control(t, label, semantic.Button)
 					if !button.In(bar) || button.Dx() < 44 || button.Dy() < 44 {
 						t.Fatalf("%s requires scrolling or is undersized: %v in %v", label, button, bar)

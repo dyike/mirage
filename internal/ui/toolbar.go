@@ -54,8 +54,8 @@ func (s *sessionView) toolbarGeometry(cx *el.Context) toolbarBox {
 	available := s.toolbarSpace(cx)
 	// One strip avoids a multi-row slab over the remote desktop. Keep the
 	// 44 dp targets, but remove the gaps and excess padding between them.
-	const fullLength = 7*44 + 10 // toggle, six actions, padding and border
-	columns := 7
+	const fullLength = 8*44 + 10 // toggle, seven actions, padding and border
+	columns := 8
 	size := f32.Pt(fullLength, 54)
 	if (s.barEdge == toolbarLeft || s.barEdge == toolbarRight) && available.Y >= fullLength {
 		columns = 1
@@ -105,7 +105,7 @@ func (s *sessionView) keyboardButton(cx *el.Context) el.Element {
 
 func (s *sessionView) toolbarSpace(cx *el.Context) f32.Point {
 	width, height := cx.ViewportSize()
-	if s.screen.keyboard {
+	if s.keyBarVisible() {
 		height -= s.keyboardDockHeight(cx)
 	} else {
 		height -= 60 // leave the collapsed keyboard launcher unobstructed

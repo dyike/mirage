@@ -12,17 +12,14 @@ func (s *sessionView) introVisible(now time.Time) bool {
 		!s.introDismissed && !s.screen.keyboard && !s.showInfo && !s.showHelp && s.panel == "" && !s.barDrag.active
 }
 
-func (s *sessionView) openHelp() {
-	s.showHelp, s.showInfo, s.introDismissed = true, false, true
-	if s.screen.keyboard {
-		s.screen.focusKeyboard()
-	}
-}
-
 func (s *sessionView) helpButton(cx *el.Context) el.Element {
-	return control().ID("session-help-open").Name("Controls and gestures").H(el.Dp(44)).Px(12).Rounded(10).
-		Bg(colChromeKey).Row().Gap(10).CursorPointer().OnClick(s.openHelp).
-		Child(icon(cx, "info", 18, colOnChrome), el.Text("Controls & gestures").TextSize(13))
+	return s.tool(cx, "tb-help", "Controls and gestures", "help", s.showHelp, func() {
+		s.showHelp = !s.showHelp
+		s.panel, s.showInfo, s.introDismissed = "", false, true
+		if s.screen.keyboard {
+			s.screen.focusKeyboard()
+		}
+	})
 }
 
 func (s *sessionView) connectionIntro(cx *el.Context) el.Element {
@@ -32,26 +29,44 @@ func (s *sessionView) connectionIntro(cx *el.Context) el.Element {
 		el.Div().Row().Gap(8).Child(
 			el.Div().Grow().Gap(4).Child(
 				el.Text("Connected · "+s.conn.Title()).TextSize(14).Medium(),
-				el.Text("Tools: upper right. Keyboard: lower right.").TextSize(12).TextColor(colChromeDim),
+				el.Text("Tools and gesture help (?): upper right. Keyboard: lower right.").TextSize(12).TextColor(colChromeDim),
 			),
 			control().Name("Dismiss connection tips").Size(el.Dp(44)).NoShrink().Center().CursorPointer().
 				OnClick(func() { s.introDismissed = true }).Child(icon(cx, "close", 18, colOnChrome)),
 		),
-		s.helpButton(cx),
 	)
 	return el.Div().Absolute().Top(12).Left(76).Right(76).Row().Justify(el.Center).Child(card)
 }
 
-func (s *sessionView) sessionHelp(cx *el.Context) el.Element {
+func (s *sessionView) sessionHelp(cx *el.Context, bar toolbarBox) el.Element {
 	space := s.toolbarSpace(cx)
-	top := float32(76)
+	left, top, right, bottom := float32(12), float32(76), space.X+12, space.Y+12
 	if space.Y < 180 {
 		top = 12
 	}
-	height := space.Y + 12 - top
+	if !bar.collapsed {
+		if bar.columns == 1 {
+			top = 12
+			if bar.at.X < (space.X+24)/2 {
+				left = bar.at.X + bar.size.X + 12
+			} else {
+				right = bar.at.X - 12
+			}
+		} else if bar.at.Y < (space.Y+24)/2 {
+			top = bar.at.Y + bar.size.Y + 12
+		} else {
+			top, bottom = 12, bar.at.Y-12
+		}
+	}
+	// A landscape IME can leave just one row above the keyboard. Keep the
+	// guide's close control reachable even when it must cover the toolbar.
+	if bottom-top < 48 {
+		left, top, right, bottom = 12, 12, space.X+12, space.Y+12
+	}
+	height := bottom - top
 	// Pin the close control outside the scrollable text, including when an
 	// IME leaves room for only the header. Use the dock's actual visible size.
-	card := el.Div().Name("Session controls guide").W(el.Dp(min(440, space.X))).MaxH(el.Dp(height)).
+	card := el.Div().Name("Session controls guide").W(el.Dp(min(440, right-left))).MaxH(el.Dp(height)).
 		Rounded(14).Bg(colChrome).Border(1, theme.RGB(0x34363B)).Shadow(theme.ElevationLg)
 	card.Child(el.Div().Row().NoShrink().H(el.Dp(46)).Px(8).Gap(8).Child(
 		el.Text("Controls & gestures").TextSize(16).Bold().Grow(),
@@ -67,7 +82,7 @@ func (s *sessionView) sessionHelp(cx *el.Context) el.Element {
 		body.Child(el.Div().Gap(4).Child(el.Text(title).TextSize(13).Medium(), el.Text(text).TextSize(12).TextColor(colChromeDim).LineHeight(1.4)))
 	}
 	section("Toolbar", "Tap the four-dot button to expand or collapse. Drag the same button to any edge: vertical on the sides, horizontal at the top or bottom. Connection information is inside the toolbar and moves with it.")
-	section("Keyboard", "Tap the lower-right keyboard button. The extra keys start as one row: 123 opens digits, #+= opens symbols, and fn opens function keys. The keyboard stays open while you click the desktop; use its hide button to close it.")
+	section("Keyboard", "Tap the lower-right keyboard button. The extra keys start as one row: 123 opens digits, #+= opens symbols, and fn opens function keys. Tap the pin to keep the key bar visible when the system keyboard is hidden; this choice is remembered. The keyboard button opens or hides the system keyboard.")
 	if s.screen.mode == modeTouch {
 		section("Touch mode", "Tap to click where you touch. Two-finger tap opens the remote context menu. Pinch to zoom; two fingers pan or scroll.")
 	} else {
@@ -79,5 +94,5 @@ func (s *sessionView) sessionHelp(cx *el.Context) el.Element {
 	if height > 48 {
 		card.Child(body)
 	}
-	return el.Div().Absolute().Left(12).Top(top).Child(card)
+	return el.Div().Absolute().Left(left).Top(top).Child(card)
 }

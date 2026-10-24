@@ -59,7 +59,7 @@ func TestSessionInformationMovesAndCollapsesWithToolbar(t *testing.T) {
 			}
 			button := h.control(t, "Show connection information", semantic.Button)
 			bar := h.control(t, "Session toolbar", semantic.Unknown)
-			if !button.In(bar) || bar.Dx() != 318*density || bar.Dy() != 54*density {
+			if !button.In(bar) || bar.Dx() != 362*density || bar.Dy() != 54*density {
 				t.Fatalf("information is outside the compact toolbar: button=%v bar=%v", button, bar)
 			}
 			tapToolbarControl(t, h, "Show connection information")
@@ -101,7 +101,7 @@ func TestToolbarActionsHaveRequestedOrderAndTouchTargets(t *testing.T) {
 		}
 		bar := h.control(t, "Session toolbar", semantic.Unknown)
 		last := bar.Min.X
-		for _, name := range []string{"Hide toolbar", "Input mode", "Display settings", "Zoom", "Refresh screen", "Disconnect"} {
+		for _, name := range []string{"Hide toolbar", "Show connection information", "Controls and gestures", "Input mode", "Display settings", "Zoom", "Refresh screen", "Disconnect"} {
 			button := h.control(t, name, semantic.Button)
 			if !button.In(bar) || button.Dx() < 44 || button.Dy() < 44 || button.Min.X < last {
 				// Compact phone windows can scroll the bar horizontally, but

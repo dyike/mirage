@@ -166,6 +166,7 @@ func (a *App) redial(previous *sessionView, profile connection.Profile) {
 func (s *sessionView) restoreControls(previous *sessionView) {
 	s.screen.setKeyboard(previous.screen.keyboard)
 	s.showNumbers, s.showSymbols, s.showFn = previous.showNumbers, previous.showSymbols, previous.showFn
+	s.screen.keyBarPinned = previous.screen.keyBarPinned
 	s.hideBar, s.showInfo = previous.hideBar, previous.showInfo
 	s.barEdge, s.barPosition, s.barPlaced = previous.barEdge, previous.barPosition, previous.barPlaced
 	s.introDismissed = previous.introDismissed
@@ -260,6 +261,7 @@ func (a *App) dial(c connection.Profile, password string) {
 	scr.clipboard = c.Clip
 	scr.haptic = a.haptic
 	s := &sessionView{a: a, conn: c, password: password, screen: scr, cancel: cancel, connecting: true, started: time.Now(), rateAt: time.Now(), hideBar: true, barEdge: toolbarRight, showInfo: os.Getenv("MIRAGE_DIAGNOSTICS") == "1"}
+	s.screen.keyBarPinned = a.store.Preferences().KeyBarPinned
 	a.sess = s
 	if c.Proto == connection.ProtocolRDP {
 		scr.upscale = true       // the desktop is sized to this view

@@ -219,3 +219,22 @@ func TestKeyDockWithoutSoftwareKeyboardOnlyPansOnRequest(t *testing.T) {
 		t.Fatal("closing the key dock did not restore the viewport")
 	}
 }
+
+func TestPinnedKeyDockCanRevealDesktopWithoutSystemKeyboard(t *testing.T) {
+	s := touchScreen()
+	s.keyBarPinned, s.keyboardInset = true, 70
+	s.transform(image.Pt(1024, 768))
+	if s.keyboard || !s.keyboardViewportActive() || s.scale != 1 || s.origin != (f32.Point{}) {
+		t.Fatal("pinned keys opened the keyboard or moved the desktop without a pan request")
+	}
+	s.keyboardOffset = -1000
+	s.transform(s.viewSize)
+	if s.scale != 1 || s.origin.Y != -70 {
+		t.Fatalf("pinned keys prevent revealing the desktop bottom: scale=%v origin=%v", s.scale, s.origin)
+	}
+	s.keyBarPinned, s.keyboardInset = false, 0
+	s.transform(s.viewSize)
+	if s.keyboardViewportActive() || s.origin != (f32.Point{}) {
+		t.Fatal("unpinning did not restore the desktop viewport")
+	}
+}

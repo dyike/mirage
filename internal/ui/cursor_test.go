@@ -8,6 +8,7 @@ import (
 
 	"github.com/dyike/keel/gio/f32"
 	"github.com/dyike/keel/gio/io/pointer"
+	"github.com/dyike/keel/gio/layout"
 	"github.com/dyike/keel/gio/unit"
 	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/el"
@@ -135,6 +136,43 @@ func TestTransparentRemoteCursorKeepsTrackpadArrow(t *testing.T) {
 	pixels := snapshotHarness(t, h)
 	if p := pixels.RGBAAt(int(s.pointerAt.X)+3, int(s.pointerAt.Y)+8); p.R < 220 {
 		t.Fatalf("typing hid the trackpad pointer: %v", p)
+	}
+}
+
+func TestTouchCancellationDoesNotHideIdleTrackpadPointer(t *testing.T) {
+	s, h := mouseHarness(t)
+	s.setMode(modeTrackpad)
+	s.keyBarPinned = true
+	h.frame()
+	before := s.pointerAt
+	h.router.Queue(pointer.Event{Kind: pointer.Cancel})
+	// Inspect the first rendered frame; a later video frame must not be
+	// required to recover a pointer hidden by a cancelled touch.
+	h.ops.Reset()
+	h.root.Layout(layout.Context{Ops: &h.ops, Source: h.router.Source(), Now: time.Now(),
+		Constraints: layout.Exact(image.Pt(1194, 834)), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}})
+	if !s.usingTouchPointer() || s.pointerAt != before {
+		t.Fatalf("cancelled touch hid or moved the idle pointer: visible=%v before=%v after=%v", s.usingTouchPointer(), before, s.pointerAt)
+	}
+	pixels := snapshotHarness(t, h)
+	if p := pixels.RGBAAt(int(before.X)+3, int(before.Y)+8); p.R < 220 || p.G < 220 || p.B < 220 {
+		t.Fatalf("the cancellation frame did not paint the arrow: %v", p)
+	}
+	if len(s.input.(*recordedInput).q) != 0 {
+		t.Fatal("pointer recovery sent remote input")
+	}
+}
+
+func TestMouseBoundaryEventsDoNotTakeOverTouchPointer(t *testing.T) {
+	s, h := mouseHarness(t)
+	s.setMode(modeTrackpad)
+	h.frame()
+	before := s.pointerAt
+	for _, kind := range []pointer.Kind{pointer.Enter, pointer.Leave} {
+		s.pointer(core.C{}, pointer.Event{Kind: kind, Source: pointer.Mouse})
+		if !s.usingTouchPointer() || s.pointerAt != before {
+			t.Fatalf("%v without mouse movement hid or moved the touch pointer: %v", kind, s.pointerAt)
+		}
 	}
 }
 

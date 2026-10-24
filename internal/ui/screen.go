@@ -103,6 +103,7 @@ type screen struct {
 	glide           momentum // two-finger flick still scrolling
 	localMomentum   bool     // RDP: the remote has no momentum of its own
 	keyboard        bool     // the on-screen keyboard should be up
+	keyBarPinned    bool     // keep extension keys visible without the system keyboard
 	kbdPending      bool     // keyboard state changed; applied in Layout
 	refocusing      bool
 	textEvents      bool
@@ -639,6 +640,11 @@ func latin1(s string) bool {
 }
 
 func (s *screen) pointer(gtx core.C, ev pointer.Event) {
+	// Enter/Leave can be synthesized when local controls change hit areas.
+	// Only actual mouse activity should replace a finger-controlled pointer.
+	if s.touchPointer && (ev.Kind == pointer.Enter || ev.Kind == pointer.Leave) {
+		return
+	}
 	switch ev.Kind {
 	case pointer.Enter, pointer.Move, pointer.Drag, pointer.Press, pointer.Release:
 		s.touchPointer = false // a physical mouse owns the pointer until the next touch
@@ -652,7 +658,11 @@ func (s *screen) pointer(gtx core.C, ev pointer.Event) {
 	}
 	switch ev.Kind {
 	case pointer.Cancel:
-		s.pointerIn = false
+		// Gio strips the source from broadcast cancellation. End presses,
+		// but keep the touch locator visible on an otherwise idle desktop.
+		if !s.touchPointer {
+			s.pointerIn = false
+		}
 		if s.buttons != 0 {
 			s.buttons = 0
 			s.input.Pointer(0, s.lastSent, false)

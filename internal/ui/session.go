@@ -94,7 +94,7 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 	if !bar.collapsed && bar.at.Y <= 56 {
 		s.screen.keyboardTopInset = int((bar.at.Y + bar.size.Y + 12) * cx.PixelScale())
 	}
-	if s.screen.keyboard {
+	if s.keyBarVisible() {
 		inset := s.keyboardDockHeight(cx) + 12 // extension rows and a little caret clearance
 		s.screen.keyboardInset = int(inset * cx.PixelScale())
 	}
@@ -126,12 +126,12 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 		root.Child(s.floatingToolbar(cx, bar))
 	}
 	if s.showHelp {
-		root.Child(s.sessionHelp(cx))
+		root.Child(s.sessionHelp(cx, bar))
 	} else if space := s.toolbarSpace(cx); space.X >= 576 && space.Y >= 360 && s.introVisible(cx.Now()) {
 		cx.After(s, 8*time.Second, func() { s.introDismissed = true })
 		root.Child(s.connectionIntro(cx))
 	}
-	if s.screen.keyboard {
+	if s.keyBarVisible() {
 		root.Child(el.Div().Absolute().Bottom(0).Left(0).Right(0).Child(s.keyBar(cx)))
 	} else {
 		root.Child(s.keyboardButton(cx))
@@ -194,6 +194,7 @@ func (s *sessionView) toolbar(cx *el.Context, box toolbarBox) el.Element {
 	grip := s.toolbarHandle(cx, box)
 	actions := []el.Element{
 		s.informationButton(cx),
+		s.helpButton(cx),
 		s.tool(cx, "tb-input", "Input mode", modeIcon, s.panel == "input", func() { s.toggle("input") }),
 		s.tool(cx, "tb-display", "Display settings", "monitor", s.panel == "display", func() { s.toggle("display") }),
 		s.tool(cx, "tb-zoom", "Zoom", "zoom", s.panel == "zoom", func() { s.toggle("zoom") }),

@@ -33,6 +33,7 @@ type Preferences struct {
 	VideoPreset      string `json:"video_preset,omitempty"`
 	Clipboard        bool   `json:"clipboard"`
 	SidebarCollapsed bool   `json:"sidebar_collapsed,omitempty"`
+	KeyBarPinned     bool   `json:"key_bar_pinned,omitempty"`
 }
 
 func Open() *Store {

@@ -77,7 +77,6 @@ func (s *sessionView) connectionInfo(cx *el.Context, bar toolbarBox) el.Element 
 		Border(1, theme.RGB(0x2E3034)).Shadow(theme.ElevationLg).Child(
 		encoding(12),
 		el.Div().Name("Receive bitrate").Child(el.Text("Receive · "+formatBitrate(s.bitrate)).TextSize(12).MaxLines(1)),
-		s.helpButton(cx),
 		el.Div().Row().Gap(8).Child(
 			el.Div().Size(el.Dp(7)).Rounded(4).Bg(theme.RGB(0x4CC27A)),
 			el.Text(s.conn.Title()).TextSize(15).Medium().MaxLines(1),
@@ -184,7 +183,7 @@ func (s *sessionView) informationGeometry(cx *el.Context, bar toolbarBox) (f32.P
 	left, top, right, bottom := float32(12), float32(12), space.X+12, space.Y+12
 	maxHeight := min(float32(192), max(24, space.Y/3))
 	if space.X < 480 || space.Y < 300 {
-		// A full card's title and help button alone can fill this space.
+		// Keep room for the remote desktop when the viewport is cramped.
 		// Keep encoding visible in a compact summary on small viewports.
 		maxHeight = min(maxHeight, 48)
 	}
@@ -211,7 +210,7 @@ func (s *sessionView) informationGeometry(cx *el.Context, bar toolbarBox) (f32.P
 		at := f32.Pt(max(candidate.left, min(bar.at.X, candidate.right-w)), max(candidate.top, min(bar.at.Y, candidate.bottom-h)))
 		delta := at.Sub(bar.at)
 		d := delta.X*delta.X + delta.Y*delta.Y
-		if w >= 112 && h >= 22 && (w*h > area || w*h == area && d < distance) {
+		if w >= 80 && h >= 22 && (w*h > area || w*h == area && d < distance) {
 			bestAt, bestSize, area, distance = at, f32.Pt(w, h), w*h, d
 		}
 	}

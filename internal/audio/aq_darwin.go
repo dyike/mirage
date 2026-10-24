@@ -4,8 +4,10 @@ package audio
 
 import (
 	"fmt"
+	"io"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
@@ -61,6 +63,9 @@ const (
 	bufferCount   = 16
 	bufferSize    = 4096
 	primePackets  = 3 // queued before playback starts: 30 ms at 480 frames
+	idleTimeout   = 500 * time.Millisecond
+	startGrace    = 100 * time.Millisecond // IsRunning can lag AudioQueueStart
+	stallTimeout  = time.Second
 	descSize      = 16
 	offData       = 8  // AudioQueueBuffer.mAudioData
 	offByteSize   = 16 // .mAudioDataByteSize
@@ -104,6 +109,10 @@ type Player struct {
 	pcm            bool // constant bit rate: no packet descriptions
 	size           int  // bytes per buffer
 	releaseOutput  func()
+	lastPacket     time.Time
+	lastStart      time.Time
+	progressAt     time.Time
+	progressCount  int64
 }
 
 // NewAACELD returns a player for an AAC-ELD stream.
@@ -173,6 +182,15 @@ func ptr(u uintptr) unsafe.Pointer { return *(*unsafe.Pointer)(unsafe.Pointer(&u
 // Push queues one compressed packet. When every buffer is still queued the
 // packet is dropped, which bounds the latency at 16 packets.
 func (p *Player) Push(pkt []byte) error {
+	if p.queue == 0 {
+		return io.ErrClosedPipe
+	}
+	if len(pkt) == 0 || !p.pcm && len(pkt) > p.size {
+		return nil
+	}
+	if err := p.prepare(time.Now()); err != nil {
+		return p.recordError(err)
+	}
 	if p.pcm {
 		// PCM has no packet boundaries: split it across buffers.
 		for len(pkt) > 0 {
@@ -184,13 +202,68 @@ func (p *Player) Push(pkt []byte) error {
 		}
 		return nil
 	}
-	if len(pkt) == 0 || len(pkt) > p.size {
-		return nil
-	}
 	return p.push(pkt)
 }
 
+// A queue can stop independently of Push (iOS suspension/interruption), or
+// remain running with no buffer callbacks after an underrun. Check before
+// taking a free buffer so a full, stopped queue can also recover.
+func (p *Player) prepare(now time.Time) error {
+	idle := !p.lastPacket.IsZero() && now.Sub(p.lastPacket) >= idleTimeout
+	p.lastPacket = now
+	stopped, stalled := false, false
+	if p.started {
+		var running uint32
+		size := uint32(4)
+		if st := aq.getProperty(p.queue, propRunning, unsafe.Pointer(&running), &size); st != 0 {
+			return fmt.Errorf("audio: AudioQueue running query: %d", st)
+		}
+		p.running.Store(running != 0)
+		p.runningKnown.Store(true)
+		stopped = running == 0 && now.Sub(p.lastStart) >= startGrace
+		if completed := p.completed.Load(); completed != p.progressCount {
+			p.progressCount, p.progressAt = completed, now
+		}
+		stalled = p.enqueued.Load() > p.completed.Load() && now.Sub(p.progressAt) >= stallTimeout
+	}
+	if idle || stopped || stalled {
+		// Stop synchronously returns pending buffers and resets the AAC
+		// decoder. Do not replay stale remote sound after returning to the app.
+		if st := aq.stop(p.queue, true); st != 0 {
+			return fmt.Errorf("audio: AudioQueueStop for recovery: %d", st)
+		}
+		p.started, p.queued = false, 0
+		p.running.Store(false)
+	}
+	return nil
+}
+
+func (p *Player) startIfReady() error {
+	if p.started || p.queued == 0 || !p.pcm && p.queued < primePackets {
+		return nil
+	}
+	// The app's audio session may have become inactive since the player
+	// was created. Reactivate it on every start, not just on construction.
+	if err := resumeOutput(); err != nil {
+		return p.recordError(err)
+	}
+	p.startRequested.Store(true)
+	if st := aq.start(p.queue, 0); st != 0 {
+		return p.recordError(fmt.Errorf("audio: AudioQueueStart: %d", st))
+	}
+	p.started = true
+	p.runningKnown.Store(false) // the previous stopped snapshot is now stale
+	p.lastStart = time.Now()
+	p.progressAt, p.progressCount = p.lastStart, p.completed.Load()
+	p.lastError.Store(nil)
+	return nil
+}
+
 func (p *Player) push(pkt []byte) error {
+	// Retry a failed start even if all buffers are still queued.
+	if err := p.startIfReady(); err != nil {
+		return err
+	}
 	var b uintptr
 	select {
 	case b = <-p.free:
@@ -214,26 +287,7 @@ func (p *Player) push(pkt []byte) error {
 	}
 	p.queued++
 	p.enqueued.Add(1)
-	// PCM packets may be isolated notification sounds. Start with the first
-	// buffer; retain the small jitter cushion for the continuous AAC stream.
-	if !p.started && (p.pcm || p.queued >= primePackets) {
-		p.started = true
-		p.startRequested.Store(true)
-		if st := aq.start(p.queue, 0); st != 0 {
-			return p.recordError(fmt.Errorf("audio: AudioQueueStart: %d", st))
-		}
-	}
-	if p.queued == 1 || p.queued == primePackets || p.queued%100 == 0 {
-		var running uint32
-		size := uint32(4)
-		if st := aq.getProperty(p.queue, propRunning, unsafe.Pointer(&running), &size); st == 0 {
-			p.running.Store(running != 0)
-			p.runningKnown.Store(true)
-		} else {
-			p.recordError(fmt.Errorf("audio: AudioQueue running query: %d", st))
-		}
-	}
-	return nil
+	return p.startIfReady()
 }
 
 func (p *Player) recordError(err error) error {
@@ -262,6 +316,8 @@ func (p *Player) Close() {
 		aq.dispose(p.queue, true)
 		p.queue = 0
 	}
+	p.running.Store(false)
+	p.runningKnown.Store(true)
 	p.unregister()
 	if p.releaseOutput != nil {
 		p.releaseOutput()

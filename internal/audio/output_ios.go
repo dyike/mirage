@@ -58,6 +58,18 @@ func acquireOutput() (func(), error) {
 	}), nil
 }
 
+func resumeOutput() error {
+	outputMu.Lock()
+	defer outputMu.Unlock()
+	return withOutputSession(func(session objc.ID) error {
+		var nativeError objc.ID
+		if !objc.Send[bool](session, objc.RegisterName("setActive:error:"), true, &nativeError) {
+			return outputSessionError("resume playback", nativeError)
+		}
+		return nil
+	})
+}
+
 func outputSessionError(action string, nativeError objc.ID) error {
 	message := "unknown error"
 	if nativeError != 0 {

@@ -173,3 +173,70 @@ func TestPlayPCMShortSound(t *testing.T) {
 		t.Fatalf("short PCM sound did not play: %+v", s)
 	}
 }
+
+func waitForAudioBuffers(t *testing.T, p *Player, completed int64) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && p.Status().Completed < completed {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if s := p.Status(); s.Completed < completed || s.Error != "" {
+		t.Fatalf("audio did not complete %d buffers: %+v", completed, s)
+	}
+}
+
+func TestPCMResumesAfterQueueStops(t *testing.T) {
+	p, err := NewPCM(48000, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	packet := make([]byte, 3840)
+	if err := p.Push(packet); err != nil {
+		t.Fatal(err)
+	}
+	waitForAudioBuffers(t, p, 1)
+	for cycle := range 3 {
+		// Model the system stopping an already-started queue. Playback
+		// must recover on the next packet, without replacing the player.
+		if st := aq.stop(p.queue, true); st != 0 {
+			t.Fatal(st)
+		}
+		time.Sleep(150 * time.Millisecond)
+		if err := p.Push(packet); err != nil {
+			t.Fatal(err)
+		}
+		waitForAudioBuffers(t, p, int64(cycle+2))
+	}
+}
+
+func TestAACELDResumesAfterSilence(t *testing.T) {
+	packets, cookie, fpp := eldClip(t)
+	p, err := NewAACELD(Format{SampleRate: 48000, Channels: 2, FramesPerPacket: int(fpp), Cookie: cookie})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	tick := time.Duration(fpp) * time.Second / 48000
+	for cycle := range 3 {
+		before := p.Status().Completed
+		for _, pkt := range packets[:20] {
+			if err := p.Push(pkt); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(tick)
+		}
+		waitForAudioBuffers(t, p, before+10)
+		time.Sleep(idleTimeout + 100*time.Millisecond)
+		if cycle == 0 {
+			// Returning from suspension can leave a formerly running
+			// AudioQueue stopped as well as its decoder starved.
+			if st := aq.stop(p.queue, true); st != 0 {
+				t.Fatal(st)
+			}
+		}
+	}
+	if p.Status().Dropped != 0 {
+		t.Fatal("resumed AAC exhausted its buffers", p.Status())
+	}
+}

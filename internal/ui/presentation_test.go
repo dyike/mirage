@@ -201,3 +201,31 @@ func TestPresentationCropsCodedVideoPadding(t *testing.T) {
 		t.Fatal("native texture was resized instead of clipped", s.surfOp.Size())
 	}
 }
+
+func TestVideoSurfaceChangesOnlyWhenDrawn(t *testing.T) {
+	s := touchScreen()
+	s.videoFrame(video.Frame{W: 320, H: 240, Surface: 1})
+	s.showVideo()
+	layoutPresentation(s, true, image.Pt(320, 240))
+	ref, size, generation := s.surf.Current()
+	if ref != 1 || size != image.Pt(320, 240) {
+		t.Fatal("first video picture not published")
+	}
+	// These frames arrive while the renderer can still be reading the
+	// previous ops. None may replace or release its sampled picture.
+	for i := uintptr(2); i <= 20; i++ {
+		s.videoFrame(video.Frame{W: 320, H: 240, Surface: i})
+	}
+	if got, _, gen := s.surf.Current(); got != ref || gen != generation {
+		t.Fatalf("decoder replaced an in-flight picture: surface=%d generation=%d", got, gen)
+	}
+	s.showVideo()
+	layoutPresentation(s, false, image.Pt(320, 240))
+	if got, _, gen := s.surf.Current(); got != ref || gen != generation {
+		t.Fatal("measurement advanced video buffer lifetime")
+	}
+	layoutPresentation(s, true, image.Pt(320, 240))
+	if got, _, gen := s.surf.Current(); got != 20 || gen != generation+1 {
+		t.Fatalf("draw did not coalesce to the latest video picture: surface=%d generation=%d", got, gen)
+	}
+}

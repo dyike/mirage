@@ -52,16 +52,18 @@ type screen struct {
 	final     *image.RGBA // detached final framebuffer used for thumbnails
 	ready     bool        // latest mode/tiles prepared; guarded by mu
 
-	// The media stream's pictures, drawn from the decoder's IOSurface. The
-	// last three buffers stay retained, as paint.Surface requires; vids and
-	// the size are guarded by mu.
-	surf       paint.Surface
-	surfOp     paint.ImageOp
-	vids       [3]uintptr
-	vidW, vidH int
-	vidPosted  bool
-	vidSurface bool // latest callback carries a drawable surface; guarded by mu
-	video      bool // frame lock: draw the surface instead of the tiles
+	// The decoder only replaces pendingVideo, which has never been sampled.
+	// Layout publishes it to surf and rotates the last three displayed
+	// buffers. A burst of decoded frames must not recycle a picture while
+	// the renderer is still reading it. All ownership is guarded by mu.
+	surf         paint.Surface
+	surfOp       paint.ImageOp
+	vids         [3]uintptr
+	pendingVideo video.Frame
+	vidW, vidH   int
+	vidPosted    bool
+	vidSurface   bool // latest callback carries a drawable surface; guarded by mu
+	video        bool // frame lock: draw the surface instead of the tiles
 
 	// Frame-lock state. tiles and tilesFB are also guarded by fbLock: the
 	// decoder reads them in pixels.
@@ -157,13 +159,13 @@ func newScreen() *screen {
 func (s *screen) videoFrame(f video.Frame) {
 	video.RetainBuffer(f.Buffer)
 	s.mu.Lock()
-	old := s.vids[2]
-	s.vids = [3]uintptr{f.Buffer, s.vids[0], s.vids[1]}
+	old := s.pendingVideo.Buffer
+	f.Pix = nil // borrowed CPU pixels expire when the callback returns
+	s.pendingVideo = f
 	backing := f.SurfaceSize
 	if backing == (image.Point{}) {
 		backing = image.Pt(f.W, f.H)
 	}
-	s.surf.Set(f.Surface, backing)
 	s.vidW, s.vidH = f.W, f.H
 	s.vidSurface = f.Surface != 0 && backing.X >= f.W && backing.Y >= f.H
 	s.lastVideo = true
@@ -172,7 +174,7 @@ func (s *screen) videoFrame(f video.Frame) {
 	post := !s.vidPosted
 	s.vidPosted = true
 	s.mu.Unlock()
-	video.ReleaseBuffer(old) // three pictures ago: no frame samples it now
+	video.ReleaseBuffer(old) // superseded before any draw could sample it
 	if post {
 		core.Update(s.showVideo)
 	}
@@ -428,7 +430,24 @@ func (s *screen) draw(gtx core.C) bool {
 	if s.video {
 		s.mu.Lock()
 		hasSurface := s.vidSurface && s.vidW > 0 && s.vidH > 0
+		var old uintptr
+		if hasSurface && gtx.Source.Enabled() && s.pendingVideo.W > 0 {
+			f := s.pendingVideo
+			if f.W != s.uiW || f.H != s.uiH {
+				s.mu.Unlock()
+				return false // showVideo has not prepared this resize yet
+			}
+			s.pendingVideo = video.Frame{}
+			old = s.vids[2]
+			s.vids = [3]uintptr{f.Buffer, s.vids[0], s.vids[1]}
+			backing := f.SurfaceSize
+			if backing == (image.Point{}) {
+				backing = image.Pt(f.W, f.H)
+			}
+			s.surf.Set(f.Surface, backing)
+		}
 		s.mu.Unlock()
+		video.ReleaseBuffer(old)
 		if !hasSurface {
 			return false
 		}
@@ -755,6 +774,9 @@ func (s *screen) snapshot() image.Image {
 	s.mu.Lock()
 	buffer := s.vids[0]
 	visible := image.Pt(s.vidW, s.vidH)
+	if f := s.pendingVideo; f.W > 0 {
+		buffer, visible = f.Buffer, image.Pt(f.W, f.H)
+	}
 	if !s.lastVideo {
 		buffer = 0
 	}
@@ -797,11 +819,15 @@ func (s *screen) close() {
 	// unused once the UI stops drawing this screen.
 	s.mu.Lock()
 	vids := s.vids
+	pending := s.pendingVideo.Buffer
 	s.vids = [3]uintptr{}
+	s.pendingVideo = video.Frame{}
 	s.mu.Unlock()
 	core.Update(func() {
+		s.surf.Set(0, image.Point{})
 		for _, b := range vids {
 			video.ReleaseBuffer(b)
 		}
+		video.ReleaseBuffer(pending)
 	})
 }

@@ -103,6 +103,7 @@ type Player struct {
 	lastError      atomic.Pointer[string]
 	pcm            bool // constant bit rate: no packet descriptions
 	size           int  // bytes per buffer
+	releaseOutput  func()
 }
 
 // NewAACELD returns a player for an AAC-ELD stream.
@@ -132,14 +133,18 @@ func newPlayer(asbd streamDescription, cookie []byte, pcm bool, size int) (*Play
 	if err := load(); err != nil {
 		return nil, fmt.Errorf("audio: AudioToolbox: %w", err)
 	}
-	p := &Player{free: make(chan uintptr, bufferCount), pcm: pcm, size: size}
+	release, err := acquireOutput()
+	if err != nil {
+		return nil, err
+	}
+	p := &Player{free: make(chan uintptr, bufferCount), pcm: pcm, size: size, releaseOutput: release}
 	playersMu.Lock()
 	nextID++
 	p.id = nextID
 	players[p.id] = p
 	playersMu.Unlock()
 	if st := aq.newOutput(unsafe.Pointer(&asbd), aq.callback, p.id, 0, 0, 0, &p.queue); st != 0 {
-		p.unregister()
+		p.Close()
 		return nil, fmt.Errorf("audio: AudioQueueNewOutput: %d", st)
 	}
 	if len(cookie) > 0 {
@@ -209,14 +214,16 @@ func (p *Player) push(pkt []byte) error {
 	}
 	p.queued++
 	p.enqueued.Add(1)
-	if !p.started && p.queued >= primePackets {
+	// PCM packets may be isolated notification sounds. Start with the first
+	// buffer; retain the small jitter cushion for the continuous AAC stream.
+	if !p.started && (p.pcm || p.queued >= primePackets) {
 		p.started = true
 		p.startRequested.Store(true)
 		if st := aq.start(p.queue, 0); st != 0 {
 			return p.recordError(fmt.Errorf("audio: AudioQueueStart: %d", st))
 		}
 	}
-	if p.queued == primePackets || p.queued%100 == 0 {
+	if p.queued == 1 || p.queued == primePackets || p.queued%100 == 0 {
 		var running uint32
 		size := uint32(4)
 		if st := aq.getProperty(p.queue, propRunning, unsafe.Pointer(&running), &size); st == 0 {
@@ -256,6 +263,10 @@ func (p *Player) Close() {
 		p.queue = 0
 	}
 	p.unregister()
+	if p.releaseOutput != nil {
+		p.releaseOutput()
+		p.releaseOutput = nil
+	}
 }
 
 func (p *Player) unregister() {

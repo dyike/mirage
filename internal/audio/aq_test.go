@@ -152,3 +152,24 @@ func TestPlayPCM(t *testing.T) {
 		t.Fatal("accepted 3 channels")
 	}
 }
+
+// A remote notification can fit in one packet, with no later sound to
+// satisfy a multi-buffer startup threshold.
+func TestPlayPCMShortSound(t *testing.T) {
+	p, err := NewPCM(48000, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	if err := p.Push(make([]byte, 3840)); err != nil { // one 20 ms packet
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && p.Status().Completed == 0 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	s := p.Status()
+	if s.Error != "" || !s.StartRequested || s.Completed != 1 {
+		t.Fatalf("short PCM sound did not play: %+v", s)
+	}
+}

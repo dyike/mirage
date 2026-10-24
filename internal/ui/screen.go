@@ -49,7 +49,8 @@ type screen struct {
 	posted    bool               // a drain is queued, guarded by mu
 	frames    int                // updates committed, guarded by mu
 	lastVideo bool
-	ready     bool // latest mode/tiles prepared; guarded by mu
+	final     *image.RGBA // detached final framebuffer used for thumbnails
+	ready     bool        // latest mode/tiles prepared; guarded by mu
 
 	// The media stream's pictures, drawn from the decoder's IOSurface. The
 	// last three buffers stay retained, as paint.Surface requires; vids and
@@ -234,6 +235,7 @@ func (s *screen) commit(fb *frame.Framebuffer, _ []image.Rectangle) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.fb = fb
+	s.final = nil
 	s.lastVideo = false
 	s.ready = false
 	if fb.W != s.w || fb.H != s.h {
@@ -245,6 +247,18 @@ func (s *screen) commit(fb *frame.Framebuffer, _ []image.Rectangle) {
 		s.posted = true
 		core.Update(s.drain)
 	}
+}
+
+// captureFinal runs with fbLock held while RDP is releasing its graphics
+// state. RDP owns fb and clears it before Run returns, so detach the pixels
+// now for the thumbnail collected by App.dial after the session ends.
+func (s *screen) captureFinal(fb *frame.Framebuffer) {
+	if fb == nil || fb.Bounds().Empty() {
+		return
+	}
+	s.mu.Lock()
+	s.final = &image.RGBA{Pix: slices.Clone(fb.Pix), Stride: fb.W * 4, Rect: fb.Bounds()}
+	s.mu.Unlock()
 }
 
 // tileRect is tile idx's area plus a one-pixel gutter, clipped to bounds.
@@ -759,6 +773,9 @@ func (s *screen) snapshot() image.Image {
 	defer s.fbLock.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.final != nil {
+		return s.final
+	}
 	if s.fb == nil || s.fb.Bounds().Empty() {
 		return nil
 	}

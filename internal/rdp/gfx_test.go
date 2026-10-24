@@ -133,6 +133,33 @@ func TestGFXCacheResetAndSurfaceLifecycle(t *testing.T) {
 	}
 }
 
+func TestGFXCloseSnapshotsBeforeFramebufferRelease(t *testing.T) {
+	var lock sync.Mutex
+	var snapshot []byte
+	calls := 0
+	g := newGFXEngine(Config{FramebufferLock: &lock, OnSnapshot: func(fb *frame.Framebuffer) {
+		calls++
+		if lock.TryLock() {
+			lock.Unlock()
+			t.Fatal("OnSnapshot without framebuffer lock")
+		}
+		snapshot = bytes.Clone(fb.Pix)
+	}}, nil)
+	dispatchOK(t, g, gfxConfirm(), gfxReset(2, 2), gfxCreate(1, 2, 2), gfxMap(1, 0, 0),
+		gfxStart(1), gfxFill(1, 0xff112233, image.Rect(0, 0, 2, 2)), gfxEnd(1))
+	g.close()
+	if calls != 1 || len(snapshot) != 2*2*4 || !bytes.Equal(snapshot[:4], []byte{0x11, 0x22, 0x33, 255}) {
+		t.Fatalf("final snapshot calls=%d first=%v size=%d", calls, snapshot[:min(4, len(snapshot))], len(snapshot))
+	}
+	if len(g.fb.Pix) != 0 {
+		t.Fatal("close retained framebuffer after snapshot")
+	}
+	g.close()
+	if calls != 1 {
+		t.Fatal("repeated close emitted another snapshot")
+	}
+}
+
 func TestGFXRawPlanarAlphaAndSurfaceCopy(t *testing.T) {
 	g := newGFXEngine(Config{}, nil)
 	defer g.close()

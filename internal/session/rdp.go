@@ -41,7 +41,7 @@ func rdpConfig(p connection.Profile, password string, cb Callbacks) (rdp.Config,
 	size, scale := rdpDesktop(cb.DisplaySize, cb.DisplayScale, p.RDPScalePercent())
 	return rdp.Config{Username: user, Domain: domain, Password: password, DesktopSize: size, DesktopScale: scale, AVC: p.Quality != connection.QualityClear, CertFingerprint: p.RDPCert, OnCertificate: cb.OnCertificate,
 		ConnectionDiagnostics: os.Getenv("MIRAGE_CONNECTION_DIAGNOSTICS") == "1",
-		FramebufferLock:       cb.FramebufferLock, OnPixels: cb.OnPixels, OnUpdate: cb.OnUpdate, OnVideoFrame: cb.OnVideoFrame, OnResize: cb.OnResize, OnCursor: cb.OnCursor,
+		FramebufferLock:       cb.FramebufferLock, OnPixels: cb.OnPixels, OnUpdate: cb.OnUpdate, OnSnapshot: cb.OnSnapshot, OnVideoFrame: cb.OnVideoFrame, OnResize: cb.OnResize, OnCursor: cb.OnCursor,
 		Clipboard: p.Clip, OnCutText: cb.OnCutText,
 		// Like Microsoft's clients, play the remote audio on this device.
 		Audio: !p.NoAudio && os.Getenv("MIRAGE_RDP_AUDIO") != "0"}, nil

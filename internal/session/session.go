@@ -19,6 +19,7 @@ type Callbacks struct {
 	FramebufferLock    sync.Locker
 	OnPixels           func(*frame.Framebuffer, image.Rectangle)
 	OnUpdate           func(*frame.Framebuffer, []image.Rectangle)
+	OnSnapshot         func(*frame.Framebuffer)
 	OnVideoFrame       func(video.Frame)
 	OnResize           func(int, int)
 	OnDisplays         func(rfb.DisplayLayout)

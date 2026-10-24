@@ -592,6 +592,20 @@ func (g *gfxEngine) close() {
 		return
 	}
 	g.closed = true
+	// The UI normally asks for a thumbnail after Client.Run returns, but the
+	// graphics owner is torn down before then. Materialize a zero-copy AVC
+	// picture once and let the caller detach the final pixels before clearing
+	// the shared framebuffer below.
+	_ = g.restoreOutputVideo()
+	if g.cfg.OnSnapshot != nil && !g.fb.Bounds().Empty() {
+		if g.cfg.FramebufferLock != nil {
+			g.cfg.FramebufferLock.Lock()
+		}
+		g.cfg.OnSnapshot(&g.fb)
+		if g.cfg.FramebufferLock != nil {
+			g.cfg.FramebufferLock.Unlock()
+		}
+	}
 	g.releaseOutputVideo()
 	if g.frames != nil {
 		g.frames.queuedBytes.Store(0)

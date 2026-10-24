@@ -182,6 +182,30 @@ func TestSnapshotOwnsPixels(t *testing.T) {
 	}
 }
 
+func TestSnapshotSurvivesRDPFramebufferRelease(t *testing.T) {
+	s := newScreen()
+	fb := testFramebuffer(30, 20)
+	want := bytes.Clone(fb.Pix)
+	s.commit(fb, []image.Rectangle{fb.Bounds()})
+	s.fbLock.Lock()
+	s.captureFinal(fb)
+	s.fbLock.Unlock()
+	fb.Resize(0, 0) // RDP clears its borrowed framebuffer before Run returns.
+
+	img := s.snapshot().(*image.RGBA)
+	if img.Bounds() != image.Rect(0, 0, 30, 20) || !bytes.Equal(img.Pix, want) {
+		t.Fatal("final RDP snapshot changed with released framebuffer")
+	}
+
+	// A later channel incarnation must replace, rather than reuse, the old
+	// detached picture.
+	newer := testFramebuffer(10, 10)
+	s.commit(newer, []image.Rectangle{newer.Bounds()})
+	if got := s.snapshot().Bounds(); got != newer.Bounds() {
+		t.Fatalf("new framebuffer kept old final snapshot bounds %v", got)
+	}
+}
+
 func BenchmarkFullScreenUpdate(b *testing.B) {
 	s := newScreen()
 	fb := testFramebuffer(2880, 1800)

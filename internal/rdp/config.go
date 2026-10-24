@@ -27,10 +27,14 @@ type Config struct {
 	FramebufferLock sync.Locker
 	OnPixels        func(*frame.Framebuffer, image.Rectangle)
 	OnUpdate        func(*frame.Framebuffer, []image.Rectangle)
-	OnVideoFrame    func(video.Frame)
-	OnResize        func(int, int)
-	OnCursor        func(*image.RGBA, image.Point)
-	OnCutText       func(string)
+	// OnSnapshot receives the last composed framebuffer during graphics
+	// shutdown, while FramebufferLock is held and before its storage is
+	// released. The framebuffer is borrowed and must be copied by the caller.
+	OnSnapshot   func(*frame.Framebuffer)
+	OnVideoFrame func(video.Frame)
+	OnResize     func(int, int)
+	OnCursor     func(*image.RGBA, image.Point)
+	OnCutText    func(string)
 	// Clipboard joins the cliprdr channel; OnCutText receives remote text
 	// and Client.CutText publishes local text.
 	Clipboard bool

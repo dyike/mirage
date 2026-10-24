@@ -276,6 +276,7 @@ func (a *App) dial(c connection.Profile, password string) {
 		FramebufferLock: &scr.fbLock,
 		OnPixels:        scr.pixels,
 		OnUpdate:        func(fb *frame.Framebuffer, dirty []image.Rectangle) { scr.commit(fb, dirty) },
+		OnSnapshot:      scr.captureFinal,
 		OnVideoFrame:    scr.videoFrame,
 		OnMediaDiagnostics: func(d rfb.MediaDiagnostics) {
 			core.Update(func() {

@@ -60,6 +60,11 @@ func wallNow(gtx core.C) time.Time {
 // finger has been still for selectHold, pans the view while a selection
 // touches its edge, and retires an old bubble.
 func (s *screen) selectionTick(gtx core.C) {
+	if !gtx.Enabled() {
+		// Measurement cannot consume a queued release/cancel. Starting a
+		// hold here can turn a completed tap into a selection on the draw pass.
+		return
+	}
 	now := wallNow(gtx)
 	t := &s.touch
 	if s.holdReady() {

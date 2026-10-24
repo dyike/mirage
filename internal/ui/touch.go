@@ -113,6 +113,7 @@ func (s *screen) cancelTouch() {
 	s.touch.dragging = false
 	s.touch.secondTap = false
 	s.touch.selecting = false
+	s.touch.pressedAt = time.Time{}
 	s.touch.handle, s.touch.grab = 0, f32.Point{}
 	s.touch.threeDrag = false
 	s.touch.lastTapAt = time.Time{}

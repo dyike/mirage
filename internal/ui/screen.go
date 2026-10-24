@@ -542,6 +542,15 @@ func (s *screen) handleInput(gtx core.C) {
 		}
 		switch ev := ev.(type) {
 		case pointer.Event:
+			if ev.Kind == pointer.Cancel {
+				// Gio broadcasts cancellation without a source or pointer ID,
+				// including when UIKit cancels a touch or another widget grabs it.
+				// Clear every input owner before dispatching by source.
+				s.cancelTouch()
+				s.dismissSelection()
+				s.pointer(gtx, ev) // release any physical mouse buttons as well
+				continue
+			}
 			if s.handleKeyboardScroll(gtx, ev) {
 				continue
 			}

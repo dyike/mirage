@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/dyike/keel/gio/f32"
+	"github.com/dyike/keel/gio/io/input"
 	"github.com/dyike/keel/gio/io/pointer"
 	"github.com/dyike/keel/gio/unit"
 	"github.com/dyike/keel/ui/core"
@@ -15,7 +16,63 @@ import (
 
 // tickAt runs the selection timer as a frame at wall-clock time now.
 func tickAt(s *screen, now time.Time) {
-	s.selectionTick(core.C{Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Now: now})
+	var router input.Router
+	s.selectionTick(core.C{Source: router.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Now: now})
+}
+
+func TestPointerCancellationCannotLeaveIdleSelection(t *testing.T) {
+	for _, selecting := range []bool{false, true} {
+		s, h := mouseHarness(t)
+		s.setMode(modeTouch)
+		h.frame()
+		h.router.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Touch, PointerID: 1, Position: f32.Pt(400, 400), Time: time.Second})
+		h.frame()
+		if len(s.touch.fingers) != 1 {
+			t.Fatal("test touch did not reach the remote screen")
+		}
+		pressedAt := s.touch.pressedAt
+		if selecting {
+			tickAt(s, pressedAt.Add(selectHold))
+			if !s.touch.selecting {
+				t.Fatal("test hold did not start a selection")
+			}
+		}
+		// Gio normalizes platform cancellation into an event with no
+		// source or ID. Exercise that normalization through the real router.
+		h.router.Queue(pointer.Event{Kind: pointer.Cancel, Source: pointer.Touch, PointerID: 1})
+		h.frame()
+		if len(s.touch.fingers) != 0 || s.touch.selecting || s.touch.dragging {
+			t.Fatalf("cancellation left a ghost finger: %+v", s.touch)
+		}
+		n := len(buttonEvents(s))
+		tickAt(s, pressedAt.Add(time.Minute))
+		if s.bubble != nil || len(buttonEvents(s)) != n {
+			t.Fatal("watching the screen after cancellation generated a selection")
+		}
+		if selecting && buttonEvents(s)[n-1].buttons != 0 {
+			t.Fatal("cancellation left the remote selection button held")
+		}
+	}
+}
+
+func TestMeasurementCannotSelectBeforeQueuedTouchRelease(t *testing.T) {
+	s, h := mouseHarness(t)
+	s.setMode(modeTouch)
+	h.frame()
+	position := f32.Pt(400, 400)
+	h.router.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Touch, PointerID: 1, Position: position, Time: time.Second})
+	h.frame()
+	h.router.Queue(pointer.Event{Kind: pointer.Release, Source: pointer.Touch, PointerID: 1, Position: position, Time: time.Second + 40*time.Millisecond})
+	// A layout measurement cannot read the queued release. It must not
+	// convert the old pressed state into a long hold while drawing is delayed.
+	s.selectionTick(core.C{Source: h.router.Source().Disabled(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Now: s.touch.pressedAt.Add(time.Second)})
+	if s.touch.selecting || len(buttonEvents(s)) != 0 {
+		t.Fatal("measurement started a long press with a release already queued")
+	}
+	h.frame()
+	if s.bubble != nil || len(s.touch.fingers) != 0 {
+		t.Fatal("a completed quick tap left selection actions while watching")
+	}
 }
 
 func buttonEvents(s *screen) []inputEvent {

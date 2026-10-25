@@ -1,8 +1,10 @@
 package ui
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/dyike/keel/gio/f32"
@@ -11,6 +13,47 @@ import (
 
 	"github.com/dyike/mirage/internal/connection"
 )
+
+func (s *sessionView) copyButton(cx *el.Context, id, name string, text func() string) *el.DivEl {
+	label := "Copy"
+	if s.copied == id {
+		label = "Copied"
+		cx.AfterEnabled(id, s.copyRevision, 1500*time.Millisecond, func() {
+			if s.copied == id {
+				s.copied = ""
+			}
+		})
+	}
+	return control().ID(id).Name(name).Size(el.Dp(44)).NoShrink().Rounded(8).Bg(colChromeKey).
+		TextColor(colOnChrome).Center().CursorPointer().OnClick(func() {
+		value := text()
+		el.WriteClipboard(value)
+		// Refocusing the canvas must not sync diagnostic text back to
+		// the remote clipboard as if it were ordinary copied content.
+		s.screen.lastClip = value
+		s.copied, s.copyRevision = id, s.copyRevision+1
+	}).Child(el.Text(label).TextSize(11))
+}
+
+// Copy a snapshot at click time, including diagnostics that do not fit on the
+// card. Do not serialize the profile or session: they contain credentials.
+func (s *sessionView) connectionInfoText() string {
+	var text strings.Builder
+	fmt.Fprintf(&text, "Mirage connection information\nComputer: %s\nProtocol: %s\nQuality: %s\nVideo profile: %s\nResolution: %d × %d\nFrame rate: %.0f fps\nReceive: %s\n",
+		s.conn.Host, s.conn.Proto, s.conn.Quality, s.conn.VideoPresetKey(), s.size.X, s.size.Y, s.rate, formatBitrate(s.bitrate))
+	if s.notice != "" {
+		fmt.Fprintf(&text, "Message: %s\n", s.notice)
+	}
+	if data, err := json.MarshalIndent(s.media, "", "  "); err == nil {
+		fmt.Fprintf(&text, "Media diagnostics:\n%s\n", data)
+	}
+	if s.layout != nil {
+		if data, err := json.MarshalIndent(s.layout, "", "  "); err == nil {
+			fmt.Fprintf(&text, "Remote displays:\n%s\n", data)
+		}
+	}
+	return text.String()
+}
 
 // Information shares the toolbar's drag and collapse controls, so no fixed
 // launcher is left covering a corner of the remote screen.
@@ -57,25 +100,32 @@ func (s *sessionView) connectionInfo(cx *el.Context, bar toolbarBox) el.Element 
 			stream = s.media.Video.Codec + " · " + backend
 		}
 	}
-	encoding := func(size float32) el.Element {
+	encoding := func(size float32) *el.DivEl {
 		return el.Div().Name("Stream encoding").Child(el.Text(stream).TextSize(size).Medium().MaxLines(1))
 	}
 	if size.Y < 80 {
 		// Encoding is the first line even when only a compact summary fits.
-		card := el.Div().ID("session-info").Name("Connection information").W(el.Dp(size.X)).MaxH(el.Dp(size.Y)).
-			Px(8).Py(4).Rounded(8).Bg(colChrome).Child(encoding(11))
+		summary := el.Div().Grow().W(el.Dp(0)).Child(encoding(11))
 		if size.Y >= 40 {
-			card.Child(el.Div().Row().Gap(6).Child(
+			summary.Child(el.Div().Row().Gap(6).Child(
 				el.Text(fmt.Sprintf("%d × %d · %.0f fps", s.size.X, s.size.Y, s.rate)).Grow().TextSize(11).MaxLines(1),
 				el.Div().Name("Receive bitrate").NoShrink().Child(el.Text(formatBitrate(s.bitrate)).TextSize(11).MaxLines(1)),
 			))
+		}
+		card := el.Div().ID("session-info").Name("Connection information").W(el.Dp(size.X)).MaxH(el.Dp(size.Y)).
+			Row().Items(el.Center).Gap(6).Px(8).Py(2).Rounded(8).Bg(colChrome).Child(summary)
+		if size.Y >= 48 {
+			card.Child(s.copyButton(cx, "session-copy-info", "Copy connection information", s.connectionInfoText))
 		}
 		return el.Div().Absolute().Left(at.X).Top(at.Y).Child(card)
 	}
 	card := el.Div().ID("session-info").Name("Connection information").W(el.Dp(size.X)).
 		MaxH(el.Dp(size.Y)).ScrollY().P(8).Gap(6).Rounded(14).Bg(colChrome).
 		Border(1, theme.RGB(0x2E3034)).Shadow(theme.ElevationLg).Child(
-		encoding(12),
+		el.Div().Row().Gap(6).Child(
+			encoding(12).Grow().W(el.Dp(0)),
+			s.copyButton(cx, "session-copy-info", "Copy connection information", s.connectionInfoText),
+		),
 		el.Div().Name("Receive bitrate").Child(el.Text("Receive · "+formatBitrate(s.bitrate)).TextSize(12).MaxLines(1)),
 		el.Div().Row().Gap(8).Child(
 			el.Div().Size(el.Dp(7)).Rounded(4).Bg(theme.RGB(0x4CC27A)),
@@ -102,7 +152,10 @@ func (s *sessionView) connectionInfo(cx *el.Context, bar toolbarBox) el.Element 
 		el.Text("Receive: video, audio and RFB · 1 s average").TextSize(11).TextColor(colChromeDim),
 	)
 	if s.notice != "" {
-		card.Child(el.Text(s.notice).TextSize(12).TextColor(colChromeDim))
+		card.Child(el.Div().Row().Gap(6).Child(
+			el.Text(s.notice).Grow().W(el.Dp(0)).TextSize(12).TextColor(colChromeDim),
+			s.copyButton(cx, "info-copy-message", "Copy session message", func() string { return s.notice }),
+		))
 	}
 	if videoActive {
 		if b := s.media.MaxBitrate; b > 0 {
@@ -171,6 +224,7 @@ func (s *sessionView) sessionNotice(cx *el.Context, bar toolbarBox) el.Element {
 	return el.Div().Absolute().Left(at.X).Top(at.Y).Child(
 		el.Div().Name("Session message").W(el.Dp(size.X)).MaxH(el.Dp(min(96, size.Y))).Row().P(2).Gap(4).Rounded(10).Bg(colChrome).Child(
 			el.Div().Grow().MaxH(el.Dp(min(92, size.Y-4))).ScrollY().P(6).Child(el.Text(s.notice).TextSize(12)),
+			s.copyButton(cx, "session-copy-message", "Copy session message", func() string { return s.notice }),
 			control().NoShrink().Size(el.Dp(44)).Center().CursorPointer().Name("Dismiss session message").OnClick(func() { s.notice = "" }).Child(icon(cx, "close", 18, colOnChrome)),
 		),
 	)

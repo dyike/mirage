@@ -59,6 +59,8 @@ type sessionView struct {
 	password       string
 	next           *connection.Profile
 	notice         string
+	copied         string // copy control currently showing feedback
+	copyRevision   uint64
 	introDismissed bool
 	showHelp       bool
 	// The RDP desktop follows the view; resizes settle before one is sent.
@@ -268,7 +270,10 @@ func (s *sessionView) displayPanel(cx *el.Context) el.Element {
 		))
 	}
 	if s.notice != "" {
-		panel.Child(el.Text(s.notice).TextSize(12).TextColor(colChromeDim))
+		panel.Child(el.Div().Row().Gap(6).Child(
+			el.Text(s.notice).Grow().W(el.Dp(0)).TextSize(12).TextColor(colChromeDim),
+			s.copyButton(cx, "display-copy-message", "Copy session message", func() string { return s.notice }),
+		))
 	}
 	if l := s.layout; l != nil && len(l.Displays) > 1 {
 		chips := el.Div().Row().Wrap().Gap(8)

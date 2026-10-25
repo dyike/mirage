@@ -58,6 +58,8 @@ func TestSettingsControlsHaveNoFocusOutline(t *testing.T) {
 	next()
 	check("Paste Configuration", theme.Subtle)
 	next()
+	check("Privacy Policy", theme.Subtle)
+	next()
 	check("Cancel", theme.Subtle)
 	next()
 	check("Save", theme.Primary)

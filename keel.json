@@ -33,6 +33,6 @@
   },
   "android": {
     "minimum_sdk": 23,
-    "target_sdk": 35
+    "target_sdk": 36
   }
 }

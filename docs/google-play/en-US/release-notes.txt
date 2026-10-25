@@ -1,0 +1,3 @@
+First Android release of Mirage.
+Connect to Mac Screen Sharing, Windows Remote Desktop and VNC computers.
+Save connections, use touch and keyboard controls, and import WireGuard configurations.

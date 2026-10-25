@@ -1,0 +1,21 @@
+Connect to your computers from your Android phone or tablet with Mirage, a remote desktop client for Mac Screen Sharing, Windows Remote Desktop (RDP) and VNC.
+
+YOUR COMPUTERS, IN ONE PLACE
+Save connections, organize favorites and return to recent desktops. Discover compatible computers on your local network or enter a host address yourself.
+
+CONTROLS FOR PHONE AND TABLET
+Use touch controls, the on-screen keyboard or a hardware keyboard and mouse. Switch between fitting the desktop to your screen and viewing it at its original scale. Use portrait or landscape orientation.
+
+CHOOSE HOW YOU CONNECT
+Connect directly over your network or import a WireGuard configuration for Mirage's own connections. The built-in tunnel does not replace your device-wide VPN.
+
+LOCAL SETTINGS AND CREDENTIALS
+Connection profiles and desktop previews are stored on your device. Saved passwords and WireGuard secrets are encrypted using Android Keystore. Mirage has no ads, analytics SDK or Mirage account requirement.
+
+CLIPBOARD AND SOUND
+Share clipboard text with the remote computer when enabled. Clipboard sharing is enabled by default for new connections and can be turned off. Play remote audio where supported by the protocol and remote server.
+
+BEFORE YOU CONNECT
+You need a computer with a compatible remote desktop server enabled, its address and any required credentials. Mirage is a client; it does not provide a hosted computer or remote desktop server. Internet access to a computer requires your own network or tunnel configuration. Windows must support hosting Remote Desktop sessions; Windows Home does not include an RDP host. RDP has been tested with Windows 11. Features vary by protocol, server and device.
+
+Standard VNC may not encrypt session traffic. Use a trusted network or an encrypted tunnel when needed.

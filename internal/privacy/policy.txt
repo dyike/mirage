@@ -1,0 +1,41 @@
+Mirage Privacy Policy
+
+Effective date: October 25, 2026
+
+Mirage is a remote desktop client. This policy describes the Mirage Android app (com.dyike.mirage).
+
+Connections and local storage
+
+Mirage connects to computers and WireGuard peers you configure. It does not require a Mirage account. Connection names, host addresses, usernames, preferences, tunnel settings and a preview of the last remote desktop image are stored on your device. Deleting a connection removes its saved profile and preview.
+
+Passwords and keys
+
+When you choose Remember password, Mirage encrypts the password using an AES-GCM key held in Android Keystore. Imported WireGuard private keys and preshared keys use the same encrypted credential storage. Credential files are kept in Android's no-backup directory. The Google Play build disables Android application backup; device manufacturers may apply their own device-transfer behavior. Clearing Mirage's app storage removes the local files and saved settings.
+
+Remote desktop data
+
+Desktop images and remote audio are received from the computer you select. Keyboard and pointer input, authentication data and, when enabled, clipboard text are sent to that computer to operate the session. Mirage does not send these session contents to a developer-operated relay, analytics service or advertising service. Your remote computer and network provider may process or retain data under their own policies.
+
+Clipboard sharing
+
+Share clipboard is enabled by default for new connections. When enabled, Mirage can read local clipboard text and send it to the connected computer, and can place text received from that computer on your device's clipboard. You can disable Share clipboard in Settings for new connections or in an individual connection's options.
+
+Network discovery and tunnels
+
+Local device discovery sends multicast DNS queries on your local network. WireGuard configurations are used only for Mirage's own connections, without creating a device-wide VPN. When a tunnel uses a DNS server, hostname lookups may be sent to that configured DNS server. Connections and tunnel peers can see your network address.
+
+Transport security
+
+Security depends on the remote protocol and server configuration. RDP uses TLS and certificate verification. Standard VNC connections may transmit desktop, input and clipboard traffic without transport encryption. Use a trusted network or an encrypted tunnel when needed. Mirage does not claim that every supported connection is encrypted.
+
+Permissions and services
+
+The Android app uses network access for remote connections and device discovery. It does not request camera, microphone, location, contacts or shared-storage permissions. Remote audio playback does not record your microphone. Mirage has no advertising or analytics SDK and does not automatically upload crash reports.
+
+Deletion and support
+
+You can delete saved connections and WireGuard configurations inside Mirage. Clear the app's storage in Android settings to remove all local profiles, preferences, previews and encrypted credential files. Mirage does not provide a developer-hosted account or cloud data store. If you contact support, the information you choose to send is used to respond to your request. Do not send passwords, private keys or sensitive desktop images. Use the developer support contact on Mirage's Google Play listing.
+
+Changes
+
+This policy will be updated when Mirage's data handling changes. The effective date above identifies this version.

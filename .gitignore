@@ -1,2 +1,7 @@
 dist/
 bin/
+*.keystore
+*.jks
+*.p12
+*.apks
+__pycache__/

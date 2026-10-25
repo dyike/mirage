@@ -85,7 +85,17 @@ CGO_ENABLED=0 go build ./internal/connection ./internal/session ./internal/store
 
 以上无 UI 构建已在 macOS 验证。现有媒体传输使用 Darwin 的 `syscall.SO_REUSEPORT`，Windows 和 Linux 交叉编译仍有兼容问题；此次整理不修改这部分协议行为。
 
-当前使用已发布的 Keel v0.3.6，不依赖相邻目录中的本地源码。更新依赖版本后运行 `go mod tidy`，并一并提交 `go.mod` 和 `go.sum`；打包使用 `keel build`。
+当前使用已发布的 Keel v0.4.0，不依赖相邻目录中的本地源码。更新依赖版本后运行 `go mod tidy`，并一并提交 `go.mod` 和 `go.sum`；打包使用 `keel build`。
+
+### 安装到 iOS 真机
+
+连接并配对已开启开发者模式的 iPhone 或 iPad 后，运行下面的脚本。它只列出真机，选择设备后会自动匹配包含该设备、Bundle ID 和签名证书的有效描述文件，再构建和安装应用：
+
+```sh
+python3 scripts/install-ios-device.py
+```
+
+用 `--device 名称或UDID` 跳过交互选择；用 `--skip-build` 安装已有的 `dist/ios/mirage.ipa`；用 `--launch` 在安装后启动应用。脚本优先使用与 `go.mod` 中 Keel 版本一致的本机 CLI，版本不一致时通过 `go run` 调用对应版本。
 
 ## 数据兼容
 

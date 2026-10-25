@@ -3,7 +3,7 @@ module github.com/dyike/mirage
 go 1.27.1
 
 require (
-	github.com/dyike/keel v0.3.6
+	github.com/dyike/keel v0.4.0
 	github.com/ebitengine/oto/v3 v3.5.1
 	github.com/ebitengine/purego v0.11.1
 	github.com/klauspost/compress v1.20.3

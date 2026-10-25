@@ -9,6 +9,7 @@ import (
 
 	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/el"
+	"github.com/dyike/keel/ui/locale"
 	"github.com/dyike/keel/ui/window"
 
 	"github.com/dyike/mirage/internal/credentials"
@@ -18,6 +19,7 @@ import (
 )
 
 func Run() {
+	locale.Apply(locale.English())
 	if runtime.GOOS == "android" || runtime.GOOS == "ios" {
 		el.SetScrollbarDefault(el.ScrollbarHidden)
 	}

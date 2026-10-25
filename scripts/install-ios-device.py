@@ -102,6 +102,7 @@ def physical_devices() -> list[dict[str, str]]:
                 "model": hardware.get("marketingName") or hardware.get("productType", "unknown model"),
                 "os": str(version or record.get("deviceProperties", {}).get("osVersionNumber", "")),
                 "transport": connection.get("transportType", "unknown"),
+                "state": connection.get("state", connection.get("tunnelState", "unknown")),
             }
         )
     return sorted(devices, key=lambda item: (item["name"].casefold(), item["udid"]))
@@ -115,7 +116,44 @@ def print_devices(devices: list[dict[str, str]]) -> None:
     for index, device in enumerate(devices, 1):
         version = f", iOS {device['os']}" if device["os"] else ""
         print(f"  {index}. {device['name']} — {device['model']}{version}")
-        print(f"     {device['udid']} ({device['transport']})")
+        print(f"     {device['udid']} ({device['transport']}, {device['state']})")
+
+
+def connection_help(device: dict[str, str]) -> str:
+    return (
+        f"Unlock {device['name']}, connect it to this Mac by USB and accept any Trust prompt. "
+        "For Wi-Fi installation, keep the device and Mac on the same reachable network. "
+        "Check that Xcode > Window > Devices and Simulators can connect to it."
+    )
+
+
+def check_device_connection(device: dict[str, str]) -> None:
+    # A paired device can be offline. Unlike list devices, info details attempts
+    # a connection, so an idle network tunnel gets a chance to reconnect.
+    print(f"Connecting to {device['name']}...", flush=True)
+    try:
+        result = run(
+            [
+                "xcrun", "devicectl", "device", "info", "details",
+                "--device", device["udid"], "--json-output", "-", "--timeout", "15",
+            ],
+            capture=True,
+        )
+    except InstallError as error:
+        raise InstallError(f"{error}\n{connection_help(device)}") from error
+    try:
+        record = json.loads(result.stdout)["result"]
+        connection = record.get("properties", {}).get(
+            "connection", record.get("connectionProperties", {})
+        )
+        state = connection.get("state", connection.get("tunnelState", "unknown"))
+    except (json.JSONDecodeError, KeyError, TypeError, AttributeError) as error:
+        raise InstallError("devicectl returned unrecognized device connection details") from error
+    if state != "connected":
+        raise InstallError(
+            f"{device['name']} is paired but its CoreDevice connection is {state}.\n"
+            f"{connection_help(device)}"
+        )
 
 
 def choose_from_prompt(title: str, choices: list[str]) -> int:
@@ -310,6 +348,8 @@ def build(root: Path, output: Path, identity: dict[str, str], profile: Path) -> 
 def install(ipa: Path, device: dict[str, str], bundle_id: str, launch: bool) -> None:
     if not ipa.is_file():
         raise InstallError(f"IPA not found: {ipa}")
+    # Building may take long enough for a wireless device to disconnect.
+    check_device_connection(device)
     with tempfile.TemporaryDirectory(prefix="mirage-ios-install-") as temporary:
         extracted = Path(temporary)
         run(["ditto", "-x", "-k", str(ipa), str(extracted)])
@@ -319,18 +359,31 @@ def install(ipa: Path, device: dict[str, str], bundle_id: str, launch: bool) -> 
         app = apps[0]
         run(["codesign", "--verify", "--deep", "--strict", "--verbose=2", str(app)])
         print(f"Installing {bundle_id} on {device['name']}...")
-        run(
-            [
-                "xcrun",
-                "devicectl",
-                "device",
-                "install",
-                "app",
-                "--device",
-                device["udid"],
-                str(app),
-            ]
-        )
+        try:
+            result = run(
+                [
+                    "xcrun",
+                    "devicectl",
+                    "device",
+                    "install",
+                    "app",
+                    "--device",
+                    device["udid"],
+                    str(app),
+                ],
+                capture=True,
+            )
+        except InstallError as error:
+            if "CoreDeviceError error 4016" in str(error):
+                raise InstallError(
+                    f"{error}\nCoreDevice could not establish the services required for installation.\n"
+                    f"{connection_help(device)}\n"
+                    f"The built IPA is still at {ipa}. Rerun with --skip-build "
+                    "(and the same --out, if used) after reconnecting."
+                ) from error
+            raise
+        print(result.stdout, end="")
+        print(result.stderr, end="", file=sys.stderr)
     if launch:
         print(f"Launching {bundle_id} on {device['name']}...")
         run(
@@ -379,6 +432,7 @@ def main() -> int:
 
     print(f"Device: {device['name']} ({device['udid']})")
     if not args.skip_build:
+        check_device_connection(device)
         identity = choose_identity(args.sign)
         profile_path, profile = choose_profile(
             args.provision, bundle_id, device["udid"], identity["sha1"]

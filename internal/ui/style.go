@@ -78,6 +78,7 @@ var iconPaths = map[string]string{
 	"folder":              `<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>`,
 	"nearby":              `<path d="M5 12a7 7 0 0 1 14 0M8.5 12a3.5 3.5 0 0 1 7 0M12 13v7"/><circle cx="12" cy="12" r="1"/>`,
 	"list":                `<path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>`,
+	"shield":              `<path d="M12 3 5 6v5c0 4.4 2.9 8.2 7 10 4.1-1.8 7-5.6 7-10V6z"/>`,
 	"settings":            `<circle cx="12" cy="12" r="3"/><path d="m9 3 1-1h4l1 3 3 2 3-.5 1 4-2 2v3l1 2-3 3-3-1-3 1-1 2H7l-1-3-3-2 .5-3L1 13l1-4 3-1 2-3z"/>`,
 }
 

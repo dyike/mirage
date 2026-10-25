@@ -33,6 +33,7 @@ func (settings *settings) Render(cx *el.Context) el.Element {
 	defaults = append(defaults, form.row("Share clipboard", settings.clip.Render(cx)))
 	body := el.Div().ID("settings-content").Name("Settings content").H(el.Dp(0)).Grow().ScrollY().Px(24).Pb(16).Gap(22).Child(
 		form.group("New Connection Defaults", defaults...),
+		settings.wireguard(cx),
 		el.Div().Gap(8).Child(el.Text("Supported Connections").TextSize(13).TextColor(colMuted), el.Text("Mac Screen Sharing · VNC · Windows Remote Desktop").TextSize(15)),
 		el.Div().Gap(8).Child(el.Text("Local Storage").TextSize(13).TextColor(colMuted), el.Text(settings.a.store.Directory()).TextSize(12).Mono(), el.Text("Connections are stored on this device. Enable Remember password to save passwords securely on this device.").TextSize(13).TextColor(colMuted)),
 		el.Text(settings.err).TextSize(13),

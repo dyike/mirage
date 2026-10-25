@@ -11,6 +11,7 @@ import (
 	"io"
 	"math"
 	"net"
+	"net/netip"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -130,6 +131,16 @@ type Config struct {
 	// OnCursorPosition receives the pointer position the server reports,
 	// in framebuffer pixels (Apple dialect).
 	OnCursorPosition func(image.Point)
+	// Dialer, when set, carries the connection and the media stream's UDP
+	// legs instead of the system's network, e.g. through a WireGuard tunnel.
+	Dialer Dialer
+}
+
+// Dialer opens connections on another network than the system's.
+type Dialer interface {
+	DialContext(ctx context.Context, network, address string) (net.Conn, error)
+	// DialUDP opens a connected UDP socket bound to local.
+	DialUDP(local, remote netip.AddrPort) (net.Conn, error)
 }
 
 // DefaultEncodings is what the client asks for when Config.Encodings is nil.
@@ -222,7 +233,10 @@ func Dial(ctx context.Context, addr string, cfg Config) (*Client, error) {
 	if _, _, err := net.SplitHostPort(addr); err != nil {
 		addr = net.JoinHostPort(addr, "5900")
 	}
-	var d net.Dialer
+	var d Dialer = systemDialer{}
+	if cfg.Dialer != nil {
+		d = cfg.Dialer
+	}
 	progress := newHandshakeProgress(&Client{cfg: cfg}, "tcp-connect")
 	conn, err := d.DialContext(ctx, "tcp", addr)
 	err = progress.finish(err)

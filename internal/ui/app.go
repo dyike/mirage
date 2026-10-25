@@ -19,6 +19,7 @@ import (
 	"github.com/dyike/mirage/internal/rfb"
 	"github.com/dyike/mirage/internal/session"
 	"github.com/dyike/mirage/internal/store"
+	"github.com/dyike/mirage/internal/tunnel"
 )
 
 var black = color.NRGBA{A: 255}
@@ -53,6 +54,11 @@ type App struct {
 	// -connect: dialled once on Start, never saved.
 	autoConnect  *connection.Profile
 	autoPassword string
+	// WireGuard tunnels the sessions run through, shared by reconnects.
+	tunnels      tunnel.Pool
+	tunnelImport *tunnelImport
+	// scanQR reads a QR code with the camera; nil where there is none.
+	scanQR func(done func(text string, err error))
 }
 
 type Options struct {
@@ -69,10 +75,14 @@ type Options struct {
 	// Haptic taps the Taptic Engine when a touch selection starts; nil
 	// where there is none.
 	Haptic func()
+	// ScanQR shows the camera and reports the first QR code's text, or an
+	// error (ErrScanCancelled when the user closed it); nil where there is
+	// no camera support.
+	ScanQR func(done func(text string, err error))
 }
 
 func New(options Options, storage *store.Store, vault credentials.Vault) *App {
-	a := &App{store: storage, vault: vault, keyboardCapture: options.KeyboardCapture, appearance: options.Appearance, systemBars: options.SystemBars, softwareKeyboard: options.SoftwareKeyboard, haptic: options.Haptic}
+	a := &App{store: storage, vault: vault, keyboardCapture: options.KeyboardCapture, appearance: options.Appearance, systemBars: options.SystemBars, softwareKeyboard: options.SoftwareKeyboard, haptic: options.Haptic, scanQR: options.ScanQR}
 	a.lib = &library{a: a}
 	if options.Host != "" || options.User != "" {
 		protocol := connection.ProtocolVNC
@@ -110,6 +120,7 @@ func (a *App) Close() {
 	}
 	a.cancelReconnect()
 	a.disconnect()
+	a.tunnels.Close()
 	if a.keyboardCapture != nil {
 		a.keyboardCapture(false)
 	}
@@ -216,6 +227,9 @@ func (a *App) Render(cx *el.Context) el.Element {
 	if a.settings != nil {
 		cx.Overlay("settings", el.Modal(a.settings.Render(cx)).OnDismiss(func() { a.settings = nil }))
 	}
+	if a.tunnelImport != nil {
+		cx.Overlay("tunnel-import", el.Modal(a.tunnelImport.Render(cx)).OnDismiss(func() { a.tunnelImport = nil }))
+	}
 	if a.deleting != nil {
 		cx.Overlay("delete", el.Modal(a.deleteDialog(cx)).OnDismiss(func() { a.deleting = nil }))
 	}
@@ -311,6 +325,18 @@ func (a *App) dial(c connection.Profile, password string) {
 	}
 	go func() {
 		defer cancel()
+		cfg, tunneled, err := a.tunnelFor(c)
+		if err == nil && tunneled {
+			var release func()
+			callbacks.Tunnel, release, err = a.acquireTunnel(ctx, cfg)
+			if err == nil {
+				defer release()
+			}
+		}
+		if err != nil {
+			core.Update(func() { a.fail(s, err) })
+			return
+		}
 		cl, err := session.Dial(ctx, c, password, callbacks)
 		if err != nil {
 			core.Update(func() { a.fail(s, err) })

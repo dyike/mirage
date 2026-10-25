@@ -20,6 +20,7 @@ internal/
   store/                     连接档案、偏好和缩略图持久化
   credentials/               系统凭据存储
   discovery/                 Bonjour / mDNS 设备发现
+  tunnel/                    进程内 WireGuard 隧道（用户态协议栈）与配置解析
   rfb/                       RFB 握手、认证、编码和 Apple 协议扩展
   rdp/                       RDP 认证、会话、GFX 图形引擎、剪贴板与音频通道
   frame/                     协议与渲染器共用的 RGBA 帧缓存
@@ -35,8 +36,8 @@ keel.json                    打包入口为 ./cmd/mirage
 
 - `app` 是组装点，创建存储和凭据服务，注入 `ui.New`，再启动界面生命周期；UI 构造函数不自行打开默认存储、创建系统凭据服务或启动网络扫描。
 - `ui` 负责界面和原生事件转换，通过 `session.Client` 操作会话。输入接收接口 `inputSink` 定义在使用它的 UI 包；`session.Input` 提供实际发送队列。
-- `session` 依赖连接档案、RFB、共享帧缓存和视频帧 API，通过 `remote`、`inputTarget` 接口管理会话与输入，不依赖 UI、持久化、凭据或设备发现。
-- `store` 和 `discovery` 只依赖连接档案；`credentials` 不依赖其他应用实现包。
+- `session` 依赖连接档案、RFB、共享帧缓存和视频帧 API，通过 `remote`、`inputTarget` 接口管理会话与输入，不依赖 UI、持久化、凭据或设备发现。会话可以经由 `tunnel.Tunnel` 拨号，隧道由 UI 启动并在会话结束后释放。
+- `store` 和 `discovery` 只依赖连接档案；`store` 另外保存不含密钥的 WireGuard 配置。`credentials` 和 `tunnel` 不依赖其他应用实现包。
 - `rfb` 依赖共享帧缓存和音视频实现，不依赖会话管理、存储或 UI；`rdp` 与 `rfb` 平级，协议包互不引用。`frame` 只依赖标准库；`connection`、`audio`、`video` 不反向依赖上层。
 
 UI 使用 `frame.Framebuffer` 读取帧缓存，并可读取 RFB 显示器信息、认证错误和按键常量，但不能调用 RFB 建连接口、创建协议客户端或构造协议配置。帧缓存只有一份类型定义，不设置协议包别名；数据适配不等于把握手、鉴权和报文编码写进 UI。
@@ -44,6 +45,16 @@ UI 使用 `frame.Framebuffer` 读取帧缓存，并可读取 RFB 显示器信息
 ## 线程与画面
 
 网络回调在工作线程执行；UI 通过 `core.Update` 在帧锁内更新状态。共享帧缓存继续使用读写双方约定的锁，硬件视频继续通过原生缓冲区绘制。此次结构调整不增加图像序列化或帧拷贝。
+
+Mac 的 `Auto` 优先协商 HEVC/H.264 视频流。识别为外网时，初始视频码率上限为 3 Mbit/s；持续丢包或排队延迟升高时，依次降到 1.8、1、0.6 Mbit/s。局域网默认不限码率，但检测到拥塞后也会进入降档流程，以应对 VPN、转发连接被误判为本地网络的情况。视频有数据到达却无法出图时，会先尝试降档；UDP 不通或降到最低档仍无图时，回退到 RFB。连接信息中的 `Bitrate limit` 是协商上限，`Receive` 是视频、音频和 RFB 的总接收速率，两者不必相等。
+
+## WireGuard
+
+设置页可以导入多个 WireGuard 配置：粘贴 wg-quick 配置（WireGuard 应用、路由器导出的格式），或 Surge 配置里的 `[WireGuard …]` 段落；iOS 上可以用相机扫描二维码。私钥和预共享密钥存进系统凭据库，`tunnels.json` 只保存地址、对端和路由。
+
+隧道运行在 Mirage 进程内（wireguard-go + gVisor 用户态协议栈），不占用系统 VPN，可以和 Surge 等 VPN 应用同时开启。隧道内的 UDP 端口原样保留，macOS 高性能模式往固定端口推流时也能收到；外层只是一条到对端的 UDP 流，代理改写这一层的端口不影响。
+
+每个连接可以选择“默认”“直连”或指定某个配置。默认配置只用于它路由（AllowedIPs）覆盖、且不在本机所在网段内的主机，所以同一个连接在家和在外都能用；`.local` 名称始终直连。
 
 ## 开发与测试
 
@@ -96,6 +107,14 @@ python3 scripts/install-ios-device.py
 ```
 
 用 `--device 名称或UDID` 跳过交互选择；用 `--skip-build` 安装已有的 `dist/ios/mirage.ipa`；用 `--launch` 在安装后启动应用。脚本优先使用与 `go.mod` 中 Keel 版本一致的本机 CLI，版本不一致时通过 `go run` 调用对应版本。
+
+已配对的设备也可能离线。脚本会显示连接状态，在构建前和安装前主动连接设备；连接失败时提前退出。若安装时报 `CoreDeviceError 4016`，先解锁设备，用 USB 连接 Mac 并确认信任；使用 Wi-Fi 时，确保设备和 Mac 网络互通，且 Xcode 的 Devices and Simulators 能连接设备。已生成的 IPA 会保留，可跳过构建重试：
+
+```sh
+python3 scripts/install-ios-device.py --device '你的设备UDID' --skip-build
+```
+
+若构建时指定了 `--out`，重试时也需传入相同的目录。
 
 ## 数据兼容
 

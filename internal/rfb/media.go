@@ -95,7 +95,11 @@ func (m *mediaState) closeLegs() {
 func (c *Client) restartMedia(old *mediaState, audioPort, videoPort uint16, audioOn bool, maxBitrate uint64) {
 	c.trace("media stream restarts, at most %d bit/s", maxBitrate)
 	o := old.offer
-	m := &mediaState{offer: newMediaOffer(o.mode, o.codecs, o.fps60), portAudio: audioPort, portVideo: videoPort, audioOn: audioOn}
+	mode := o.mode
+	if maxBitrate > 0 {
+		mode = negotiatorRemoteDesktop
+	}
+	m := &mediaState{offer: newMediaOffer(mode, o.codecs, o.fps60), portAudio: audioPort, portVideo: videoPort, audioOn: audioOn}
 	m.offer.maxBitrate = maxBitrate
 	m.opened.Store(true)
 	m.restarting.Store(true)
@@ -127,7 +131,7 @@ func (c *Client) offerMedia(m *mediaState) error {
 func (c *Client) openVideo(m *mediaState) error {
 	local := c.conn.LocalAddr().(*net.TCPAddr).AddrPort().Addr().Unmap()
 	remote := c.conn.RemoteAddr().(*net.TCPAddr).AddrPort().Addr().Unmap()
-	leg, err := openMediaLeg(local, remote, m.portVideo, m.offer.videoRecv[:], m.offer.videoSend[:], m.offer.videoSSRC)
+	leg, err := openMediaLeg(c.cfg.Dialer, local, remote, m.portVideo, m.offer.videoRecv[:], m.offer.videoSend[:], m.offer.videoSSRC)
 	if err != nil {
 		return err
 	}
@@ -281,7 +285,7 @@ func (c *Client) openVideo(m *mediaState) error {
 // packets, played by AudioQueue. It returns a channel closed when the leg's
 // reader and the player are done.
 func (c *Client) openAudio(m *mediaState, local, remote netip.Addr) (chan struct{}, error) {
-	leg, err := openMediaLeg(local, remote, m.portAudio, m.offer.audioRecv[:], m.offer.audioSend[:], m.offer.audioSSRC)
+	leg, err := openMediaLeg(c.cfg.Dialer, local, remote, m.portAudio, m.offer.audioRecv[:], m.offer.audioSend[:], m.offer.audioSSRC)
 	if err != nil {
 		return nil, err
 	}

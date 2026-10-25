@@ -1,8 +1,10 @@
 package rfb
 
 import (
+	"fmt"
 	"image"
 	"io"
+	"math"
 	"net"
 	"net/netip"
 	"testing"
@@ -102,6 +104,34 @@ func TestSlowPushedUpdateEndsPush(t *testing.T) {
 	server.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
 	if n, err := server.Read(make([]byte, 1)); err == nil {
 		t.Fatalf("sent %d extra bytes", n)
+	}
+}
+
+func TestSlowTunnelRFBUsesEconomyDespiteLocalAddress(t *testing.T) {
+	for _, explicitScale := range []float64{0, 1} {
+		t.Run(fmt.Sprint(explicitScale), func(t *testing.T) {
+			c, server := pushClient(t, "127.0.0.1:5900", 0)
+			c.apple = true
+			c.cfg.AppleScale = explicitScale
+			c.pushing.Store(true)
+			done := make(chan error, 1)
+			go func() { done <- c.checkPushPace(2 * time.Second) }()
+			server.SetReadDeadline(time.Now().Add(time.Second))
+			b := make([]byte, 10)
+			if explicitScale == 0 {
+				if _, err := io.ReadFull(server, b); err != nil || b[0] != 8 || math.Float64frombits(be.Uint64(b[2:])) != 0.5 {
+					t.Fatalf("slow tunnel did not reduce RFB size: % x, %v", b, err)
+				}
+			}
+			for range 3 {
+				if _, err := io.ReadFull(server, b); err != nil || b[0] != 3 || b[1] != 1 {
+					t.Fatalf("no incremental request after stopping push: % x, %v", b, err)
+				}
+			}
+			if err := <-done; err != nil || c.pushing.Load() {
+				t.Fatalf("failed to switch from push to RFB economy: %v", err)
+			}
+		})
 	}
 }
 

@@ -94,8 +94,12 @@ func dialSecurity(ctx context.Context, address string, cfg Config, maxTLS uint16
 	if err != nil {
 		return nil, err
 	}
-	var dialer net.Dialer
-	raw, err := dialer.DialContext(ctx, "tcp", endpoint)
+	dial := cfg.Dial
+	if dial == nil {
+		var dialer net.Dialer
+		dial = dialer.DialContext
+	}
+	raw, err := dial(ctx, "tcp", endpoint)
 	if err != nil {
 		return nil, err
 	}

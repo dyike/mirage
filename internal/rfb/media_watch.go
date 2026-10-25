@@ -55,11 +55,11 @@ const (
 // loss. When packets go missing the client renegotiates one step lower.
 var remoteBitrates = []uint64{3_000_000, 1_800_000, 1_000_000, 600_000}
 
-// lowerBitrate returns the next step below cap, or 0 at the bottom or
-// without a cap.
+// lowerBitrate returns the next step below cap, or 0 at the bottom.
+// An uncapped stream must also back off if a tunnel was mistaken for LAN.
 func lowerBitrate(cap uint64) uint64 {
 	for _, b := range remoteBitrates {
-		if cap > 0 && b < cap {
+		if cap == 0 || b < cap {
 			return b
 		}
 	}
@@ -95,11 +95,13 @@ const (
 	congestionGrace  = time.Second
 	congestionLoss   = 0.10
 	congestionMin    = 50 // packets in the window before judging
+	congestionDelay  = 200 * time.Millisecond
 )
 
 type lossSample struct {
 	at            time.Time
 	packets, lost int64
+	delay         time.Duration
 }
 
 // mediaWatch tracks decoded access units against time. It is not safe for
@@ -124,13 +126,13 @@ func latest(a, b time.Time) time.Time {
 	return b
 }
 
-// congested takes the leg's packet and loss counters and reports whether
-// more than congestionLoss of the packets went missing over the window.
-func (w *mediaWatch) congested(now time.Time, packets, lost int64) bool {
+// congested detects sustained loss or queue growth. A reliable VPN can queue
+// video for seconds without dropping enough packets to trigger loss control.
+func (w *mediaWatch) congested(now time.Time, packets, lost int64, delay time.Duration) bool {
 	if now.Sub(w.start) < congestionGrace {
 		return false
 	}
-	w.samples = append(w.samples, lossSample{now, packets, lost})
+	w.samples = append(w.samples, lossSample{now, packets, lost, delay})
 	for len(w.samples) > 1 && now.Sub(w.samples[1].at) >= congestionWindow {
 		w.samples = w.samples[1:]
 	}
@@ -142,7 +144,26 @@ func (w *mediaWatch) congested(now time.Time, packets, lost int64) bool {
 	if got+missing < congestionMin {
 		return false
 	}
-	return float64(missing) > congestionLoss*float64(got+missing)
+	if float64(missing) > congestionLoss*float64(got+missing) {
+		return true
+	}
+	for _, sample := range w.samples {
+		if sample.delay < congestionDelay {
+			return false
+		}
+	}
+	return true
+}
+
+// queueLag reads the existing RTP timestamp/arrival estimator. Do not reuse a
+// stale estimate after the desktop stops producing video.
+func (l *mediaLeg) queueLag(now time.Time) time.Duration {
+	l.statsMu.Lock()
+	defer l.statsMu.Unlock()
+	if !l.rate.have || now.Sub(l.rate.sampleAt) > time.Second {
+		return 0
+	}
+	return time.Duration(max(l.rate.delay.value, 0) * float64(time.Second))
 }
 
 func newMediaWatch(now time.Time) *mediaWatch {
@@ -225,22 +246,36 @@ func (c *Client) watchMedia(m *mediaState, leg *mediaLeg) {
 		case <-m.done:
 			return
 		case now := <-t.C:
-			if w.congested(now, leg.packets.Load(), m.lost.Load()) {
-				if next := lowerBitrate(m.offer.maxBitrate); next > 0 && m.restarting.CompareAndSwap(false, true) {
-					c.trace("media video loses packets at %d bit/s", m.offer.maxBitrate)
-					go c.restartMedia(m, m.portAudio, m.portVideo, m.audioOn, next)
-					return
-				}
+			if c.media.Load() != m {
+				return
+			}
+			if w.congested(now, leg.packets.Load(), m.lost.Load(), leg.queueLag(now)) && c.reduceMediaBitrate(m, "network congestion") {
+				return
 			}
 			switch w.check(now, m.units.Load(), leg.packets.Load(), leg.rtcpIn.Load()) {
 			case mediaProbe:
 				leg.requestKeyframe()
 			case mediaFallback:
+				// A stream that receives video but cannot assemble a picture may
+				// still recover at a lower rate. A blocked UDP path cannot.
+				if leg.packets.Load() >= congestionMin && c.reduceMediaBitrate(m, "video stalled") {
+					return
+				}
 				go c.stopMedia(mediaFailure(m.units.Load(), leg.counts()), true)
 				return
 			}
 		}
 	}
+}
+
+func (c *Client) reduceMediaBitrate(m *mediaState, why string) bool {
+	next := lowerBitrate(m.offer.maxBitrate)
+	if next == 0 || c.media.Load() != m || !m.restarting.CompareAndSwap(false, true) {
+		return false
+	}
+	c.trace("media %s: reducing bitrate from %d to %d bit/s", why, m.offer.maxBitrate, next)
+	go c.restartMedia(m, m.portAudio, m.portVideo, m.audioOn, next)
+	return true
 }
 
 // watchNegotiation gives the server the media wait to name its ports; without

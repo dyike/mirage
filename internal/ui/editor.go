@@ -96,6 +96,9 @@ func (e *editor) Render(cx *el.Context) el.Element {
 		}
 		body.Child(e.group("Display", rows...))
 	}
+	if picker := e.tunnelPicker(); picker != nil {
+		body.Child(e.group("Network", picker))
+	}
 	body.Child(e.group("Keyboard", e.inputSwitch()))
 	body.Child(e.group("Organization", field("Group", "Optional, e.g. Home", &e.c.Group, false)))
 	body.Decorate(func(gtx core.C, draw func()) {

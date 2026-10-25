@@ -97,6 +97,9 @@ func (c *Client) checkPushPace(took time.Duration) error {
 	}
 	c.trace("pushed update took %v: requesting updates instead", took.Round(time.Millisecond))
 	c.pushing.Store(false)
+	if c.media.Load() == nil {
+		c.applyRFBEconomy()
+	}
 	inFlight := c.cfg.InFlight
 	if inFlight <= 0 {
 		inFlight = 4

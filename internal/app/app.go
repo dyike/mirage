@@ -63,7 +63,7 @@ func Run() {
 	if *rdpCheckUI {
 		prefillHost = ""
 	}
-	a := ui.New(ui.Options{Host: prefillHost, User: *user, Proto: *proto, RDPCert: *rdpCert, Connect: *connect, Password: os.Getenv("MIRAGE_PASSWORD"), KeyboardCapture: keyboardCapture.setActive, Appearance: setAppearance, SystemBars: setSystemBars, SoftwareKeyboard: setSoftwareKeyboard, Haptic: haptic}, store.Open(), credentials.New())
+	a := ui.New(ui.Options{Host: prefillHost, User: *user, Proto: *proto, RDPCert: *rdpCert, Connect: *connect, Password: os.Getenv("MIRAGE_PASSWORD"), KeyboardCapture: keyboardCapture.setActive, Appearance: setAppearance, SystemBars: setSystemBars, SoftwareKeyboard: setSoftwareKeyboard, Haptic: haptic, ScanQR: scanQR}, store.Open(), credentials.New())
 	a.Start()
 	window.Open(window.Options{
 		Title:   "Mirage",

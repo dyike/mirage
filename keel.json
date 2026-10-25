@@ -27,7 +27,8 @@
         "_rfb._tcp",
         "_rdp._tcp"
       ],
-      "NSLocalNetworkUsageDescription": "Mirage connects to computers on your local network so you can view and control their desktops."
+      "NSLocalNetworkUsageDescription": "Mirage connects to computers on your local network so you can view and control their desktops.",
+      "NSCameraUsageDescription": "Mirage uses the camera to scan WireGuard configuration QR codes."
     }
   },
   "android": {

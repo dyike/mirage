@@ -22,6 +22,8 @@ type library struct {
 	section string // "all", "recent", or "group:<name>"
 	query   string
 	menuFor string // connection whose card menu is open
+	// tunnelMenu shows the default WireGuard tunnel's quick switch.
+	tunnelMenu bool
 }
 
 func (l *library) Render(cx *el.Context) el.Element {
@@ -158,6 +160,9 @@ func (l *library) main(cx *el.Context, conns []connection.Profile, width float32
 	}
 	body := el.Div().ID("library-content").Name("Connection list").H(el.Dp(0)).Grow().ScrollY().Px(padding).Pb(24).Gap(22)
 	actions := el.Div().Row().Gap(12)
+	if sw := l.tunnelSwitch(cx, width < 700); sw != nil {
+		actions.Child(sw)
+	}
 	if width >= 700 {
 		actions.Child(l.viewPicker(cx))
 	}

@@ -19,7 +19,7 @@ import (
 // The socket binds the same port number the server named, as Apple's
 // viewer does, and connects to it.
 type mediaLeg struct {
-	conn *net.UDPConn
+	conn net.Conn
 	rx   *srtp.Context // server to viewer
 	tx   *srtp.Context // viewer to server (RTCP); txMu
 	txMu sync.Mutex
@@ -45,7 +45,7 @@ func newSRTP(key []byte) (*srtp.Context, error) {
 	return srtp.CreateContext(key[:32], key[32:46], srtp.ProtectionProfileAes256CmHmacSha1_80)
 }
 
-func openMediaLeg(local, remote netip.Addr, port uint16, rxKey, txKey []byte, ssrc uint32) (*mediaLeg, error) {
+func openMediaLeg(dialer Dialer, local, remote netip.Addr, port uint16, rxKey, txKey []byte, ssrc uint32) (*mediaLeg, error) {
 	rx, err := newSRTP(rxKey)
 	if err != nil {
 		return nil, err
@@ -54,8 +54,31 @@ func openMediaLeg(local, remote netip.Addr, port uint16, rxKey, txKey []byte, ss
 	if err != nil {
 		return nil, err
 	}
+	if dialer == nil {
+		dialer = systemDialer{}
+	}
+	conn, err := dialer.DialUDP(netip.AddrPortFrom(local, port), netip.AddrPortFrom(remote, port))
+	if err != nil {
+		return nil, err
+	}
+	if b, ok := conn.(interface{ SetReadBuffer(int) error }); ok {
+		b.SetReadBuffer(4 << 20)
+	}
+	return &mediaLeg{conn: conn, rx: rx, tx: tx, ssrc: ssrc}, nil
+}
+
+// systemDialer uses the system's network.
+type systemDialer struct{}
+
+func (systemDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	var d net.Dialer
+	return d.DialContext(ctx, network, address)
+}
+
+// DialUDP binds with the port reusable (see reuseMediaPort).
+func (systemDialer) DialUDP(local, remote netip.AddrPort) (net.Conn, error) {
 	d := net.Dialer{
-		LocalAddr: net.UDPAddrFromAddrPort(netip.AddrPortFrom(local, port)),
+		LocalAddr: net.UDPAddrFromAddrPort(local),
 		Control: func(_, _ string, raw syscall.RawConn) error {
 			var serr error
 			err := raw.Control(func(fd uintptr) {
@@ -67,13 +90,7 @@ func openMediaLeg(local, remote netip.Addr, port uint16, rxKey, txKey []byte, ss
 			return serr
 		},
 	}
-	c, err := d.DialContext(context.Background(), "udp", netip.AddrPortFrom(remote, port).String())
-	if err != nil {
-		return nil, err
-	}
-	conn := c.(*net.UDPConn)
-	conn.SetReadBuffer(4 << 20)
-	return &mediaLeg{conn: conn, rx: rx, tx: tx, ssrc: ssrc}, nil
+	return d.DialContext(context.Background(), "udp", remote.String())
 }
 
 // sendRTCP protects and sends one compound RTCP packet.

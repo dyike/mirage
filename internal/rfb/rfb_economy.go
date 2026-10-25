@@ -17,11 +17,20 @@ type rfbEconomy struct {
 // economizeRFB applies the economy once, for a session showing RFB
 // pictures off the local network.
 func (c *Client) economizeRFB() {
-	if !c.apple || c.onLocalNetwork() || c.economy.on.Swap(true) {
+	if !c.apple || c.onLocalNetwork() {
+		return
+	}
+	c.applyRFBEconomy()
+}
+
+// applyRFBEconomy also handles slow links that address-based detection called
+// local, such as a forwarded connection or a VPN with an on-link route.
+func (c *Client) applyRFBEconomy() {
+	if !c.apple || c.economy.on.Swap(true) {
 		return
 	}
 	if c.cfg.AppleScale == 0 {
-		c.trace("server off the local network: half scale")
+		c.trace("slow or remote RFB link: half scale")
 		if err := c.appleScale(0.5); err != nil {
 			return
 		}

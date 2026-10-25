@@ -14,17 +14,19 @@ import (
 	"golang.org/x/image/draw"
 
 	"github.com/dyike/mirage/internal/connection"
+	"github.com/dyike/mirage/internal/tunnel"
 )
 
 // store keeps the saved connections in connections.json under the user's
 // config directory (the app's sandbox on iOS), and a small JPEG of each
 // connection's last picture beside it.
 type Store struct {
-	mu    sync.Mutex
-	dir   string
-	conns []connection.Profile
-	thumb map[string]image.Image // decoded thumbnails, by connection ID
-	prefs Preferences
+	mu      sync.Mutex
+	dir     string
+	conns   []connection.Profile
+	thumb   map[string]image.Image // decoded thumbnails, by connection ID
+	prefs   Preferences
+	tunnels []tunnel.Config // without their keys; see tunnels.go
 }
 
 type Preferences struct {
@@ -34,6 +36,9 @@ type Preferences struct {
 	Clipboard        bool   `json:"clipboard"`
 	SidebarCollapsed bool   `json:"sidebar_collapsed,omitempty"`
 	KeyBarPinned     bool   `json:"key_bar_pinned,omitempty"`
+	// DefaultTunnel is the WireGuard configuration connections use unless
+	// they choose otherwise; empty for none.
+	DefaultTunnel string `json:"default_tunnel,omitempty"`
 }
 
 func Open() *Store {
@@ -51,6 +56,9 @@ func OpenAt(dir string) *Store {
 	}
 	if data, err := os.ReadFile(filepath.Join(s.dir, "preferences.json")); err == nil {
 		json.Unmarshal(data, &s.prefs)
+	}
+	if data, err := os.ReadFile(filepath.Join(s.dir, "tunnels.json")); err == nil {
+		json.Unmarshal(data, &s.tunnels)
 	}
 	return s
 }

@@ -56,6 +56,8 @@ func TestSettingsControlsHaveNoFocusOutline(t *testing.T) {
 		t.Fatal("removing the switch ring disabled keyboard activation")
 	}
 	next()
+	check("Paste Configuration", theme.Subtle)
+	next()
 	check("Cancel", theme.Subtle)
 	next()
 	check("Save", theme.Primary)

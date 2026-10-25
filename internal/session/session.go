@@ -12,6 +12,7 @@ import (
 	"github.com/dyike/mirage/internal/frame"
 	"github.com/dyike/mirage/internal/rdp"
 	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/internal/tunnel"
 	"github.com/dyike/mirage/internal/video"
 )
 
@@ -33,6 +34,9 @@ type Callbacks struct {
 	// the protocol default.
 	DisplaySize  image.Point
 	DisplayScale float32
+	// Tunnel, when set, carries the session instead of the system's
+	// network. The caller keeps it running until the session ends.
+	Tunnel *tunnel.Tunnel
 }
 
 type Client struct {
@@ -112,6 +116,14 @@ func sessionConfig(profile connection.Profile, password string, callbacks Callba
 	}
 	if profile.Proto == connection.ProtocolMac {
 		config.Username = profile.User
+	}
+	if callbacks.Tunnel != nil {
+		config.Dialer = callbacks.Tunnel
+		// The tunnel's interface is not a local network, whatever the
+		// server's address looks like.
+		if config.Network == "" {
+			config.Network = rfb.NetworkRemote
+		}
 	}
 	if config.MediaStream {
 		// Choose the video negotiation mode independently of bandwidth:

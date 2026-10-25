@@ -127,14 +127,14 @@ func TestMediaWatchCongestion(t *testing.T) {
 		if d >= 2*time.Second {
 			lost += 5 // 5%: tolerable
 		}
-		if w.congested(start.Add(d), packets, lost) {
+		if w.congested(start.Add(d), packets, lost, 0) {
 			t.Fatalf("congested at %v with 5%% loss", d)
 		}
 	}
 	for d := 5500 * time.Millisecond; d <= 8*time.Second; d += 500 * time.Millisecond {
 		packets += 70
 		lost += 30
-		if w.congested(start.Add(d), packets, lost) {
+		if w.congested(start.Add(d), packets, lost, 0) {
 			return
 		}
 	}
@@ -149,8 +149,63 @@ func TestLowerBitrate(t *testing.T) {
 	if len(steps) != len(remoteBitrates) || steps[len(steps)-1] != 600_000 {
 		t.Fatalf("ladder %v", steps)
 	}
-	if lowerBitrate(0) != 0 {
-		t.Fatal("an uncapped (local) stream stepped down")
+	if lowerBitrate(0) != remoteBitrates[0] {
+		t.Fatal("an uncapped stream cannot back off on congestion")
+	}
+}
+
+func TestMediaWatchQueueCongestionWithoutLoss(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		lag  func(time.Duration) time.Duration
+		pps  int64
+		want bool
+	}{
+		{"sustained queue", func(time.Duration) time.Duration { return 300 * time.Millisecond }, 100, true},
+		{"short burst", func(d time.Duration) time.Duration {
+			if d == 2*time.Second {
+				return time.Second
+			}
+			return 0
+		}, 100, false},
+		{"healthy link", func(time.Duration) time.Duration { return 20 * time.Millisecond }, 100, false},
+		{"idle desktop", func(time.Duration) time.Duration { return time.Second }, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			start := time.Now()
+			w := newMediaWatch(start)
+			got := false
+			for d := time.Duration(0); d <= 5*time.Second; d += 500 * time.Millisecond {
+				if w.congested(start.Add(d), int64(d/time.Millisecond)*tc.pps/1000, 0, tc.lag(d)) {
+					got = true
+					break
+				}
+			}
+			if got != tc.want {
+				t.Fatalf("congested=%v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestMediaQueueLagExpiresAndTracksRTPDelay(t *testing.T) {
+	start := time.Now()
+	l := &mediaLeg{}
+	if got := l.queueLag(start); got != 0 {
+		t.Fatalf("no packets yet: delay %v", got)
+	}
+	l.rate.epoch = start
+	for i := range 201 {
+		// The sender produces a frame every 20 ms, but a bottleneck delivers
+		// them every 25 ms. No packet is lost while the queue keeps growing.
+		l.rate.record(uint16(i), uint32(i*videoClock/50), start.Add(time.Duration(i)*25*time.Millisecond))
+	}
+	now := start.Add(5 * time.Second)
+	if got := l.queueLag(now); got < congestionDelay {
+		t.Fatalf("queue growth was missed: delay %v", got)
+	}
+	if got := l.queueLag(now.Add(2 * time.Second)); got != 0 {
+		t.Fatalf("idle desktop kept a stale delay: %v", got)
 	}
 }
 
@@ -431,6 +486,78 @@ func readOffer(t *testing.T, server net.Conn) []byte {
 		t.Fatal(err)
 	}
 	return append(head, body...)
+}
+
+func TestMediaWatchReducesBitrateBeforeRFBFallback(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		cap, want uint64
+		loss      int64
+		delay     float64
+		pictures  bool
+	}{
+		{"uncapped queued VPN", 0, 3_000_000, 0, 0.3, true},
+		{"uncapped lossy link", 0, 3_000_000, 30, 0, true},
+		{"no first picture", 1_800_000, 1_000_000, 0, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			shortMediaTimes(t)
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ln.Close()
+			conn, err := net.Dial("tcp", ln.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			server, err := ln.Accept()
+			if err != nil {
+				conn.Close()
+				t.Fatal(err)
+			}
+			defer server.Close()
+			c := &Client{conn: conn, cfg: Config{NoAudio: true, Network: NetworkLocal}}
+			defer c.Close()
+			m := &mediaState{offer: newMediaOffer(negotiatorNearby, []int{payloadHEVC}, true), portVideo: freeUDPPort(t)}
+			m.offer.maxBitrate = tc.cap
+			c.media.Store(m)
+			if err := c.openVideo(m); err != nil {
+				t.Fatal(err)
+			}
+			stop, exited := make(chan struct{}), make(chan struct{})
+			go func() {
+				defer close(exited)
+				tick := time.NewTicker(20 * time.Millisecond)
+				defer tick.Stop()
+				for {
+					select {
+					case <-stop:
+						return
+					case now := <-tick.C:
+						m.video.packets.Add(100)
+						m.lost.Add(tc.loss)
+						if tc.pictures {
+							m.units.Add(1)
+						}
+						m.video.statsMu.Lock()
+						m.video.rate.have, m.video.rate.sampleAt = true, now
+						m.video.rate.delay.value = tc.delay
+						m.video.statsMu.Unlock()
+					}
+				}
+			}()
+			defer func() { close(stop); <-exited }()
+			readOffer(t, server) // A new video offer, rather than RFB SetEncodings.
+			next := c.media.Load()
+			if next == nil || next == m || next.offer.maxBitrate != tc.want || next.offer.mode != negotiatorRemoteDesktop {
+				t.Fatalf("stream did not switch to a capped RemoteDesktop offer: %+v", next)
+			}
+			if d := c.MediaDiagnostics(); d.MaxBitrate != tc.want || d.Fallback != "" {
+				t.Fatalf("diagnostics did not reflect the reduced video rate: %+v", d)
+			}
+		})
+	}
 }
 
 // After a display change macOS names its ports again and waits for a new

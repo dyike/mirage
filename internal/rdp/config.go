@@ -4,6 +4,7 @@ import (
 	"context"
 	"image"
 	"io"
+	"net"
 	"sync"
 
 	"github.com/dyike/mirage/internal/frame"
@@ -43,6 +44,9 @@ type Config struct {
 	Audio            bool
 	OnAudio          func(sampleRate, channels int, pcm []byte)
 	MaxPendingFrames int
+	// Dial, when set, opens the TCP connection instead of the system's
+	// network, e.g. through a WireGuard tunnel.
+	Dial func(ctx context.Context, network, address string) (net.Conn, error)
 
 	// Reserved for a future RDP-aware trace/replay format. Dial rejects
 	// non-nil writers rather than silently ignoring content recording.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"image"
+	"net"
 	"os"
 	"strings"
 	"sync"
@@ -39,7 +40,11 @@ func rdpConfig(p connection.Profile, password string, cb Callbacks) (rdp.Config,
 		}
 	}
 	size, scale := rdpDesktop(cb.DisplaySize, cb.DisplayScale, p.RDPScalePercent())
-	return rdp.Config{Username: user, Domain: domain, Password: password, DesktopSize: size, DesktopScale: scale, AVC: p.Quality != connection.QualityClear, CertFingerprint: p.RDPCert, OnCertificate: cb.OnCertificate,
+	var dial func(context.Context, string, string) (net.Conn, error)
+	if cb.Tunnel != nil {
+		dial = cb.Tunnel.DialContext
+	}
+	return rdp.Config{Dial: dial, Username: user, Domain: domain, Password: password, DesktopSize: size, DesktopScale: scale, AVC: p.Quality != connection.QualityClear, CertFingerprint: p.RDPCert, OnCertificate: cb.OnCertificate,
 		ConnectionDiagnostics: os.Getenv("MIRAGE_CONNECTION_DIAGNOSTICS") == "1",
 		FramebufferLock:       cb.FramebufferLock, OnPixels: cb.OnPixels, OnUpdate: cb.OnUpdate, OnSnapshot: cb.OnSnapshot, OnVideoFrame: cb.OnVideoFrame, OnResize: cb.OnResize, OnCursor: cb.OnCursor,
 		Clipboard: p.Clip, OnCutText: cb.OnCutText,

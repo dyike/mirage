@@ -121,7 +121,7 @@ func CurrentOutput() OutputStatus {
 			ports = append(ports, str(port.Send(sel("portType"))))
 		}
 		status = OutputStatus{Available: true, Category: str(session.Send(sel("category"))), Mode: str(session.Send(sel("mode"))),
-			Route: strings.Join(ports, ", "), Volume: objc.Send[float32](session, sel("outputVolume"))}
+			Route: strings.Join(ports, ", "), Volume: objc.Send[float32](session, sel("outputVolume")), VolumeKnown: true}
 		return nil
 	})
 	if err != nil {

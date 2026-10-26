@@ -143,6 +143,12 @@ func (s *sessionView) connectionInfo(cx *el.Context, bar toolbarBox) el.Element 
 			card.Child(el.Div().Name("RDP audio status").Child(row("Audio", rdpAudioDescription(sound))))
 		}
 	}
+	if s.conn.Proto == connection.ProtocolMac {
+		card.Child(el.Div().Name("Mac audio status").Child(row("Audio", macAudioDescription(s.media))))
+		if s.media.Output.Available {
+			card.Child(row("Audio output", audioOutputDescription(s.media.Output)))
+		}
+	}
 	if s.conn.Host != "" {
 		card.Child(row("Computer", s.conn.Host))
 	}
@@ -172,6 +178,10 @@ func (s *sessionView) connectionInfo(cx *el.Context, bar toolbarBox) el.Element 
 		if s.media.Video.Name != "" {
 			card.Child(row("Decoder", s.media.Video.Name))
 		}
+		if v := s.media.Video.Conversion; v != "" {
+			card.Child(row("Conversion", v))
+			card.Child(row("Frame output", fmt.Sprintf("%.1f ms", s.media.Video.OutputTimeMS)))
+		}
 	}
 	if os.Getenv("MIRAGE_DIAGNOSTICS") == "1" {
 		rdpStats := false
@@ -198,7 +208,7 @@ func (s *sessionView) connectionInfo(cx *el.Context, bar toolbarBox) el.Element 
 				row("Audio queue", fmt.Sprintf("start=%v, running=%v (known=%v)", d.Playback.StartRequested, d.Playback.Running, d.Playback.RunningKnown)),
 			)
 			if d.Output.Available {
-				card.Child(row("Audio output / volume", fmt.Sprintf("%s / %.0f%%", d.Output.Route, d.Output.Volume*100)), row("Audio session", d.Output.Category+" / "+d.Output.Mode))
+				card.Child(row("Audio output", audioOutputDescription(d.Output)), row("Audio session", d.Output.Category+" / "+d.Output.Mode))
 			}
 			for _, err := range []string{d.Video.Error, d.VideoError, d.AudioError, d.Playback.Error, d.Output.Error} {
 				if err != "" {

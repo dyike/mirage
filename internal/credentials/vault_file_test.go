@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -50,7 +51,8 @@ func TestEncryptedVaultPersistenceAndAccountIsolation(t *testing.T) {
 	if bytes.Contains(data, []byte(password)) {
 		t.Fatal("password stored as plaintext")
 	}
-	if stat, err := os.Stat(path); err != nil || stat.Mode().Perm() != 0o600 {
+	// Windows reports synthesized POSIX bits; access is controlled by ACLs.
+	if stat, err := os.Stat(path); err != nil || runtime.GOOS != "windows" && stat.Mode().Perm() != 0o600 {
 		t.Fatal("password file is not private")
 	}
 	reopened := &encryptedVault{directory: v.directory, crypt: v.crypt}

@@ -1,4 +1,4 @@
-//go:build !(darwin && arm64) && !(android && cgo)
+//go:build !(darwin && arm64) && !(android && cgo) && !(windows && (amd64 || arm64))
 
 package video
 

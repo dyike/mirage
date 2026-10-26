@@ -9,6 +9,7 @@ import (
 	"github.com/dyike/keel/gio/io/key"
 	"github.com/dyike/keel/gio/io/semantic"
 	"github.com/dyike/keel/ui/el"
+	"github.com/dyike/keel/ui/kit"
 
 	"github.com/dyike/mirage/internal/connection"
 )
@@ -139,5 +140,40 @@ func TestPasswordSubmitUsesLatestEdit(t *testing.T) {
 				t.Fatal("submitting did not close the password prompt")
 			}
 		})
+	}
+}
+
+func TestPasswordPromptRemembersOnlyWhenSelected(t *testing.T) {
+	a := testApp(t)
+	c, err := a.store.Put(connection.Profile{Host: "unused.local", Proto: connection.ProtocolMac})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &prompt{a: a, c: c, password: "synthetic-secret", remember: kit.Switch("Remember password", false)}
+	if err := p.savePassword(); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := a.vault.Get(c.ID); got != "" {
+		t.Fatal("password saved without opting in")
+	}
+	p.remember.SetValue(true)
+	if err := p.savePassword(); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := a.vault.Get(c.ID); got != p.password {
+		t.Fatal("selected password not saved")
+	}
+	if got, ok := a.store.Get(c.ID); !ok || !got.Remember {
+		t.Fatal("remember choice did not persist")
+	}
+	p.remember.SetValue(false)
+	if err := p.savePassword(); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := a.vault.Get(c.ID); got != "" {
+		t.Fatal("unselected password was retained")
+	}
+	if got, _ := a.store.Get(c.ID); got.Remember {
+		t.Fatal("forget choice did not persist")
 	}
 }

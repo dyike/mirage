@@ -1,5 +1,6 @@
 // Package video decodes H.264 and HEVC access units with the platform's
-// hardware decoder (VideoToolbox on Apple devices, MediaCodec on Android), for macOS Screen
+// hardware decoder (VideoToolbox on Apple devices, MediaCodec on Android,
+// Media Foundation/D3D11 on Windows), for macOS Screen
 // Sharing's high-performance mode and RDP's H.264 graphics.
 package video
 
@@ -52,6 +53,8 @@ type DecoderStatus struct {
 	HardwareKnown bool
 	Hardware      bool
 	Error         string
+	Conversion    string  `json:",omitempty"`
+	OutputTimeMS  float64 `json:",omitempty"`
 }
 
 // NALType returns the type of a NAL unit (without start code).

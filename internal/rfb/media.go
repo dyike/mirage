@@ -303,6 +303,7 @@ func (c *Client) openAudio(m *mediaState, local, remote netip.Addr) (chan struct
 	m.player.Store(player)
 	c.updateMediaDiagnostics(func(d *MediaDiagnostics) { d.AudioState = "Waiting for packets" })
 	var seen int
+	var audioFailed bool
 	leg.onPacket = func(h *rtp.Header, p []byte) {
 		if h.PayloadType != payloadAudio {
 			return
@@ -324,7 +325,11 @@ func (c *Client) openAudio(m *mediaState, local, remote netip.Addr) (chan struct
 		}
 		if player != nil {
 			if err := player.Push(p); err != nil {
+				audioFailed = true
 				c.updateMediaDiagnostics(func(d *MediaDiagnostics) { d.AudioError = err.Error() })
+			} else if audioFailed {
+				audioFailed = false
+				c.updateMediaDiagnostics(func(d *MediaDiagnostics) { d.AudioError = "" })
 			}
 		}
 	}

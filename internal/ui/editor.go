@@ -312,9 +312,42 @@ type prompt struct {
 	password string
 	focused  bool
 	err      string
+	remember *kit.SwitchView
+}
+
+func (p *prompt) savePassword() error {
+	if p.a.vault == nil || p.c.ID == "" {
+		return nil
+	}
+	remember := p.c.Remember
+	if p.remember != nil {
+		remember = p.remember.Value()
+	}
+	if remember {
+		if err := p.a.vault.Set(p.c.ID, p.password); err != nil {
+			return err
+		}
+	} else if p.c.Remember {
+		if err := p.a.vault.Delete(p.c.ID); err != nil {
+			return err
+		}
+	}
+	if remember != p.c.Remember {
+		c := p.c
+		c.Remember = remember
+		saved, err := p.a.store.Put(c)
+		if err != nil {
+			return err
+		}
+		p.c = saved
+	}
+	return nil
 }
 
 func (p *prompt) Render(cx *el.Context) el.Element {
+	if p.remember == nil && p.a.vault != nil && p.c.ID != "" {
+		p.remember = kit.Switch("Remember password", p.c.Remember).Color(colOnline).FocusRing(false)
+	}
 	if !p.focused {
 		cx.Focus("pw")
 		p.focused = true
@@ -323,11 +356,9 @@ func (p *prompt) Render(cx *el.Context) el.Element {
 		if p.a.prompt != p {
 			return
 		}
-		if p.c.Remember && p.a.vault != nil {
-			if err := p.a.vault.Set(p.c.ID, p.password); err != nil {
-				p.err = err.Error()
-				return
-			}
+		if err := p.savePassword(); err != nil {
+			p.err = err.Error()
+			return
 		}
 		p.a.prompt = nil
 		p.a.dial(p.c, p.password)
@@ -348,6 +379,9 @@ func (p *prompt) Render(cx *el.Context) el.Element {
 				Bind(&p.password).OnSubmit(func(password string) { p.password = password; go1() }),
 		),
 	)
+	if p.remember != nil {
+		form.Child(p.remember.Render(cx))
+	}
 	if p.err != "" {
 		form.Child(el.Text(p.err).TextSize(13).TextColor(theme.RGB(0xB3261E)))
 	}

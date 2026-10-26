@@ -20,6 +20,9 @@ func TestIOSHardwareKeyNames(t *testing.T) {
 		{0x3a, "", key.NameF1},
 		{0x43, "", key.NameF10},
 		{0x45, "", key.NameF12},
+		{0x68, "", "F13"},
+		{0x73, "", "F24"},
+		{0x39, "", "CapsLock"},
 		{0xe3, "", key.NameCommand},
 	}
 	for _, test := range tests {
@@ -28,7 +31,7 @@ func TestIOSHardwareKeyNames(t *testing.T) {
 			t.Errorf("usage %#x characters %q: got %q, %v; want %q", test.usage, test.chars, got, ok, test.want)
 		}
 	}
-	if got, ok := iosHardwareKeyName(0x39, ""); ok || got != "" {
+	if got, ok := iosHardwareKeyName(0xffff, ""); ok || got != "" {
 		t.Fatalf("unsupported key became %q, %v", got, ok)
 	}
 }

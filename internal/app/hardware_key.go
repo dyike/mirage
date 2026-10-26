@@ -14,6 +14,7 @@ var iosNamedHardwareKeys = map[uint32]key.Name{
 	0x2a: key.NameDeleteBackward,
 	0x2b: key.NameTab,
 	0x2c: key.NameSpace,
+	0x39: "CapsLock",
 	0x49: "Insert",
 	0x4a: key.NameHome,
 	0x4b: key.NamePageUp,
@@ -40,6 +41,9 @@ var iosNamedHardwareKeys = map[uint32]key.Name{
 func iosHardwareKeyName(usage uint32, characters string) (key.Name, bool) {
 	if usage >= 0x3a && usage <= 0x45 { // F1 ... F12
 		return key.Name("F" + strconv.Itoa(int(usage-0x3a+1))), true
+	}
+	if usage >= 0x68 && usage <= 0x73 { // F13 ... F24
+		return key.Name("F" + strconv.Itoa(int(usage-0x68+13))), true
 	}
 	if name, ok := iosNamedHardwareKeys[usage]; ok {
 		return name, true

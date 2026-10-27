@@ -49,10 +49,13 @@ type screen struct {
 	gen                  int                // bumped on resize, guarded by mu
 	posted               bool               // a drain is queued, guarded by mu
 	frames               int                // updates committed, guarded by mu
-	sourceTime           time.Time          // source timestamp of the latest committed picture; mu
+	sourceTime           frame.Timing       // source timestamp of the latest committed picture; mu
 	drawnFrame           int                // latest committed picture included in a draw; mu
 	drawnFrames          int                // distinct pictures drawn, excluding coalesced drops; mu
-	frameClockUnverified bool               // remote timestamp has no verified local clock mapping; mu
+	frameDelay           time.Duration
+	frameClockError      time.Duration
+	frameDelayKnown      bool
+	frameClockUnverified bool // remote timestamp has no verified local clock mapping; mu
 	lastVideo            bool
 	final                *image.RGBA // detached final framebuffer used for thumbnails
 	ready                bool        // latest mode/tiles prepared; guarded by mu
@@ -177,7 +180,7 @@ func (s *screen) videoFrame(f video.Frame) {
 	s.lastVideo = true
 	s.ready = false
 	s.frames++
-	s.sourceTime = f.SourceTime
+	s.sourceTime = f.Timing
 	post := !s.vidPosted
 	s.vidPosted = true
 	s.mu.Unlock()
@@ -252,7 +255,7 @@ func (s *screen) commit(fb *frame.Framebuffer, _ []image.Rectangle) {
 		s.gen++
 	}
 	s.frames++
-	s.sourceTime = fb.SourceTime
+	s.sourceTime = fb.Timing
 	if !s.posted {
 		s.posted = true
 		core.Update(s.drain)
@@ -393,7 +396,7 @@ func (s *screen) Layout(gtx core.C) core.D {
 	present, seq := s.presentationForDraw(gtx.Source.Enabled())
 	frameID, sourceTime := s.frameForDraw(gtx.Source.Enabled())
 	if s.draw(gtx) {
-		s.recordFrameDraw(frameID, sourceTime)
+		s.recordFrameDraw(frameID, sourceTime, time.Now())
 		if present != nil {
 			present.FramesPresented(seq)
 		}

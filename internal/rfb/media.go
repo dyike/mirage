@@ -12,6 +12,7 @@ import (
 	"github.com/pion/rtp"
 
 	"github.com/dyike/mirage/internal/audio"
+	"github.com/dyike/mirage/internal/frame"
 	"github.com/dyike/mirage/internal/video"
 )
 
@@ -138,6 +139,7 @@ func (c *Client) openVideo(m *mediaState) error {
 		return err
 	}
 	m.video, m.done, m.exited = leg, make(chan struct{}), make(chan struct{})
+	leg.measureClock = true
 	leg.received = &c.mediaReceived
 	c.updateMediaDiagnostics(func(d *MediaDiagnostics) { d.State = "Receiving video" })
 	var (
@@ -196,9 +198,9 @@ func (c *Client) openVideo(m *mediaState) error {
 		}
 		var err error
 		if timed, ok := any(dec).(interface {
-			DecodeAt([][]byte, time.Time) error
+			DecodeTimed([][]byte, frame.Timing) error
 		}); ok {
-			err = timed.DecodeAt(au, leg.sourceTime(h.SSRC, h.Timestamp, time.Now()))
+			err = timed.DecodeTimed(au, leg.sourceTime(h.SSRC, h.Timestamp, time.Now()))
 		} else {
 			err = dec.Decode(au)
 		}

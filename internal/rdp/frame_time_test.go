@@ -28,7 +28,7 @@ func TestFrameSourceTimeDecodesUTCAcrossMidnight(t *testing.T) {
 func TestGraphicsPreservesSourceTimeOnTheMatchingPicture(t *testing.T) {
 	var shown []time.Time
 	g := newGFXEngine(Config{OnUpdate: func(fb *frame.Framebuffer, _ []image.Rectangle) {
-		shown = append(shown, fb.SourceTime)
+		shown = append(shown, fb.Timing.Source)
 	}}, nil)
 	defer g.close()
 	dispatchOK(t, g, gfxConfirm(), gfxReset(1, 1), gfxCreate(1, 1, 1), gfxMap(1, 0, 0))

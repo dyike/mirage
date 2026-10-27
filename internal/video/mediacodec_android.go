@@ -18,6 +18,8 @@ import (
 	"sync"
 	"time"
 	"unsafe"
+
+	"github.com/dyike/mirage/internal/frame"
 )
 
 var ErrNoParameterSets = errors.New("video: no parameter sets yet")
@@ -33,7 +35,7 @@ type Decoder struct {
 	stop, exited chan struct{}
 	pts          uint64
 	timing       frameTimes
-	sourceTime   time.Time
+	sourceTime   frame.Timing
 	mu           sync.Mutex
 	status       DecoderStatus
 }
@@ -104,8 +106,12 @@ func (d *Decoder) Decode(nals [][]byte) error {
 }
 
 func (d *Decoder) DecodeAt(nals [][]byte, at time.Time) error {
-	d.sourceTime = at
-	defer func() { d.sourceTime = time.Time{} }()
+	return d.DecodeTimed(nals, frame.Timing{Source: at})
+}
+
+func (d *Decoder) DecodeTimed(nals [][]byte, timing frame.Timing) error {
+	d.sourceTime = timing
+	defer func() { d.sourceTime = frame.Timing{} }()
 	return d.Decode(nals)
 }
 
@@ -205,7 +211,7 @@ func (d *Decoder) output() {
 			d.status.ConversionTimeMS = float64(picture.conversion_ms)
 			d.mu.Unlock()
 			w, h := int(picture.width), int(picture.height)
-			d.onFrame(Frame{W: w, H: h, Stride: w * 4, Pix: unsafe.Slice((*byte)(unsafe.Pointer(picture.pixels)), w*h*4), SourceTime: d.timing.take(uint64(picture.timestamp_ns) / 1000)})
+			d.onFrame(Frame{W: w, H: h, Stride: w * 4, Pix: unsafe.Slice((*byte)(unsafe.Pointer(picture.pixels)), w*h*4), Timing: d.timing.take(uint64(picture.timestamp_ns) / 1000)})
 		} else {
 			// Surface delivery is asynchronous. Poll for the final image even
 			// when no subsequent input arrives, without spinning on an idle screen.

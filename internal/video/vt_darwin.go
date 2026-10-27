@@ -13,6 +13,8 @@ import (
 	"unsafe"
 
 	"github.com/ebitengine/purego"
+
+	"github.com/dyike/mirage/internal/frame"
 )
 
 // VideoToolbox through purego, without cgo, as keel does for AppKit.
@@ -152,7 +154,7 @@ type Decoder struct {
 	unit       accessUnit // reusable parameter-set list and length-prefixed sample
 	timing     frameTimes
 	frameID    uint64
-	sourceTime time.Time
+	sourceTime frame.Timing
 	// Native output arguments live with the decoder so passing their
 	// addresses through purego does not allocate Go objects for every frame.
 	block, sample uintptr
@@ -303,8 +305,12 @@ func (d *Decoder) Decode(nals [][]byte) error {
 }
 
 func (d *Decoder) DecodeAt(nals [][]byte, at time.Time) error {
-	d.sourceTime = at
-	defer func() { d.sourceTime = time.Time{} }()
+	return d.DecodeTimed(nals, frame.Timing{Source: at})
+}
+
+func (d *Decoder) DecodeTimed(nals [][]byte, timing frame.Timing) error {
+	d.sourceTime = timing
+	defer func() { d.sourceTime = frame.Timing{} }()
 	return d.Decode(nals)
 }
 
@@ -419,7 +425,7 @@ func decoded(refcon, frameID uintptr, status, _ uint32, img, _, _ uintptr) {
 		}
 		return
 	}
-	f := Frame{W: int(vt.width(img)), H: int(vt.height(img)), Stride: int(vt.rowBytes(img)), Buffer: img, Surface: vt.surface(img), SourceTime: sourceTime}
+	f := Frame{W: int(vt.width(img)), H: int(vt.height(img)), Stride: int(vt.rowBytes(img)), Buffer: img, Surface: vt.surface(img), Timing: sourceTime}
 	if f.W == 0 || f.H == 0 {
 		return
 	}

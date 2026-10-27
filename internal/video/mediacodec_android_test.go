@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dyike/mirage/internal/frame"
 	"github.com/dyike/mirage/internal/video/internal/devicetest"
 )
 
@@ -126,12 +127,12 @@ func TestMediaCodecDevice(t *testing.T) {
 			type sample struct {
 				w, h   int
 				pixel  [4]byte
-				source time.Time
+				source frame.Timing
 			}
 			frames := make(chan sample, 16)
 			d, err := NewDecoder(codec, func(f Frame) {
 				offset := (f.H/2)*f.Stride + (f.W/2)*4
-				frames <- sample{f.W, f.H, [4]byte(f.Pix[offset : offset+4]), f.SourceTime}
+				frames <- sample{f.W, f.H, [4]byte(f.Pix[offset : offset+4]), f.Timing}
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -142,8 +143,8 @@ func TestMediaCodecDevice(t *testing.T) {
 				t.Helper()
 				units := accessUnits(codec, SplitAnnexB(stream))
 				for _, au := range units {
-					sourceTime := time.Now().Add(-100 * time.Millisecond)
-					if err := d.DecodeAt(au, sourceTime); err != nil {
+					sourceTime := frame.Timing{Source: time.Now().Add(-100 * time.Millisecond), ClockSynced: true, ClockError: 2 * time.Millisecond}
+					if err := d.DecodeTimed(au, sourceTime); err != nil {
 						t.Fatal(err)
 					}
 					// Submit separately: a burst may intentionally coalesce

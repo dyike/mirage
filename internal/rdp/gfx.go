@@ -472,7 +472,7 @@ func (g *gfxEngine) compose() (bool, error) {
 		g.releaseOutputVideo()
 		g.outputVideo = f
 		f.SurfaceSize, f.W, f.H = image.Pt(f.W, f.H), g.fb.W, g.fb.H
-		f.SourceTime = g.sourceTime
+		f.Timing = frame.Timing{Source: g.sourceTime}
 		s.dirty, g.outputDirty = image.Rectangle{}, image.Rectangle{}
 		g.cfg.OnVideoFrame(f)
 		return true, nil
@@ -514,7 +514,7 @@ func (g *gfxEngine) compose() (bool, error) {
 		g.cfg.FramebufferLock.Unlock()
 	}
 	if !changed.Empty() && g.cfg.OnUpdate != nil {
-		g.fb.SourceTime = g.sourceTime
+		g.fb.Timing = frame.Timing{Source: g.sourceTime}
 		g.dirty[0] = changed
 		g.cfg.OnUpdate(&g.fb, g.dirty[:])
 		return true, nil

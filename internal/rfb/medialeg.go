@@ -19,11 +19,17 @@ import (
 // The socket binds the same port number the server named, as Apple's
 // viewer does, and connects to it.
 type mediaLeg struct {
-	conn net.Conn
-	rx   *srtp.Context // server to viewer
-	tx   *srtp.Context // viewer to server (RTCP); txMu
-	txMu sync.Mutex
-	ssrc uint32 // ours, for reports
+	conn         net.Conn
+	rx           *srtp.Context // server to viewer
+	tx           *srtp.Context // viewer to server (RTCP); txMu
+	txMu         sync.Mutex
+	ssrc         uint32 // ours, for reports
+	measureClock bool
+	clockSent    [16]struct {
+		stamp uint32
+		at    time.Time
+	}
+	clockNext int
 	// Shared with the client so accounting survives this leg being replaced.
 	received *atomic.Int64
 
@@ -216,11 +222,30 @@ func (l *mediaLeg) senderReports(pkt []byte, now time.Time) {
 	}
 	l.statsMu.Lock()
 	defer l.statsMu.Unlock()
+	if l.sources == nil {
+		l.sources = make(map[uint32]*reception)
+	}
 	for _, p := range pkts {
 		if sr, ok := p.(*rtcp.SenderReport); ok {
-			if src := l.sources[sr.SSRC]; src != nil {
+			src := l.sources[sr.SSRC]
+			if src == nil && len(l.sources) < 16 {
+				src = &reception{}
+				l.sources[sr.SSRC] = src
+			}
+			if src != nil {
 				src.lastSR, src.lastSRAt = uint32(sr.NTPTime>>16), now
 				src.clock.report(sr.NTPTime, sr.RTPTime, now)
+				for _, report := range sr.Reports {
+					if report.SSRC != l.ssrc || report.LastSenderReport == 0 {
+						continue
+					}
+					for _, sent := range l.clockSent {
+						if sent.stamp == report.LastSenderReport && !sent.at.IsZero() {
+							src.clock.calibrate(sr.NTPTime, sent.at, now, report.Delay)
+							break
+						}
+					}
+				}
 			}
 		}
 	}
@@ -251,8 +276,10 @@ func (l *mediaLeg) feedback(done <-chan struct{}) {
 		if rctl != nil && l.sendRaw(rctl) != nil {
 			l.sendErrs.Add(1)
 		}
-		if rr != nil && l.sendRTCP(rr) != nil {
-			l.sendErrs.Add(1)
+		if rr != nil {
+			if l.sendReceptionReport(rr) != nil {
+				l.sendErrs.Add(1)
+			}
 		}
 		select {
 		case <-done:
@@ -260,6 +287,25 @@ func (l *mediaLeg) feedback(done <-chan struct{}) {
 		case <-t.C:
 		}
 	}
+}
+
+func (l *mediaLeg) sendReceptionReport(rr *rtcp.ReceiverReport) error {
+	if !l.measureClock {
+		return l.sendRTCP(rr)
+	}
+	now := time.Now()
+	stamp := ntp64(now)
+	l.statsMu.Lock()
+	l.clockSent[l.clockNext] = struct {
+		stamp uint32
+		at    time.Time
+	}{uint32(stamp >> 16), now}
+	l.clockNext = (l.clockNext + 1) % len(l.clockSent)
+	l.statsMu.Unlock()
+	// There is no outgoing video: packet/octet counts remain zero. macOS
+	// still echoes this advertised receiver SSRC's SR in its next report.
+	return l.sendRTCP(&rtcp.SenderReport{SSRC: l.ssrc, NTPTime: stamp, RTPTime: uint32(now.Sub(l.rate.epoch) * videoClock / time.Second), Reports: rr.Reports},
+		&rtcp.SourceDescription{Chunks: []rtcp.SourceDescriptionChunk{{Source: l.ssrc, Items: []rtcp.SourceDescriptionItem{{Type: rtcp.SDESCNAME, Text: "mirage"}}}}})
 }
 
 func (l *mediaLeg) close() { l.conn.Close() }

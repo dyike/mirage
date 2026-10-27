@@ -2,7 +2,8 @@ package video
 
 import (
 	"sync"
-	"time"
+
+	"github.com/dyike/mirage/internal/frame"
 )
 
 // Keep timestamps by decoder token, rather than FIFO: codecs can reorder or
@@ -11,27 +12,27 @@ type frameTimes struct {
 	mu    sync.Mutex
 	slots [256]struct {
 		id uint64
-		at time.Time
+		at frame.Timing
 	}
 }
 
-func (f *frameTimes) put(id uint64, at time.Time) {
+func (f *frameTimes) put(id uint64, at frame.Timing) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.slots[id%uint64(len(f.slots))] = struct {
 		id uint64
-		at time.Time
+		at frame.Timing
 	}{id, at}
 }
 
-func (f *frameTimes) take(id uint64) time.Time {
+func (f *frameTimes) take(id uint64) frame.Timing {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	s := &f.slots[id%uint64(len(f.slots))]
 	if s.id != id {
-		return time.Time{}
+		return frame.Timing{}
 	}
 	at := s.at
-	s.at = time.Time{}
+	s.at = frame.Timing{}
 	return at
 }

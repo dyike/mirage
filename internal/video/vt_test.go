@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	"github.com/dyike/mirage/internal/frame"
 )
 
 // encode makes a short test clip with ffmpeg and returns its Annex B
@@ -69,7 +71,7 @@ func testDecode(t *testing.T, c Codec) {
 	stream, ref := encode(t, c, w, h, frames)
 	var got [][]byte
 	pictures := make(chan []byte, 8)
-	timestamps := make(chan time.Time, 8)
+	timestamps := make(chan frame.Timing, 8)
 	d, err := NewDecoder(c, func(f Frame) {
 		if f.W != w || f.H != h {
 			t.Errorf("frame %dx%d", f.W, f.H)
@@ -81,7 +83,7 @@ func testDecode(t *testing.T, c Codec) {
 		}
 		select {
 		case pictures <- pix:
-			timestamps <- f.SourceTime
+			timestamps <- f.Timing
 		default:
 			t.Error("unexpected extra decoded picture")
 		}
@@ -94,13 +96,13 @@ func testDecode(t *testing.T, c Codec) {
 	}
 	defer d.Close()
 	for _, au := range accessUnits(c, SplitAnnexB(stream)) {
-		sourceTime := time.Now().Add(-100 * time.Millisecond)
+		sourceTime := frame.Timing{Source: time.Now().Add(-100 * time.Millisecond), ClockSynced: true, ClockError: 2 * time.Millisecond}
 		timed, supportsTime := any(d).(interface {
-			DecodeAt([][]byte, time.Time) error
+			DecodeTimed([][]byte, frame.Timing) error
 		})
 		var err error
 		if supportsTime {
-			err = timed.DecodeAt(au, sourceTime)
+			err = timed.DecodeTimed(au, sourceTime)
 		} else {
 			err = d.Decode(au)
 		}

@@ -8,7 +8,8 @@ package video
 import (
 	"errors"
 	"image"
-	"time"
+
+	"github.com/dyike/mirage/internal/frame"
 )
 
 // Codec is a video compression format.
@@ -41,8 +42,8 @@ type Frame struct {
 	// describe the visible top-left crop, e.g. an RDP image padded to a
 	// 16-pixel macroblock boundary. Zero retains the usual W/H size.
 	SurfaceSize image.Point
-	// SourceTime follows the exact submitted access unit through decoding.
-	SourceTime time.Time
+	// Timing follows the exact submitted access unit through decoding.
+	Timing frame.Timing
 }
 
 // ErrUnsupported means this platform has no decoder.

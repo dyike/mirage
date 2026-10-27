@@ -4,6 +4,8 @@ import (
 	"image"
 	"testing"
 	"time"
+
+	"github.com/dyike/mirage/internal/frame"
 )
 
 func TestFrameLatencyFollowsDrawnPictureAndCountsCoalescedOutputOnce(t *testing.T) {
@@ -11,7 +13,7 @@ func TestFrameLatencyFollowsDrawnPictureAndCountsCoalescedOutputOnce(t *testing.
 	fb := testFramebuffer(300, 200)
 	source := time.Now().Add(-100 * time.Millisecond)
 	for i := range 3 {
-		fb.SourceTime = source.Add(time.Duration(i) * time.Millisecond)
+		fb.Timing = frame.Timing{Source: source.Add(time.Duration(i) * time.Millisecond)}
 		s.commit(fb, nil)
 	}
 	if id, _ := s.frameForDraw(true); id != 0 {
@@ -23,10 +25,10 @@ func TestFrameLatencyFollowsDrawnPictureAndCountsCoalescedOutputOnce(t *testing.
 		t.Fatal("measurement-only layout counted as output or latency")
 	}
 	id, at := s.frameForDraw(true)
-	if id != 3 || at != source.Add(2*time.Millisecond) {
+	if id != 3 || at.Source != source.Add(2*time.Millisecond) {
 		t.Fatal("coalescing retained a superseded picture's time", id, at)
 	}
-	s.recordFrameDraw(id, at)
+	s.recordFrameDraw(id, at, time.Now())
 	if s.stats() != 1 || s.frameLatencyDescription() != "Clock unverified" {
 		t.Fatal("uncalibrated source clock became a numeric delay", s.stats(), s.frameLatencyDescription())
 	}
@@ -35,7 +37,7 @@ func TestFrameLatencyFollowsDrawnPictureAndCountsCoalescedOutputOnce(t *testing.
 		t.Fatal("redrawing an unchanged picture inflated FPS or frame latency")
 	}
 	// A fallback with no source timestamp cannot inherit the last video delay.
-	fb.SourceTime = time.Time{}
+	fb.Timing = frame.Timing{}
 	s.commit(fb, nil)
 	s.drain()
 	layoutPresentation(s, true, image.Pt(800, 600))
@@ -50,9 +52,24 @@ func TestFrameLatencyNeverTreatsCrossHostClockDifferenceAsDelay(t *testing.T) {
 	for _, offset := range []time.Duration{0, -75 * time.Millisecond, -1300 * time.Millisecond, -2500 * time.Millisecond, time.Second, -time.Minute} {
 		s := touchScreen()
 		s.frames, s.ready = 1, true
-		s.recordFrameDraw(1, time.Now().Add(offset))
+		s.recordFrameDraw(1, frame.Timing{Source: time.Now().Add(offset)}, time.Now())
 		if s.frameLatencyDescription() != "Clock unverified" {
 			t.Fatal("unverified clock offset became a numeric latency", offset, s.frameLatencyDescription())
 		}
+	}
+}
+
+func TestFrameLatencyUsesOnlyCalibratedFrameAndReportsError(t *testing.T) {
+	s := touchScreen()
+	s.frames, s.ready = 1, true
+	now := time.Now()
+	s.recordFrameDraw(1, frame.Timing{Source: now.Add(-45 * time.Millisecond), ClockError: 3 * time.Millisecond, ClockSynced: true}, now)
+	if got := s.frameLatencyDescription(); got != "≈45 ±3 ms" {
+		t.Fatal("calibrated picture delay was lost", got)
+	}
+	s.frames = 2
+	s.recordFrameDraw(2, frame.Timing{Source: now.Add(-time.Millisecond), ClockError: 3 * time.Millisecond, ClockSynced: true}, now)
+	if got := s.frameLatencyDescription(); got != "<4 ms" {
+		t.Fatal("uncertainty was shown as fake precision", got)
 	}
 }

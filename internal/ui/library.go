@@ -311,17 +311,19 @@ func (l *library) cardMenu(c connection.Profile) el.Element {
 }
 
 func (l *library) viewPicker(cx *el.Context) el.Element {
-	row := el.Div().Name("View layout").Row().W(el.Dp(100)).NoShrink().P(3).Gap(6).Rounded(10)
+	row := el.Div().Name("View layout").Row().W(el.Dp(96)).NoShrink().P(3).Gap(2).Rounded(10).Bg(theme.RGB(0xE3E1DB))
 	for _, view := range []struct{ id, label string }{{"grid", "Grid view"}, {"list", "List view"}} {
 		on := l.a.store.Preferences().View == view.id || l.a.store.Preferences().View == "" && view.id == "grid"
-		_, ink, _ := choiceColors(on, false)
-		button := choiceControl(on, false).ID("view-" + view.id).W(el.Dp(44)).H(el.Dp(38)).Rounded(8).Center().CursorPointer().Name(view.label).OnClick(func() {
+		button := control().Selected(on).ID("view-" + view.id).W(el.Dp(44)).H(el.Dp(38)).Rounded(8).Center().CursorPointer().Name(view.label).OnClick(func() {
 			prefs := l.a.store.Preferences()
 			prefs.View = view.id
 			if err := l.a.store.SetPreferences(prefs); err != nil {
 				l.a.status = "Couldn't save your view preference: " + err.Error()
 			}
-		}).Child(icon(cx, view.id, 18, ink))
+		}).Child(icon(cx, view.id, 18, colInk))
+		if on {
+			button.Bg(colSurface)
+		}
 		row.Child(button)
 	}
 	return row

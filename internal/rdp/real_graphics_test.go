@@ -4,7 +4,6 @@ import (
 	"context"
 	"image"
 	"os"
-	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -20,8 +19,8 @@ func TestRealServerGraphics(t *testing.T) {
 	if os.Getenv("MIRAGE_RDP_TEST_GFX") != "1" {
 		t.Skip("set MIRAGE_RDP_TEST_GFX=1 for an authorized Windows test desktop")
 	}
-	if runtime.GOOS != "darwin" || runtime.GOARCH != "arm64" {
-		t.Skip("native AVC acceptance requires Apple arm64")
+	if !prepareAVC(true) {
+		t.Fatal("no platform AVC decoder is available")
 	}
 	host, pin := os.Getenv("MIRAGE_RDP_TEST_HOST"), os.Getenv("MIRAGE_RDP_TEST_CERT")
 	if host == "" || pin == "" {

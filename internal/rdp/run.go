@@ -6,13 +6,11 @@ import (
 	"encoding/binary"
 	"errors"
 	"net"
-	"runtime"
 	"time"
 )
 
-// Dial establishes TLS/NLA and activates the base RDP connection. Run must
-// then be called exactly once. The product UI remains gated until Windows
-// graphics and performance acceptance; a successful Dial proves activation.
+// Dial probes native AVC support, establishes TLS/NLA and activates the RDP
+// connection. Run must then be called exactly once.
 func Dial(ctx context.Context, address string, cfg Config) (*Client, error) {
 	if cfg.Trace != nil || cfg.Record != nil {
 		return nil, errors.New("rdp: content trace/record format is not implemented")
@@ -20,8 +18,12 @@ func Dial(ctx context.Context, address string, cfg Config) (*Client, error) {
 	if _, err := initialSize(cfg); err != nil {
 		return nil, err
 	}
-	if (runtime.GOOS != "darwin" && runtime.GOOS != "ios") || runtime.GOARCH != "arm64" {
-		cfg.AVC = false
+	var avcUnavailable string
+	if cfg.AVC {
+		if err := probeAVC(); err != nil {
+			cfg.AVC = false
+			avcUnavailable = err.Error()
+		}
 	}
 	tr, err := dialTransport(ctx, address, cfg)
 	if err != nil {
@@ -41,6 +43,7 @@ func Dial(ctx context.Context, address string, cfg Config) (*Client, error) {
 	cfg.Password = ""
 	progress := newConnectionProgress(cfg, "client")
 	c := newClient(tr, cfg, channels, a)
+	c.avcUnavailable = avcUnavailable
 	c.Name = address
 	if err = c.classic.resize(a.demand.size.X, a.demand.size.Y); err != nil {
 		c.Close()

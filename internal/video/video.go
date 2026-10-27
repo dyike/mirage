@@ -1,6 +1,7 @@
 // Package video decodes H.264 and HEVC access units with the platform's
 // hardware decoder (VideoToolbox on Apple devices, MediaCodec on Android,
-// Media Foundation/D3D11 on Windows), for macOS Screen
+// Media Foundation/D3D11 on Windows, GStreamer hardware plugins on Linux
+// and Intel Mac), for macOS Screen
 // Sharing's high-performance mode and RDP's H.264 graphics.
 package video
 

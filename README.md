@@ -56,6 +56,8 @@ Mac 音频为 AAC-ELD（48 kHz 双声道）。iOS/macOS 使用系统 AudioQueue�
 
 物理键盘（含蓝牙键盘）的方向键在共用输入层显式接收，避免 iOS/Android 将其用作本地焦点导航；保留按住重复、修饰键组合和松开事件。
 
+RDP 的 AVC420/H.264 根据本机解码器探测结果启用：Apple Silicon Mac/iOS 使用 VideoToolbox，Windows amd64/arm64 使用 Media Foundation/D3D11，Android 使用 MediaCodec；Linux amd64/arm64 使用 GStreamer 的 VA-API、NVDEC 或 V4L2 硬件解码插件，Intel Mac 使用 GStreamer `vtdec_hw`。Linux/Intel Mac 需要安装 GStreamer 核心、app/video 库、`h264parse` 和对应硬件插件及驱动；不使用会静默选择软解的 `decodebin`。缺少可用后端时不通告 AVC，并在连接信息中显示原因。Windows/Android/Linux/Intel Mac 允许硬解后通过 CPU 帧缓存合成，Apple ARM64 保留原生缓冲区显示；ClearCodec、Progressive 等桌面编码仍由 CPU 处理。信息面板按解码器实际报告区分硬解、软解及硬件状态未知，不会因使用帧缓存而把 GPU 解码标为 CPU。
+
 可在 Windows GPU 机器上运行实际硬解测试（包含分辨率切换、颜色和末帧检查）：
 
 ```powershell

@@ -16,11 +16,25 @@ type GraphicsStats struct {
 	Surfaces, Decoders, NativeBuffers, HardwareDecoders, SoftwareDecoders, UnknownDecoders uint64
 	NativeBufferBytes                                                                      uint64
 	BaseRTT, AverageRTT, Bandwidth                                                         uint32
+	Video                                                                                  video.DecoderStatus
+	AVCUnavailable                                                                         string
 }
 
-type graphicsCounters struct{ values [17]atomic.Uint64 }
+type graphicsCounters struct {
+	values  [17]atomic.Uint64
+	decoder atomic.Pointer[video.DecoderStatus]
+}
 
 func (c *Client) GraphicsStats() GraphicsStats {
+	s := c.graphicsStats()
+	if status := c.graphics.decoder.Load(); status != nil {
+		s.Video = *status
+	}
+	s.AVCUnavailable = c.avcUnavailable
+	return s
+}
+
+func (c *Client) graphicsStats() GraphicsStats {
 	v := &c.graphics.values
 	return GraphicsStats{Version: uint32(v[0].Load()), CodecMask: uint32(v[1].Load()), SurfaceBytes: v[2].Load(), CacheBytes: v[3].Load(), CacheCapacity: v[4].Load(), ProgressiveBytes: v[5].Load(), OutputBytes: v[6].Load(), Surfaces: v[7].Load(), Decoders: v[8].Load(), NativeBuffers: v[9].Load(), HardwareDecoders: v[10].Load(), SoftwareDecoders: v[11].Load(), UnknownDecoders: v[12].Load(), NativeBufferBytes: v[13].Load(), BaseRTT: uint32(v[14].Load()), AverageRTT: uint32(v[15].Load()), Bandwidth: uint32(v[16].Load())}
 }
@@ -54,11 +68,16 @@ func (c *Client) publishGraphics() {
 		v[9]++
 		v[13] += uint64(f.Stride) * uint64(max(f.H, f.SurfaceSize.Y))
 	}
+	var decoderStatus video.DecoderStatus
 	for _, s := range g.surfaces.items {
 		if s.avc == nil {
 			continue
 		}
 		status := s.avc.decoder.Status()
+		status.OutputTimeMS = 0 // Keep publication allocation-free between state changes.
+		if decoderStatus.Codec == "" || status.HardwareKnown && status.Hardware {
+			decoderStatus = status
+		}
 		if !status.HardwareKnown {
 			v[12]++
 		} else if status.Hardware {
@@ -71,6 +90,11 @@ func (c *Client) publishGraphics() {
 		s.avc.mu.Unlock()
 	}
 	add(g.outputVideo)
+	old := c.graphics.decoder.Load()
+	if old == nil && decoderStatus != (video.DecoderStatus{}) || old != nil && *old != decoderStatus {
+		published := decoderStatus
+		c.graphics.decoder.Store(&published)
+	}
 	if c.activation != nil {
 		a := &c.activation.autoDetect
 		v[14], v[15], v[16] = uint64(a.baseRTT), uint64(a.averageRTT), uint64(a.bandwidth)

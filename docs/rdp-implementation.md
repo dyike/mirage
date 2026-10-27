@@ -4,6 +4,8 @@
 
 ## Windows 11 实机对接（2026-10-22 至 10-23）
 
+后续客户端适配（2026-10-27）：移除“只有 Apple ARM64 才通告 AVC”的限制，改为连接前探测本机解码器。Windows Media Foundation/D3D11、Android MediaCodec 和 Linux GStreamer 硬件解码输出通过有序适配器参与 RDP 区域合成；Apple 的原生缓冲区路径保持不变。异步输出必须在对应的更新掩码失效前完成，超时后重建解码器，避免旧帧错配到下一条图形命令。Windows 已用实际 GPU 验证 AVC420 解码、裁剪尺寸和 AVC/CPU 混合更新；这项测试不等于新的 Windows RDP 服务端互操作验收。Android、Linux GPU 及 Apple 真机会话仍需分别回归。
+
 测试机为 Windows 11，局域网直连；客户端为 Apple M4 Mac 和 iPad Pro 11 英寸（A12X）。每个问题都在实机上复现、修复并复测。
 
 | 现象 | 根因 | 修复 |

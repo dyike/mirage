@@ -87,9 +87,14 @@ func (s *sessionView) connectionInfo(cx *el.Context, bar toolbarBox) el.Element 
 	}
 	stream := "RFB"
 	if s.conn.Proto == connection.ProtocolRDP {
-		stream = "RDPGFX / CPU"
+		stream = "RDPGFX · CPU graphics"
+		if s.client != nil {
+			if stats, _, ok := s.client.RDPStats(); ok {
+				stream = rdpStreamDescription(stats)
+			}
+		}
 	}
-	videoActive := s.screen.video || s.media.State == "Video active" && s.media.Fallback == ""
+	videoActive := s.conn.Proto != connection.ProtocolRDP && (s.screen.video || s.media.State == "Video active" && s.media.Fallback == "")
 	backend := s.media.Video.Backend
 	if backend == "" {
 		backend = "Video decoder"
@@ -141,6 +146,17 @@ func (s *sessionView) connectionInfo(cx *el.Context, bar toolbarBox) el.Element 
 	if s.client != nil {
 		if sound, ok := s.client.RDPAudioStatus(); ok {
 			card.Child(el.Div().Name("RDP audio status").Child(row("Audio", rdpAudioDescription(sound))))
+		}
+		if graphics, _, ok := s.client.RDPStats(); ok {
+			if graphics.Video.Backend != "" {
+				card.Child(row("Video decoder", graphics.Video.Backend))
+			}
+			if graphics.Video.Name != "" {
+				card.Child(row("Decoder", graphics.Video.Name))
+			}
+			if graphics.AVCUnavailable != "" {
+				card.Child(row("H.264 unavailable", graphics.AVCUnavailable))
+			}
 		}
 	}
 	if s.conn.Proto == connection.ProtocolMac {

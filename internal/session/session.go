@@ -152,7 +152,12 @@ func (c *Client) Close() error {
 
 func (c *Client) Refresh() error { return c.client.Refresh() }
 
-func (c *Client) ReceivedBytes() int64 { return c.client.ReceivedBytes() }
+func (c *Client) ReceivedBytes() int64 {
+	if c.client == nil {
+		return 0
+	}
+	return c.client.ReceivedBytes()
+}
 
 func (c *Client) SetServerScale(scale float64) error { return c.client.SetServerScale(scale) }
 

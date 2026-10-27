@@ -118,7 +118,7 @@ func TestGraphicsDiagnosticsNativeAccountingAndCleanup(t *testing.T) {
 	c := &Client{gfx: g}
 	c.publishGraphics()
 	stats := c.GraphicsStats()
-	if stats.Decoders != 1 || stats.HardwareDecoders != 1 || stats.NativeBuffers != 1 || stats.NativeBufferBytes != 16*16*4 || stats.SurfaceBytes != 4*4*4 || stats.CacheCapacity != 16<<20 {
+	if stats.Decoders != 1 || stats.HardwareDecoders != 1 || stats.NativeBuffers != 1 || stats.NativeBufferBytes != 16*16*4 || stats.SurfaceBytes != 4*4*4 || stats.CacheCapacity != 16<<20 || stats.Encoding != "H.264" {
 		t.Fatal(stats)
 	}
 	if n := testing.AllocsPerRun(100, func() { c.publishGraphics() }); n != 0 {
@@ -128,5 +128,28 @@ func TestGraphicsDiagnosticsNativeAccountingAndCleanup(t *testing.T) {
 	stats = c.GraphicsStats()
 	if stats.SurfaceBytes != 0 || stats.ProgressiveBytes != 0 || stats.CacheCapacity != 0 || stats.NativeBuffers != 0 || b.outstanding() != 0 {
 		t.Fatal(stats, b.outstanding())
+	}
+}
+
+func TestGraphicsEncodingReportsLastSuccessfulCodec(t *testing.T) {
+	g := newGFXEngine(Config{}, nil)
+	defer g.close()
+	dispatchOK(t, g, gfxConfirm(), gfxReset(1, 1), gfxCreate(1, 1, 1), gfxMap(1, 0, 0))
+	c := &Client{gfx: g}
+	c.publishGraphics()
+	if c.GraphicsStats().Encoding != "" {
+		t.Fatal("negotiation claimed an encoding before receiving pixels")
+	}
+	dispatchOK(t, g, gfxStart(1), gfxWire(1, gfxCodecRaw, gfxFormatXRGB, image.Rect(0, 0, 1, 1), []byte{1, 2, 3, 0}), gfxEnd(1))
+	c.publishGraphics()
+	if c.GraphicsStats().Encoding != "Raw" {
+		t.Fatal(c.GraphicsStats())
+	}
+	if err := g.dispatch(gfxBlock(gfxStart(2), gfxWire(1, gfxCodecPlanar, gfxFormatXRGB, image.Rect(0, 0, 1, 1), nil))); err == nil {
+		t.Fatal("accepted a truncated planar frame")
+	}
+	c.publishGraphics()
+	if c.GraphicsStats().Encoding != "Raw" {
+		t.Fatal("failed decode replaced the last successful encoding")
 	}
 }

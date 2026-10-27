@@ -174,6 +174,7 @@ type Client struct {
 	fb        frame.Framebuffer
 	// received counts bytes read from the connection, for tracing.
 	received atomic.Int64
+	encoding atomic.Int64 // last decoded picture encoding + 1; zero is unknown
 	// mediaReceived counts all incoming UDP media datagrams across restarts.
 	mediaReceived atomic.Int64
 	// fbHeld and fbBusy time how long decoding holds the framebuffer: the
@@ -759,6 +760,9 @@ func (c *Client) framebufferUpdate() error {
 			return err
 		}
 		if !r.Empty() {
+			if enc != EncCopyRect {
+				c.encoding.Store(int64(enc) + 1)
+			}
 			c.dirty = append(c.dirty, r)
 			c.cov.mark(r)
 		}

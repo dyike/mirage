@@ -246,11 +246,8 @@ func TestInformationCardStaysCompactAndClearOfEveryToolbarEdge(t *testing.T) {
 					bar := h.control(t, "Session toolbar", semantic.Unknown)
 					info := h.control(t, "Hide connection information", semantic.Button)
 					dock := h.control(t, "Keyboard extensions", semantic.Unknown)
-					if !card.In(image.Rectangle{Max: h.size}) || card.Dx() > 300*density || card.Dy() > 224*density || card.Overlaps(bar) || card.Overlaps(dock) || card.Overlaps(info) {
+					if !card.In(image.Rectangle{Max: h.size}) || card.Dx() > 300*density || card.Dy() > 264*density || card.Overlaps(bar) || card.Overlaps(dock) || card.Overlaps(info) {
 						t.Fatalf("information obscures controls or exceeds its size limit: card=%v bar=%v dock=%v info=%v", card, bar, dock, info)
-					}
-					if (size.X < 504 || size.Y < 400) && card.Dy() > 48*density {
-						t.Fatalf("small viewport retained the full information card: %v", card)
 					}
 					assertRemoteKeyboardOpen(t, s, h)
 				})

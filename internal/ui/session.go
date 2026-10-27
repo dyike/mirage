@@ -37,6 +37,11 @@ type sessionView struct {
 	rateAt     time.Time
 	rate       float64
 	bitrate    float64 // actual incoming bit/s, not the configured ceiling
+	infoStats  session.ConnectionStats
+	infoAt     time.Time
+	infoClient *session.Client
+	inputRate  float64 // complete video access units accepted by the decoder / s
+	inputKnown bool
 
 	panel       string // "", "input", "display", "zoom"
 	showInfo    bool

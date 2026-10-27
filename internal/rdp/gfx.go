@@ -30,6 +30,7 @@ type gfxEngine struct {
 	refresh                 func() // asks the server to repaint; may be nil
 	avcCount                int
 	codecMask               uint32
+	encoding                uint32 // last successful wire codec + 1; zero is unknown
 	outputVideo             video.Frame
 	outputView              gfxBitmap // alias of fb pixels for native->CPU restoration
 	outputDirty             image.Rectangle
@@ -129,12 +130,14 @@ func (g *gfxEngine) execute(p gfxPDU) error {
 		err := g.wireSurface(b)
 		if err == nil {
 			g.codecMask |= 1 << le.Uint16(b[2:])
+			g.encoding = uint32(le.Uint16(b[2:])) + 1
 		}
 		return err
 	case 2:
 		err := g.wireProgressive(b)
 		if err == nil {
 			g.codecMask |= 1 << gfxCodecProgressive
+			g.encoding = uint32(gfxCodecProgressive) + 1
 		}
 		return err
 	case 3:

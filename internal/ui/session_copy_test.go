@@ -68,7 +68,7 @@ func TestConnectionInformationCopiesCurrentDiagnosticsAtCompactSizes(t *testing.
 			if !ok {
 				t.Fatal("no local clipboard write")
 			}
-			for _, want := range []string{s.notice, "no UDP video arrived", "decoder detail", "600000", "1.23 Mbps"} {
+			for _, want := range []string{s.notice, "no UDP video arrived", "decoder detail", "600000", "1.23 Mbps", "Protocol: RFB", "Transport: TCP", "Encoding: RFB", "End-to-end picture latency: Not measured", "Network RTT (diagnostic only): Not available"} {
 				if !strings.Contains(string(data), want) {
 					t.Fatalf("copied report is missing %q: %s", want, data)
 				}

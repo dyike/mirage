@@ -18,10 +18,11 @@ type GraphicsStats struct {
 	BaseRTT, AverageRTT, Bandwidth                                                         uint32
 	Video                                                                                  video.DecoderStatus
 	AVCUnavailable                                                                         string
+	Encoding                                                                               string
 }
 
 type graphicsCounters struct {
-	values  [17]atomic.Uint64
+	values  [18]atomic.Uint64
 	decoder atomic.Pointer[video.DecoderStatus]
 }
 
@@ -36,7 +37,32 @@ func (c *Client) GraphicsStats() GraphicsStats {
 
 func (c *Client) graphicsStats() GraphicsStats {
 	v := &c.graphics.values
-	return GraphicsStats{Version: uint32(v[0].Load()), CodecMask: uint32(v[1].Load()), SurfaceBytes: v[2].Load(), CacheBytes: v[3].Load(), CacheCapacity: v[4].Load(), ProgressiveBytes: v[5].Load(), OutputBytes: v[6].Load(), Surfaces: v[7].Load(), Decoders: v[8].Load(), NativeBuffers: v[9].Load(), HardwareDecoders: v[10].Load(), SoftwareDecoders: v[11].Load(), UnknownDecoders: v[12].Load(), NativeBufferBytes: v[13].Load(), BaseRTT: uint32(v[14].Load()), AverageRTT: uint32(v[15].Load()), Bandwidth: uint32(v[16].Load())}
+	return GraphicsStats{Version: uint32(v[0].Load()), CodecMask: uint32(v[1].Load()), SurfaceBytes: v[2].Load(), CacheBytes: v[3].Load(), CacheCapacity: v[4].Load(), ProgressiveBytes: v[5].Load(), OutputBytes: v[6].Load(), Surfaces: v[7].Load(), Decoders: v[8].Load(), NativeBuffers: v[9].Load(), HardwareDecoders: v[10].Load(), SoftwareDecoders: v[11].Load(), UnknownDecoders: v[12].Load(), NativeBufferBytes: v[13].Load(), BaseRTT: uint32(v[14].Load()), AverageRTT: uint32(v[15].Load()), Bandwidth: uint32(v[16].Load()), Encoding: graphicsEncoding(v[17].Load())}
+}
+
+func graphicsEncoding(code uint64) string {
+	if code == 0 {
+		return ""
+	}
+	switch uint16(code - 1) {
+	case gfxCodecRaw:
+		return "Raw"
+	case gfxCodecRemoteFX:
+		return "RemoteFX"
+	case gfxCodecClear:
+		return "ClearCodec"
+	case gfxCodecProgressive:
+		return "Progressive"
+	case gfxCodecPlanar:
+		return "Planar"
+	case gfxCodecAVC420:
+		return "H.264"
+	case gfxCodecAlpha:
+		return "Alpha"
+	case gfxCodecAVC444, gfxCodecAVC444v2:
+		return "H.264 4:4:4"
+	}
+	return ""
 }
 
 // Called only by the protocol owner. Publishing scalar atomics avoids both
@@ -46,7 +72,8 @@ func (c *Client) publishGraphics() {
 	if g == nil {
 		return
 	}
-	v := [17]uint64{uint64(g.neg.version), uint64(g.codecMask), g.surfaces.used, 0, 0, g.progressive.store.used, uint64(len(g.fb.Pix)), uint64(len(g.surfaces.items)), uint64(g.avcCount)}
+	v := [18]uint64{uint64(g.neg.version), uint64(g.codecMask), g.surfaces.used, 0, 0, g.progressive.store.used, uint64(len(g.fb.Pix)), uint64(len(g.surfaces.items)), uint64(g.avcCount)}
+	v[17] = uint64(g.encoding)
 	if g.cache != nil {
 		v[3], v[4] = uint64(g.cache.used), uint64(g.cache.limit)
 	}

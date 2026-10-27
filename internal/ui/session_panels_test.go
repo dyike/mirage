@@ -280,13 +280,18 @@ func TestSessionChromeDoesNotInterceptRemoteTwoFingerScroll(t *testing.T) {
 			s.showInfo, s.hideBar = info, hidden
 			s.screen.setMode(modeTrackpad)
 			h.frame()
+			// Start on uncovered remote content. The expanded information
+			// card intentionally handles gestures inside its own scroll area.
+			if info && !hidden && image.Pt(100, 360).In(h.control(t, "Connection information", semantic.Unknown)) {
+				t.Fatal("remote gesture starts inside information card")
+			}
 			for i, ev := range []pointer.Event{
-				{Kind: pointer.Press, PointerID: 1, Position: f32.Pt(700, 320)},
-				{Kind: pointer.Press, PointerID: 2, Position: f32.Pt(850, 320)},
-				{Kind: pointer.Move, PointerID: 1, Position: f32.Pt(700, 440)},
-				{Kind: pointer.Move, PointerID: 2, Position: f32.Pt(850, 440)},
-				{Kind: pointer.Release, PointerID: 1, Position: f32.Pt(700, 440)},
-				{Kind: pointer.Release, PointerID: 2, Position: f32.Pt(850, 440)},
+				{Kind: pointer.Press, PointerID: 1, Position: f32.Pt(100, 360)},
+				{Kind: pointer.Press, PointerID: 2, Position: f32.Pt(250, 360)},
+				{Kind: pointer.Move, PointerID: 1, Position: f32.Pt(100, 480)},
+				{Kind: pointer.Move, PointerID: 2, Position: f32.Pt(250, 480)},
+				{Kind: pointer.Release, PointerID: 1, Position: f32.Pt(100, 480)},
+				{Kind: pointer.Release, PointerID: 2, Position: f32.Pt(250, 480)},
 			} {
 				ev.Source, ev.Time = pointer.Touch, time.Second+time.Duration(i)*20*time.Millisecond
 				h.router.Queue(ev)

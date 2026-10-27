@@ -30,7 +30,9 @@ type mediaState struct {
 	done         chan struct{}
 	exited       chan struct{} // closed when the leg's reader returns
 	units        atomic.Int64  // access units decoded
-	lost         atomic.Int64  // video packets the reorder buffer gave up on
+	submitted    atomic.Int64  // complete access units accepted by the decoder
+	decoder      atomic.Pointer[video.Decoder]
+	lost         atomic.Int64 // video packets the reorder buffer gave up on
 	// opened is claimed by whoever acts on the ports first: the reader to
 	// open the video leg, or watchNegotiation to give up on it.
 	opened                   atomic.Bool
@@ -177,6 +179,7 @@ func (c *Client) openVideo(m *mediaState) error {
 			}
 			d.SetCPUFrames(c.cfg.OnVideoFrame == nil)
 			asm, dec = &auAssembler{codec: codec}, d
+			m.decoder.Store(d)
 			c.trace("media video codec %v", codec)
 		}
 		au, lost := asm.push(h, payload)
@@ -203,6 +206,7 @@ func (c *Client) openVideo(m *mediaState) error {
 		}
 		asm.synced = true
 		submitted++
+		m.submitted.Add(1)
 		if n := submitted; n <= 3 {
 			status := dec.Status()
 			c.updateMediaDiagnostics(func(d *MediaDiagnostics) { d.Video = status })
@@ -262,7 +266,14 @@ func (c *Client) openVideo(m *mediaState) error {
 				if c.cfg.Diagnostics {
 					output = audio.CurrentOutput()
 				}
+				var decoderStatus video.DecoderStatus
+				if decoder := m.decoder.Load(); decoder != nil {
+					decoderStatus = decoder.Status()
+				}
 				c.updateMediaDiagnostics(func(d *MediaDiagnostics) {
+					if decoderStatus.Backend != "" {
+						d.Video = decoderStatus
+					}
 					d.VideoUnits, d.VideoPackets, d.VideoBad = m.units.Load(), leg.packets.Load(), leg.bad.Load()
 					d.AudioPackets, d.AudioBytes = m.audioPackets.Load(), m.audioBytes.Load()
 					d.Playback, d.Output = playback, output

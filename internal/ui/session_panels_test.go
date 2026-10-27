@@ -12,8 +12,49 @@ import (
 	"github.com/dyike/keel/gio/io/pointer"
 	"github.com/dyike/keel/gio/io/semantic"
 
+	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/internal/rfb"
 )
+
+func TestToolPanelsShareCompactGeometry(t *testing.T) {
+	for _, density := range []int{1, 2} {
+		for _, size := range []image.Point{{390, 700}, {834, 834}} {
+			for _, protocol := range []string{connection.ProtocolMac, connection.ProtocolRDP} {
+				t.Run(fmt.Sprintf("%s/%v@%dx", protocol, size, density), func(t *testing.T) {
+					s, h := toolbarHarness(t, density)
+					h.size = size.Mul(density)
+					s.conn.Proto, s.conn.Quality = protocol, connection.QualityAuto
+					h.frame()
+					for _, panel := range []struct {
+						id, name string
+						buttons  []string
+					}{
+						{"input", "Input mode panel", []string{"Ctrl+Space", "Shift"}},
+						{"display", "Display settings panel", []string{"Auto", "Fast", "Lossless"}},
+						{"zoom", "Zoom panel", []string{"Fit", "Fill", "Actual Size", "Zoom in", "Zoom out"}},
+					} {
+						s.panel = panel.id
+						h.frame()
+						bounds := h.control(t, panel.name, semantic.Unknown)
+						if bounds.Dx() != 300*density || bounds.Dy() > 360*density || !bounds.In(image.Rectangle{Max: h.size}) {
+							t.Fatalf("%s kept inconsistent panel sizing: %v", panel.name, bounds)
+						}
+						for _, name := range panel.buttons {
+							if button := h.control(t, name, semantic.Button); button.Dy() != 36*density || !button.In(bounds) {
+								t.Fatalf("%s kept an oversized or clipped option: %v", name, button)
+							}
+						}
+						if panel.id == "display" && protocol == connection.ProtocolMac {
+							if button := h.control(t, "Video profile: Auto", semantic.Button); button.Dy() != 44*density || !button.In(bounds) {
+								t.Fatalf("two-line video option is oversized or clipped: %v", button)
+							}
+						}
+					}
+				})
+			}
+		}
+	}
+}
 
 func tapToolbarControl(t *testing.T, h *appHarness, name string) {
 	t.Helper()
@@ -59,7 +100,7 @@ func TestSessionInformationMovesAndCollapsesWithToolbar(t *testing.T) {
 			}
 			button := h.control(t, "Show connection information", semantic.Button)
 			bar := h.control(t, "Session toolbar", semantic.Unknown)
-			if !button.In(bar) || bar.Dx() != 362*density || bar.Dy() != 54*density {
+			if !button.In(bar) || button.Size() != image.Pt(36, 36).Mul(density) || bar.Dx() != 296*density || bar.Dy() != 44*density {
 				t.Fatalf("information is outside the compact toolbar: button=%v bar=%v", button, bar)
 			}
 			tapToolbarControl(t, h, "Show connection information")
@@ -103,10 +144,10 @@ func TestToolbarActionsHaveRequestedOrderAndTouchTargets(t *testing.T) {
 		last := bar.Min.X
 		for _, name := range []string{"Hide toolbar", "Show connection information", "Controls and gestures", "Input mode", "Display settings", "Zoom", "Refresh screen", "Disconnect"} {
 			button := h.control(t, name, semantic.Button)
-			if !button.In(bar) || button.Dx() < 44 || button.Dy() < 44 || button.Min.X < last {
+			if !button.In(bar) || button.Dx() != 36 || button.Dy() != 36 || button.Min.X < last {
 				// Compact phone windows can scroll the bar horizontally, but
 				// tablet windows must expose every action without scrolling.
-				if size.X >= 600 || button.Dx() < 44 || button.Dy() < 44 {
+				if size.X >= 600 || button.Dx() != 36 || button.Dy() != 36 {
 					t.Fatalf("size=%v: misplaced or undersized %s: %v in %v", size, name, button, bar)
 				}
 			}

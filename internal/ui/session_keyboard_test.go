@@ -15,12 +15,50 @@ import (
 	"github.com/dyike/mirage/internal/rfb"
 )
 
+func TestExpandedKeysAndInformationToolbarUseCompactSizes(t *testing.T) {
+	for _, density := range []int{1, 2, 3} {
+		for _, size := range []image.Point{{390, 600}, {600, 280}, {834, 600}} {
+			t.Run(fmt.Sprintf("%v@%dx", size, density), func(t *testing.T) {
+				s, h := retentionHarness(t, density)
+				h.size = size.Mul(density)
+				s.conn.Proto = connection.ProtocolMac
+				s.showNumbers, s.showFn = true, true
+				h.frame()
+				if hasSessionControl(h, "Show toolbar") {
+					tapToolbarControl(t, h, "Show toolbar")
+				}
+				check := func(labels ...string) {
+					t.Helper()
+					for _, label := range labels {
+						bounds := h.control(t, label, semantic.Button)
+						if bounds.Size() != image.Pt(36, 36).Mul(density) {
+							t.Fatalf("%s retained oversized geometry: %v", label, bounds)
+						}
+					}
+				}
+				check("esc", "tab", "Control", "Numbers", "Function keys", "Keep key bar open", "Hide keyboard")
+				check("Hide toolbar", "Show connection information", "Controls and gestures", "Input mode", "Display settings", "Zoom", "Refresh screen", "Disconnect")
+				if dock := h.control(t, "Keyboard extensions", semantic.Unknown); dock.Dy() != 3*44*density {
+					t.Fatalf("expanded dock kept the old row heights: %v", dock)
+				}
+				check("1", "2", "3", "Symbols", "F1", "F2", "F3")
+				tapToolbarControl(t, h, "Symbols")
+				check("(", ")", "[", "Symbols")
+				assertRemoteKeyboardOpen(t, s, h)
+				if q := s.screen.input.(*recordedInput).q; len(q) != 0 {
+					t.Fatalf("compact controls generated remote input: %+v", q)
+				}
+			})
+		}
+	}
+}
+
 func TestKeyboardRowsStayReachableInShortViewport(t *testing.T) {
 	for _, density := range []int{1, 2} {
 		s, h := retentionHarness(t, density)
 		tapToolbarControl(t, h, "Numbers")
 		tapToolbarControl(t, h, "Function keys")
-		h.size = image.Pt(640, 210).Mul(density)
+		h.size = image.Pt(640, 170).Mul(density)
 		h.frame()
 		extra := h.control(t, "Additional keyboard rows", semantic.Unknown)
 		if extra.Dy() != keyRowHeight*density {
@@ -141,7 +179,7 @@ func TestKeyboardExtensionRowsShareGeometryAndKeepDigitsReachable(t *testing.T) 
 					if s.showNumbers {
 						numbers := h.control(t, "Numbers and symbols", semantic.Unknown)
 						for _, ch := range "1234567890" {
-							if button := h.control(t, string(ch), semantic.Button); !button.In(numbers) || button.Dx() < 44*density || button.Dy() < 44*density {
+							if button := h.control(t, string(ch), semantic.Button); !button.In(numbers) || button.Size() != image.Pt(36, 36).Mul(density) {
 								t.Fatalf("digit %c is unreachable or too small: button=%v row=%v", ch, button, numbers)
 							}
 						}

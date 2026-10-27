@@ -14,6 +14,23 @@ import (
 	"github.com/dyike/mirage/internal/connection"
 )
 
+const (
+	sessionPanelWidth     = 300
+	sessionPanelMaxHeight = 360
+)
+
+func sessionPanelSurface(name string) *el.DivEl {
+	return el.Div().Name(name).Rounded(12).Bg(colChrome).Border(1, theme.RGB(0x34363B)).
+		TextColor(colOnChrome).Shadow(theme.ElevationLg)
+}
+
+func (s *sessionView) toolPanel(cx *el.Context, name, title string) *el.DivEl {
+	width, _ := cx.ViewportSize()
+	return sessionPanelSurface(name).W(el.Dp(min(sessionPanelWidth, width-24))).
+		MaxH(el.Dp(s.panelHeight(cx))).ScrollY().P(12).Gap(10).
+		Child(el.Text(title).TextSize(14).Bold())
+}
+
 func (s *sessionView) copyButton(cx *el.Context, id, name string, text func() string) *el.DivEl {
 	label := "Copy"
 	if s.copied == id {
@@ -24,7 +41,7 @@ func (s *sessionView) copyButton(cx *el.Context, id, name string, text func() st
 			}
 		})
 	}
-	return control().ID(id).Name(name).Size(el.Dp(44)).NoShrink().Rounded(8).Bg(colChromeKey).
+	return control().ID(id).Name(name).Size(el.Dp(sessionControlSize)).NoShrink().Rounded(7).Bg(colChromeKey).
 		TextColor(colOnChrome).Center().CursorPointer().OnClick(func() {
 		value := text()
 		el.WriteClipboard(value)
@@ -124,9 +141,8 @@ func (s *sessionView) connectionInfo(cx *el.Context, bar toolbarBox) el.Element 
 		}
 		return el.Div().Absolute().Left(at.X).Top(at.Y).Child(card)
 	}
-	card := el.Div().ID("session-info").Name("Connection information").W(el.Dp(size.X)).
-		MaxH(el.Dp(size.Y)).ScrollY().P(8).Gap(6).Rounded(14).Bg(colChrome).
-		Border(1, theme.RGB(0x2E3034)).Shadow(theme.ElevationLg).Child(
+	card := sessionPanelSurface("Connection information").ID("session-info").W(el.Dp(size.X)).
+		MaxH(el.Dp(size.Y)).ScrollY().P(12).Gap(10).Child(
 		el.Div().Row().Gap(6).Child(
 			encoding(12).Grow().W(el.Dp(0)),
 			s.copyButton(cx, "session-copy-info", "Copy connection information", s.connectionInfoText),
@@ -134,7 +150,7 @@ func (s *sessionView) connectionInfo(cx *el.Context, bar toolbarBox) el.Element 
 		el.Div().Name("Receive bitrate").Child(el.Text("Receive · "+formatBitrate(s.bitrate)).TextSize(12).MaxLines(1)),
 		el.Div().Row().Gap(8).Child(
 			el.Div().Size(el.Dp(7)).Rounded(4).Bg(theme.RGB(0x4CC27A)),
-			el.Text(s.conn.Title()).TextSize(15).Medium().MaxLines(1),
+			el.Text(s.conn.Title()).TextSize(14).Medium().MaxLines(1),
 		),
 	)
 	row := func(label, value string) el.Element {
@@ -251,7 +267,7 @@ func (s *sessionView) sessionNotice(cx *el.Context, bar toolbarBox) el.Element {
 		el.Div().Name("Session message").W(el.Dp(size.X)).MaxH(el.Dp(min(96, size.Y))).Row().P(2).Gap(4).Rounded(10).Bg(colChrome).Child(
 			el.Div().Grow().MaxH(el.Dp(min(92, size.Y-4))).ScrollY().P(6).Child(el.Text(s.notice).TextSize(12)),
 			s.copyButton(cx, "session-copy-message", "Copy session message", func() string { return s.notice }),
-			control().NoShrink().Size(el.Dp(44)).Center().CursorPointer().Name("Dismiss session message").OnClick(func() { s.notice = "" }).Child(icon(cx, "close", 18, colOnChrome)),
+			control().NoShrink().Size(el.Dp(sessionControlSize)).Center().CursorPointer().Name("Dismiss session message").OnClick(func() { s.notice = "" }).Child(icon(cx, "close", 18, colOnChrome)),
 		),
 	)
 }
@@ -285,7 +301,7 @@ func (s *sessionView) informationGeometry(cx *el.Context, bar toolbarBox) (f32.P
 	}
 	bestAt, bestSize, area, distance := f32.Point{}, f32.Point{}, float32(-1), float32(0)
 	for _, candidate := range candidates {
-		maxWidth := min(float32(260), max(160, space.X*0.6))
+		maxWidth := min(float32(sessionPanelWidth), space.X)
 		w, h := min(maxWidth, candidate.right-candidate.left), min(maxHeight, candidate.bottom-candidate.top)
 		at := f32.Pt(max(candidate.left, min(bar.at.X, candidate.right-w)), max(candidate.top, min(bar.at.Y, candidate.bottom-h)))
 		delta := at.Sub(bar.at)
@@ -302,48 +318,37 @@ func (s *sessionView) choices(title string, options [][2]string, selected string
 	if columns == 4 {
 		columns = 2
 	}
-	row := el.Div().Grid(columns).Gap(3).P(3).Rounded(10).Bg(colChromeKey)
+	row := el.Div().Grid(columns).Gap(6)
 	for _, option := range options {
-		button := control().ID("display-" + title + "-" + option[0]).H(el.Dp(44)).Rounded(8).Center().CursorPointer().
-			Name(option[1]).Selected(selected == option[0]).Disabled(s.next != nil).
-			OnClick(func() { change(option[0]) }).Child(el.Text(option[1]).TextSize(14))
-		if selected == option[0] {
-			button.Bg(colChromeHi)
-		}
+		button := choiceControl(selected == option[0], true).ID("display-" + title + "-" + option[0]).H(el.Dp(sessionControlSize)).Rounded(8).Center().CursorPointer().
+			Name(option[1]).Disabled(s.next != nil).
+			OnClick(func() { change(option[0]) }).Child(el.Text(option[1]).TextSize(12))
 		row.Child(button)
 	}
-	return el.Div().Gap(8).Child(el.Text(title).TextSize(12).TextColor(colChromeDim), row)
+	return el.Div().Gap(6).Child(el.Text(title).TextSize(11).TextColor(colChromeDim), row)
 }
 
 func (s *sessionView) inputPanel(cx *el.Context) el.Element {
-	width, _ := cx.ViewportSize()
-	panel := el.Div().Name("Input mode panel").W(el.Dp(min(320, width-24))).MaxH(el.Dp(s.panelHeight(cx))).ScrollY().P(12).Gap(8).
-		Rounded(14).Bg(colChrome).Border(1, theme.RGB(0x34363B)).TextColor(colOnChrome).Shadow(theme.ElevationLg).
-		Child(el.Text("Input mode").TextSize(16).Bold().P(4))
+	panel := s.toolPanel(cx, "Input mode panel", "Input mode")
 	for _, option := range []struct {
 		mode               pointerMode
 		id, name, ic, hint string
 	}{
-		{modeTrackpad, "tb-trackpad", "Trackpad mode", "trackpad", "One finger moves the pointer; two fingers scroll."},
-		{modeTouch, "tb-touch", "Touch mode", "hand", "Tap where you want to click; two fingers pan or scroll."},
+		{modeTrackpad, "tb-trackpad", "Trackpad mode", "trackpad", "Move pointer; two fingers scroll."},
+		{modeTouch, "tb-touch", "Touch mode", "hand", "Tap to click; two fingers pan or scroll."},
 	} {
 		on := s.screen.mode == option.mode
-		button := control().ID(option.id).Name(option.name).Row().MinH(el.Dp(64)).P(12).Gap(12).Rounded(10).
-			CursorPointer().Selected(on).OnClick(func() {
+		_, ink, captionInk := choiceColors(on, true)
+		button := choiceControl(on, true).ID(option.id).Name(option.name).Row().MinH(el.Dp(44)).P(4).Gap(8).Rounded(8).
+			CursorPointer().OnClick(func() {
 			s.screen.setMode(option.mode)
 			s.panel = ""
-		}).Child(icon(cx, option.ic, 24, colOnChrome),
-			el.Div().Grow().Gap(4).Child(el.Text(option.name).TextSize(14).Medium(), el.Text(option.hint).TextSize(12).TextColor(colChromeDim)))
-		if on {
-			button.Bg(colChromeHi)
-		}
+		}).Child(icon(cx, option.ic, 20, ink),
+			el.Div().Grow().Gap(2).Child(el.Text(option.name).TextSize(12).Medium(), el.Text(option.hint).TextSize(11).TextColor(captionInk)))
 		panel.Child(button)
 	}
-	panel.Child(el.Div().Gap(8).P(4).Child(
-		el.Text("Copy and paste keys").TextSize(12).TextColor(colChromeDim),
-		s.choices("Shortcut", [][2]string{{connection.ShortcutCommand, "⌘ Command"}, {connection.ShortcutControl, "Ctrl"}}, s.conn.ShortcutKey(), s.changeShortcut),
-	))
-	panel.Child(el.Div().P(4).Child(s.choices("Input source switch", inputSwitchOptions(s.conn.Proto), s.conn.InputSwitchKey(), s.changeInputSwitch)))
+	panel.Child(s.choices("Copy and paste keys", [][2]string{{connection.ShortcutCommand, "⌘ Command"}, {connection.ShortcutControl, "Ctrl"}}, s.conn.ShortcutKey(), s.changeShortcut))
+	panel.Child(s.choices("Input source switch", inputSwitchOptions(s.conn.Proto), s.conn.InputSwitchKey(), s.changeInputSwitch))
 	return panel
 }
 
@@ -380,7 +385,6 @@ func (s *sessionView) changeShortcut(key string) {
 }
 
 func (s *sessionView) zoomPanel(cx *el.Context) el.Element {
-	width, _ := cx.ViewportSize()
 	zoom := s.screen.zoom
 	if zoom == 0 {
 		zoom = 1
@@ -391,12 +395,10 @@ func (s *sessionView) zoomPanel(cx *el.Context) el.Element {
 		s.screen.transform(s.screen.viewSize)
 	}
 	button := func(id, name, label string, disabled bool, fn func()) el.Element {
-		return control().ID(id).Name(name).H(el.Dp(44)).MinW(el.Dp(44)).Px(12).Rounded(10).Center().
-			Bg(colChromeKey).CursorPointer().Disabled(disabled).OnClick(fn).Child(el.Text(label).TextSize(15))
+		return control().ID(id).Name(name).H(el.Dp(sessionControlSize)).MinW(el.Dp(sessionControlSize)).Px(10).Rounded(8).Center().
+			Bg(colChromeKey).CursorPointer().Disabled(disabled).OnClick(fn).Child(el.Text(label).TextSize(12))
 	}
-	return el.Div().Name("Zoom panel").W(el.Dp(min(340, width-24))).MaxH(el.Dp(s.panelHeight(cx))).ScrollY().P(16).Gap(16).
-		Rounded(14).Bg(colChrome).Border(1, theme.RGB(0x34363B)).TextColor(colOnChrome).Shadow(theme.ElevationLg).Child(
-		el.Text("Zoom").TextSize(16).Bold(),
+	return s.toolPanel(cx, "Zoom panel", "Zoom").Child(
 		s.choices("Scaling", [][2]string{{"0", "Fit"}, {"1", "Fill"}, {"2", "Actual Size"}}, fmt.Sprint(s.screen.viewMode), func(value string) {
 			mode := displayFit
 			if value == "1" {
@@ -406,9 +408,9 @@ func (s *sessionView) zoomPanel(cx *el.Context) el.Element {
 			}
 			s.screen.setDisplayMode(mode)
 		}),
-		el.Div().Row().Gap(8).Child(
+		el.Div().Row().Gap(6).Child(
 			button("zoom-out", "Zoom out", "−", zoom <= 0.5, func() { adjust(zoom - 0.25) }),
-			el.Div().Grow().Center().Child(el.Text(fmt.Sprintf("%.0f%%", zoom*100)).TextSize(15).Mono()),
+			el.Div().Grow().Center().Child(el.Text(fmt.Sprintf("%.0f%%", zoom*100)).TextSize(14).Mono()),
 			button("zoom-in", "Zoom in", "+", zoom >= 4, func() { adjust(zoom + 0.25) }),
 			button("zoom-reset", "Reset zoom", "Reset", zoom == 1, func() { adjust(1) }),
 		),
@@ -418,5 +420,5 @@ func (s *sessionView) zoomPanel(cx *el.Context) el.Element {
 // Popovers share the same usable space as the toolbar and information card.
 func (s *sessionView) panelHeight(cx *el.Context) float32 {
 	_, height := cx.ViewportSize()
-	return max(0, min(height-100, s.toolbarSpace(cx).Y))
+	return max(0, min(sessionPanelMaxHeight, height-100, s.toolbarSpace(cx).Y))
 }

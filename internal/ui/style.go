@@ -95,6 +95,25 @@ func control() *el.DivEl {
 	return el.Div().FocusStyle(noFocusOutline)
 }
 
+func choiceColors(selected, dark bool) (fill, ink, secondary color.NRGBA) {
+	fill, ink, secondary = colField, colInk, colMuted
+	if dark {
+		fill, ink, secondary = colChromeKey, colOnChrome, colChromeDim
+	}
+	if selected {
+		fill, ink, secondary = colInk, colSurface, theme.RGB(0xCFD1D6)
+		if dark {
+			fill, ink, secondary = colOnChrome, colInk, colMuted
+		}
+	}
+	return
+}
+
+func choiceControl(selected, dark bool) *el.DivEl {
+	fill, ink, _ := choiceColors(selected, dark)
+	return control().Selected(selected).Bg(fill).TextColor(ink)
+}
+
 func quietButtonAppearance(appearance kit.ButtonAppearance) kit.ButtonAppearance {
 	appearance.Focus = color.NRGBA{}
 	return appearance

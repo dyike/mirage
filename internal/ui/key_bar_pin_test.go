@@ -25,7 +25,7 @@ func TestPinnedKeyBarWorksWithoutOpeningSystemKeyboard(t *testing.T) {
 		h.frame()
 		dock := h.control(t, "Keyboard extensions", semantic.Unknown)
 		for _, label := range []string{"Keep key bar open", "Keyboard", "Numbers", "Function keys"} {
-			if button := h.control(t, label, semantic.Button); !button.In(dock) || button.Dx() < 44 || button.Dy() < 44 {
+			if button := h.control(t, label, semantic.Button); !button.In(dock) || button.Dx() < 36 || button.Dy() != 36 {
 				t.Fatalf("%s is unreachable in %v: %v in %v", label, size, button, dock)
 			}
 		}

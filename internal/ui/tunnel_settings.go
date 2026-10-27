@@ -209,12 +209,9 @@ func (e *editor) tunnelPicker() el.Element {
 	grid := el.Div().Grid(2).Gap(6)
 	for _, option := range options {
 		on := e.c.Tunnel == option.id
-		button := control().ID("ed-tunnel-" + option.id).Name("WireGuard: " + option.label).
-			MinH(el.Dp(44)).P(8).Rounded(9).Center().Bg(colField).CursorPointer().Selected(on).
+		button := choiceControl(on, false).ID("ed-tunnel-" + option.id).Name("WireGuard: " + option.label).
+			MinH(el.Dp(44)).P(8).Rounded(9).Center().CursorPointer().
 			OnClick(func() { e.c.Tunnel = option.id }).Child(el.Text(option.label).TextSize(14))
-		if on {
-			button.Bg(colSurface).Border(1, theme.RGB(0x70829D))
-		}
 		grid.Child(button)
 	}
 	return el.Div().P(16).Gap(8).Child(

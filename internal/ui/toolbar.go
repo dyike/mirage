@@ -17,6 +17,11 @@ type toolbarBox struct {
 type toolbarEdge uint8
 
 const (
+	toolbarThickness = sessionControlSize + 8
+	toolbarLength    = 8*sessionControlSize + 8
+)
+
+const (
 	toolbarTop toolbarEdge = iota
 	toolbarRight
 	toolbarBottom
@@ -43,7 +48,7 @@ func (s *sessionView) updateChromeLayout(cx *el.Context) {
 		if s.autoHideBar {
 			s.panel = ""
 		}
-		if space.Y < 56 {
+		if space.Y < toolbarThickness {
 			s.showHelp = false
 		}
 	}
@@ -52,14 +57,12 @@ func (s *sessionView) updateChromeLayout(cx *el.Context) {
 func (s *sessionView) toolbarGeometry(cx *el.Context) toolbarBox {
 	width, _ := cx.ViewportSize()
 	available := s.toolbarSpace(cx)
-	// One strip avoids a multi-row slab over the remote desktop. Keep the
-	// 44 dp targets, but remove the gaps and excess padding between them.
-	const fullLength = 8*44 + 10 // toggle, seven actions, padding and border
+	// The toggle and seven actions share the keyboard's compact sizing.
 	columns := 8
-	size := f32.Pt(fullLength, 54)
-	if (s.barEdge == toolbarLeft || s.barEdge == toolbarRight) && available.Y >= fullLength {
+	size := f32.Pt(toolbarLength, toolbarThickness)
+	if (s.barEdge == toolbarLeft || s.barEdge == toolbarRight) && available.Y >= toolbarLength {
 		columns = 1
-		size = f32.Pt(54, fullLength)
+		size = f32.Pt(toolbarThickness, toolbarLength)
 	}
 	collapsed := s.hideBar || s.autoHideBar
 	scroll := size.X > available.X
@@ -67,7 +70,7 @@ func (s *sessionView) toolbarGeometry(cx *el.Context) toolbarBox {
 		size.X = max(0, available.X)
 	}
 	if collapsed {
-		size = f32.Pt(48, 48)
+		size = f32.Pt(44, 44)
 	}
 	anchor := s.barPosition
 	if !s.barPlaced {
@@ -93,13 +96,14 @@ func (s *sessionView) toolbarGeometry(cx *el.Context) toolbarBox {
 // When collapsed, the key bar leaves just its keyboard launcher at the
 // bottom-right. The expanded key bar owns the single collapse control.
 func (s *sessionView) keyboardButton(cx *el.Context) el.Element {
-	button := control().ID("session-keyboard").Name("Keyboard").Size(el.Dp(48)).Rounded(14).
-		Center().Bg(colChrome).Border(1, theme.RGB(0x2E3034)).Shadow(theme.ElevationLg).
+	button := control().ID("session-keyboard").Name("Keyboard").Size(el.Dp(44)).Center().
 		CursorPointer().OnClick(func() {
 		s.panel = ""
 		s.introDismissed = true
 		s.screen.setKeyboard(true)
-	}).Child(icon(cx, "keyboard", 24, colOnChrome))
+	}).Child(el.Div().Name("Keyboard button face").Size(el.Dp(36)).Rounded(10).Center().
+		Bg(colChrome).Border(1, theme.RGB(0x2E3034)).Shadow(theme.ElevationSm).
+		Child(icon(cx, "keyboard", 20, colOnChrome)))
 	return el.Div().Absolute().Right(12).Bottom(12).Child(button)
 }
 
@@ -136,20 +140,21 @@ func (s *sessionView) dockToolbar(cx *el.Context, box toolbarBox) {
 
 // The same four-dot handle toggles the toolbar and drags it in either state.
 func (s *sessionView) toolbarHandle(cx *el.Context, box toolbarBox) el.Element {
-	name, size := "Hide toolbar", float32(44)
+	name, size := "Hide toolbar", float32(sessionControlSize)
 	if box.collapsed {
-		name, size = "Show toolbar", 48
+		name, size = "Show toolbar", 44
 	}
-	button := control().ID("tb-toggle").Name(name).Size(el.Dp(size)).NoShrink().Rounded(11).Center().Cursor(pointer.CursorGrab).
+	button := control().ID("tb-toggle").Name(name).Size(el.Dp(size)).NoShrink().Rounded(8).Center().Cursor(pointer.CursorGrab).
 		DragAccept(acceptToolbarDrag).OnDrag(s.dragToolbar(cx, box)).OnClick(func() {
 		if !s.barDrag.active || !s.barDrag.moved {
 			s.setToolbarHidden(!box.collapsed)
 		}
-	}).Child(el.Div().Disabled(true).Child(icon(cx, "toolbar", 24, colOnChrome)))
+	})
+	face := el.Div().Disabled(true).Size(el.Dp(sessionControlSize)).Center().Child(icon(cx, "toolbar", 20, colOnChrome))
 	if box.collapsed {
-		button.Rounded(24).Bg(colChrome).Border(1, colChromeHi).Shadow(theme.ElevationLg)
+		face.Name("Toolbar button face").Rounded(10).Bg(colChrome).Border(1, colChromeHi).Shadow(theme.ElevationSm)
 	}
-	return button
+	return button.Child(face)
 }
 
 func (s *sessionView) floatingToolbar(cx *el.Context, box toolbarBox) el.Element {

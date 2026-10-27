@@ -137,7 +137,7 @@ func TestInputSourcePanelPersistsPerDeviceInTwoRows(t *testing.T) {
 				var bounds []image.Rectangle
 				for _, label := range labels {
 					b := h.control(t, label, semantic.Button)
-					if b.Dx() < 44*density || b.Dy() < 44*density || !b.In(image.Rectangle{Max: h.size}) {
+					if b.Dx() < 36*density || b.Dy() != 36*density || !b.In(image.Rectangle{Max: h.size}) {
 						t.Fatalf("input source choice is too small or clipped: %s %v", label, b)
 					}
 					bounds = append(bounds, b)

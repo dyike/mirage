@@ -4,7 +4,6 @@ import (
 	"time"
 
 	"github.com/dyike/keel/ui/el"
-	"github.com/dyike/keel/ui/theme"
 )
 
 func (s *sessionView) introVisible(now time.Time) bool {
@@ -24,14 +23,13 @@ func (s *sessionView) helpButton(cx *el.Context) el.Element {
 
 func (s *sessionView) connectionIntro(cx *el.Context) el.Element {
 	width, _ := cx.ViewportSize()
-	card := el.Div().Name("Connection quick tips").W(el.Dp(min(440, width-152))).P(12).Gap(8).
-		Rounded(14).Bg(colChrome).Border(1, theme.RGB(0x34363B)).Shadow(theme.ElevationLg).Child(
+	card := sessionPanelSurface("Connection quick tips").W(el.Dp(min(sessionPanelWidth, width-152))).P(12).Gap(8).Child(
 		el.Div().Row().Gap(8).Child(
 			el.Div().Grow().Gap(4).Child(
 				el.Text("Connected · "+s.conn.Title()).TextSize(14).Medium(),
-				el.Text("Tools and gesture help (?): upper right. Keyboard: lower right.").TextSize(12).TextColor(colChromeDim),
+				el.Text("Tools and gesture help (?): upper right. Keyboard: lower right.").TextSize(11).TextColor(colChromeDim),
 			),
-			control().Name("Dismiss connection tips").Size(el.Dp(44)).NoShrink().Center().CursorPointer().
+			control().Name("Dismiss connection tips").Size(el.Dp(sessionControlSize)).NoShrink().Center().CursorPointer().
 				OnClick(func() { s.introDismissed = true }).Child(icon(cx, "close", 18, colOnChrome)),
 		),
 	)
@@ -66,20 +64,19 @@ func (s *sessionView) sessionHelp(cx *el.Context, bar toolbarBox) el.Element {
 	height := bottom - top
 	// Pin the close control outside the scrollable text, including when an
 	// IME leaves room for only the header. Use the dock's actual visible size.
-	card := el.Div().Name("Session controls guide").W(el.Dp(min(440, right-left))).MaxH(el.Dp(height)).
-		Rounded(14).Bg(colChrome).Border(1, theme.RGB(0x34363B)).Shadow(theme.ElevationLg)
-	card.Child(el.Div().Row().NoShrink().H(el.Dp(46)).Px(8).Gap(8).Child(
-		el.Text("Controls & gestures").TextSize(16).Bold().Grow(),
-		control().Name("Close controls guide").Size(el.Dp(44)).NoShrink().Center().CursorPointer().OnClick(func() {
+	card := sessionPanelSurface("Session controls guide").W(el.Dp(min(sessionPanelWidth, right-left))).MaxH(el.Dp(height))
+	card.Child(el.Div().Row().NoShrink().H(el.Dp(44)).Px(12).Gap(8).Child(
+		el.Text("Controls & gestures").TextSize(14).Bold().Grow(),
+		control().Name("Close controls guide").Size(el.Dp(sessionControlSize)).NoShrink().Center().CursorPointer().OnClick(func() {
 			s.showHelp = false
 			if s.screen.keyboard {
 				s.screen.focusKeyboard()
 			}
 		}).Child(icon(cx, "close", 18, colOnChrome)),
 	))
-	body := el.Div().MaxH(el.Dp(max(0, height-48))).ScrollY().P(12).Gap(14)
+	body := el.Div().MaxH(el.Dp(max(0, height-46))).ScrollY().P(12).Gap(10)
 	section := func(title, text string) {
-		body.Child(el.Div().Gap(4).Child(el.Text(title).TextSize(13).Medium(), el.Text(text).TextSize(12).TextColor(colChromeDim).LineHeight(1.4)))
+		body.Child(el.Div().Gap(4).Child(el.Text(title).TextSize(12).Medium(), el.Text(text).TextSize(11).TextColor(colChromeDim).LineHeight(1.4)))
 	}
 	section("Toolbar", "Tap the four-dot button to expand or collapse. Drag the same button to any edge: vertical on the sides, horizontal at the top or bottom. Connection information is inside the toolbar and moves with it.")
 	section("Keyboard", "Tap the lower-right keyboard button. The extra keys start as one row: 123 opens digits, #+= opens symbols, and fn opens function keys. Tap the pin to keep the key bar visible when the system keyboard is hidden; this choice is remembered. The keyboard button opens or hides the system keyboard.")

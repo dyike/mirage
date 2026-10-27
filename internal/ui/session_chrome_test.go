@@ -246,7 +246,7 @@ func TestInformationCardStaysCompactAndClearOfEveryToolbarEdge(t *testing.T) {
 					bar := h.control(t, "Session toolbar", semantic.Unknown)
 					info := h.control(t, "Hide connection information", semantic.Button)
 					dock := h.control(t, "Keyboard extensions", semantic.Unknown)
-					if !card.In(image.Rectangle{Max: h.size}) || card.Dx() > 260*density || card.Dy() > 224*density || card.Overlaps(bar) || card.Overlaps(dock) || card.Overlaps(info) {
+					if !card.In(image.Rectangle{Max: h.size}) || card.Dx() > 300*density || card.Dy() > 224*density || card.Overlaps(bar) || card.Overlaps(dock) || card.Overlaps(info) {
 						t.Fatalf("information obscures controls or exceeds its size limit: card=%v bar=%v dock=%v info=%v", card, bar, dock, info)
 					}
 					if (size.X < 504 || size.Y < 400) && card.Dy() > 48*density {
@@ -271,7 +271,7 @@ func TestNarrowShortToolbarKeepsToggleVisible(t *testing.T) {
 	if !bar.In(image.Rectangle{Max: h.size}) || !info.In(bar) || bar.Overlaps(dock) {
 		t.Fatalf("short toolbar obscures information or keyboard: bar=%v info=%v dock=%v", bar, info, dock)
 	}
-	if bounds := h.control(t, "Hide toolbar", semantic.Button); !bounds.In(bar) || bounds.Dx() < 44 || bounds.Dy() < 44 {
+	if bounds := h.control(t, "Hide toolbar", semantic.Button); !bounds.In(bar) || bounds.Size() != image.Pt(36, 36) {
 		t.Fatalf("pinned toolbar toggle is unreachable: %v", bounds)
 	}
 	at := f32.Pt(float32(bar.Min.X+bar.Dx()/2), float32(bar.Min.Y+bar.Dy()/2))
@@ -291,7 +291,7 @@ func TestNarrowShortToolbarKeepsToggleVisible(t *testing.T) {
 func TestLandscapeIMELeavesKeyboardControlsAboveFloatingChrome(t *testing.T) {
 	s, h := retentionHarness(t, 1)
 	s.showInfo = true
-	for _, height := range []int{100, 130, 134, 137} {
+	for _, height := range []int{100, 105, 110, 111} {
 		h.size = image.Pt(640, height)
 		h.frame()
 		for _, name := range []string{"Show toolbar", "Session toolbar", "Connection information", "Hide connection information"} {

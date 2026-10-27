@@ -17,12 +17,12 @@ func TestToolbarStartsCollapsedAtUpperRight(t *testing.T) {
 		s.hideBar, s.barEdge = true, toolbarRight
 		h.frame()
 		button := h.control(t, "Show toolbar", semantic.Button)
-		if want := image.Rect(1134*density, 12*density, 1182*density, 60*density); button != want || hasSessionControl(h, "Session toolbar") {
+		if want := image.Rect(1138*density, 12*density, 1182*density, 56*density); button != want || hasSessionControl(h, "Session toolbar") {
 			t.Fatalf("collapsed toolbar not at upper right: got=%v want=%v", button, want)
 		}
 		tapToolbarControl(t, h, "Show toolbar")
 		bar := h.control(t, "Session toolbar", semantic.Unknown)
-		if bar.Dx() != 54*density || bar.Dy() != 362*density || bar.Max.X != 1182*density {
+		if bar.Dx() != 44*density || bar.Dy() != 296*density || bar.Max.X != 1182*density {
 			t.Fatalf("right toolbar did not expand vertically: %v", bar)
 		}
 		tapToolbarControl(t, h, "Hide toolbar")
@@ -55,7 +55,7 @@ func TestToolbarAllEdgesExposeEveryActionWithoutScrolling(t *testing.T) {
 				}
 				for _, label := range []string{"Controls and gestures", "Input mode", "Display settings", "Zoom", "Refresh screen", "Disconnect", "Hide toolbar"} {
 					button := h.control(t, label, semantic.Button)
-					if !button.In(bar) || button.Dx() < 44 || button.Dy() < 44 {
+					if !button.In(bar) || button.Dx() != 36 || button.Dy() != 36 {
 						t.Fatalf("%s requires scrolling or is undersized: %v in %v", label, button, bar)
 					}
 				}

@@ -41,6 +41,7 @@ type appWindow struct {
 	remoteKeyboardActive  bool
 	keyboardViewport      image.Point
 	keyboardPress         struct{}
+	backGesture           backGesture
 }
 
 func (*appWindow) FillsWindow() bool { return true }
@@ -54,6 +55,7 @@ func (w *appWindow) Layout(gtx core.C) core.D {
 		focused = window.Focused()
 	}
 	w.activationChanged(focused)
+	w.handleBack(gtx)
 	recording := op.Record(gtx.Ops)
 	inputArea := clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops)
 	event.Op(gtx.Ops, &w.keyboardPress)
@@ -101,6 +103,7 @@ func (w *appWindow) Layout(gtx core.C) core.D {
 		}
 	}
 	content.Add(gtx.Ops)
+	w.addBackGesture(gtx)
 	if !w.appearanceSet || w.barBackground != bg {
 		w.barBackground = bg
 		if w.app.systemBars != nil {

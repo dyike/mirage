@@ -65,12 +65,9 @@ func (settings *settings) Render(cx *el.Context) el.Element {
 }
 
 func (settings *settings) quality() el.Element {
-	row := el.Div().Row().MinH(el.Dp(50)).Px(16).Child(el.Text("Quality").TextSize(16).Grow())
+	row := el.Div().Row().MinH(el.Dp(50)).Px(16).Gap(4).Child(el.Text("Quality").TextSize(16).Grow())
 	for _, choice := range []struct{ id, label string }{{connection.QualityAuto, "Auto"}, {connection.QualitySmooth, "Fast"}, {connection.QualityClear, "Lossless"}} {
-		button := control().ID("default-quality-" + choice.id).H(el.Dp(40)).Px(12).Rounded(8).Center().CursorPointer().Name(choice.label).Selected(settings.prefs.Quality == choice.id).OnClick(func() { settings.prefs.Quality = choice.id }).Child(el.Text(choice.label).TextSize(14))
-		if settings.prefs.Quality == choice.id {
-			button.Bg(colField)
-		}
+		button := choiceControl(settings.prefs.Quality == choice.id, false).ID("default-quality-" + choice.id).H(el.Dp(40)).Px(10).Rounded(8).Center().CursorPointer().Name(choice.label).OnClick(func() { settings.prefs.Quality = choice.id }).Child(el.Text(choice.label).TextSize(14))
 		row.Child(button)
 	}
 	return row

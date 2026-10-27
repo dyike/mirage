@@ -20,10 +20,14 @@ func TestKeyboardButtonStaysOutsideToolbarAcrossViewportChanges(t *testing.T) {
 					s.hideBar = hidden
 					h.frame()
 					button := h.control(t, "Keyboard", semantic.Button)
-					want := image.Rect(size.X-60, size.Y-60, size.X-12, size.Y-12)
+					want := image.Rect(size.X-56, size.Y-56, size.X-12, size.Y-12)
 					want.Min, want.Max = want.Min.Mul(density), want.Max.Mul(density)
 					if button != want {
 						t.Fatalf("hidden=%v: keyboard button moved: got=%v want=%v", hidden, button, want)
+					}
+					face := h.control(t, "Keyboard button face", semantic.Unknown)
+					if face.Size() != image.Pt(36, 36).Mul(density) || !face.In(button) {
+						t.Fatalf("keyboard face is not compact inside its touch target: %v in %v", face, button)
 					}
 					name, class := "Session toolbar", semantic.Unknown
 					if hidden || s.autoHideBar {
@@ -103,9 +107,9 @@ func TestExpandedKeyboardDockKeepsSingleHideControlVisible(t *testing.T) {
 						t.Fatal("expanded keyboard still shows its collapsed launcher")
 					}
 					hide := h.control(t, "Hide keyboard", semantic.Button)
-					row := image.Rect(0, size.Y-58, size.X, size.Y)
+					row := image.Rect(0, size.Y-44, size.X, size.Y)
 					row.Min, row.Max = row.Min.Mul(density), row.Max.Mul(density)
-					if !hide.In(row) || hide.Dx() < 44*density || hide.Dy() < 44*density || hide.Max.X < (size.X-12)*density {
+					if !hide.In(row) || hide.Size() != image.Pt(36, 36).Mul(density) || hide.Max.X < (size.X-12)*density {
 						t.Fatalf("collapse button scrolled off the right edge: hide=%v row=%v", hide, row)
 					}
 					tapToolbarControl(t, h, "Hide keyboard")

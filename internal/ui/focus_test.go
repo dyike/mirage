@@ -12,7 +12,7 @@ import (
 	"github.com/dyike/mirage/internal/connection"
 )
 
-func TestSettingsControlsHaveNoFocusOutline(t *testing.T) {
+func TestSettingsChoiceFillsRemainStableOnFocus(t *testing.T) {
 	a := testApp(t)
 	a.openSettings()
 	harness := &appHarness{root: el.Root(a)}
@@ -23,7 +23,7 @@ func TestSettingsControlsHaveNoFocusOutline(t *testing.T) {
 		pixels := snapshotHarness(t, harness)
 		got := color.NRGBAModel.Convert(pixels.At(bounds.Min.X+1, bounds.Min.Y+bounds.Dy()/2))
 		if got != want {
-			t.Fatalf("%s has a focus outline: got %v want %v", name, got, want)
+			t.Fatalf("%s changed its resting appearance on focus: got %v want %v", name, got, want)
 		}
 	}
 	next := func() {
@@ -34,16 +34,16 @@ func TestSettingsControlsHaveNoFocusOutline(t *testing.T) {
 		harness.router.Queue(key.Event{Name: name, State: key.Press}, key.Event{Name: name, State: key.Release})
 		harness.frame()
 	}
-	check("Auto", colField)
+	check("Auto", colInk)
 	next()
-	check("Fast", colSurface)
+	check("Fast", colField)
 	activate(key.NameReturn)
 	if a.settings.prefs.Quality != connection.QualitySmooth {
 		t.Fatal("removing the focus outline disabled keyboard activation")
 	}
-	check("Fast", colField)
+	check("Fast", colInk)
 	next()
-	check("Lossless", colSurface)
+	check("Lossless", colField)
 	next()
 	bounds := harness.control(t, "", semantic.Switch)
 	pixels := snapshotHarness(t, harness)

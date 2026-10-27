@@ -22,7 +22,7 @@ func TestSessionMessageCopiesFullTextLocally(t *testing.T) {
 				h.frame()
 				button := h.control(t, "Copy session message", semantic.Button)
 				message := h.control(t, "Session message", semantic.Unknown)
-				if !button.In(message) || button.Dx() < 44*density || button.Dy() < 44*density {
+				if !button.In(message) || button.Size() != image.Pt(36, 36).Mul(density) {
 					t.Fatalf("copy control is clipped or too small: %v in %v", button, message)
 				}
 				tapToolbarControl(t, h, "Copy session message")
@@ -57,7 +57,7 @@ func TestConnectionInformationCopiesCurrentDiagnosticsAtCompactSizes(t *testing.
 			tapToolbarControl(t, h, "Show connection information")
 			card := h.control(t, "Connection information", semantic.Unknown)
 			button := h.control(t, "Copy connection information", semantic.Button)
-			if !button.In(card) || button.Dx() < 44 || button.Dy() < 44 {
+			if !button.In(card) || button.Size() != image.Pt(36, 36) {
 				t.Fatalf("copy control is clipped or too small: %v in %v", button, card)
 			}
 			// These fields are normally hidden unless diagnostics are enabled.

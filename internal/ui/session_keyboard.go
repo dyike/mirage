@@ -11,7 +11,8 @@ import (
 )
 
 const (
-	keyRowHeight          = 58
+	sessionControlSize    = 36
+	keyRowHeight          = 44
 	commonKeyboardSymbols = "-_=+/\\.,:;"
 	moreKeyboardSymbols   = "()[]{}<>\"'`~!@#$%^&*?|"
 )
@@ -50,9 +51,9 @@ func (s *sessionView) keyboardDockHeight(cx *el.Context) float32 {
 }
 
 func (s *sessionView) extensionButton(cx *el.Context, id, label, ic string, selected bool, fn func()) el.Element {
-	bg, fg, border := colChromeKey, colOnChrome, theme.RGB(0x34363B)
+	bg, fg := colChromeKey, colOnChrome
 	if selected {
-		bg, fg, border = theme.RGB(0xE9EEF8), theme.RGB(0x14305E), theme.RGB(0xE9EEF8)
+		bg, fg = theme.RGB(0xE9EEF8), theme.RGB(0x14305E)
 	}
 	caption := label
 	switch label {
@@ -65,12 +66,12 @@ func (s *sessionView) extensionButton(cx *el.Context, id, label, ic string, sele
 	case "Input source":
 		caption = "中/英"
 	}
-	var face el.Element = el.Text(caption).TextSize(14).Medium()
+	var face el.Element = el.Text(caption).TextSize(12).Medium()
 	if ic != "" {
-		face = icon(cx, ic, 22, fg)
+		face = icon(cx, ic, 18, fg)
 	}
-	return el.Div().ID(id).Focusable(false).NoShrink().MinW(el.Dp(44)).H(el.Dp(44)).Px(10).
-		Rounded(9).Bg(bg).Border(1, border).TextColor(fg).Center().CursorPointer().Name(label).Selected(selected).
+	return el.Div().ID(id).Focusable(false).NoShrink().MinW(el.Dp(sessionControlSize)).H(el.Dp(sessionControlSize)).Px(6).
+		Rounded(7).Bg(bg).TextColor(fg).Center().CursorPointer().Name(label).Selected(selected).
 		OnClick(func() { s.screen.focusKeyboard(); fn() }).Child(face)
 }
 
@@ -105,7 +106,7 @@ func (s *sessionView) characterKey(cx *el.Context, ch rune) el.Element {
 }
 
 func keyboardRow(name string, keys el.Element, trailing ...el.Element) el.Element {
-	row := el.Div().Name(name).Row().NoShrink().H(el.Dp(keyRowHeight)).Px(10).Gap(6).Bg(colChrome).Border(1, theme.RGB(0x2E3034)).
+	row := el.Div().Name(name).Row().NoShrink().H(el.Dp(keyRowHeight)).Px(8).Gap(4).Bg(colChrome).Border(1, theme.RGB(0x2E3034)).
 		Child(el.Div().Grow().ScrollX().Child(keys))
 	return row.Child(trailing...)
 }
@@ -113,7 +114,7 @@ func keyboardRow(name string, keys el.Element, trailing ...el.Element) el.Elemen
 // Start with one function row. Digits and punctuation are opt-in, and the
 // optional symbol/Fn rows remain mutually exclusive to preserve screen space.
 func (s *sessionView) keyBar(cx *el.Context) el.Element {
-	newKeys := func() *el.DivEl { return el.Div().Row().H(el.Dp(keyRowHeight)).Gap(6) }
+	newKeys := func() *el.DivEl { return el.Div().Row().H(el.Dp(keyRowHeight - 2)).Gap(4) }
 	column := el.Div().Name("Keyboard extensions")
 	extra := el.Div()
 	if s.showSymbols {
@@ -146,7 +147,7 @@ func (s *sessionView) keyBar(cx *el.Context) el.Element {
 	key := func(id, label string, sym uint32, modifier bool) {
 		keys.Child(s.extensionKey(cx, id, label, sym, modifier))
 	}
-	sep := func() { keys.Child(el.Div().W(el.Dp(1)).H(el.Dp(26)).Mx(4).Bg(theme.RGB(0x3A3C41))) }
+	sep := func() { keys.Child(el.Div().W(el.Dp(1)).H(el.Dp(20)).Mx(2).Bg(theme.RGB(0x3A3C41))) }
 	key("k-esc", "esc", rfb.XKEscape, false)
 	key("k-tab", "tab", rfb.XKTab, false)
 	sep()
@@ -197,8 +198,10 @@ func (s *sessionView) keyBar(cx *el.Context) el.Element {
 	// Row toggles and the keyboard launcher stay outside the scrolling keys.
 	// A pinned dock remains available after the system keyboard is hidden.
 	column.Child(keyboardRow("Modifier and navigation keys", keys, numbers, fn, pin,
-		control().ID("k-keyboard").NoShrink().Size(el.Dp(48)).Rounded(12).Bg(colChromeKey).Center().CursorPointer().Name(name).
-			OnClick(func() { s.screen.setKeyboard(!s.screen.keyboard) }).Child(icon(cx, keyboardIcon, 24, colOnChrome)),
+		control().ID("k-keyboard").NoShrink().Size(el.Dp(sessionControlSize)).Center().CursorPointer().Name(name).
+			OnClick(func() { s.screen.setKeyboard(!s.screen.keyboard) }).Child(
+			el.Div().Name("Keyboard button face").Size(el.Dp(sessionControlSize)).Rounded(7).Bg(colChromeKey).Center().
+				Child(icon(cx, keyboardIcon, 18, colOnChrome))),
 	))
 	return column
 }

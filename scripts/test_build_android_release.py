@@ -2,11 +2,32 @@
 import importlib.util
 from pathlib import Path
 import struct
+import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 
 spec = importlib.util.spec_from_file_location("release", Path(__file__).with_name("build-android-release.py"))
 release = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release)
+
+
+class ManifestTests(unittest.TestCase):
+    def test_release_keeps_legacy_system_back_callback_on_api_36(self):
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = Path(directory) / "AndroidManifest.xml"
+            manifest.write_text('''<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+                <uses-permission android:name="android.permission.INTERNET"/>
+                <application android:debuggable="true"><activity android:name="org.gioui.GioActivity"/></application>
+            </manifest>''')
+            release.configure_manifest(manifest, "1.2.3")
+            root = ET.parse(manifest).getroot()
+            application = root.find("application")
+            self.assertEqual(application.get(release.ANDROID + "enableOnBackInvokedCallback"), "false")
+            self.assertEqual(application.get(release.ANDROID + "debuggable"), "false")
+            self.assertEqual(application.get(release.ANDROID + "allowBackup"), "false")
+            self.assertEqual(root.get(release.ANDROID + "versionName"), "1.2.3")
+            self.assertIsNotNone(root.find("uses-permission"))
+            self.assertEqual(application.find("activity").get(release.ANDROID + "name"), "org.gioui.GioActivity")
 
 
 class NativeAlignmentTests(unittest.TestCase):

@@ -45,7 +45,7 @@ func TestWindowsScalePanelFitsPhoneAndIsRDPOnly(t *testing.T) {
 		panel := h.control(t, "Display settings panel", semantic.Unknown)
 		for _, label := range []string{"Auto", "100%", "150%", "200%", "300%", "500%"} {
 			bounds := h.control(t, "Windows scale: "+label, semantic.Button)
-			if !bounds.In(panel) || bounds.Dy() < 44*density {
+			if !bounds.In(panel) || bounds.Dy() != 36*density {
 				t.Fatalf("scale choice clipped or too small: %s %v panel=%v", label, bounds, panel)
 			}
 		}

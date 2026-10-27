@@ -311,19 +311,17 @@ func (l *library) cardMenu(c connection.Profile) el.Element {
 }
 
 func (l *library) viewPicker(cx *el.Context) el.Element {
-	row := el.Div().Name("View layout").Row().W(el.Dp(94)).NoShrink().P(3).Rounded(10).Bg(theme.RGB(0xE3E1DB))
+	row := el.Div().Name("View layout").Row().W(el.Dp(100)).NoShrink().P(3).Gap(6).Rounded(10)
 	for _, view := range []struct{ id, label string }{{"grid", "Grid view"}, {"list", "List view"}} {
 		on := l.a.store.Preferences().View == view.id || l.a.store.Preferences().View == "" && view.id == "grid"
-		button := control().ID("view-" + view.id).W(el.Dp(44)).H(el.Dp(38)).Rounded(8).Center().CursorPointer().Name(view.label).Selected(on).OnClick(func() {
+		_, ink, _ := choiceColors(on, false)
+		button := choiceControl(on, false).ID("view-" + view.id).W(el.Dp(44)).H(el.Dp(38)).Rounded(8).Center().CursorPointer().Name(view.label).OnClick(func() {
 			prefs := l.a.store.Preferences()
 			prefs.View = view.id
 			if err := l.a.store.SetPreferences(prefs); err != nil {
 				l.a.status = "Couldn't save your view preference: " + err.Error()
 			}
-		}).Child(icon(cx, view.id, 18, colInk))
-		if on {
-			button.Bg(colSurface)
-		}
+		}).Child(icon(cx, view.id, 18, ink))
 		row.Child(button)
 	}
 	return row
@@ -338,10 +336,8 @@ func (l *library) compactNavigation(conns []connection.Profile) el.Element {
 		}
 	}
 	for _, section := range sections {
-		button := control().ID("compact-" + section[0]).NoShrink().H(el.Dp(36)).Px(12).Rounded(9).Center().CursorPointer().Name(section[1]).OnClick(func() { l.section = section[0] }).Child(el.Text(section[1]).TextSize(14))
-		if l.section == section[0] || l.section == "" && section[0] == "all" {
-			button.Bg(colInk).TextColor(colSurface)
-		}
+		on := l.section == section[0] || l.section == "" && section[0] == "all"
+		button := choiceControl(on, false).ID("compact-" + section[0]).NoShrink().H(el.Dp(36)).Px(12).Rounded(9).Center().CursorPointer().Name(section[1]).OnClick(func() { l.section = section[0] }).Child(el.Text(section[1]).TextSize(14))
 		row.Child(button)
 	}
 	return el.Div().ScrollX().Scrollbars(el.ScrollbarHidden).Child(row)

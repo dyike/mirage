@@ -174,19 +174,17 @@ func (e *editor) hostHint() string {
 }
 
 func (e *editor) protocols() el.Element {
-	seg := el.Div().Grid(3).Gap(4).P(4).Rounded(12).Bg(theme.RGB(0xE6E3DC))
+	seg := el.Div().Grid(3).Gap(4).P(4).Rounded(12)
 	for _, p := range []struct{ id, label, sub string }{
 		{connection.ProtocolMac, "Screen Sharing", "Mac account"},
 		{connection.ProtocolVNC, "VNC", "Linux, Raspberry Pi & more"},
 		{connection.ProtocolRDP, "Remote Desktop", "Windows PCs"},
 	} {
 		on := e.c.Proto == p.id
-		b := el.Div().ID("proto-" + p.id).H(el.Dp(56)).Rounded(9).Center().Gap(1).Name(p.label).Selected(on)
-		if on {
-			b.Bg(colSurface).Shadow(theme.ElevationSm)
-		}
-		b.CursorPointer().FocusStyle(noFocusOutline).OnClick(func() { e.c.Proto = p.id })
-		seg.Child(b.Child(el.Text(p.label).TextSize(15).Medium(), el.Text(p.sub).TextSize(11).TextColor(colMuted)))
+		_, _, captionInk := choiceColors(on, false)
+		b := choiceControl(on, false).ID("proto-" + p.id).H(el.Dp(56)).Rounded(9).Center().Gap(1).Name(p.label)
+		b.CursorPointer().OnClick(func() { e.c.Proto = p.id })
+		seg.Child(b.Child(el.Text(p.label).TextSize(15).Medium(), el.Text(p.sub).TextSize(11).TextColor(captionInk)))
 	}
 	return seg
 }
@@ -219,17 +217,14 @@ func (e *editor) field(label, hint string, v *string, password bool) el.Element 
 }
 
 func (e *editor) quality() el.Element {
-	seg := el.Div().Row().Gap(3).P(3).Rounded(9).Bg(theme.RGB(0xEEEBE5))
+	seg := el.Div().Row().Gap(3).P(3).Rounded(9)
 	for _, q := range []struct{ id, label string }{{connection.QualityAuto, "Auto"}, {connection.QualitySmooth, "Fast"}, {connection.QualityClear, "Lossless"}} {
 		if e.c.Proto == connection.ProtocolRDP && q.id == connection.QualityClear {
 			q.label = "No H.264"
 		}
 		on := e.c.Quality == q.id
-		b := el.Div().ID("q-" + q.id).Px(14).H(el.Dp(32)).Rounded(7).Center().CursorPointer().Name(q.label).Selected(on).
-			FocusStyle(noFocusOutline).OnClick(func() { e.c.Quality = q.id }).Child(el.Text(q.label).TextSize(14))
-		if on {
-			b.Bg(colSurface).Shadow(theme.ElevationSm)
-		}
+		b := choiceControl(on, false).ID("q-" + q.id).Px(14).H(el.Dp(32)).Rounded(7).Center().CursorPointer().Name(q.label).
+			OnClick(func() { e.c.Quality = q.id }).Child(el.Text(q.label).TextSize(14))
 		seg.Child(b)
 	}
 	return e.row("Quality", seg)
@@ -239,12 +234,9 @@ func (e *editor) inputSwitch() el.Element {
 	options := el.Div().Grid(2).Gap(6)
 	for _, option := range inputSwitchOptions(e.c.Proto) {
 		on := e.c.InputSwitchKey() == option[0]
-		button := control().ID("ed-input-switch-" + option[0]).Name("Input source switch: " + option[1]).
-			MinH(el.Dp(44)).P(8).Rounded(9).Center().Bg(colField).CursorPointer().Selected(on).
+		button := choiceControl(on, false).ID("ed-input-switch-" + option[0]).Name("Input source switch: " + option[1]).
+			MinH(el.Dp(44)).P(8).Rounded(9).Center().CursorPointer().
 			OnClick(func() { e.c.InputSwitch = option[0] }).Child(el.Text(option[1]).TextSize(14))
-		if on {
-			button.Bg(colSurface).Border(1, theme.RGB(0x70829D))
-		}
 		options.Child(button)
 	}
 	return el.Div().P(16).Gap(8).Child(

@@ -121,7 +121,7 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 	// Some landscape IMEs leave less than one touch target above the dock.
 	// Keep the keyboard's hide control reachable; restore floating chrome as
 	// soon as the viewport can contain it without covering the key rows.
-	if s.toolbarSpace(cx).Y >= 56 {
+	if s.toolbarSpace(cx).Y >= toolbarThickness {
 		if info := s.connectionInfo(cx, bar); info != nil {
 			root.Child(info)
 		}
@@ -177,10 +177,10 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 	return root
 }
 
-// tool is a 44 dp toolbar button.
+// tool shares the compact size of the keyboard's extension keys.
 func (s *sessionView) tool(cx *el.Context, id, name, ic string, on bool, fn func()) el.Element {
-	b := control().ID(id).Size(el.Dp(44)).NoShrink().Rounded(11).Center().CursorPointer().Name(name).Selected(on).OnClick(fn).
-		Child(icon(cx, ic, 22, colOnChrome))
+	b := control().ID(id).Size(el.Dp(sessionControlSize)).NoShrink().Rounded(8).Center().CursorPointer().Name(name).Selected(on).OnClick(fn).
+		Child(icon(cx, ic, 18, colOnChrome))
 	if on {
 		b.Bg(colChromeHi)
 	}
@@ -192,7 +192,7 @@ func (s *sessionView) toolbar(cx *el.Context, box toolbarBox) el.Element {
 	if s.screen.mode == modeTouch {
 		modeIcon = "hand"
 	}
-	bar := el.Div().ID("session-toolbar").Name("Session toolbar").W(el.Dp(box.size.X)).H(el.Dp(box.size.Y)).P(4).Rounded(14).Bg(colChrome).Border(1, theme.RGB(0x2E3034)).Shadow(theme.ElevationLg)
+	bar := el.Div().ID("session-toolbar").Name("Session toolbar").W(el.Dp(box.size.X)).H(el.Dp(box.size.Y)).P(3).Rounded(12).Bg(colChrome).Border(1, theme.RGB(0x2E3034)).Shadow(theme.ElevationLg)
 	grip := s.toolbarHandle(cx, box)
 	actions := []el.Element{
 		s.informationButton(cx),
@@ -223,15 +223,13 @@ func (s *sessionView) toggle(p string) {
 }
 
 func (s *sessionView) displayPanel(cx *el.Context) el.Element {
-	label := func(t string) el.Element { return el.Text(t).TextSize(12).TextColor(colChromeDim) }
-	width, _ := cx.ViewportSize()
-	panel := el.Div().Name("Display settings panel").W(el.Dp(min(380, width-24))).MaxH(el.Dp(s.panelHeight(cx))).ScrollY().P(18).Gap(18).Rounded(16).Bg(theme.RGB(0x1E1F23)).Border(1, theme.RGB(0x34363B)).
-		TextColor(colOnChrome).Shadow(theme.ElevationLg).Child(el.Text("Display").TextSize(16).Bold())
+	label := func(t string) el.Element { return el.Text(t).TextSize(11).TextColor(colChromeDim) }
+	panel := s.toolPanel(cx, "Display settings panel", "Display")
 	if s.conn.Proto == connection.ProtocolRDP {
 		panel.Child(rdpScalePicker("session-rdp-scale-", s.conn.RDPScale, true, s.next != nil, s.changeRDPScale))
 	}
 	panel.Child(s.choices("Quality", [][2]string{{connection.QualityAuto, "Auto"}, {connection.QualitySmooth, "Fast"}, {connection.QualityClear, "Lossless"}}, s.conn.Quality, s.changeQuality),
-		el.Text("Changing quality reconnects the session. Auto uses high-performance streaming when available. Fast reduces color depth; Lossless preserves image detail.").TextSize(12).TextColor(colChromeDim).LineHeight(1.5),
+		el.Text("Reconnects to apply. Auto streams video; Fast saves bandwidth; Lossless keeps detail.").TextSize(11).TextColor(colChromeDim).LineHeight(1.4),
 	)
 	if s.conn.Proto == connection.ProtocolMac && s.conn.Quality == connection.QualityAuto {
 		panel.Child(videoPresetPicker("session-video-", s.conn.VideoPreset, true, s.next != nil, s.changeVideoPreset))
@@ -261,26 +259,25 @@ func (s *sessionView) displayPanel(cx *el.Context) el.Element {
 				}()
 			}
 		})
-		panel.Child(el.Div().Row().Gap(12).Child(
+		panel.Child(el.Div().Row().Gap(8).Child(
 			el.Div().Grow().Gap(2).Child(
-				el.Text("Stream at half resolution").TextSize(14).Medium(),
-				el.Text("Your Mac sends a smaller image to reduce bandwidth and improve responsiveness.").TextSize(12).TextColor(colChromeDim).LineHeight(1.4),
+				el.Text("Stream at half resolution").TextSize(12).Medium(),
+				el.Text("Lower resolution reduces bandwidth.").TextSize(11).TextColor(colChromeDim).LineHeight(1.4),
 			),
 			sw.Render(cx),
 		))
 	}
 	if s.notice != "" {
 		panel.Child(el.Div().Row().Gap(6).Child(
-			el.Text(s.notice).Grow().W(el.Dp(0)).TextSize(12).TextColor(colChromeDim),
+			el.Text(s.notice).Grow().W(el.Dp(0)).TextSize(11).TextColor(colChromeDim),
 			s.copyButton(cx, "display-copy-message", "Copy session message", func() string { return s.notice }),
 		))
 	}
 	if l := s.layout; l != nil && len(l.Displays) > 1 {
-		chips := el.Div().Row().Wrap().Gap(8)
+		chips := el.Div().Row().Wrap().Gap(6)
 		chip := func(id uint32, name string) {
 			on := l.Current == id
-			b := control().ID(fmt.Sprint("disp-", id)).H(el.Dp(40)).Px(12).Rounded(10).Center().CursorPointer().
-				Border(1, theme.RGB(0x3A3D44)).Name(name).Selected(on).
+			b := choiceControl(on, true).ID(fmt.Sprint("disp-", id)).H(el.Dp(sessionControlSize)).Px(10).Rounded(8).Center().CursorPointer().Name(name).
 				OnClick(func() {
 					if c := s.client; c != nil {
 						go func() {
@@ -289,10 +286,7 @@ func (s *sessionView) displayPanel(cx *el.Context) el.Element {
 							}
 						}()
 					}
-				}).Child(el.Text(name).TextSize(13))
-			if on {
-				b.Bg(theme.RGB(0x3A3D44))
-			}
+				}).Child(el.Text(name).TextSize(12))
 			chips.Child(b)
 		}
 		for i, d := range l.Displays {
@@ -303,7 +297,7 @@ func (s *sessionView) displayPanel(cx *el.Context) el.Element {
 			chip(d.ID, name)
 		}
 		chip(rfb.AllDisplays, "All Displays")
-		panel.Child(el.Div().Gap(8).Child(label("Remote Displays"), chips))
+		panel.Child(el.Div().Gap(6).Child(label("Remote Displays"), chips))
 	}
 	return panel
 }

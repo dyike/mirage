@@ -72,6 +72,22 @@ def check_elf(data):
         raise RuntimeError("Native library has no LOAD segments")
 
 
+def configure_manifest(manifest, version):
+    ET.register_namespace("android", ANDROID[1:-1])
+    tree = ET.parse(manifest)
+    tree.getroot().set(ANDROID + "versionName", version)
+    application = tree.getroot().find("application")
+    application.set(ANDROID + "allowBackup", "false")
+    application.set(ANDROID + "debuggable", "false")
+    # Keel 0.4.0 delivers Back through Activity.onBackPressed. API 36 stops
+    # calling it unless the app opts out of predictive back. Keep navigation
+    # working until Keel supports OnBackInvokedCallback.
+    # https://developer.android.com/about/versions/16/behavior-changes-16
+    application.set(ANDROID + "enableOnBackInvokedCallback", "false")
+    tree.write(manifest, encoding="utf-8", xml_declaration=True)
+    return tree
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sdk", type=Path, default=os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT"))
@@ -141,13 +157,7 @@ def main():
             if result.returncode or work is None:
                 raise RuntimeError(f"Keel packaging failed:\n{result.stdout}")
             manifest = work / "AndroidManifest.xml"
-            ET.register_namespace("android", ANDROID[1:-1])
-            tree = ET.parse(manifest)
-            tree.getroot().set(ANDROID + "versionName", cfg["version"])
-            application = tree.getroot().find("application")
-            application.set(ANDROID + "allowBackup", "false")
-            application.set(ANDROID + "debuggable", "false")
-            tree.write(manifest, encoding="utf-8", xml_declaration=True)
+            tree = configure_manifest(manifest, cfg["version"])
             linked = tmp / "resources.apk"
             run([aapt, "link", "--proto-format", "--manifest", manifest, "-I",
                  sdk / f"platforms/android-{target}/android.jar", "-o", linked, work / "resources.zip"])

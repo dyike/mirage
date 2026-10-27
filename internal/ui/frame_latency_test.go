@@ -26,12 +26,12 @@ func TestFrameLatencyFollowsDrawnPictureAndCountsCoalescedOutputOnce(t *testing.
 	if id != 3 || at != source.Add(2*time.Millisecond) {
 		t.Fatal("coalescing retained a superseded picture's time", id, at)
 	}
-	s.recordFrameDraw(id, at, at.Add(75*time.Millisecond))
-	if s.stats() != 1 || s.frameLatencyDescription() != "≈75 ms" {
-		t.Fatal("did not measure source to client draw", s.stats(), s.frameLatencyDescription())
+	s.recordFrameDraw(id, at)
+	if s.stats() != 1 || s.frameLatencyDescription() != "Clock unverified" {
+		t.Fatal("uncalibrated source clock became a numeric delay", s.stats(), s.frameLatencyDescription())
 	}
 	layoutPresentation(s, true, image.Pt(800, 600))
-	if s.stats() != 1 || s.frameLatencyDescription() != "≈75 ms" {
+	if s.stats() != 1 || s.frameLatencyDescription() != "Clock unverified" {
 		t.Fatal("redrawing an unchanged picture inflated FPS or frame latency")
 	}
 	// A fallback with no source timestamp cannot inherit the last video delay.
@@ -44,13 +44,15 @@ func TestFrameLatencyFollowsDrawnPictureAndCountsCoalescedOutputOnce(t *testing.
 	}
 }
 
-func TestFrameLatencyRejectsClockMismatchWithoutClamping(t *testing.T) {
-	for _, source := range []time.Time{time.Now().Add(time.Second), time.Now().Add(-time.Minute)} {
+func TestFrameLatencyNeverTreatsCrossHostClockDifferenceAsDelay(t *testing.T) {
+	// Small, plausible offsets are no more trustworthy than obviously large
+	// ones: 2.5 seconds could be entirely peer clock skew, not picture delay.
+	for _, offset := range []time.Duration{0, -75 * time.Millisecond, -1300 * time.Millisecond, -2500 * time.Millisecond, time.Second, -time.Minute} {
 		s := touchScreen()
 		s.frames, s.ready = 1, true
-		s.recordFrameDraw(1, source, time.Now())
-		if s.frameLatencyDescription() != "Clock mismatch" {
-			t.Fatal("clock mismatch became a numeric latency", s.frameLatencyDescription())
+		s.recordFrameDraw(1, time.Now().Add(offset))
+		if s.frameLatencyDescription() != "Clock unverified" {
+			t.Fatal("unverified clock offset became a numeric latency", offset, s.frameLatencyDescription())
 		}
 	}
 }

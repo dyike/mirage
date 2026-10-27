@@ -1,9 +1,6 @@
 package ui
 
-import (
-	"fmt"
-	"time"
-)
+import "time"
 
 func (s *screen) frameForDraw(enabled bool) (int, time.Time) {
 	if !enabled {
@@ -17,7 +14,7 @@ func (s *screen) frameForDraw(enabled bool) (int, time.Time) {
 	return s.frames, s.sourceTime
 }
 
-func (s *screen) recordFrameDraw(id int, source, now time.Time) {
+func (s *screen) recordFrameDraw(id int, source time.Time) {
 	if id == 0 {
 		return
 	}
@@ -28,33 +25,21 @@ func (s *screen) recordFrameDraw(id int, source, now time.Time) {
 	}
 	s.drawnFrame = id
 	s.drawnFrames++
-	s.delayKnown, s.clockMismatch = false, false
-	if source.IsZero() {
-		return
-	}
-	delay := now.Sub(source)
-	if delay < 0 || delay > 30*time.Second {
-		s.clockMismatch = true
-		return
-	}
-	s.frameDelay, s.delayKnown = delay, true
+	s.frameClockUnverified = !source.IsZero()
 }
 
-// This measures remote frame timestamp to client drawing. It is approximate:
-// peer clocks can differ, the server decides which processing stage gets
-// timestamped, and OS composition/physical scanout is outside Gio's draw
-// callback. It is never a network RTT or an input-to-photon measurement.
+// RTP/RTCP and RDP timestamps identify the peer's frame time, but do not
+// establish its clock offset from this device. Even a stable, plausible
+// difference can contain seconds of clock error. Until that offset and the
+// measurement endpoints are verified, do not publish a numeric frame delay.
 func (s *screen) frameLatencyDescription() string {
 	if s == nil {
 		return "Unavailable"
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.delayKnown {
-		return fmt.Sprintf("≈%.0f ms", float64(s.frameDelay)/float64(time.Millisecond))
-	}
-	if s.clockMismatch {
-		return "Clock mismatch"
+	if s.frameClockUnverified {
+		return "Clock unverified"
 	}
 	return "Unavailable"
 }

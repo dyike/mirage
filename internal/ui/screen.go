@@ -43,21 +43,19 @@ type screen struct {
 	// and by drain while it cuts tiles from the framebuffer.
 	fbLock sync.Mutex
 
-	mu            sync.Mutex
-	fb            *frame.Framebuffer // guarded by mu; pixels by fbLock
-	w, h          int                // remote size as of the last commit, guarded by mu
-	gen           int                // bumped on resize, guarded by mu
-	posted        bool               // a drain is queued, guarded by mu
-	frames        int                // updates committed, guarded by mu
-	sourceTime    time.Time          // source timestamp of the latest committed picture; mu
-	drawnFrame    int                // latest committed picture included in a draw; mu
-	drawnFrames   int                // distinct pictures drawn, excluding coalesced drops; mu
-	frameDelay    time.Duration      // remote frame timestamp to client draw; mu
-	delayKnown    bool               // mu
-	clockMismatch bool               // mu
-	lastVideo     bool
-	final         *image.RGBA // detached final framebuffer used for thumbnails
-	ready         bool        // latest mode/tiles prepared; guarded by mu
+	mu                   sync.Mutex
+	fb                   *frame.Framebuffer // guarded by mu; pixels by fbLock
+	w, h                 int                // remote size as of the last commit, guarded by mu
+	gen                  int                // bumped on resize, guarded by mu
+	posted               bool               // a drain is queued, guarded by mu
+	frames               int                // updates committed, guarded by mu
+	sourceTime           time.Time          // source timestamp of the latest committed picture; mu
+	drawnFrame           int                // latest committed picture included in a draw; mu
+	drawnFrames          int                // distinct pictures drawn, excluding coalesced drops; mu
+	frameClockUnverified bool               // remote timestamp has no verified local clock mapping; mu
+	lastVideo            bool
+	final                *image.RGBA // detached final framebuffer used for thumbnails
+	ready                bool        // latest mode/tiles prepared; guarded by mu
 
 	// The decoder only replaces pendingVideo, which has never been sampled.
 	// Layout publishes it to surf and rotates the last three displayed
@@ -395,7 +393,7 @@ func (s *screen) Layout(gtx core.C) core.D {
 	present, seq := s.presentationForDraw(gtx.Source.Enabled())
 	frameID, sourceTime := s.frameForDraw(gtx.Source.Enabled())
 	if s.draw(gtx) {
-		s.recordFrameDraw(frameID, sourceTime, time.Now())
+		s.recordFrameDraw(frameID, sourceTime)
 		if present != nil {
 			present.FramesPresented(seq)
 		}

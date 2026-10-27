@@ -1,7 +1,8 @@
 // Package audio plays audio from a remote session through the platform's
 // audio stack: AAC-ELD from macOS's high-performance mode and PCM from RDP,
 // via AudioQueue on Apple devices and Oto for PCM on Windows, Linux and
-// Android. Apple AudioQueue also decodes AAC itself.
+// Android. Apple AudioQueue decodes AAC itself; Windows/Linux use a bundled
+// native FDK AAC decoder through purego, and Android uses system MediaCodec.
 package audio
 
 import "errors"
@@ -30,6 +31,7 @@ type OutputStatus struct {
 	Available             bool
 	Category, Mode, Route string
 	Volume                float32
+	VolumeKnown           bool
 	Error                 string
 }
 

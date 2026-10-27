@@ -22,6 +22,10 @@ type pcmPlayer struct {
 	device          pcmDevice
 	started, closed bool
 	err             error
+	decoder         interface {
+		Decode([]byte) ([]byte, error)
+		Close()
+	}
 }
 
 func newPCMPlayer(rate, channels int, open func(io.Reader) (pcmDevice, error)) (*pcmPlayer, error) {
@@ -47,12 +51,21 @@ func (p *pcmPlayer) Push(pcm []byte) error {
 		p.err = err
 		return err
 	}
+	if p.decoder != nil {
+		var err error
+		pcm, err = p.decoder.Decode(pcm)
+		if err != nil {
+			p.err = err
+			return err
+		}
+	}
 	data, err := p.resampler.convert(pcm)
 	if err != nil {
 		p.err = err
 		return err
 	}
 	p.stream.push(data)
+	p.err = nil
 	if !p.started && len(data) > 0 {
 		p.device.Play()
 		p.started = true
@@ -70,6 +83,9 @@ func (p *pcmPlayer) Close() {
 	// End the reader first, then wait until the backend has stopped using it.
 	p.stream.close()
 	p.device.PauseAndStopReading()
+	if p.decoder != nil {
+		p.decoder.Close()
+	}
 }
 
 func (p *pcmPlayer) Status() PlaybackStatus {

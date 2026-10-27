@@ -14,6 +14,7 @@ import (
 // Oto owns one process-wide output context. Session players are stopped and
 // discarded independently; reconnects and format switches reuse the device.
 var pcmContext struct {
+	mu      sync.Mutex
 	once    sync.Once
 	context *oto.Context
 	ready   chan struct{}
@@ -22,11 +23,11 @@ var pcmContext struct {
 
 type Player = pcmPlayer
 
-func NewAACELD(Format) (*Player, error) { return nil, ErrUnsupported }
-
 func NewPCM(rate, channels int) (*Player, error) {
 	return newPCMPlayer(rate, channels, func(source io.Reader) (pcmDevice, error) {
 		pcmContext.once.Do(func() {
+			pcmContext.mu.Lock()
+			defer pcmContext.mu.Unlock()
 			pcmContext.context, pcmContext.ready, pcmContext.err = oto.NewContext(&oto.NewContextOptions{
 				SampleRate: pcmOutputRate, ChannelCount: 2, Format: oto.FormatSignedInt16LE,
 				BufferSize: 40 * time.Millisecond, ApplicationName: "Mirage",

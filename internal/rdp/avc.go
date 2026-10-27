@@ -32,7 +32,7 @@ type avcBackend interface {
 type nativeAVCBackend struct{}
 
 func (nativeAVCBackend) decoder(callback func(video.Frame)) (avcDecoder, error) {
-	return video.NewDecoder(video.H264, callback)
+	return newNativeAVCDecoder(callback)
 }
 func (nativeAVCBackend) retain(b uintptr)  { video.RetainBuffer(b) }
 func (nativeAVCBackend) release(b uintptr) { video.ReleaseBuffer(b) }
@@ -118,6 +118,7 @@ type surfaceAVC struct {
 	nativeOnly, got bool
 	callbackErr     error
 	last            video.Frame // native buffer retained; Pix is never kept after callback
+	cpuOnly         bool
 }
 
 func newSurfaceAVC(surface *gfxSurface, backend avcBackend) (*surfaceAVC, error) {
@@ -128,6 +129,9 @@ func newSurfaceAVC(surface *gfxSurface, backend avcBackend) (*surfaceAVC, error)
 		return nil, err
 	}
 	a.decoder = decoder
+	if capability, ok := decoder.(interface{ NativeSurfaces() bool }); ok {
+		a.cpuOnly = !capability.NativeSurfaces()
+	}
 	return a, nil
 }
 
@@ -135,12 +139,12 @@ func (a *surfaceAVC) onFrame(f video.Frame) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	s := a.surface
-	if a.got || f.W < s.w || f.H < s.h || f.W > (s.w+15)&^15 || f.H > (s.h+15)&^15 || f.Buffer == 0 || f.Surface == 0 {
+	if a.got || f.W < s.w || f.H < s.h || f.W > (s.w+15)&^15 || f.H > (s.h+15)&^15 || !a.cpuOnly && (f.Buffer == 0 || f.Surface == 0) {
 		a.callbackErr = errAVC
 		return
 	}
 	if !a.nativeOnly {
-		if f.Stride <= 0 || f.W > f.Stride/4 || uint64(f.Stride) > uint64(len(f.Pix))/uint64(f.H) {
+		if f.Stride <= 0 || f.W > f.Stride/4 || uint64(f.H-1)*uint64(f.Stride)+uint64(f.W)*4 > uint64(len(f.Pix)) {
 			a.callbackErr = errAVC
 			return
 		}
@@ -187,7 +191,7 @@ func (a *surfaceAVC) nonAVCWrite() error {
 
 func (a *surfaceAVC) decode(p avcPacket, nativeOnly bool) error {
 	full := a.coversSurface(p)
-	nativeOnly = nativeOnly && full
+	nativeOnly = nativeOnly && full && !a.cpuOnly
 	if !nativeOnly {
 		if err := a.materialize(); err != nil {
 			return err
@@ -300,6 +304,12 @@ func (a *surfaceAVC) recover(cause error) error {
 }
 
 func (a *surfaceAVC) endFrame() {
+	if a.cpuOnly {
+		a.video = false
+		a.consecutive = 0
+		a.avcWritten, a.cpuWritten = false, false
+		return
+	}
 	if a.cpuWritten {
 		a.consecutive = 0
 		a.coverage.reset()

@@ -17,6 +17,7 @@ type fakeAVCBackend struct {
 	next, decoded, copied, created, closed, cpuFrames int
 	copyError                                         error
 	failDecode                                        int // next Decodes that fail, as an invalidated VideoToolbox session does
+	cpuOnly                                           bool
 }
 
 func newFakeAVC(w, h int) *fakeAVCBackend {
@@ -92,6 +93,9 @@ func (d *fakeAVCDecoder) Decode(_ [][]byte) error {
 		}
 	}
 	f := video.Frame{W: b.w, H: b.h, Stride: b.w * 4, Buffer: uintptr(at + 1), Surface: uintptr(at + 100)}
+	if b.cpuOnly {
+		f.Buffer, f.Surface = 0, 0
+	}
 	if d.cpu {
 		f.Pix = b.pixels[at]
 		b.cpuFrames++
@@ -100,6 +104,7 @@ func (d *fakeAVCDecoder) Decode(_ [][]byte) error {
 	return nil
 }
 func (d *fakeAVCDecoder) SetCPUFrames(on bool) { d.cpu = on }
+func (d *fakeAVCDecoder) NativeSurfaces() bool { return !d.b.cpuOnly }
 func (d *fakeAVCDecoder) Close() {
 	if !d.closed {
 		d.closed = true
@@ -177,6 +182,28 @@ func TestAVCNativeToCompositePreservesMaskedPixels(t *testing.T) {
 	g.close()
 	if b.outstanding() != 0 || b.closed != 1 {
 		t.Fatal("native buffers/decoder leaked", b.outstanding(), b.closed)
+	}
+}
+
+func TestAVCHardwareCPUFramesPreserveMixedGraphics(t *testing.T) {
+	g, b := fakeAVCEngine(t, 4, 4, 4, 4)
+	defer g.close()
+	b.cpuOnly = true
+	native := 0
+	g.cfg.OnVideoFrame = func(video.Frame) { native++ }
+	for id := uint32(1); id <= 31; id++ {
+		avcFrame(t, g, id, image.Rect(0, 0, 4, 4))
+	}
+	dispatchOK(t, g, gfxStart(32), gfxFill(1, 0xff112233, image.Rect(1, 1, 3, 3)), gfxEnd(32))
+	avcFrame(t, g, 33, image.Rect(0, 0, 1, 1))
+	if !bytes.Equal(g.fb.Pix[20:24], []byte{0x11, 0x22, 0x33, 255}) {
+		t.Fatal("CPU-backed hardware frame overwrote outside its mask", g.fb.Pix)
+	}
+	if native != 0 || b.copied != 0 || b.outstanding() != 0 {
+		t.Fatal("CPU frames used native-buffer ownership", native, b.copied, b.outstanding())
+	}
+	if b.cpuFrames != 32 {
+		t.Fatalf("hardware decoder did not supply CPU frames: %d", b.cpuFrames)
 	}
 }
 

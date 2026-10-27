@@ -536,6 +536,13 @@ func (s *screen) handleInput(gtx core.C) {
 			key.Filter{Focus: s, Optional: allMods},
 			// Tab and Shift-Tab move focus unless named explicitly.
 			key.Filter{Focus: s, Name: key.NameTab, Optional: allMods},
+			// Mobile backends wrap physical arrows as SystemEvent for local
+			// focus navigation. Wildcard filters do not match system events;
+			// reserve each arrow explicitly while the remote canvas is focused.
+			key.Filter{Focus: s, Name: key.NameLeftArrow, Optional: allMods},
+			key.Filter{Focus: s, Name: key.NameRightArrow, Optional: allMods},
+			key.Filter{Focus: s, Name: key.NameUpArrow, Optional: allMods},
+			key.Filter{Focus: s, Name: key.NameDownArrow, Optional: allMods},
 			transfer.TargetFilter{Target: s, Type: "application/text"},
 		)
 		if !ok {

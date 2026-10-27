@@ -48,6 +48,23 @@ UI 使用 `frame.Framebuffer` 读取帧缓存，并可读取 RFB 显示器信息
 
 Mac 的 `Auto` 优先协商 HEVC/H.264 视频流。识别为外网时，初始视频码率上限为 3 Mbit/s；持续丢包或排队延迟升高时，依次降到 1.8、1、0.6 Mbit/s。局域网默认不限码率，但检测到拥塞后也会进入降档流程，以应对 VPN、转发连接被误判为本地网络的情况。视频有数据到达却无法出图时，会先尝试降档；UDP 不通或降到最低档仍无图时，回退到 RFB。连接信息中的 `Bitrate limit` 是协商上限，`Receive` 是视频、音频和 RFB 的总接收速率，两者不必相等。
 
+Windows amd64/arm64 使用系统 Media Foundation + D3D11 解码 HEVC/H.264，不依赖 CGO 或 FFmpeg。HEVC 需要系统已安装可用的 HEVC 解码扩展及支持该格式的显卡驱动。只有收到 D3D11 解码表面后，连接诊断才标记为硬解；不支持时保留错误原因并沿用 RFB 回退流程。颜色转换优先在 D3D11 视频处理器上完成，驱动不支持时回退到 CPU 转换。连接信息显示转换方式和帧输出耗时；Windows 当前仍将最终 BGRA 图像读回帧缓存，尚未实现零拷贝显示。
+
+Windows 的“Remember password”使用当前用户的 Windows 凭据管理器，密码不会写入连接 JSON。旧版 Windows 未实现凭据存储，旧连接需要重新输入一次密码并启用记住密码。
+
+Mac 音频为 AAC-ELD（48 kHz 双声道）。iOS/macOS 使用系统 AudioQueue；Windows/Linux amd64、arm64 内置原生 FDK AAC 解码库并通过 purego 调用，再交给 Oto 播放；Android 使用系统 MediaCodec 解码并交给现有输出设备。Windows/Linux 音频不需要 CGO、WASM 或用户另外安装 DLL；Android 仍沿用应用已有的 NDK/CGO 构建链。原生解码库的源码、许可证和重建方法见 [AAC-ELD 说明](internal/audio/internal/eldcodec/README.md)。连接信息区分“收到音频”和“实际播放”，系统没有报告音量时不会显示为 0%。
+
+物理键盘（含蓝牙键盘）的方向键在共用输入层显式接收，避免 iOS/Android 将其用作本地焦点导航；保留按住重复、修饰键组合和松开事件。
+
+RDP 的 AVC420/H.264 根据本机解码器探测结果启用：Apple Silicon Mac/iOS 使用 VideoToolbox，Windows amd64/arm64 使用 Media Foundation/D3D11，Android 使用 MediaCodec；Linux amd64/arm64 使用 GStreamer 的 VA-API、NVDEC 或 V4L2 硬件解码插件，Intel Mac 使用 GStreamer `vtdec_hw`。Linux/Intel Mac 需要安装 GStreamer 核心、app/video 库、`h264parse` 和对应硬件插件及驱动；不使用会静默选择软解的 `decodebin`。缺少可用后端时不通告 AVC，并在连接信息中显示原因。Windows/Android/Linux/Intel Mac 允许硬解后通过 CPU 帧缓存合成，Apple ARM64 保留原生缓冲区显示；ClearCodec、Progressive 等桌面编码仍由 CPU 处理。信息面板按解码器实际报告区分硬解、软解及硬件状态未知，不会因使用帧缓存而把 GPU 解码标为 CPU。
+
+可在 Windows GPU 机器上运行实际硬解测试（包含分辨率切换、颜色和末帧检查）：
+
+```powershell
+$env:MIRAGE_TEST_WINDOWS_VIDEO = '1'
+go test ./internal/video -run '^TestMF' -count=1 -v
+```
+
 ## WireGuard
 
 设置页可以导入多个 WireGuard 配置：粘贴 wg-quick 配置（WireGuard 应用、路由器导出的格式），或 Surge 配置里的 `[WireGuard …]` 段落；iOS 上可以用相机扫描二维码。私钥和预共享密钥存进系统凭据库，`tunnels.json` 只保存地址、对端和路由。

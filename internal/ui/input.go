@@ -50,8 +50,9 @@ var namedKeys = map[key.Name]uint32{
 	key.NameAlt:            rfb.XKAltL,
 	// Command and the Windows key are both Super; macOS Screen Sharing
 	// maps Super to ⌘, as noVNC relies on.
-	key.NameCommand: rfb.XKSuperL,
-	key.NameSuper:   rfb.XKSuperL,
+	key.NameCommand:      rfb.XKSuperL,
+	key.NameSuper:        rfb.XKSuperL,
+	key.Name("CapsLock"): rfb.XKCapsLock,
 }
 
 func (k *keyState) keysym(ev key.Event, down bool) (uint32, bool) {
@@ -75,7 +76,7 @@ func (k *keyState) keysym(ev key.Event, down bool) (uint32, bool) {
 				}
 				f = f*10 + int(c-'0')
 			}
-			if f >= 1 && f <= 12 {
+			if f >= 1 && f <= 24 {
 				sym, ok = rfb.XKF1+uint32(f-1), true
 			}
 		}

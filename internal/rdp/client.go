@@ -50,6 +50,7 @@ type Client struct {
 	running, closed bool
 	failure         error
 	graphics        graphicsCounters
+	avcUnavailable  string // immutable capability-probe result
 	reactivating    bool
 	activationFlags byte
 }

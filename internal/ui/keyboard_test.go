@@ -8,6 +8,7 @@ import (
 
 	"github.com/dyike/keel/gio/f32"
 	"github.com/dyike/keel/gio/io/event"
+	"github.com/dyike/keel/gio/io/input"
 	"github.com/dyike/keel/gio/io/key"
 	"github.com/dyike/keel/gio/io/pointer"
 	"github.com/dyike/keel/gio/io/semantic"
@@ -67,6 +68,39 @@ func TestHardwareKeyboardDoesNotDuplicateText(t *testing.T) {
 				t.Fatalf("two keystrokes should send two key pairs: %+v", screen.input.(*recordedInput).q)
 			}
 		})
+	}
+}
+
+func TestPhysicalNavigationKeysReachRemote(t *testing.T) {
+	for _, textEvents := range []bool{false, true} {
+		for _, tc := range []struct {
+			name key.Name
+			sym  uint32
+		}{
+			{key.NameLeftArrow, rfb.XKLeft}, {key.NameRightArrow, rfb.XKRight}, {key.NameUpArrow, rfb.XKUp}, {key.NameDownArrow, rfb.XKDown},
+			{key.NameHome, rfb.XKHome}, {key.NameEnd, rfb.XKEnd}, {key.NamePageUp, rfb.XKPageUp}, {key.NamePageDown, rfb.XKPageDown},
+			{key.NameDeleteForward, rfb.XKDelete}, {key.NameDeleteBackward, rfb.XKBackSpace}, {key.NameTab, rfb.XKTab},
+		} {
+			for _, mods := range []key.Modifiers{0, key.ModShift, key.ModCtrl, key.ModAlt, key.ModCommand, key.ModSuper} {
+				s, h := keyboardHarness(t)
+				s.textEvents = textEvents
+				down := key.Event{Name: tc.name, State: key.Press, Modifiers: mods}
+				if tc.name == key.NameLeftArrow || tc.name == key.NameRightArrow || tc.name == key.NameUpArrow || tc.name == key.NameDownArrow || tc.name == key.NameTab {
+					h.router.Queue(input.SystemEvent{Event: down}, input.SystemEvent{Event: down})
+				} else {
+					h.router.Queue(down, down)
+				}
+				h.router.Queue(key.Event{Name: tc.name, State: key.Release, Modifiers: mods})
+				h.frame()
+				want := []inputEvent{{isKey: true, sym: tc.sym, down: true}, {isKey: true, sym: tc.sym, down: true}, {isKey: true, sym: tc.sym}}
+				if got := s.input.(*recordedInput).q; !reflect.DeepEqual(got, want) {
+					t.Fatalf("text=%v key=%q modifiers=%v: %v", textEvents, tc.name, mods, got)
+				}
+				if !h.router.Source().Focused(s) {
+					t.Fatal("navigation moved focus away from remote")
+				}
+			}
+		}
 	}
 }
 

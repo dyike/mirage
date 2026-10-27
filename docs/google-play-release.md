@@ -4,11 +4,15 @@
 
 ## 0.1.0 (3) 封闭测试更新
 
-2026-10-28 核对 Play Console：build 2 已在 Alpha 封闭测试轨道向测试者提供，当前最高 versionCode 为 2。本轮将 build 增至 3，沿用 Alpha 轨道和现有测试者范围。
+2026-10-28 上传前核对 Play Console：build 2 已在 Alpha 封闭测试轨道向测试者提供，当时最高 versionCode 为 2。本轮将 build 增至 3，沿用 Alpha 轨道和现有测试者范围。
 
 更新包括移动端控件尺寸、返回手势、选中状态和网格/列表间距；连接信息增加协议、传输方式、实际编码、接收码率及输入/输出帧率；Android 视频色彩转换使用 ARM64 向量运算。画面总延迟仍标为“未测量”，网络 RTT 仅作为诊断数据，不能作为画面总延迟。
 
-本轮产物目录为 `dist/google-play/2026-10-28/build-3/`。上传和审核状态以本节后续记录及 Play Console 为准。
+build 3 已于 2026-10-28（北京时间）上传并提交至 Alpha 封闭测试，发布名称为 `0.1.0 (3) - Closed Alpha`，包含中英文更新说明。控制台的 Publishing overview 显示 `Changes in review`；提交时快速检查仍在运行，页面估计最多还需 13 分钟，检查通过后自动送审。管理式发布已关闭，审核通过后自动向现有 Alpha 测试者全量分发；当前不能据此认定 build 3 已可安装。
+
+构建源提交为 `89d486737a6bcb2b48243c25f98c0833cff99ca7`，构建时工作区干净。AAB 签名、bundletool 包结构及 arm64/x86_64 两种架构的 ELF 16 KB 对齐检查均通过；最低 API 24、目标 API 36，权限只有 INTERNET。Play 校验无阻断错误，支持设备范围与 build 2 相同；仍提示缺少混淆映射和原生调试符号。
+
+本轮产物目录为 `dist/google-play/2026-10-28/build-3/`，包含签名 AAB、构建报告、Manifest、上传证书及提交截图 `closed-alpha-build-3-submitted.jpg`。AAB 的 SHA-256 为 `76e3f26e293ed79b6ebc915a68c7dfa684fb0f2a204983a0445432f0034210fe`。后续审核状态以 [Publishing overview](https://play.google.com/console/u/0/developers/5426740125234560033/app/4975311765549701777/publishing) 为准。
 
 ## 构建 AAB
 

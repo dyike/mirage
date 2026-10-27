@@ -802,6 +802,7 @@ func (c *Client) framebufferUpdate() error {
 		return err
 	}
 	if len(c.dirty) > 0 && c.cfg.OnUpdate != nil {
+		c.fb.SourceTime = time.Time{}
 		c.cfg.OnUpdate(&c.fb, c.dirty)
 	}
 	if len(c.dirty) > 0 {

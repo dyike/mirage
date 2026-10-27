@@ -220,6 +220,7 @@ func (l *mediaLeg) senderReports(pkt []byte, now time.Time) {
 		if sr, ok := p.(*rtcp.SenderReport); ok {
 			if src := l.sources[sr.SSRC]; src != nil {
 				src.lastSR, src.lastSRAt = uint32(sr.NTPTime>>16), now
+				src.clock.report(sr.NTPTime, sr.RTPTime, now)
 			}
 		}
 	}

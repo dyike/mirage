@@ -32,6 +32,8 @@ type Decoder struct {
 	native       *C.MirageCodec
 	stop, exited chan struct{}
 	pts          uint64
+	timing       frameTimes
+	sourceTime   time.Time
 	mu           sync.Mutex
 	status       DecoderStatus
 }
@@ -93,10 +95,18 @@ func (d *Decoder) Decode(nals [][]byte) error {
 		return nil
 	}
 	d.pts += 16667
+	d.timing.put(d.pts, d.sourceTime)
 	if C.mirage_codec_input(d.native, unsafe.Pointer(&buf[0]), C.size_t(len(buf)), C.uint64_t(d.pts)) != 0 {
+		d.timing.take(d.pts)
 		return errors.New("video: " + C.GoString(C.mirage_codec_error(d.native)))
 	}
 	return nil
+}
+
+func (d *Decoder) DecodeAt(nals [][]byte, at time.Time) error {
+	d.sourceTime = at
+	defer func() { d.sourceTime = time.Time{} }()
+	return d.Decode(nals)
 }
 
 func (d *Decoder) configure() error {
@@ -195,7 +205,7 @@ func (d *Decoder) output() {
 			d.status.ConversionTimeMS = float64(picture.conversion_ms)
 			d.mu.Unlock()
 			w, h := int(picture.width), int(picture.height)
-			d.onFrame(Frame{W: w, H: h, Stride: w * 4, Pix: unsafe.Slice((*byte)(unsafe.Pointer(picture.pixels)), w*h*4)})
+			d.onFrame(Frame{W: w, H: h, Stride: w * 4, Pix: unsafe.Slice((*byte)(unsafe.Pointer(picture.pixels)), w*h*4), SourceTime: d.timing.take(uint64(picture.timestamp_ns) / 1000)})
 		} else {
 			// Surface delivery is asynchronous. Poll for the final image even
 			// when no subsequent input arrives, without spinning on an idle screen.

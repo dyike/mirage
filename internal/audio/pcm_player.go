@@ -22,6 +22,7 @@ type pcmPlayer struct {
 	device          pcmDevice
 	started, closed bool
 	err             error
+	decoderName     string
 	decoder         interface {
 		Decode([]byte) ([]byte, error)
 		Close()
@@ -92,6 +93,7 @@ func (p *pcmPlayer) Status() PlaybackStatus {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	s := p.stream.status()
+	s.Decoder = p.decoderName
 	s.StartRequested = p.started
 	s.RunningKnown = true
 	s.Running = !p.closed && p.started && p.device.IsPlaying()

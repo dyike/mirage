@@ -23,6 +23,7 @@ static struct {
     media_status_t (*image_width)(const AImage*,int32_t*);
     media_status_t (*image_height)(const AImage*,int32_t*);
     media_status_t (*image_crop)(const AImage*,AImageCropRect*);
+    media_status_t (*image_timestamp)(const AImage*,int64_t*);
     media_status_t (*plane_data)(const AImage*,int,uint8_t**,int*);
     media_status_t (*plane_row)(const AImage*,int,int32_t*);
     media_status_t (*plane_pixel)(const AImage*,int,int32_t*);
@@ -48,6 +49,7 @@ static void load_api(void) {
     LOAD(image_width, "AImage_getWidth");
     LOAD(image_height, "AImage_getHeight");
     LOAD(image_crop, "AImage_getCropRect");
+    LOAD(image_timestamp, "AImage_getTimestamp");
     LOAD(plane_data, "AImage_getPlaneData");
     LOAD(plane_row, "AImage_getPlaneRowStride");
     LOAD(plane_pixel, "AImage_getPlanePixelStride");
@@ -257,6 +259,8 @@ int mirage_codec_output(MirageCodec *d, MiragePicture *out) {
     if (status == AMEDIA_IMGREADER_NO_BUFFER_AVAILABLE) return 0;
     if (status != AMEDIA_OK || !image) return status ? status : -1006;
     int result = picture(d, image, out);
+    out->timestamp_ns = 0;
+    if (api.image_timestamp) api.image_timestamp(image, &out->timestamp_ns);
     api.image_delete(image);
     return result;
 }

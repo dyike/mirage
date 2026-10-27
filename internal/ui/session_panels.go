@@ -1,9 +1,7 @@
 package ui
 
 import (
-	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -17,6 +15,7 @@ import (
 const (
 	sessionPanelWidth     = 300
 	sessionPanelMaxHeight = 360
+	sessionInfoMaxHeight  = 320
 )
 
 func sessionPanelSurface(name string) *el.DivEl {
@@ -52,26 +51,12 @@ func (s *sessionView) copyButton(cx *el.Context, id, name string, text func() st
 	}).Child(el.Text(label).TextSize(11))
 }
 
-// Copy a snapshot at click time, including diagnostics that do not fit on the
-// card. Do not serialize the profile or session: they contain credentials.
+// Copy the same concise fields shown in the card, sampled at click time.
 func (s *sessionView) connectionInfoText() string {
 	var text strings.Builder
-	details := s.connectionDetails(s.client.ConnectionStats())
-	fmt.Fprintf(&text, "Mirage connection information\nComputer: %s\nProtocol: %s\nTransport: %s\nEncoding: %s\nEnd-to-end picture latency: %s\nNetwork RTT (diagnostic only): %s\nQuality: %s\nVideo profile: %s\nResolution: %d × %d\nOutput frame rate: %.0f fps\nReceive: %s\n",
-		s.conn.Host, details.protocol, details.transport, details.encoding, details.pictureLatency, details.networkRTT, s.conn.Quality, s.conn.VideoPresetKey(), s.size.X, s.size.Y, s.rate, formatBitrate(s.bitrate))
-	if s.inputKnown {
-		fmt.Fprintf(&text, "Video input frame rate: %.0f fps\n", s.inputRate)
-	}
-	if s.notice != "" {
-		fmt.Fprintf(&text, "Message: %s\n", s.notice)
-	}
-	if data, err := json.MarshalIndent(s.media, "", "  "); err == nil {
-		fmt.Fprintf(&text, "Media diagnostics:\n%s\n", data)
-	}
-	if s.layout != nil {
-		if data, err := json.MarshalIndent(s.layout, "", "  "); err == nil {
-			fmt.Fprintf(&text, "Remote displays:\n%s\n", data)
-		}
+	text.WriteString("Mirage connection information\n")
+	for _, field := range s.connectionInfoFields(s.client.ConnectionStats()) {
+		text.WriteString(field.label + ": " + field.value + "\n")
 	}
 	return text.String()
 }
@@ -99,157 +84,39 @@ func (s *sessionView) connectionInfo(cx *el.Context, bar toolbarBox) el.Element 
 	// A still desktop may produce no frames. Poll only while details are
 	// visible so its actual receive rate can fall to zero without animation.
 	s.sampleConnectionStats(time.Now())
+	delay := s.screen.frameLatencyDescription()
 	cx.Poll(&s.bitrate, time.Second, func() bool {
 		changed := s.sampleRates(time.Now())
 		statsChanged := s.sampleConnectionStats(time.Now())
-		return changed || statsChanged || s.conn.Proto == connection.ProtocolRDP
+		return changed || statsChanged || s.screen.frameLatencyDescription() != delay || s.conn.Proto == connection.ProtocolRDP
 	})
 	at, size := s.informationGeometry(cx, bar)
 	if size.X <= 0 || size.Y <= 0 {
 		return nil
 	}
-	details := s.connectionDetails(s.infoStats)
-	encoding := func(size float32) *el.DivEl {
-		return el.Div().Name("Stream encoding").Child(el.Text(details.encoding).TextSize(size).Medium().MaxLines(1))
-	}
-	if size.Y < 80 {
-		// Encoding is the first line even when only a compact summary fits.
-		summary := el.Div().Grow().W(el.Dp(0)).MaxH(el.Dp(size.Y - 4)).ScrollY().Child(encoding(11))
-		if size.Y >= 40 {
-			summary.Child(el.Div().Row().Gap(6).Child(
-				el.Text(fmt.Sprintf("%d × %d · %.0f out fps", s.size.X, s.size.Y, s.rate)).Grow().TextSize(11).MaxLines(1),
-				el.Div().Name("Receive bitrate").NoShrink().Child(el.Text(formatBitrate(s.bitrate)).TextSize(11).MaxLines(1)),
-			))
-		}
-		// Even a landscape viewport with its keyboard open can scroll to
-		// the remaining details rather than losing these fields entirely.
-		summary.Child(
-			el.Div().Name("Connection protocol").Child(el.Text("Protocol · "+details.protocol).TextSize(11)),
-			el.Div().Name("Connection transport").Child(el.Text(details.transport).TextSize(11)),
-			el.Div().Name("Picture latency").Child(el.Text("Picture delay · "+details.pictureLatency).TextSize(11)),
-			el.Text("Complete path to display is not measured").TextSize(11).TextColor(colChromeDim),
-			el.Div().Name("Connection FPS").Child(el.Text("FPS · "+s.frameRateDescription()).TextSize(11)),
+	fields := s.connectionInfoFields(s.infoStats)
+	row := func(field connectionInfoField) el.Element {
+		return el.Div().Name(field.name).Row().Gap(8).Child(
+			el.Div().W(el.Dp(96)).NoShrink().Child(el.Text(field.label).TextSize(11).TextColor(colChromeDim)),
+			el.Text(field.value).Grow().TextSize(12).MaxLines(2),
 		)
-		card := el.Div().ID("session-info").Name("Connection information").W(el.Dp(size.X)).MaxH(el.Dp(size.Y)).
-			Row().Items(el.Center).Gap(6).Px(8).Py(2).Rounded(8).Bg(colChrome).Child(summary)
-		if size.Y >= 48 {
-			card.Child(s.copyButton(cx, "session-copy-info", "Copy connection information", s.connectionInfoText))
-		}
-		return el.Div().Absolute().Left(at.X).Top(at.Y).Child(card)
 	}
 	card := sessionPanelSurface("Connection information").ID("session-info").W(el.Dp(size.X)).
-		MaxH(el.Dp(size.Y)).ScrollY().P(12).Gap(8).Child(
-		el.Div().Row().Gap(6).Child(
-			el.Div().Grow().W(el.Dp(0)).Gap(2).Child(el.Text("Encoding").TextSize(11).TextColor(colChromeDim), encoding(12)),
-			s.copyButton(cx, "session-copy-info", "Copy connection information", s.connectionInfoText),
-		),
-	)
-	row := func(label, value string) el.Element {
-		return el.Div().Row().Gap(8).Child(
-			el.Div().W(el.Dp(76)).NoShrink().Child(el.Text(label).TextSize(11).TextColor(colChromeDim)),
-			el.Text(value).Grow().TextSize(12).MaxLines(2),
-		)
-	}
-	// Keep these live metrics ahead of optional decoder/audio diagnostics so
-	// a phone can show connection essentials without scrolling.
-	card.Child(
-		el.Div().Name("Connection protocol").Child(row("Protocol", details.protocol)),
-		el.Div().Name("Connection transport").Child(row("Transport", details.transport)),
-		el.Div().Name("Receive bitrate").Child(row("Receive", formatBitrate(s.bitrate))),
-		el.Div().Name("Picture latency").Child(row("Picture delay", details.pictureLatency)),
-		el.Div().Name("Connection FPS").Child(row("Video FPS", s.frameRateDescription())),
-		row("Resolution", fmt.Sprintf("%d × %d", s.size.X, s.size.Y)),
-		el.Text("End-to-end display latency: not measured\nFPS: decoder input / UI output\nReceive: all streams · 1 s average").TextSize(11).TextColor(colChromeDim),
-	)
-	if s.client != nil {
-		if sound, ok := s.client.RDPAudioStatus(); ok {
-			card.Child(el.Div().Name("RDP audio status").Child(row("Audio", rdpAudioDescription(sound))))
-		}
-		if graphics, _, ok := s.client.RDPStats(); ok {
-			if graphics.Video.Backend != "" {
-				card.Child(row("Video decoder", graphics.Video.Backend))
-			}
-			if graphics.Video.Name != "" {
-				card.Child(row("Decoder", graphics.Video.Name))
-			}
-			if graphics.AVCUnavailable != "" {
-				card.Child(row("H.264 unavailable", graphics.AVCUnavailable))
-			}
-		}
-	}
-	if s.conn.Proto == connection.ProtocolMac {
-		card.Child(el.Div().Name("Mac audio status").Child(row("Audio", macAudioDescription(s.media))))
-		if s.media.Output.Available {
-			card.Child(row("Audio output", audioOutputDescription(s.media.Output)))
-		}
-	}
-	if s.conn.Host != "" {
-		card.Child(row("Computer", s.conn.Host))
-	}
-	if s.notice != "" {
+		MaxH(el.Dp(size.Y)).ScrollY().P(12).Gap(3)
+	if size.Y < 80 {
+		// A shallow landscape viewport still exposes the current video codec;
+		// the same fields remain reachable by scrolling, without a second summary.
+		card.Px(8).Py(2).Gap(3)
+	} else {
 		card.Child(el.Div().Row().Gap(6).Child(
-			el.Text(s.notice).Grow().W(el.Dp(0)).TextSize(12).TextColor(colChromeDim),
-			s.copyButton(cx, "info-copy-message", "Copy session message", func() string { return s.notice }),
+			el.Text("Connection info").Grow().TextSize(13).Medium(),
+			s.copyButton(cx, "session-copy-info", "Copy connection information", s.connectionInfoText),
 		))
 	}
-	if details.videoActive {
-		if b := s.media.MaxBitrate; b > 0 {
-			card.Child(row("Bitrate limit", fmt.Sprintf("%.1f Mbit/s", float64(b)/1e6)))
-		}
-		hardware := "Unknown (awaiting decoder query)"
-		if s.media.Video.HardwareKnown {
-			hardware = "No — software decoder"
-			if s.media.Video.Hardware {
-				hardware = "Yes — confirmed by " + details.backend
-			}
-		}
-		card.Child(row("Hardware decode", hardware))
-		if s.media.Video.Name != "" {
-			card.Child(row("Decoder", s.media.Video.Name))
-		}
-		if v := s.media.Video.Conversion; v != "" {
-			card.Child(row("Conversion", v))
-			card.Child(row("Pixel output", fmt.Sprintf("%.1f ms", s.media.Video.OutputTimeMS)))
-			if s.media.Video.ConversionTimeMS > 0 {
-				card.Child(row("YUV convert", fmt.Sprintf("%.1f ms", s.media.Video.ConversionTimeMS)))
-			}
-		}
+	for _, field := range fields {
+		card.Child(row(field))
 	}
-	if os.Getenv("MIRAGE_DIAGNOSTICS") == "1" {
-		card.Child(el.Div().Name("Network RTT diagnostic").Child(row("Network only", details.networkRTT)))
-		rdpStats := false
-		if s.client != nil {
-			if g, f, ok := s.client.RDPStats(); ok {
-				rdpStats = true
-				card.Child(el.Div().H(el.Dp(1)).Bg(theme.RGB(0x34363B)),
-					row("GFX / codecs", fmt.Sprintf("%#x / %#x", g.Version, g.CodecMask)),
-					row("Submitted / presented / ACK queue", fmt.Sprintf("%d / %d / %d", f.Submitted, f.Presented, f.Queued)),
-					row("Surface / cache / Progressive", fmt.Sprintf("%.1f / %.1f / %.1f MiB", float64(g.SurfaceBytes)/(1<<20), float64(g.CacheBytes)/(1<<20), float64(g.ProgressiveBytes)/(1<<20))),
-					row("Native decoders: hardware / software / unknown", fmt.Sprintf("%d / %d / %d", g.HardwareDecoders, g.SoftwareDecoders, g.UnknownDecoders)),
-					row("Retained native buffers", fmt.Sprintf("%d · %.1f MiB; excludes UI and VT pool", g.NativeBuffers, float64(g.NativeBufferBytes)/(1<<20))),
-				)
-			}
-		}
-		if !rdpStats {
-			d := s.media
-			card.Child(el.Div().H(el.Dp(1)).Bg(theme.RGB(0x34363B)),
-				row("Video frames / packets / bad", fmt.Sprintf("%d / %d / %d", d.VideoUnits, d.VideoPackets, d.VideoBad)),
-				row("Media state", d.State),
-				row("Audio stream", fmt.Sprintf("%s (port %d)", d.AudioState, d.AudioPort)),
-				row("Audio packets / bytes / bad", fmt.Sprintf("%d / %d / %d", d.AudioPackets, d.AudioBytes, d.AudioBad)),
-				row("Audio enqueued / completed / dropped", fmt.Sprintf("%d / %d / %d", d.Playback.Enqueued, d.Playback.Completed, d.Playback.Dropped)),
-				row("Audio queue", fmt.Sprintf("start=%v, running=%v (known=%v)", d.Playback.StartRequested, d.Playback.Running, d.Playback.RunningKnown)),
-			)
-			if d.Output.Available {
-				card.Child(row("Audio output", audioOutputDescription(d.Output)), row("Audio session", d.Output.Category+" / "+d.Output.Mode))
-			}
-			for _, err := range []string{d.Video.Error, d.VideoError, d.AudioError, d.Playback.Error, d.Output.Error} {
-				if err != "" {
-					card.Child(row("Diagnostic error", err))
-				}
-			}
-		}
-	}
+
 	return el.Div().Absolute().Left(at.X).Top(at.Y).Child(card)
 }
 
@@ -278,7 +145,7 @@ func (s *sessionView) sessionNotice(cx *el.Context, bar toolbarBox) el.Element {
 func (s *sessionView) informationGeometry(cx *el.Context, bar toolbarBox) (f32.Point, f32.Point) {
 	space := s.toolbarSpace(cx)
 	left, top, right, bottom := float32(12), float32(12), space.X+12, space.Y+12
-	maxHeight := min(float32(264), max(24, space.Y*0.6))
+	maxHeight := min(float32(sessionInfoMaxHeight), max(24, space.Y*0.8))
 	type region struct{ left, top, right, bottom float32 }
 	// Consider the free regions around the toolbar, with no reserved corner.
 	bases := []region{{left, top, right, bottom}}

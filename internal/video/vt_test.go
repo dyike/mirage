@@ -69,6 +69,7 @@ func testDecode(t *testing.T, c Codec) {
 	stream, ref := encode(t, c, w, h, frames)
 	var got [][]byte
 	pictures := make(chan []byte, 8)
+	timestamps := make(chan time.Time, 8)
 	d, err := NewDecoder(c, func(f Frame) {
 		if f.W != w || f.H != h {
 			t.Errorf("frame %dx%d", f.W, f.H)
@@ -80,6 +81,7 @@ func testDecode(t *testing.T, c Codec) {
 		}
 		select {
 		case pictures <- pix:
+			timestamps <- f.SourceTime
 		default:
 			t.Error("unexpected extra decoded picture")
 		}
@@ -92,12 +94,25 @@ func testDecode(t *testing.T, c Codec) {
 	}
 	defer d.Close()
 	for _, au := range accessUnits(c, SplitAnnexB(stream)) {
-		if err := d.Decode(au); err != nil {
+		sourceTime := time.Now().Add(-100 * time.Millisecond)
+		timed, supportsTime := any(d).(interface {
+			DecodeAt([][]byte, time.Time) error
+		})
+		var err error
+		if supportsTime {
+			err = timed.DecodeAt(au, sourceTime)
+		} else {
+			err = d.Decode(au)
+		}
+		if err != nil {
 			t.Fatal(err)
 		}
 		select {
 		case pix := <-pictures:
 			got = append(got, pix)
+			if at := <-timestamps; supportsTime && at != sourceTime {
+				t.Fatalf("decoded picture lost its exact source time: got %v, want %v", at, sourceTime)
+			}
 		case <-time.After(5 * time.Second):
 			t.Fatalf("no decoded picture: %+v", d.Status())
 		}

@@ -300,6 +300,9 @@ func (p *Player) recordError(err error) error {
 func (p *Player) Status() PlaybackStatus {
 	s := PlaybackStatus{Enqueued: p.enqueued.Load(), Completed: p.completed.Load(), Dropped: p.dropped.Load(),
 		StartRequested: p.startRequested.Load(), RunningKnown: p.runningKnown.Load(), Running: p.running.Load()}
+	if !p.pcm {
+		s.Decoder = "AudioToolbox"
+	}
 	if err := p.lastError.Load(); err != nil {
 		s.Error = *err
 	}

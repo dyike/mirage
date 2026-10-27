@@ -6,6 +6,7 @@ import (
 
 	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/internal/session"
+	"github.com/dyike/mirage/internal/video"
 )
 
 func (s *sessionView) sampleConnectionStats(now time.Time) bool {
@@ -30,63 +31,152 @@ func (s *sessionView) sampleInputRate(now time.Time, stats session.ConnectionSta
 }
 
 func (s *sessionView) frameRateDescription() string {
-	if s.inputKnown {
-		return fmt.Sprintf("%.0f in · %.0f out", s.inputRate, s.rate)
-	}
-	return fmt.Sprintf("%.0f output", s.rate)
+	return fmt.Sprintf("%.0f fps", s.rate)
 }
 
 type connectionDetails struct {
 	protocol, transport, encoding string
 	pictureLatency, networkRTT    string
 	videoActive                   bool
-	backend                       string
+	videoDecoder, hardwareDecode  string
+	audioEncoding, audioDecoder   string
 }
 
 func (s *sessionView) connectionDetails(stats session.ConnectionStats) connectionDetails {
-	// Transport RTT and decoder output time do not measure a complete
-	// picture/input-to-display path. Without a correlated start and actual
-	// presentation timestamp, leave the end-to-end value unmeasured.
-	d := connectionDetails{protocol: stats.Protocol, transport: stats.Transport, encoding: "RFB", pictureLatency: "Not measured", networkRTT: formatRTT(stats)}
+	// Read only a timestamp carried by the picture that the UI drew.
+	// Transport RTT and decoder output time cannot substitute for it.
+	d := connectionDetails{
+		protocol: stats.Protocol, transport: stats.Transport, encoding: "Unknown",
+		pictureLatency: s.screen.frameLatencyDescription(), networkRTT: formatRTT(stats),
+		videoDecoder: "Unknown", hardwareDecode: "Unknown", audioEncoding: "Unknown", audioDecoder: "Unknown",
+	}
 	if d.protocol == "" {
-		d.protocol = "RFB"
-		if s.conn.Proto == connection.ProtocolRDP {
+		d.protocol = "Unknown"
+		switch s.conn.Proto {
+		case connection.ProtocolRDP:
 			d.protocol = "RDP"
+		case connection.ProtocolMac, connection.ProtocolVNC:
+			d.protocol = "RFB"
 		}
 	}
 	if d.transport == "" {
-		d.transport = "TCP"
-		if s.conn.Proto == connection.ProtocolRDP {
+		d.transport = "Unknown"
+		switch s.conn.Proto {
+		case connection.ProtocolRDP:
 			d.transport = "TLS/TCP"
+		case connection.ProtocolMac, connection.ProtocolVNC:
+			d.transport = "TCP"
 		}
 	}
 	if stats.Encoding != "" {
-		d.encoding = "RFB · " + stats.Encoding
+		d.encoding = stats.Encoding
+		d.videoDecoder, d.hardwareDecode = "Mirage", "No"
 	}
 	if s.conn.Proto == connection.ProtocolRDP {
-		d.encoding = "RDP · Bitmap graphics"
 		if s.client != nil {
 			if graphics, _, ok := s.client.RDPStats(); ok {
-				d.encoding = rdpStreamDescription(graphics)
+				if graphics.Encoding != "" {
+					d.encoding = graphics.Encoding
+					d.videoDecoder, d.hardwareDecode = "Mirage", "No"
+				}
+				if d.encoding == "H.264" || d.encoding == "H.264 4:4:4" {
+					d.setVideoDecoder(graphics.Video)
+					if graphics.UnknownDecoders > 0 || graphics.HardwareDecoders > 0 && graphics.SoftwareDecoders > 0 {
+						d.hardwareDecode = "Unknown"
+					}
+				}
+			}
+			if sound, ok := s.client.RDPAudioStatus(); ok {
+				d.audioEncoding, d.audioDecoder = "Pending", "Pending"
+				if !sound.Enabled {
+					d.audioEncoding, d.audioDecoder = "Disabled", "—"
+				} else if sound.SampleRate > 0 && sound.Channels > 0 {
+					d.audioEncoding, d.audioDecoder = "PCM", "Not required (PCM)"
+				}
+				if sound.Playback.Error != "" {
+					d.audioDecoder = "Unavailable"
+				}
 			}
 		}
 		return d
 	}
-	d.videoActive = (s.screen.video || s.media.State == "Video active") && s.media.Fallback == ""
-	d.backend = s.media.Video.Backend
-	if d.backend == "" {
-		d.backend = "Video decoder"
-	}
+	d.videoActive = (s.screen != nil && s.screen.video || s.media.State == "Video active") && s.media.Fallback == ""
 	if d.videoActive {
 		d.transport = "SRTP/UDP · TCP control"
-		d.encoding = "Codec pending · " + d.backend
+		d.encoding = "Pending"
 		if s.media.Video.Codec != "" {
-			d.encoding = s.media.Video.Codec + " · " + d.backend
+			d.encoding = s.media.Video.Codec
 		}
+		d.setVideoDecoder(s.media.Video)
 	} else if s.media.AudioState == "Receiving AAC-ELD" {
 		d.transport = "TCP · SRTP/UDP audio"
 	}
+	if !d.videoActive && stats.Encoding == "" && (s.media.VideoError != "" || s.media.Video.Error != "") {
+		d.videoDecoder = "Unavailable"
+	}
+	if s.conn.Proto == connection.ProtocolVNC {
+		d.audioEncoding, d.audioDecoder = "Not supported", "—"
+	}
+	if s.conn.Proto == connection.ProtocolMac && s.media.AudioEnabled {
+		d.audioEncoding, d.audioDecoder = "AAC-ELD", s.media.Playback.Decoder
+		if d.audioDecoder == "" {
+			d.audioDecoder = "Pending"
+		}
+	}
+	if s.conn.Proto == connection.ProtocolMac {
+		switch s.media.AudioState {
+		case "Not offered by server":
+			d.audioEncoding, d.audioDecoder = "Not offered", "—"
+		case "Disabled by client", "Muted by client":
+			d.audioEncoding, d.audioDecoder = "Disabled", "—"
+		}
+		if s.media.AudioError != "" || s.media.Playback.Error != "" {
+			d.audioDecoder = "Unavailable"
+		}
+	}
 	return d
+}
+
+func (d *connectionDetails) setVideoDecoder(status video.DecoderStatus) {
+	d.videoDecoder, d.hardwareDecode = status.Backend, "Unknown"
+	if d.videoDecoder == "" {
+		d.videoDecoder = "Pending"
+		if status.Error != "" {
+			d.videoDecoder = "Unavailable"
+		}
+	}
+	if status.HardwareKnown {
+		d.hardwareDecode = "No"
+		if status.Hardware {
+			d.hardwareDecode = "Yes"
+		}
+	}
+}
+
+type connectionInfoField struct {
+	name, label, value string
+}
+
+// The panel and clipboard use the same short report, without internal diagnostics.
+func (s *sessionView) connectionInfoFields(stats session.ConnectionStats) []connectionInfoField {
+	d := s.connectionDetails(stats)
+	resolution := "Unknown"
+	if s.size.X > 0 && s.size.Y > 0 {
+		resolution = fmt.Sprintf("%d × %d", s.size.X, s.size.Y)
+	}
+	return []connectionInfoField{
+		{"Stream encoding", "Video encoding", d.encoding},
+		{"Connection protocol", "Protocol", d.protocol},
+		{"Connection transport", "Transport", d.transport},
+		{"Receive bitrate", "Bitrate", formatBitrate(s.bitrate)},
+		{"Connection resolution", "Resolution", resolution},
+		{"Connection FPS", "Frame rate", s.frameRateDescription()},
+		{"Picture latency", "Frame latency", d.pictureLatency},
+		{"Audio encoding", "Audio encoding", d.audioEncoding},
+		{"Video decoder", "Video decoder", d.videoDecoder},
+		{"Audio decoder", "Audio decoder", d.audioDecoder},
+		{"Hardware decode", "Hardware decode", d.hardwareDecode},
+	}
 }
 
 func formatRTT(stats session.ConnectionStats) string {

@@ -42,7 +42,8 @@ func TestSessionMessageCopiesFullTextLocally(t *testing.T) {
 	}
 }
 
-func TestConnectionInformationCopiesCurrentDiagnosticsAtCompactSizes(t *testing.T) {
+func TestConnectionInformationCopiesOnlyCurrentEssentialFields(t *testing.T) {
+	t.Setenv("MIRAGE_DIAGNOSTICS", "1")
 	for _, size := range []image.Point{{1194, 834}, {390, 600}, {600, 430}} {
 		t.Run(fmt.Sprint(size), func(t *testing.T) {
 			s, h := toolbarHarness(t, 1)
@@ -60,22 +61,21 @@ func TestConnectionInformationCopiesCurrentDiagnosticsAtCompactSizes(t *testing.
 			if !button.In(card) || button.Size() != image.Pt(36, 36) {
 				t.Fatalf("copy control is clipped or too small: %v in %v", button, card)
 			}
-			// These fields are normally hidden unless diagnostics are enabled.
-			// Copy must read them at click time, rather than cache the old report.
+			// Internal diagnostics and messages must not leak into the short report.
 			s.media = rfb.MediaDiagnostics{State: "Stopped", Fallback: "no UDP video arrived", VideoError: "decoder detail", MaxBitrate: 600_000}
 			tapToolbarControl(t, h, "Copy connection information")
 			_, data, ok := h.router.WriteClipboard()
 			if !ok {
 				t.Fatal("no local clipboard write")
 			}
-			for _, want := range []string{s.notice, "no UDP video arrived", "decoder detail", "600000", "1.23 Mbps", "Protocol: RFB", "Transport: TCP", "Encoding: RFB", "End-to-end picture latency: Not measured", "Network RTT (diagnostic only): Not available"} {
+			for _, want := range []string{"1.23 Mbps", "Protocol: Unknown", "Transport: Unknown", "Video encoding: Unknown", "Frame latency: Unavailable", "Audio encoding: Unknown", "Video decoder: Unavailable", "Hardware decode: Unknown", "Resolution: Unknown"} {
 				if !strings.Contains(string(data), want) {
 					t.Fatalf("copied report is missing %q: %s", want, data)
 				}
 			}
-			for _, secret := range []string{s.password, s.conn.User} {
+			for _, secret := range []string{s.password, s.conn.User, s.notice, "no UDP video arrived", "decoder detail", "600000", "RTT", "Media diagnostics", "Video profile", "Computer:"} {
 				if strings.Contains(string(data), secret) {
-					t.Fatal("copied report included a credential")
+					t.Fatalf("copied report included an unnecessary field: %s", secret)
 				}
 			}
 			s.screen.clipboard = true

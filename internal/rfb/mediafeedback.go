@@ -30,6 +30,7 @@ type reception struct {
 	jitter, transit        float64
 	lastSR                 uint32 // middle 32 bits of the last SR's NTP time
 	lastSRAt, lastPacketAt time.Time
+	clock                  mediaClock
 }
 
 func (r *reception) record(seq uint16, ts uint32, now time.Time) {

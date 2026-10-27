@@ -124,13 +124,14 @@ func TestMediaCodecDevice(t *testing.T) {
 	for _, codec := range []Codec{HEVC, H264} {
 		t.Run(codec.String(), func(t *testing.T) {
 			type sample struct {
-				w, h  int
-				pixel [4]byte
+				w, h   int
+				pixel  [4]byte
+				source time.Time
 			}
 			frames := make(chan sample, 16)
 			d, err := NewDecoder(codec, func(f Frame) {
 				offset := (f.H/2)*f.Stride + (f.W/2)*4
-				frames <- sample{f.W, f.H, [4]byte(f.Pix[offset : offset+4])}
+				frames <- sample{f.W, f.H, [4]byte(f.Pix[offset : offset+4]), f.SourceTime}
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -141,13 +142,17 @@ func TestMediaCodecDevice(t *testing.T) {
 				t.Helper()
 				units := accessUnits(codec, SplitAnnexB(stream))
 				for _, au := range units {
-					if err := d.Decode(au); err != nil {
+					sourceTime := time.Now().Add(-100 * time.Millisecond)
+					if err := d.DecodeAt(au, sourceTime); err != nil {
 						t.Fatal(err)
 					}
 					// Submit separately: a burst may intentionally coalesce
 					// decoded output to keep the desktop current.
 					select {
 					case frame := <-frames:
+						if frame.source != sourceTime {
+							t.Fatalf("decoder lost the source timestamp: got %v, want %v", frame.source, sourceTime)
+						}
 						if frame.w != w || frame.h != h {
 							t.Fatalf("frame size %dx%d; want %dx%d", frame.w, frame.h, w, h)
 						}

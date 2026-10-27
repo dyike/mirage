@@ -100,6 +100,7 @@ func NewAACELD(f Format) (*Player, error) {
 		return nil, err
 	}
 	p.decoder = d
+	p.decoderName = "MediaCodec"
 	return p, nil
 }
 

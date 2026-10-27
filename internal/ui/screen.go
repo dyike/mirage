@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/dyike/keel/gio/f32"
 	"github.com/dyike/keel/gio/io/clipboard"
@@ -42,15 +43,21 @@ type screen struct {
 	// and by drain while it cuts tiles from the framebuffer.
 	fbLock sync.Mutex
 
-	mu        sync.Mutex
-	fb        *frame.Framebuffer // guarded by mu; pixels by fbLock
-	w, h      int                // remote size as of the last commit, guarded by mu
-	gen       int                // bumped on resize, guarded by mu
-	posted    bool               // a drain is queued, guarded by mu
-	frames    int                // updates committed, guarded by mu
-	lastVideo bool
-	final     *image.RGBA // detached final framebuffer used for thumbnails
-	ready     bool        // latest mode/tiles prepared; guarded by mu
+	mu            sync.Mutex
+	fb            *frame.Framebuffer // guarded by mu; pixels by fbLock
+	w, h          int                // remote size as of the last commit, guarded by mu
+	gen           int                // bumped on resize, guarded by mu
+	posted        bool               // a drain is queued, guarded by mu
+	frames        int                // updates committed, guarded by mu
+	sourceTime    time.Time          // source timestamp of the latest committed picture; mu
+	drawnFrame    int                // latest committed picture included in a draw; mu
+	drawnFrames   int                // distinct pictures drawn, excluding coalesced drops; mu
+	frameDelay    time.Duration      // remote frame timestamp to client draw; mu
+	delayKnown    bool               // mu
+	clockMismatch bool               // mu
+	lastVideo     bool
+	final         *image.RGBA // detached final framebuffer used for thumbnails
+	ready         bool        // latest mode/tiles prepared; guarded by mu
 
 	// The decoder only replaces pendingVideo, which has never been sampled.
 	// Layout publishes it to surf and rotates the last three displayed
@@ -172,6 +179,7 @@ func (s *screen) videoFrame(f video.Frame) {
 	s.lastVideo = true
 	s.ready = false
 	s.frames++
+	s.sourceTime = f.SourceTime
 	post := !s.vidPosted
 	s.vidPosted = true
 	s.mu.Unlock()
@@ -246,6 +254,7 @@ func (s *screen) commit(fb *frame.Framebuffer, _ []image.Rectangle) {
 		s.gen++
 	}
 	s.frames++
+	s.sourceTime = fb.SourceTime
 	if !s.posted {
 		s.posted = true
 		core.Update(s.drain)
@@ -384,8 +393,12 @@ func (s *screen) Layout(gtx core.C) core.D {
 		s.keyboardCapture(active && (!s.textEvents || runtime.GOOS == "ios") && (s.focused || s.refocusing))
 	}
 	present, seq := s.presentationForDraw(gtx.Source.Enabled())
-	if s.draw(gtx) && present != nil {
-		present.FramesPresented(seq)
+	frameID, sourceTime := s.frameForDraw(gtx.Source.Enabled())
+	if s.draw(gtx) {
+		s.recordFrameDraw(frameID, sourceTime, time.Now())
+		if present != nil {
+			present.FramesPresented(seq)
+		}
 	}
 	s.drawCursor(gtx)
 	s.drawHandles(gtx)
@@ -830,11 +843,11 @@ func (s *screen) snapshot() image.Image {
 	return &image.RGBA{Pix: slices.Clone(s.fb.Pix), Stride: s.fb.W * 4, Rect: s.fb.Bounds()}
 }
 
-// stats returns committed update count; the toolbar shows it as a rate.
+// stats counts distinct pictures included in UI draws, not decoder callbacks.
 func (s *screen) stats() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.frames
+	return s.drawnFrames
 }
 
 func (s *screen) close() {

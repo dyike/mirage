@@ -168,6 +168,7 @@ func (c *Client) showFrame(f video.Frame) {
 		c.cfg.OnResize(f.W, f.H)
 	}
 	if c.cfg.OnUpdate != nil {
+		c.fb.SourceTime = f.SourceTime
 		c.cfg.OnUpdate(&c.fb, []image.Rectangle{c.fb.Bounds()})
 	}
 }

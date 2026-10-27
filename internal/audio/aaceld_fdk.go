@@ -18,5 +18,6 @@ func NewAACELD(f Format) (*Player, error) {
 		return nil, err
 	}
 	p.decoder = decoder
+	p.decoderName = "FDK AAC"
 	return p, nil
 }

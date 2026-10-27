@@ -194,7 +194,15 @@ func (c *Client) openVideo(m *mediaState) error {
 			askKeyframe()
 			return
 		}
-		if err := dec.Decode(au); err != nil {
+		var err error
+		if timed, ok := any(dec).(interface {
+			DecodeAt([][]byte, time.Time) error
+		}); ok {
+			err = timed.DecodeAt(au, leg.sourceTime(h.SSRC, h.Timestamp, time.Now()))
+		} else {
+			err = dec.Decode(au)
+		}
+		if err != nil {
 			c.updateMediaDiagnostics(func(d *MediaDiagnostics) { d.VideoError = err.Error() })
 			decodeErr++
 			if decodeErr <= 5 {

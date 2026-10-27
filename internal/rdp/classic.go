@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"image"
 	"image/color"
+	"time"
 )
 
 // classicOutput shares the final RGBA framebuffer with RDPGFX. GDI orders
@@ -192,6 +193,7 @@ func (c *classicOutput) bitmaps(data []byte) error {
 	}
 	if !dirty.Empty() && c.g.cfg.OnUpdate != nil {
 		c.dirty[0] = dirty
+		c.g.fb.SourceTime = time.Time{}
 		c.g.cfg.OnUpdate(&c.g.fb, c.dirty[:])
 		if c.g.frames != nil {
 			c.g.frames.submittedFrame()

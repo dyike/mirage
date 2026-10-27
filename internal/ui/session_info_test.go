@@ -8,11 +8,90 @@ import (
 	"time"
 
 	"github.com/dyike/keel/gio/io/semantic"
+	"github.com/dyike/mirage/internal/audio"
 	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/internal/rfb"
 	"github.com/dyike/mirage/internal/session"
 	"github.com/dyike/mirage/internal/video"
 )
+
+func TestInfoKeepsOnlyRequestedFieldsAndObservedDecoderState(t *testing.T) {
+	for _, hardware := range []struct {
+		known, enabled bool
+		want           string
+	}{{false, true, "Unknown"}, {true, true, "Yes"}, {true, false, "No"}} {
+		s, _ := toolbarHarness(t, 1)
+		s.conn.Proto = connection.ProtocolMac
+		s.media = rfb.MediaDiagnostics{State: "Video active", AudioEnabled: true,
+			Video:    video.DecoderStatus{Codec: "HEVC", Backend: "MediaCodec", HardwareKnown: hardware.known, Hardware: hardware.enabled},
+			Playback: audio.PlaybackStatus{Decoder: "MediaCodec"}}
+		fields := s.connectionInfoFields(session.ConnectionStats{})
+		if len(fields) != 11 {
+			t.Fatal("unexpected fields in the concise report", fields)
+		}
+		values := make(map[string]string)
+		for _, field := range fields {
+			if _, duplicate := values[field.label]; duplicate {
+				t.Fatal("duplicate information row", field.label)
+			}
+			values[field.label] = field.value
+		}
+		for label, want := range map[string]string{
+			"Video encoding": "HEVC", "Audio encoding": "AAC-ELD",
+			"Video decoder": "MediaCodec", "Audio decoder": "MediaCodec", "Hardware decode": hardware.want,
+		} {
+			if values[label] != want {
+				t.Fatalf("%s = %q, want %q", label, values[label], want)
+			}
+		}
+	}
+}
+
+func TestMissingCapabilitiesDoNotInventCodecOrHardwareState(t *testing.T) {
+	for _, protocol := range []string{connection.ProtocolMac, connection.ProtocolRDP, connection.ProtocolVNC} {
+		s := &sessionView{conn: connection.Profile{Proto: protocol}, screen: newScreen()}
+		d := s.connectionDetails(session.ConnectionStats{})
+		if d.encoding != "Unknown" || d.videoDecoder != "Unknown" || d.hardwareDecode != "Unknown" {
+			t.Fatalf("%s: missing metadata became an observed decoder: %+v", protocol, d)
+		}
+		if d.pictureLatency != "Unavailable" {
+			t.Fatal("missing timing data became numeric latency", d.pictureLatency)
+		}
+	}
+	s := &sessionView{conn: connection.Profile{Proto: connection.ProtocolMac}, screen: newScreen(),
+		media: rfb.MediaDiagnostics{State: "Receiving video", VideoError: "unsupported codec", AudioState: "Not offered by server"}}
+	d := s.connectionDetails(session.ConnectionStats{Protocol: "RFB 3.889", Transport: "TCP"})
+	if d.videoDecoder != "Unavailable" || d.hardwareDecode != "Unknown" || d.audioEncoding != "Not offered" {
+		t.Fatal("unsupported media appeared to be active", d)
+	}
+	// After a supported RFB picture arrives, report its actual software path,
+	// without retaining a failed platform decoder or its codec.
+	s.media.Video = video.DecoderStatus{Codec: "HEVC", Backend: "MediaCodec", HardwareKnown: true, Hardware: true}
+	s.media.Fallback = "unsupported video decoder"
+	d = s.connectionDetails(session.ConnectionStats{Encoding: "ZRLE"})
+	if d.encoding != "ZRLE" || d.videoDecoder != "Mirage" || d.hardwareDecode != "No" || d.videoActive {
+		t.Fatal("fallback retained the unavailable video decoder", d)
+	}
+}
+
+func TestAudioInformationDistinguishesDisabledFailedAndUnknown(t *testing.T) {
+	for _, tc := range []struct {
+		media             rfb.MediaDiagnostics
+		encoding, decoder string
+	}{
+		{rfb.MediaDiagnostics{}, "Unknown", "Unknown"},
+		{rfb.MediaDiagnostics{AudioEnabled: true}, "AAC-ELD", "Pending"},
+		{rfb.MediaDiagnostics{AudioEnabled: true, AudioState: "Disabled by client"}, "Disabled", "—"},
+		{rfb.MediaDiagnostics{AudioState: "Not offered by server"}, "Not offered", "—"},
+		{rfb.MediaDiagnostics{AudioEnabled: true, Playback: audio.PlaybackStatus{Decoder: "MediaCodec", Error: "unsupported"}}, "AAC-ELD", "Unavailable"},
+	} {
+		s := &sessionView{conn: connection.Profile{Proto: connection.ProtocolMac}, screen: newScreen(), media: tc.media}
+		d := s.connectionDetails(session.ConnectionStats{})
+		if d.audioEncoding != tc.encoding || d.audioDecoder != tc.decoder {
+			t.Fatalf("audio information misrepresented capability: %+v", d)
+		}
+	}
+}
 
 func TestPhoneInfoShowsAllEssentialMetricsWithoutScrolling(t *testing.T) {
 	for _, density := range []int{1, 2} {
@@ -37,7 +116,7 @@ func TestPhoneInfoShowsAllEssentialMetricsWithoutScrolling(t *testing.T) {
 							t.Fatalf("%s is clipped: %v in %v", name, metric, card)
 						}
 					}
-					for _, text := range []string{"HEVC · MediaCodec", "RFB 3.889", "SRTP/UDP · TCP control", "12.34 Mbps", "Not measured"} {
+					for _, text := range []string{"HEVC", "RFB 3.889", "SRTP/UDP · TCP control", "12.34 Mbps", "Unavailable"} {
 						if !hasSessionControl(h, text) {
 							t.Fatalf("missing live metric %q", text)
 						}
@@ -53,11 +132,11 @@ func TestVideoInputRateUsesRecentCompleteFrames(t *testing.T) {
 	start := time.Unix(1000, 0)
 	s := &sessionView{infoAt: start, infoStats: session.ConnectionStats{VideoFrames: 100, VideoFramesKnown: true}, rate: 24}
 	s.sampleInputRate(start.Add(2*time.Second), session.ConnectionStats{VideoFrames: 220, VideoFramesKnown: true})
-	if !s.inputKnown || s.inputRate != 60 || s.frameRateDescription() != "60 in · 24 out" {
+	if !s.inputKnown || s.inputRate != 60 || s.frameRateDescription() != "24 fps" {
 		t.Fatalf("input/output rates were conflated: %v %v %q", s.inputKnown, s.inputRate, s.frameRateDescription())
 	}
 	s.sampleInputRate(start.Add(3*time.Second), session.ConnectionStats{})
-	if s.inputKnown || s.frameRateDescription() != "24 output" {
+	if s.inputKnown || s.frameRateDescription() != "24 fps" {
 		t.Fatal("fallback retained stale video input FPS")
 	}
 	s.sampleInputRate(start.Add(3*time.Second), session.ConnectionStats{VideoFrames: 5, VideoFramesKnown: true})
@@ -77,7 +156,7 @@ func TestInfoFallbackUsesPictureEncodingAndControlTransport(t *testing.T) {
 	s.media = rfb.MediaDiagnostics{State: "Video active", Fallback: "stream stopped", Video: video.DecoderStatus{Codec: "HEVC"}}
 	s.screen.video = true
 	details := s.connectionDetails(session.ConnectionStats{Protocol: "RFB 3.889", Transport: "TCP", Encoding: "ZRLE"})
-	if details.encoding != "RFB · ZRLE" || details.transport != "TCP" || details.videoActive || details.pictureLatency != "Not measured" || details.networkRTT != "Not available" {
+	if details.encoding != "ZRLE" || details.transport != "TCP" || details.videoActive || details.pictureLatency != "Unavailable" || details.networkRTT != "Not available" {
 		t.Fatal(details)
 	}
 }
@@ -114,17 +193,17 @@ func TestPictureLatencyNeverSubstitutesTransportOrDecoderTiming(t *testing.T) {
 					tapToolbarControl(t, h, "Show toolbar")
 				}
 				details := s.connectionDetails(s.infoStats)
-				if details.pictureLatency != "Not measured" || details.networkRTT != "23 ms · TCP" {
+				if details.pictureLatency != "Unavailable" || details.networkRTT != "23 ms · TCP" {
 					t.Fatal("partial timings became a picture latency", details)
 				}
 				if hasSessionControl(h, "23 ms · TCP") || hasSessionControl(h, "Network RTT diagnostic") {
 					t.Fatal("main information card retained transport RTT as its latency metric")
 				}
-				if size.Y >= 300 && !hasSessionControl(h, "Not measured") {
+				if size.Y >= 300 && !hasSessionControl(h, "Unavailable") {
 					t.Fatal("missing end-to-end measurement was not disclosed")
 				}
 				report := s.connectionInfoText()
-				if !strings.Contains(report, "End-to-end picture latency: Not measured") || !strings.Contains(report, "Network RTT (diagnostic only):") {
+				if !strings.Contains(report, "Frame latency: Unavailable") || strings.Contains(report, "RTT") {
 					t.Fatal("copied report conflated partial and complete latency", report)
 				}
 			})

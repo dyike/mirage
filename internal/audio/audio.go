@@ -21,6 +21,7 @@ var ErrUnsupported = errors.New("audio: no player on this platform")
 
 // PlaybackStatus contains queue counters, never audio samples or packet payloads.
 type PlaybackStatus struct {
+	Decoder                               string
 	Enqueued, Completed, Dropped          int64
 	StartRequested, RunningKnown, Running bool
 	Error                                 string

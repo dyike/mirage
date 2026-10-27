@@ -9,6 +9,7 @@ import (
 	"image"
 	"runtime"
 	"sync"
+	"time"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
@@ -138,17 +139,20 @@ var (
 // Decoder is a hardware decoder session. Decode and Close must not be
 // called concurrently.
 type Decoder struct {
-	codec   Codec
-	onFrame func(Frame)
-	id      uintptr
-	sets    [][]byte // parameter sets of the current format
-	desc    uintptr  // CMVideoFormatDescription
-	session uintptr
-	attrs   uintptr // destination image buffer attributes
-	err     error   // last decode error from the callback
-	noCPU   bool    // frames without Pix
-	status  DecoderStatus
-	unit    accessUnit // reusable parameter-set list and length-prefixed sample
+	codec      Codec
+	onFrame    func(Frame)
+	id         uintptr
+	sets       [][]byte // parameter sets of the current format
+	desc       uintptr  // CMVideoFormatDescription
+	session    uintptr
+	attrs      uintptr // destination image buffer attributes
+	err        error   // last decode error from the callback
+	noCPU      bool    // frames without Pix
+	status     DecoderStatus
+	unit       accessUnit // reusable parameter-set list and length-prefixed sample
+	timing     frameTimes
+	frameID    uint64
+	sourceTime time.Time
 	// Native output arguments live with the decoder so passing their
 	// addresses through purego does not allocate Go objects for every frame.
 	block, sample uintptr
@@ -289,10 +293,19 @@ func (d *Decoder) Decode(nals [][]byte) error {
 	defer vt.cfRelease(d.sample)
 	d.err = nil
 	d.decodeInfo = 0
-	if st := vt.decodeFrame(d.session, d.sample, 0, 0, &d.decodeInfo); st != 0 {
+	d.frameID++
+	d.timing.put(d.frameID, d.sourceTime)
+	if st := vt.decodeFrame(d.session, d.sample, 0, uintptr(d.frameID), &d.decodeInfo); st != 0 {
+		d.timing.take(d.frameID)
 		return fmt.Errorf("video: decode: %d", st)
 	}
 	return d.err
+}
+
+func (d *Decoder) DecodeAt(nals [][]byte, at time.Time) error {
+	d.sourceTime = at
+	defer func() { d.sourceTime = time.Time{} }()
+	return d.Decode(nals)
 }
 
 func sameSets(a, b [][]byte) bool {
@@ -392,20 +405,21 @@ func (d *Decoder) Close() {
 
 // decoded is VTDecompressionOutputCallback. pts and duration are pointers
 // to CMTime (see the note at the top).
-func decoded(refcon, _ uintptr, status, _ uint32, img, _, _ uintptr) {
+func decoded(refcon, frameID uintptr, status, _ uint32, img, _, _ uintptr) {
 	decodersMu.Lock()
 	d := decoders[refcon]
 	decodersMu.Unlock()
 	if d == nil {
 		return
 	}
+	sourceTime := d.timing.take(uint64(frameID))
 	if int32(status) != 0 || img == 0 {
 		if int32(status) != 0 {
 			d.err = fmt.Errorf("video: decoder status %d", int32(status))
 		}
 		return
 	}
-	f := Frame{W: int(vt.width(img)), H: int(vt.height(img)), Stride: int(vt.rowBytes(img)), Buffer: img, Surface: vt.surface(img)}
+	f := Frame{W: int(vt.width(img)), H: int(vt.height(img)), Stride: int(vt.rowBytes(img)), Buffer: img, Surface: vt.surface(img), SourceTime: sourceTime}
 	if f.W == 0 || f.H == 0 {
 		return
 	}

@@ -7,6 +7,7 @@ typedef struct {
     uint8_t *pixels;
     int width, height;
     double conversion_ms;
+    int64_t timestamp_ns;
 } MiragePicture;
 MirageCodec *mirage_codec_new(void);
 int mirage_codec_configure(MirageCodec *, const char *, int, int,

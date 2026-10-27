@@ -1,8 +1,8 @@
 Mirage Privacy Policy
 
-Effective date: October 25, 2026
+Effective date: October 26, 2026
 
-Mirage is a remote desktop client. This policy describes the Mirage Android app (com.dyike.mirage).
+Mirage is a remote desktop client published by YuanFeng. This policy describes the Mirage Android app (com.dyike.mirage). For privacy questions and support, contact i@ityike.com.
 
 Connections and local storage
 
@@ -34,7 +34,7 @@ The Android app uses network access for remote connections and device discovery.
 
 Deletion and support
 
-You can delete saved connections and WireGuard configurations inside Mirage. Clear the app's storage in Android settings to remove all local profiles, preferences, previews and encrypted credential files. Mirage does not provide a developer-hosted account or cloud data store. If you contact support, the information you choose to send is used to respond to your request. Do not send passwords, private keys or sensitive desktop images. Use the developer support contact on Mirage's Google Play listing.
+You can delete saved connections and WireGuard configurations inside Mirage. Clear the app's storage in Android settings to remove all local profiles, preferences, previews and encrypted credential files. Mirage does not provide a developer-hosted account or cloud data store. If you contact support at i@ityike.com, the information you choose to send is used to respond to your request. Do not send passwords, private keys or sensitive desktop images.
 
 Changes
 

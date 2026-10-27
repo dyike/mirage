@@ -1,6 +1,6 @@
 # Mirage Google Play 发布
 
-应用按一次性付费 US$1.99 准备，包名 `com.dyike.mirage`，首版 `0.1.0`，versionCode `1`。Google Play Console 中的应用与价格尚未创建：2026-10-25，YuanFeng 个人账号已提交身份材料，Google 正在审核，页面提示可能需要几天；Android 真机验证已不再出现在待办中。联系电话验证仍需等待身份审核通过。刷新后重试 Create app，仍提示必须先完成账号验证。
+应用按一次性付费 US$1.99 准备，包名 `com.dyike.mirage`，首版 `0.1.0`，当前 versionCode `2`。2026-10-26 已在 YuanFeng 个人账号创建应用，Play Console 应用 ID 为 `4975311765549701777`，分类 Productivity，公开支持邮箱 `i@ityike.com`，无广告声明已保存。付费价格仍需完成商家账号后配置；正式发布权限还要求至少 12 名测试者连续参加 14 天封闭测试。
 
 ## 构建 AAB
 
@@ -18,6 +18,8 @@ python3 scripts/build-android-release.py
 
 当前 bundletool 文件 SHA-256 为 `a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29`。
 
+Google Play 的自动保护拒绝了 minSdk 23 的首个上传包：该保护要求 minSdk 至少为 24。当前 `keel.json` 将最低系统调整为 Android 7.0（API 24），build 增至 2，并保留付费保护。build 2 已重新构建，签名、包结构与 ELF 对齐验证通过。
+
 默认上传密钥位于 `~/.config/mirage/android-signing/upload.jks`，别名 `mirage-upload`，密码存放于同目录的 `password` 文件，权限为 0600。公钥证书为 `upload-certificate.pem`。请把整个签名目录备份到私有密码库或加密存储；不要提交、上传或公开私钥与密码文件。
 
 `--init-upload-key` 仅用于尚无上传密钥的新应用，拒绝覆盖现有密钥。本次已创建密钥，后续构建不再加此参数。使用其他已有密钥时：
@@ -30,9 +32,25 @@ python3 scripts/build-android-release.py \
 
 当前脚本要求 store password 与 key password 相同。密码通过环境传递给签名工具，不出现在命令参数和报告中。只做编译检查可加 `--unsigned`，此产物明确标为 unsigned，不可上传。脚本拒绝覆盖已有同名 AAB；更新前在 `keel.json` 增大 `build`，或指定新的 `--out` 目录。
 
-产物位于 `dist/google-play/`：
+2026-10-26 已将 build 2 上传到 Google Play，控制台确认 API 24+、target SDK 36，并发布到内部测试轨道。该版本尚未经过正式审核，也未公开上架。发布校验没有阻断错误，警告包括未配置测试者、缺少混淆映射和原生调试符号；Go 构建未使用 R8/ProGuard，原生符号仍可在后续补充。
 
-- `mirage-0.1.0-1-release.aab`：上传包。
+随后已创建包含账号本人邮箱的 `Mirage Internal Testers` 名单并绑定到该轨道，状态为 Active。[内部测试邀请](https://play.google.com/apps/internaltest/4700297087475619295)已验证可以打开。测试者需要使用获准的 Google 账号接受邀请后安装；应用首次审核前显示临时名称 `com.dyike.mirage (unreviewed)`。此轨道不计入正式发布所需的封闭测试。
+
+### 封闭测试进度（2026-10-26）
+
+Alpha 轨道 ID 为 `4698643164513407954`，已有 173 个国家/地区和包含 27 个账号的 `Mirage Internal Testers` 名单。已从包库加入 `0.1.0` / versionCode `2`，保存发布 `0.1.0 (2) - Closed Alpha`，反馈邮箱为 `i@ityike.com`。发布校验仅提示缺少混淆映射和原生调试符号，没有安装包阻断错误。
+
+`0.1.0 (2) - Closed Alpha` 已于 2026-10-26 23:40（北京时间）连同商店详情、分级、目标受众、隐私政策、Data safety 等共 14 项变更提交。Google Play 的 [Publishing overview](https://play.google.com/console/u/0/developers/5426740125234560033/app/4975311765549701777/publishing) 显示 `Changes in review`。当时快速检查仍在运行，页面估计最多还需 14 分钟，通过后自动进入审核；尚未审核通过或开始累计封闭测试天数。
+
+随后用户准备了公网 Windows Server 2025。Mirage 的 NLA 认证与 1280×720 桌面激活已通过；8 秒只读接收得到 33 次画面更新、737,652 字节，无会话错误或帧超时。本轮没有发送键鼠操作，也没有测试音频、剪贴板或 Android UI。随后以用户创建的审核专用普通账号重新验证：8 秒内收到 10 次画面更新、226,883 字节，会话无错误；账号和英文连接步骤已保存至 Google Play 的 Sign in details，并关闭额外向 Google 及合作伙伴设备提供凭据的测试选项。密码不写入仓库。无密码的验证报告保存在 `dist/google-play/2026-10-26/review-rdp-validation.json`。
+
+此前 Google 预检接口超时导致提交按钮不可用。用户重启浏览器后恢复，重新填写的 Data safety 问卷已收到 `Change saved` 确认，并随本次变更提交。未修改路由器配置。提交截图保存在 `dist/google-play/2026-10-26/closed-alpha-submitted.png`。
+
+名单中的 27 个账号不代表已有 27 人加入。审核通过且轨道开放后，测试者才能通过控制台给出的封闭测试链接加入；目前邀请链接仍不可用。至少 12 人需连续加入 14 天，并实际测试、反馈。付费应用的封闭测试默认需要购买；已参加内部测试的人需先退出内部测试，再加入封闭测试。[测试者说明和检查表](google-play/closed-testing.md)记录了参加步骤与功能检查项。
+
+本次产物位于 `dist/google-play/2026-10-26/`：
+
+- `mirage-0.1.0-2-release.aab`：上传包。
 - 同名 `.json`：包哈希、源码提交、工作区状态、SDK、权限、原生库和验证结果。
 - `AndroidManifest.xml`：最终 AAB Manifest。
 - `upload-certificate.pem`：可公开的上传证书。
@@ -44,14 +62,14 @@ python3 scripts/build-android-release.py \
 
 ## 商店资料
 
-中英文名称、简介、完整描述与更新说明位于 [google-play](google-play/)。拟定默认语言 `en-US`，分类 `Productivity`，付费 USD 1.99；这些选项尚未保存到控制台。
+中英文名称、简介、完整描述与更新说明位于 [google-play](google-play/)。控制台已创建默认语言 `en-US`、分类 `Productivity` 的付费应用，US$1.99 价格尚未保存。
 
 商店 [图标](google-play/graphics/icon.png) 为 512×512，沿用现有 Android 图标；[宣传图](google-play/graphics/feature-graphic.png) 为 1024×500，已检查文字与尺寸，使用内置 ImageGen 基于现有图标生成。[生成提示词](google-play/graphics/feature-graphic.prompt.json) 一并保存。两张图均无透明通道。
 
+英文简介、完整描述、图标和宣传图已上传并保存为商店详情草稿，手机截图尚未补齐。无健康功能声明已保存；连同隐私政策、无广告、非政府应用、无金融功能、分类与联系方式，基础设置已完成 6/13 项。
+
 正式填写前还缺：
 
-- 公开支持邮箱；隐私政策中的开发者身份及直接联系方式也要补齐。
-- 不需登录、可公开访问的 HTTPS 隐私政策 URL。仓库是私有仓库，GitHub 文件链接不能充当公开政策地址。
 - 当前版本的真实手机截图至少两张。旧的 `dist/android-review/` 截图仅供检查，未经筛选不能直接提交。
 - 面向审核人员的可用测试桌面、凭据和连接步骤；只写“用户自己准备电脑”不足以让审核人员验证完整功能。使用独立测试环境，不提供个人桌面或生产密码。
 - 目标受众、IARC 内容分级问卷、发布国家/地区和税务/商家付款资料。支持付费应用需要完成 Google payments 商家设置；由账号本人填写银行与身份信息并接受相关协议。
@@ -60,7 +78,7 @@ python3 scripts/build-android-release.py \
 
 ## 隐私与 Data safety
 
-应用内通过 Settings → Privacy Policy 查看完整离线政策。单一文本来源为 [policy.txt](../internal/privacy/policy.txt)，公开网页必须与此保持一致。当前支持联系写的是商店开发者联系方式，在提供公开邮箱后，应替换为明确的邮箱或支持 URL，再发布网页并重新构建。
+应用内通过 Settings → Privacy Policy 查看完整离线政策。单一文本来源为 [policy.txt](../internal/privacy/policy.txt)，公开网页必须与此保持一致。当前政策包含开发者 YuanFeng 和支持邮箱 `i@ityike.com`，有效日期为 2026-10-26。政策已发布到 [飞书文档](https://my.feishu.cn/wiki/TJmowtEN3iXTPUk0TTYcqQnXnqh)，分享范围为“互联网获得链接的人可阅读”，不允许公众编辑。用户选择飞书托管；之前创建的 Sites 项目没有部署。
 
 代码与权限审查结果：没有广告、分析或自动崩溃上报 SDK，没有 Mirage 云账号；连接档案与缩略图存本地；密码及 WireGuard 密钥使用 Android Keystore 加密并存入 no-backup 目录；Android 不申请相机、麦克风、通讯录、定位或共享存储权限。WireGuard 是进程内隧道，不使用 Android VpnService。
 
@@ -74,7 +92,7 @@ Data safety 不能仅凭“没有统计 SDK”就填写“不收集”。下表�
 | 桌面画面、远程声音 | 从远端接收，在设备显示/播放；桌面预览可落盘 | 不录制本机麦克风；预览仅本地保存 |
 | WireGuard 配置和 DNS 查询 | 密钥在本地；握手到配置的 peer，查询到配置的 DNS | 不接管系统 VPN；远端与 DNS 服务可能另有数据处理 |
 
-Google 将“发出设备”与“开发者是否收到”分开定义；用户主动发起的传输可能适用 sharing 例外，但不自动免除 collection 申报。端到端加密也有单独例外。Mirage 支持未加密 VNC，不能勾选“全部用户数据均在传输中加密”。在控制台结合实际问项逐类填写，当前尚未提交 Data safety 声明。
+Google 将“发出设备”与“开发者是否收到”分开定义；用户主动发起的传输可能适用 sharing 例外，但不自动免除 collection 申报。端到端加密也有单独例外。Mirage 支持未加密 VNC，不能勾选“全部用户数据均在传输中加密”。本次已按实际数据流修正控制台原先的“不收集”回答：申报 User IDs、App interactions 和 Other user-generated content，仅用于 App functionality；用户主动连接和同步适用 sharing 例外，未申报向第三方共享。账号标识和文本内容可选，会话交互为必需；不承诺远端只作内存处理、不承诺全部传输加密。Mirage 不创建云账号，外部账号由用户在远程电脑上创建；开发者未提供远端数据删除请求机制。问卷已确认保存成功，并随 Alpha 版本一同提交；当前处于 Google 快速检查阶段。
 
 ## 控制台顺序
 

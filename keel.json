@@ -2,7 +2,7 @@
   "name": "Mirage",
   "appid": "com.dyike.mirage",
   "version": "0.1.0",
-  "build": 1,
+  "build": 2,
   "binary": "mirage",
   "icon": "appicon.png",
   "icons": {
@@ -32,7 +32,7 @@
     }
   },
   "android": {
-    "minimum_sdk": 23,
+    "minimum_sdk": 24,
     "target_sdk": 36
   }
 }

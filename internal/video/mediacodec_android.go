@@ -138,7 +138,7 @@ func (d *Decoder) configure() error {
 	}
 	hardware := int(C.mirage_codec_hardware(d.native))
 	d.mu.Lock()
-	d.status = DecoderStatus{Codec: d.codec.String(), Backend: "MediaCodec", Name: C.GoString(C.mirage_codec_name(d.native)), HardwareKnown: hardware >= 0, Hardware: hardware == 1}
+	d.status = DecoderStatus{Codec: d.codec.String(), Backend: "MediaCodec", Name: C.GoString(C.mirage_codec_name(d.native)), HardwareKnown: hardware >= 0, Hardware: hardware == 1, Conversion: "CPU YUV420 → BGRA"}
 	status := d.status
 	d.mu.Unlock()
 	log.Printf("video: %s / %s / %s %dx%d hardware=%v known=%v", status.Backend, status.Codec, status.Name, w, h, status.Hardware, status.HardwareKnown)
@@ -183,12 +183,17 @@ func (d *Decoder) output() {
 		default:
 		}
 		var picture C.MiragePicture
+		started := time.Now()
 		result := C.mirage_codec_output(d.native, &picture)
 		if result < 0 {
 			d.outputError(int(result))
 			return
 		}
 		if result > 0 {
+			d.mu.Lock()
+			d.status.OutputTimeMS = float64(time.Since(started)) / float64(time.Millisecond)
+			d.status.ConversionTimeMS = float64(picture.conversion_ms)
+			d.mu.Unlock()
 			w, h := int(picture.width), int(picture.height)
 			d.onFrame(Frame{W: w, H: h, Stride: w * 4, Pix: unsafe.Slice((*byte)(unsafe.Pointer(picture.pixels)), w*h*4)})
 		} else {

@@ -75,6 +75,7 @@ func (c *Client) publishGraphics() {
 		}
 		status := s.avc.decoder.Status()
 		status.OutputTimeMS = 0 // Keep publication allocation-free between state changes.
+		status.ConversionTimeMS = 0
 		if decoderStatus.Codec == "" || status.HardwareKnown && status.Hardware {
 			decoderStatus = status
 		}

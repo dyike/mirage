@@ -28,6 +28,56 @@ var androidBlueHEVC []byte
 //go:embed testdata/red_blue.hevc
 var androidRedBlueHEVC []byte
 
+// One intra frame, 3840x2160. Repeating it measures decoder output without
+// network variability; it does not measure application drawing or screen FPS.
+// ffmpeg color=red:s=3840x2160:r=60, libx265 ultrafast, bframes=0:aud=1.
+//
+//go:embed testdata/red_4k.hevc
+var androidRed4KHEVC []byte
+
+func BenchmarkMediaCodec4KOutput(b *testing.B) {
+	if !devicetest.StartBinderPool() {
+		b.Fatal("standalone test requires Binder thread pool initialization")
+	}
+	frames := make(chan [4]byte, 1)
+	d, err := NewDecoder(HEVC, func(f Frame) {
+		offset := (f.H/2)*f.Stride + (f.W/2)*4
+		frames <- [4]byte(f.Pix[offset : offset+4])
+	})
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer d.Close()
+	units := accessUnits(HEVC, SplitAnnexB(androidRed4KHEVC))
+	if len(units) != 1 {
+		b.Fatal("expected one intra frame", len(units))
+	}
+	timeout := time.NewTimer(10 * time.Second)
+	defer timeout.Stop()
+	frame := func() {
+		b.Helper()
+		if err := d.Decode(units[0]); err != nil {
+			b.Fatal(err)
+		}
+		select {
+		case p := <-frames:
+			if p[0] > 25 || p[1] > 25 || p[2] < 230 || p[3] != 255 {
+				b.Fatal("incorrect red BGRA frame", p)
+			}
+		case <-timeout.C:
+			b.Fatal("4K output timed out", d.Status())
+		}
+	}
+	frame() // exclude codec startup
+	b.ResetTimer()
+	for b.Loop() {
+		frame()
+	}
+	b.StopTimer()
+	b.ReportMetric(1e9/float64(b.Elapsed().Nanoseconds())*float64(b.N), "output-fps")
+	b.Logf("decoder output: %+v", d.Status())
+}
+
 func TestMediaCodecSlowRendererKeepsLatestFrame(t *testing.T) {
 	if !devicetest.StartBinderPool() {
 		t.Fatal("standalone test requires Binder thread pool initialization")

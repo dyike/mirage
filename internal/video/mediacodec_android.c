@@ -1,6 +1,7 @@
 //go:build android && cgo
 
 #include "mediacodec_android.h"
+#include "yuv420.h"
 #include <media/NdkMediaCodec.h>
 #include <media/NdkImageReader.h>
 #include <dlfcn.h>
@@ -8,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 // Load APIs newer than our minimum SDK at runtime. Android 6 can still run
 // Mirage using RFB; ImageReader video output needs Android 7 or later.
@@ -69,6 +71,7 @@ struct MirageCodec {
     int started, hardware;
     pthread_mutex_t output_mu;
     ssize_t pending; // newest decoded buffer, owned until rendered or replaced
+    MirageYUVMatrix matrix; // output format; guarded by output_mu
     char name[256];
     // Only written during configuration/input. Output errors are returned as
     // numeric codes so the two codec threads never race on this string.
@@ -82,6 +85,7 @@ MirageCodec *mirage_codec_new(void) {
     if (d) {
         d->hardware = -1;
         d->pending = -1;
+        d->matrix = mirage_yuv_matrix(0, 1); // limited BT.709 until format notification
         pthread_mutex_init(&d->output_mu, NULL);
     }
     return d;
@@ -163,8 +167,6 @@ int mirage_codec_input(MirageCodec *d, const void *data, size_t size, uint64_t p
     return status == AMEDIA_OK ? 0 : fail(d, "queue input", status);
 }
 
-static uint8_t clamp(int n) { return n < 0 ? 0 : n > 255 ? 255 : (uint8_t)n; }
-
 static int picture(MirageCodec *d, AImage *image, MiragePicture *out) {
     int32_t width = 0, height = 0;
     AImageCropRect crop;
@@ -195,34 +197,16 @@ static int picture(MirageCodec *d, AImage *image, MiragePicture *out) {
     }
     // ImageReader exposes actual plane strides, including interleaved chroma;
     // never assume that a vendor's flexible YUV buffer is tightly packed NV12.
-    // Color standard/range follow the output format (BT.601/709, full/limited).
-    AMediaFormat *format = AMediaCodec_getOutputFormat(d->codec);
-    int32_t standard = 1, range = 2; // HD video defaults to limited BT.709
-    if (format) {
-        AMediaFormat_getInt32(format, "color-standard", &standard);
-        AMediaFormat_getInt32(format, "color-range", &range);
-        AMediaFormat_delete(format);
-    }
-    int full = range == 1, bt709 = standard == 1;
-    int cy = full ? 256 : 298, bias = full ? 0 : 16;
-    int cr = bt709 ? (full ? 403 : 459) : (full ? 359 : 409);
-    int cb = bt709 ? (full ? 475 : 541) : (full ? 454 : 516);
-    int cgu = bt709 ? (full ? 48 : 55) : (full ? 88 : 100);
-    int cgv = bt709 ? (full ? 120 : 136) : (full ? 183 : 208);
-    for (int y = 0; y < h; y++) {
-        int sy = y + crop.top;
-        uint8_t *dst = d->pixels + (size_t)y*w*4;
-        for (int x = 0; x < w; x++) {
-            int sx = x + crop.left;
-            int yy = cy * ((int)plane[0][sy*row[0]+sx*pixel[0]]-bias);
-            int u = (int)plane[1][(sy/2)*row[1]+(sx/2)*pixel[1]]-128;
-            int v = (int)plane[2][(sy/2)*row[2]+(sx/2)*pixel[2]]-128;
-            dst[4*x]   = clamp((yy+cb*u+128)>>8);
-            dst[4*x+1] = clamp((yy-cgu*u-cgv*v+128)>>8);
-            dst[4*x+2] = clamp((yy+cr*v+128)>>8);
-            dst[4*x+3] = 255;
-        }
-    }
+    pthread_mutex_lock(&d->output_mu);
+    MirageYUVMatrix matrix = d->matrix;
+    pthread_mutex_unlock(&d->output_mu);
+    const uint8_t *planes[3] = {plane[0], plane[1], plane[2]};
+    struct timespec start, end;
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    mirage_yuv420_bgra(d->pixels, planes, row, pixel, crop.left, crop.top, w, h,
+        matrix);
+    clock_gettime(CLOCK_MONOTONIC, &end);
+    out->conversion_ms = (end.tv_sec-start.tv_sec)*1000.0 + (end.tv_nsec-start.tv_nsec)/1e6;
     out->pixels = d->pixels; out->width = w; out->height = h;
     return 1;
 }
@@ -240,6 +224,19 @@ int mirage_codec_drain(MirageCodec *d) {
         pthread_mutex_unlock(&d->output_mu);
         if (previous >= 0)
             return AMediaCodec_releaseOutputBuffer(d->codec, (size_t)previous, false);
+    } else if (idx == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED) {
+        // Query metadata only when it changes, rather than allocating and
+        // crossing into the codec for every converted picture.
+        AMediaFormat *format = AMediaCodec_getOutputFormat(d->codec);
+        int32_t standard = 1, range = 2;
+        if (format) {
+            AMediaFormat_getInt32(format, "color-standard", &standard);
+            AMediaFormat_getInt32(format, "color-range", &range);
+            AMediaFormat_delete(format);
+        }
+        pthread_mutex_lock(&d->output_mu);
+        d->matrix = mirage_yuv_matrix(range == 1, standard == 1);
+        pthread_mutex_unlock(&d->output_mu);
     } else if (idx < AMEDIACODEC_INFO_OUTPUT_BUFFERS_CHANGED) {
         return (int)idx;
     }

@@ -48,14 +48,15 @@ var ErrUnsupported = errors.New("video: no hardware decoder on this platform")
 // DecoderStatus distinguishes an observed software decoder from an unknown
 // hardware state. Codec names or IOSurface output alone do not prove hardware use.
 type DecoderStatus struct {
-	Codec         string
-	Backend       string
-	Name          string
-	HardwareKnown bool
-	Hardware      bool
-	Error         string
-	Conversion    string  `json:",omitempty"`
-	OutputTimeMS  float64 `json:",omitempty"`
+	Codec            string
+	Backend          string
+	Name             string
+	HardwareKnown    bool
+	Hardware         bool
+	Error            string
+	Conversion       string  `json:",omitempty"`
+	OutputTimeMS     float64 `json:",omitempty"`
+	ConversionTimeMS float64 `json:",omitempty"` // Android YUV conversion; excludes readback and decode
 }
 
 // NALType returns the type of a NAL unit (without start code).

@@ -1,6 +1,14 @@
 # Mirage Google Play 发布
 
-应用按一次性付费 US$1.99 准备，包名 `com.dyike.mirage`，首版 `0.1.0`，当前 versionCode `2`。2026-10-26 已在 YuanFeng 个人账号创建应用，Play Console 应用 ID 为 `4975311765549701777`，分类 Productivity，公开支持邮箱 `i@ityike.com`，无广告声明已保存。付费价格仍需完成商家账号后配置；正式发布权限还要求至少 12 名测试者连续参加 14 天封闭测试。
+应用按一次性付费 US$1.99 准备，包名 `com.dyike.mirage`，首版 `0.1.0`，当前 versionCode `3`。2026-10-26 已在 YuanFeng 个人账号创建应用，Play Console 应用 ID 为 `4975311765549701777`，分类 Productivity，公开支持邮箱 `i@ityike.com`，无广告声明已保存。付费价格仍需完成商家账号后配置；正式发布权限还要求至少 12 名测试者连续参加 14 天封闭测试。
+
+## 0.1.0 (3) 封闭测试更新
+
+2026-10-28 核对 Play Console：build 2 已在 Alpha 封闭测试轨道向测试者提供，当前最高 versionCode 为 2。本轮将 build 增至 3，沿用 Alpha 轨道和现有测试者范围。
+
+更新包括移动端控件尺寸、返回手势、选中状态和网格/列表间距；连接信息增加协议、传输方式、实际编码、接收码率及输入/输出帧率；Android 视频色彩转换使用 ARM64 向量运算。画面总延迟仍标为“未测量”，网络 RTT 仅作为诊断数据，不能作为画面总延迟。
+
+本轮产物目录为 `dist/google-play/2026-10-28/build-3/`。上传和审核状态以本节后续记录及 Play Console 为准。
 
 ## 构建 AAB
 

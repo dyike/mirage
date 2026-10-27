@@ -1,3 +1,4 @@
-First Android release of Mirage.
-Connect to Mac Screen Sharing, Windows Remote Desktop and VNC computers.
-Save connections, use touch and keyboard controls, and import WireGuard configurations.
+Smaller mobile keyboard and toolbar controls with clearer selection states.
+Improved Back gestures and grid/list button spacing.
+Connection details show protocol, transport, encoding, receive bitrate and input/output FPS. End-to-end picture latency is marked as not measured.
+Faster Android video color conversion for high-resolution desktops.

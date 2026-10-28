@@ -31,9 +31,13 @@ type mediaState struct {
 	done         chan struct{}
 	exited       chan struct{} // closed when the leg's reader returns
 	units        atomic.Int64  // access units decoded
-	submitted    atomic.Int64  // complete access units accepted by the decoder
-	decoder      atomic.Pointer[video.Decoder]
-	lost         atomic.Int64 // video packets the reorder buffer gave up on
+	// The first-picture deadline survives renegotiation. Lower bitrate offers
+	// must not each buy another full wait while the viewer stays black.
+	firstPictureBy time.Time
+	hadPicture     bool         // an earlier leg decoded a picture
+	submitted      atomic.Int64 // complete access units accepted by the decoder
+	decoder        atomic.Pointer[video.Decoder]
+	lost           atomic.Int64 // video packets the reorder buffer gave up on
 	// opened is claimed by whoever acts on the ports first: the reader to
 	// open the video leg, or watchNegotiation to give up on it.
 	opened                   atomic.Bool
@@ -69,7 +73,9 @@ func (c *Client) stopMedia(why string, resume bool) {
 		}
 		c.economizeRFB()
 		if err := c.setEncodings(append(c.appleEncs, appleMeta...)); err == nil {
-			c.requestUpdate(false)
+			if err := c.requestUpdate(false); err == nil && !c.pushing.Load() {
+				c.rearmAutoUpdate()
+			}
 		}
 	})
 }
@@ -108,6 +114,8 @@ func (c *Client) restartMedia(old *mediaState, audioPort, videoPort uint16, audi
 	m.restarting.Store(true)
 	defer m.restarting.Store(false)
 	old.once.Do(old.closeLegs)
+	m.firstPictureBy = old.firstPictureBy
+	m.hadPicture = old.hadPicture || old.units.Load() > 0
 	if !c.media.CompareAndSwap(old, m) {
 		return // the stream stopped meanwhile
 	}
@@ -139,6 +147,9 @@ func (c *Client) openVideo(m *mediaState) error {
 		return err
 	}
 	m.video, m.done, m.exited = leg, make(chan struct{}), make(chan struct{})
+	if m.firstPictureBy.IsZero() {
+		m.firstPictureBy = time.Now().Add(mediaTimings().wait)
+	}
 	leg.measureClock = true
 	leg.received = &c.mediaReceived
 	c.updateMediaDiagnostics(func(d *MediaDiagnostics) { d.State = "Receiving video" })

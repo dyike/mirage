@@ -52,21 +52,19 @@ func pushClient(t *testing.T, remote string, interval time.Duration) (*Client, n
 func TestPushOnlyOnLocalNetwork(t *testing.T) {
 	// TEST-NET-3 is on no interface: a server over a VPN or the internet.
 	c, server := pushClient(t, "203.0.113.5:5900", 0)
-	if err := c.armAutoUpdate(); err != nil {
-		t.Fatal(err)
+	go c.armAutoUpdate()
+	server.SetReadDeadline(time.Now().Add(time.Second))
+	b := make([]byte, 16)
+	if _, err := io.ReadFull(server, b); err != nil || b[0] != msgAppleAutoUpdate || be.Uint32(b[4:]) != math.MaxUint32 {
+		t.Fatalf("polling setup did not explicitly disable push: % x, %v", b, err)
 	}
 	if c.pushing.Load() {
 		t.Fatal("pushing to a server off the local network")
 	}
-	server.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
-	if n, err := server.Read(make([]byte, 1)); err == nil {
-		t.Fatalf("sent %d bytes of push setup", n)
-	}
-
 	c, server = pushClient(t, "127.0.0.1:5900", 0)
 	go c.armAutoUpdate()
 	server.SetReadDeadline(time.Now().Add(time.Second))
-	b := make([]byte, 16)
+	b = make([]byte, 16)
 	if _, err := io.ReadFull(server, b); err != nil || b[0] != msgAppleAutoUpdate {
 		t.Fatalf("no push setup for a local server: % x, %v", b, err)
 	}

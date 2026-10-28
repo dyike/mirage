@@ -239,6 +239,9 @@ func mediaFailure(units int64, l legCounts) string {
 // falling back to RFB pictures when the stream shows nothing.
 func (c *Client) watchMedia(m *mediaState, leg *mediaLeg) {
 	w := newMediaWatch(time.Now())
+	if !m.hadPicture && !m.firstPictureBy.IsZero() {
+		w.wait = m.firstPictureBy.Sub(w.start)
+	}
 	t := time.NewTicker(mediaTimings().tick)
 	defer t.Stop()
 	for {
@@ -249,16 +252,23 @@ func (c *Client) watchMedia(m *mediaState, leg *mediaLeg) {
 			if c.media.Load() != m {
 				return
 			}
+			units := m.units.Load()
+			// An undecodable stream is not necessarily a slow network. Bound
+			// the blank startup across all offers, including congestion retries.
+			if units == 0 && !m.hadPicture && !now.Before(m.firstPictureBy) {
+				go c.stopMedia(mediaFailure(0, leg.counts()), true)
+				return
+			}
 			if w.congested(now, leg.packets.Load(), m.lost.Load(), leg.queueLag(now)) && c.reduceMediaBitrate(m, "network congestion") {
 				return
 			}
-			switch w.check(now, m.units.Load(), leg.packets.Load(), leg.rtcpIn.Load()) {
+			switch w.check(now, units, leg.packets.Load(), leg.rtcpIn.Load()) {
 			case mediaProbe:
 				leg.requestKeyframe()
 			case mediaFallback:
-				// A stream that receives video but cannot assemble a picture may
-				// still recover at a lower rate. A blocked UDP path cannot.
-				if leg.packets.Load() >= congestionMin && c.reduceMediaBitrate(m, "video stalled") {
+				// A previously working stream may recover at a lower rate.
+				// Never keep an entirely undecodable startup black through the ladder.
+				if (units > 0 || m.hadPicture) && leg.packets.Load() >= congestionMin && c.reduceMediaBitrate(m, "video stalled") {
 					return
 				}
 				go c.stopMedia(mediaFailure(m.units.Load(), leg.counts()), true)

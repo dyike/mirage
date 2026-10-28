@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"fmt"
+	"image"
 	"io"
 	"net"
 	"strings"
@@ -11,6 +12,8 @@ import (
 	"time"
 
 	"github.com/pion/rtp"
+
+	"github.com/dyike/mirage/internal/frame"
 )
 
 func TestMediaWatchFallsBackWithoutFirstPicture(t *testing.T) {
@@ -269,6 +272,31 @@ func expectRFBResumed(t *testing.T, server net.Conn, encs []int32) {
 	}
 }
 
+func TestMediaFallbackExplicitlyRearmsPolling(t *testing.T) {
+	client, server := net.Pipe()
+	defer server.Close()
+	encs := []int32{EncAppleRGB555, EncZRLE, EncRaw}
+	c := &Client{conn: client, apple: true, appleExt: true, appleEncs: encs,
+		cfg: Config{Network: NetworkRemote, AppleScale: 1}}
+	defer c.Close()
+	c.appleCmds[msgAppleAutoUpdate/8] |= 0x80 >> (msgAppleAutoUpdate % 8)
+	c.size.Store(uint64(640)<<32 | 480)
+	c.media.Store(&mediaState{})
+	done := make(chan struct{})
+	go func() { c.stopMedia("no UDP picture", true); close(done) }()
+	expectRFBResumed(t, server, encs)
+	arm := make([]byte, 16)
+	server.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := io.ReadFull(server, arm); err != nil {
+		t.Fatalf("fallback did not restore polling mode: %v", err)
+	}
+	if arm[0] != msgAppleAutoUpdate || be.Uint32(arm[4:]) != ^uint32(0) ||
+		be.Uint16(arm[12:]) != 640 || be.Uint16(arm[14:]) != 480 || c.pushing.Load() {
+		t.Fatalf("fallback did not disable periodic pushes for the whole framebuffer: % x", arm)
+	}
+	<-done
+}
+
 // A server that names its ports but whose UDP never reaches the viewer (a
 // NAT or firewall in between) must not leave the screen black.
 func TestMediaFallsBackWhenNoUDPVideoArrives(t *testing.T) {
@@ -310,6 +338,34 @@ func TestMediaFallsBackWhenNoUDPVideoArrives(t *testing.T) {
 		t.Fatal(err)
 	}
 	expectRFBResumed(t, server, encs)
+	// Complete the fallback with an actual ordinary framebuffer update. A
+	// successful SetEncodings alone does not establish that pixels resume.
+	c.fb.Resize(640, 480)
+	c.cov.reset(640, 480)
+	c.r = bufio.NewReader(conn)
+	var picture []byte
+	c.cfg.OnUpdate = func(fb *frame.Framebuffer, _ []image.Rectangle) {
+		picture = bytes.Clone(fb.Pix[:4])
+	}
+	update := make([]byte, 16+640*480*4)
+	be.PutUint16(update[2:], 1)
+	be.PutUint16(update[8:], 640)
+	be.PutUint16(update[10:], 480)
+	for i := 16; i < len(update); i += 4 {
+		copy(update[i:], []byte{20, 80, 140, 0})
+	}
+	written := make(chan error, 1)
+	server.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	go func() { _, err := server.Write(update); written <- err }()
+	if _, err := c.readMessage(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-written; err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(picture, []byte{20, 80, 140, 255}) {
+		t.Fatalf("fallback did not deliver opaque pixels: %v", picture)
+	}
 	if c.media.Load() != nil {
 		t.Fatal("media state kept after the fallback")
 	}
@@ -488,7 +544,7 @@ func readOffer(t *testing.T, server net.Conn) []byte {
 	return append(head, body...)
 }
 
-func TestMediaWatchReducesBitrateBeforeRFBFallback(t *testing.T) {
+func TestMediaWatchChoosesBitrateOrRFB(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		cap, want uint64
@@ -498,7 +554,7 @@ func TestMediaWatchReducesBitrateBeforeRFBFallback(t *testing.T) {
 	}{
 		{"uncapped queued VPN", 0, 3_000_000, 0, 0.3, true},
 		{"uncapped lossy link", 0, 3_000_000, 30, 0, true},
-		{"no first picture", 1_800_000, 1_000_000, 0, 0, false},
+		{"no first picture", 1_800_000, 0, 0, 0, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			shortMediaTimes(t)
@@ -517,8 +573,10 @@ func TestMediaWatchReducesBitrateBeforeRFBFallback(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer server.Close()
-			c := &Client{conn: conn, cfg: Config{NoAudio: true, Network: NetworkLocal}}
+			encs := []int32{EncAppleRGB555, EncZRLE, EncRaw}
+			c := &Client{conn: conn, appleEncs: encs, cfg: Config{NoAudio: true, Network: NetworkLocal}}
 			defer c.Close()
+			c.size.Store(uint64(640)<<32 | 480)
 			m := &mediaState{offer: newMediaOffer(negotiatorNearby, []int{payloadHEVC}, true), portVideo: freeUDPPort(t)}
 			m.offer.maxBitrate = tc.cap
 			c.media.Store(m)
@@ -548,6 +606,15 @@ func TestMediaWatchReducesBitrateBeforeRFBFallback(t *testing.T) {
 				}
 			}()
 			defer func() { close(stop); <-exited }()
+			if !tc.pictures {
+				// Receiving packets is not evidence that the device can decode
+				// them. The first-picture timeout must resume ordinary pictures.
+				expectRFBResumed(t, server, encs)
+				if c.media.Load() != nil || c.MediaDiagnostics().Fallback == "" {
+					t.Fatal("undecodable startup did not fall back")
+				}
+				return
+			}
 			readOffer(t, server) // A new video offer, rather than RFB SetEncodings.
 			next := c.media.Load()
 			if next == nil || next == m || next.offer.maxBitrate != tc.want || next.offer.mode != negotiatorRemoteDesktop {
@@ -555,6 +622,9 @@ func TestMediaWatchReducesBitrateBeforeRFBFallback(t *testing.T) {
 			}
 			if d := c.MediaDiagnostics(); d.MaxBitrate != tc.want || d.Fallback != "" {
 				t.Fatalf("diagnostics did not reflect the reduced video rate: %+v", d)
+			}
+			if next.firstPictureBy != m.firstPictureBy || !next.hadPicture {
+				t.Fatal("renegotiation lost picture progress")
 			}
 		})
 	}
@@ -597,8 +667,22 @@ func TestMediaRenegotiatesWhenPortsComeAgain(t *testing.T) {
 	offer1 := readOffer(t, server)
 	feed(portsReply(0, port))
 	offer2 := readOffer(t, server)
+	// Reading the TCP offer can finish before the sending goroutine returns
+	// from Write and clears its restart guard. Wait for that completion before
+	// sending another ports reply; otherwise the test races the guard.
+	waitRestart := func(m *mediaState) {
+		t.Helper()
+		deadline := time.Now().Add(time.Second)
+		for m != nil && m.restarting.Load() && time.Now().Before(deadline) {
+			time.Sleep(time.Millisecond)
+		}
+		if m == nil || m.restarting.Load() {
+			t.Fatal("restart did not finish")
+		}
+	}
 
 	second := c.media.Load()
+	waitRestart(second)
 	if second == first || second == nil {
 		t.Fatal("ports named again did not start a new stream")
 	}
@@ -613,13 +697,15 @@ func TestMediaRenegotiatesWhenPortsComeAgain(t *testing.T) {
 	if second.offer.maxBitrate != first.offer.maxBitrate || second.offer.mode != first.offer.mode {
 		t.Fatalf("restart changed the plan: mode %d cap %d", second.offer.mode, second.offer.maxBitrate)
 	}
-	if second.restarting.Load() {
-		t.Fatal("restart did not finish")
+	if second.firstPictureBy != first.firstPictureBy || second.hadPicture {
+		t.Fatal("renegotiation restarted the first-picture deadline")
 	}
 	// A third naming restarts again rather than being dropped.
 	feed(portsReply(0, port))
 	readOffer(t, server)
-	if third := c.media.Load(); third == second {
+	third := c.media.Load()
+	waitRestart(third)
+	if third == second {
 		t.Fatal("second restart ignored")
 	}
 }

@@ -314,20 +314,31 @@ func (c *Client) appleFirstMessages() error {
 	return c.armAutoUpdate()
 }
 
-// armAutoUpdate makes the server push updates for the whole framebuffer
-// every UpdateInterval, when it offers that. The client then sends no
-// incremental requests. Any FramebufferUpdateRequest ends the pushing, so
-// requestRect arms it again after each one (see appendArm).
+// armAutoUpdate selects push or polling mode explicitly. In push mode the
+// server updates the whole framebuffer every UpdateInterval, and the client
+// sends no incremental requests. A request ends pushing, so requestRect
+// arms it again after each one (see appendArm).
 func (c *Client) armAutoUpdate() error {
-	if !c.appleAccepts(msgAppleAutoUpdate) || c.cfg.UpdateInterval < 0 {
+	if !c.appleAccepts(msgAppleAutoUpdate) {
 		return nil
 	}
-	if !c.pushSuits() {
-		c.trace("server not on a local network: requesting updates instead of push")
+	push := c.cfg.UpdateInterval >= 0 && c.pushSuits()
+	c.pushing.Store(push)
+	if !push {
+		c.trace("requesting framebuffer updates instead of push")
+	} else {
+		c.trace("auto update every %v", c.updateTick())
+	}
+	return c.rearmAutoUpdate()
+}
+
+// Even polling needs an explicit AutoFramebufferUpdate: interval 0xffffffff
+// disables periodic pushes while returning the server to ordinary pictures.
+// A full-frame request alone can leave a negotiated media session black.
+func (c *Client) rearmAutoUpdate() error {
+	if !c.appleAccepts(msgAppleAutoUpdate) {
 		return nil
 	}
-	c.pushing.Store(true)
-	c.trace("auto update every %v", c.updateTick())
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
 	return c.send(c.appendArm(nil))
@@ -343,8 +354,12 @@ func (c *Client) updateTick() time.Duration {
 // appendArm appends message 9 for the current framebuffer size.
 func (c *Client) appendArm(b []byte) []byte {
 	size := c.size.Load()
+	interval := uint32(math.MaxUint32)
+	if c.pushing.Load() {
+		interval = uint32(c.updateTick() / time.Microsecond)
+	}
 	b = append(b, msgAppleAutoUpdate, 0, 0, 1)
-	b = be.AppendUint32(b, uint32(c.updateTick()/time.Microsecond))
+	b = be.AppendUint32(b, interval)
 	b = append(b, 0, 0, 0, 0)
 	b = be.AppendUint16(b, uint16(size>>32))
 	return be.AppendUint16(b, uint16(size))

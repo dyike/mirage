@@ -73,7 +73,7 @@ func TestConnectionInformationCopiesOnlyCurrentEssentialFields(t *testing.T) {
 					t.Fatalf("copied report is missing %q: %s", want, data)
 				}
 			}
-			for _, secret := range []string{s.password, s.conn.User, s.notice, "no UDP video arrived", "decoder detail", "600000", "RTT", "Media diagnostics", "Video profile", "Computer:"} {
+			for _, secret := range []string{s.password, s.conn.User, s.notice, "no UDP video arrived", "decoder detail", "600000", "Network RTT:", "Media diagnostics", "Video profile", "Computer:"} {
 				if strings.Contains(string(data), secret) {
 					t.Fatalf("copied report included an unnecessary field: %s", secret)
 				}

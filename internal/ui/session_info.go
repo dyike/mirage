@@ -36,18 +36,22 @@ func (s *sessionView) frameRateDescription() string {
 
 type connectionDetails struct {
 	protocol, transport, encoding string
-	pictureLatency, networkRTT    string
+	frameLatency                  string
 	videoActive                   bool
 	videoDecoder, hardwareDecode  string
 	audioEncoding, audioDecoder   string
 }
 
 func (s *sessionView) connectionDetails(stats session.ConnectionStats) connectionDetails {
-	// Read only a timestamp carried by the picture that the UI drew.
-	// Transport RTT and decoder output time cannot substitute for it.
+	// Prefer calibrated timing from the drawn picture. Other modes use
+	// measured transport RTT in the same row, with its source identified.
+	latency := s.screen.frameLatencyDescription()
+	if (latency == "Unavailable" || latency == "Clock unverified") && stats.RTTSource != "" && stats.RTT >= 0 {
+		latency = formatRTT(stats)
+	}
 	d := connectionDetails{
 		protocol: stats.Protocol, transport: stats.Transport, encoding: "Unknown",
-		pictureLatency: s.screen.frameLatencyDescription(), networkRTT: formatRTT(stats),
+		frameLatency: latency,
 		videoDecoder: "Unknown", hardwareDecode: "Unknown", audioEncoding: "Unknown", audioDecoder: "Unknown",
 	}
 	if d.protocol == "" {
@@ -174,7 +178,7 @@ func (s *sessionView) connectionInfoFields(stats session.ConnectionStats) []conn
 		{"Receive bitrate", "Bitrate", formatBitrate(s.bitrate)},
 		{"Connection resolution", "Resolution", resolution},
 		{"Connection FPS", "Frame rate", s.frameRateDescription()},
-		{"Picture latency", "Frame latency", d.pictureLatency},
+		{"Picture latency", "Frame latency", d.frameLatency},
 		{"Audio encoding", "Audio encoding", d.audioEncoding},
 		{"Video decoder", "Video decoder", d.videoDecoder},
 		{"Audio decoder", "Audio decoder", d.audioDecoder},
@@ -187,11 +191,11 @@ func formatRTT(stats session.ConnectionStats) string {
 		return "Not available"
 	}
 	if stats.RTT < time.Millisecond {
-		return "<1 ms · " + stats.RTTSource
+		return "<1 ms · " + stats.RTTSource + " RTT"
 	}
 	ms := float64(stats.RTT) / float64(time.Millisecond)
 	if ms < 10 {
-		return fmt.Sprintf("%.1f ms · %s", ms, stats.RTTSource)
+		return fmt.Sprintf("%.1f ms · %s RTT", ms, stats.RTTSource)
 	}
-	return fmt.Sprintf("%.0f ms · %s", ms, stats.RTTSource)
+	return fmt.Sprintf("%.0f ms · %s RTT", ms, stats.RTTSource)
 }

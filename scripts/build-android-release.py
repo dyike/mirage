@@ -84,6 +84,15 @@ def configure_manifest(manifest, version):
     # working until Keel supports OnBackInvokedCallback.
     # https://developer.android.com/about/versions/16/behavior-changes-16
     application.set(ANDROID + "enableOnBackInvokedCallback", "false")
+    # Gio updates its metrics in onConfigurationChanged. Recreating its
+    # Activity on a display-density change instead leaves the new view
+    # waiting for a Go window and the whole app black (including chrome).
+    for activity in application.findall("activity"):
+        if activity.get(ANDROID + "name") == "org.gioui.GioActivity":
+            changes = [item for item in activity.get(ANDROID + "configChanges", "").split("|") if item]
+            if "density" not in changes:
+                changes.append("density")
+            activity.set(ANDROID + "configChanges", "|".join(changes))
     tree.write(manifest, encoding="utf-8", xml_declaration=True)
     return tree
 

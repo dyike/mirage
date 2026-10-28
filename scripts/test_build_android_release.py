@@ -12,6 +12,22 @@ spec.loader.exec_module(release)
 
 
 class ManifestTests(unittest.TestCase):
+    def test_density_change_keeps_gio_activity_and_existing_config_handlers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = Path(directory) / "AndroidManifest.xml"
+            manifest.write_text('''<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+                <application>
+                    <activity android:name="org.gioui.GioActivity"
+                        android:configChanges="screenSize|orientation|keyboardHidden"/>
+                    <activity android:name="OtherActivity" android:configChanges="orientation"/>
+                </application>
+            </manifest>''')
+            release.configure_manifest(manifest, "1.2.3")
+            activities = ET.parse(manifest).getroot().find("application").findall("activity")
+            changes = activities[0].get(release.ANDROID + "configChanges").split("|")
+            self.assertEqual(set(changes), {"screenSize", "orientation", "keyboardHidden", "density"})
+            self.assertEqual(activities[1].get(release.ANDROID + "configChanges"), "orientation")
+
     def test_release_keeps_legacy_system_back_callback_on_api_36(self):
         with tempfile.TemporaryDirectory() as directory:
             manifest = Path(directory) / "AndroidManifest.xml"

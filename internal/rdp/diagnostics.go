@@ -61,6 +61,8 @@ func graphicsEncoding(code uint64) string {
 		return "Alpha"
 	case gfxCodecAVC444, gfxCodecAVC444v2:
 		return "H.264 4:4:4"
+	case classicCodecInterleaved:
+		return "Interleaved RLE"
 	}
 	return ""
 }

@@ -175,7 +175,7 @@ func (c *Client) Run() (err error) {
 		c.received.Add(int64(len(p.raw)))
 		if p.fastPath {
 			c.activation.autoDetect.received(len(p.payload))
-			if err = c.fast.accept(p, c.classic.fast); err != nil {
+			if err = c.fastPathData(p); err != nil {
 				return err
 			}
 			continue
@@ -191,6 +191,11 @@ func (c *Client) Run() (err error) {
 			return err
 		}
 	}
+}
+
+func (c *Client) fastPathData(p packet) error {
+	defer c.publishGraphics()
+	return c.fast.accept(p, c.classic.fast)
 }
 
 func (c *Client) channelData(channel uint16, data []byte) error {

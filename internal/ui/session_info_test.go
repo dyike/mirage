@@ -55,6 +55,16 @@ func TestVideoDecoderNameFallsBackToBackendWhenUnavailable(t *testing.T) {
 	}
 }
 
+func TestRDPBitmapInformationReportsItsObservedSoftwarePath(t *testing.T) {
+	for _, encoding := range []string{"Raw", "Planar", "Interleaved RLE"} {
+		s := &sessionView{conn: connection.Profile{Proto: connection.ProtocolRDP}, screen: newScreen()}
+		details := s.connectionDetails(session.ConnectionStats{Protocol: "RDP", Transport: "TLS/TCP", Encoding: encoding})
+		if details.encoding != encoding || details.videoDecoder != "Mirage" || details.hardwareDecode != "No" {
+			t.Fatalf("RDP bitmap metadata is missing: %+v", details)
+		}
+	}
+}
+
 func TestMissingCapabilitiesDoNotInventCodecOrHardwareState(t *testing.T) {
 	for _, protocol := range []string{connection.ProtocolMac, connection.ProtocolRDP, connection.ProtocolVNC} {
 		s := &sessionView{conn: connection.Profile{Proto: protocol}, screen: newScreen()}

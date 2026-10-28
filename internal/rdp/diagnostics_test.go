@@ -153,3 +153,45 @@ func TestGraphicsEncodingReportsLastSuccessfulCodec(t *testing.T) {
 		t.Fatal("failed decode replaced the last successful encoding")
 	}
 }
+
+func TestFastPathPublishesClassicBitmapEncoding(t *testing.T) {
+	g := newGFXEngine(Config{}, nil)
+	defer g.close()
+	c := &Client{gfx: g, classic: newClassicOutput(g)}
+	if err := c.classic.resize(2, 2); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name   string
+		bitmap []byte
+	}{
+		{"Raw", classicBitmap(2, 2, 24, 0, make([]byte, 16))},
+		{"Interleaved RLE", classicBitmap(2, 2, 16, 0x401, []byte{0x64, 0x1f, 0})},
+		{"Planar", classicBitmap(2, 2, 32, 0x401, []byte{0x20, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 0})},
+	} {
+		// Incomplete Fast-path fragments must leave the last observed codec
+		// intact; completing the bitmap must publish without another channel PDU.
+		before := c.GraphicsStats().Encoding
+		payload := append(gfxWords(1), tc.bitmap...)
+		split := len(payload) / 2
+		if err := c.fastPathData(packet{fastPath: true, payload: fpFragment(1, 2, payload[:split])}); err != nil {
+			t.Fatal(err)
+		}
+		if got := c.GraphicsStats().Encoding; got != before {
+			t.Fatalf("incomplete bitmap changed encoding from %q to %q", before, got)
+		}
+		if err := c.fastPathData(packet{fastPath: true, payload: fpFragment(1, 1, payload[split:])}); err != nil {
+			t.Fatal(err)
+		}
+		if got := c.GraphicsStats().Encoding; got != tc.name {
+			t.Fatalf("bitmap encoding = %q, want %q", got, tc.name)
+		}
+	}
+	bad := append(gfxWords(1), classicBitmap(2, 2, 24, 0, []byte{1})...)
+	if err := c.fastPathData(packet{fastPath: true, payload: fpFragment(1, 0, bad)}); err == nil {
+		t.Fatal("accepted a truncated raw bitmap")
+	}
+	if got := c.GraphicsStats().Encoding; got != "Planar" {
+		t.Fatalf("failed decoding replaced the observed codec: %q", got)
+	}
+}

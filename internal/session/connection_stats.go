@@ -33,6 +33,7 @@ func (c *Client) ConnectionStats() ConnectionStats {
 		stats.VideoFrames, stats.VideoFramesKnown = remote.VideoFrames()
 	case *rdp.Client:
 		stats.Protocol, stats.Transport = "RDP", "TLS/TCP"
+		stats.Encoding = remote.GraphicsStats().Encoding
 	}
 	if remote, ok := c.client.(interface{ NetworkRTT() (time.Duration, bool) }); ok {
 		if rtt, known := remote.NetworkRTT(); known {

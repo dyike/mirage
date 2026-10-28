@@ -8,6 +8,9 @@ import (
 	"github.com/dyike/mirage/internal/frame"
 )
 
+// Diagnostic-only codec ID; it is never advertised on the GFX wire.
+const classicCodecInterleaved uint16 = 0xffff
+
 // classicOutput shares the final RGBA framebuffer with RDPGFX. GDI orders
 // are disabled; servers may still send legacy bitmaps and pointer updates.
 type classicOutput struct {
@@ -132,6 +135,7 @@ func (c *classicOutput) bitmaps(data []byte) error {
 		return errBitmap
 	}
 	var dirty image.Rectangle
+	var encoding uint32
 	for range n {
 		r, w, h, depth, _ := c.bitmapHeader(data[:18])
 		flags := binary.LittleEndian.Uint16(data[14:])
@@ -154,6 +158,7 @@ func (c *classicOutput) bitmaps(data []byte) error {
 				if err := c.planar.decode(&c.bitmap, c.bitmap.bounds(), payload, true, false); err != nil {
 					return err
 				}
+				encoding = uint32(gfxCodecPlanar) + 1
 			} else {
 				bpp := (depth + 7) / 8
 				if cap(c.packed) < w*h*bpp {
@@ -164,6 +169,7 @@ func (c *classicOutput) bitmaps(data []byte) error {
 					return err
 				}
 				c.unpack(c.packed, w*bpp, depth)
+				encoding = uint32(classicCodecInterleaved) + 1
 			}
 		} else {
 			stride := ((w * ((depth + 7) / 8)) + 3) &^ 3
@@ -171,6 +177,7 @@ func (c *classicOutput) bitmaps(data []byte) error {
 				return errBitmap
 			}
 			c.unpack(payload, stride, depth)
+			encoding = uint32(gfxCodecRaw) + 1
 		}
 		if err := c.g.restoreOutputVideo(); err != nil {
 			return err
@@ -191,6 +198,9 @@ func (c *classicOutput) bitmaps(data []byte) error {
 			c.g.cfg.FramebufferLock.Unlock()
 		}
 		dirty = dirty.Union(r)
+	}
+	if !dirty.Empty() {
+		c.g.encoding = encoding
 	}
 	if !dirty.Empty() && c.g.cfg.OnUpdate != nil {
 		c.dirty[0] = dirty

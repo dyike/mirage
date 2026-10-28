@@ -55,7 +55,7 @@ func TestEditorInputSwitchDefaultsAndLayout(t *testing.T) {
 				a.openEditor(connection.Profile{})
 				h := &appHarness{root: el.Root(a), size: image.Pt(390, 844).Mul(density), metric: unit.Metric{PxPerDp: float32(density), PxPerSp: float32(density)}}
 				h.frame()
-				protocolName := map[string]string{connection.ProtocolMac: "Mac", connection.ProtocolVNC: "VNC", connection.ProtocolRDP: "Windows"}[proto]
+				protocolName := map[string]string{connection.ProtocolMac: "Mac", connection.ProtocolVNC: "Linux", connection.ProtocolRDP: "Windows"}[proto]
 				h.click(t, protocolName, semantic.Button)
 				revealEditorInputSwitch(t, h)
 				want := connection.InputSwitchSuperSpace

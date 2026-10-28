@@ -181,7 +181,7 @@ func (e *editor) protocols() el.Element {
 	seg := el.Div().Grid(3).Gap(4).P(4).Rounded(12)
 	for _, p := range []struct{ id, label, sub string }{
 		{connection.ProtocolMac, "Mac", "Screen Sharing"},
-		{connection.ProtocolVNC, "VNC", "Linux & more"},
+		{connection.ProtocolVNC, "Linux", "VNC"},
 		{connection.ProtocolRDP, "Windows", "RDP"},
 	} {
 		on := e.c.Proto == p.id

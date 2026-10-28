@@ -216,7 +216,7 @@ func (s *screen) attach(c *session.Client) { s.input, s.presentation = c.Input, 
 // pixels runs on the RFB reader goroutine with fbLock held, right after the
 // decoder wrote rectangle r, and marks r changed in every tile showing it.
 func (s *screen) pixels(fb *frame.Framebuffer, r image.Rectangle) {
-	if s.tilesFB != image.Pt(fb.W, fb.H) {
+	if !s.tilesMatch(fb) {
 		// No tiles, or tiles of an older size: drain cuts new ones, and
 		// their textures start from the pixels as they are then.
 		return
@@ -227,6 +227,13 @@ func (s *screen) pixels(fb *frame.Framebuffer, r image.Rectangle) {
 			s.tiles[ty*s.cols+tx].op.Invalidate(r) // clips r to the tile
 		}
 	}
+}
+
+// tilesMatch is called with fbLock held. Equal dimensions do not guarantee
+// equal backing storage: several server resizes can happen within one update.
+func (s *screen) tilesMatch(fb *frame.Framebuffer) bool {
+	return s.tilesFB == image.Pt(fb.W, fb.H) && len(s.tiles) > 0 &&
+		len(fb.Pix) > 0 && &s.tiles[0].img.Pix[0] == &fb.Pix[0]
 }
 
 // tileSpan returns, in tile units, the tiles whose pixels include part of r.
@@ -316,7 +323,7 @@ func (s *screen) drain() {
 	if s.video { // RFB pictures again: rebuild the tiles at their size
 		s.video, s.uiGen = false, -1
 	}
-	if s.uiGen == gen {
+	if s.uiGen == gen && s.tilesMatch(fb) {
 		s.ready = len(s.tiles) > 0
 		return
 	}

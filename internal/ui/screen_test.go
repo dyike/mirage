@@ -112,6 +112,29 @@ func TestPixelsIgnoresStaleTiles(t *testing.T) {
 	s.fbLock.Unlock()
 }
 
+// Mac display metadata can resize the framebuffer more than once before an
+// update is committed. Returning to the original dimensions can still leave
+// new pixel storage: keeping the old tiles then draws the old, cleared image.
+func TestTilesFollowReplacedFramebufferAtSameSize(t *testing.T) {
+	s := newScreen()
+	fb := &frame.Framebuffer{}
+	fb.Resize(300, 200)
+	s.commit(fb, nil)
+	s.drain()
+
+	s.fbLock.Lock()
+	fb.Resize(600, 400)
+	fb.Resize(300, 200)
+	copy(fb.Pix, []byte{20, 80, 140, 255})
+	s.pixels(fb, fb.Bounds())
+	s.fbLock.Unlock()
+	s.commit(fb, nil)
+	s.drain()
+	if got := tilePixel(s, 0, image.Point{}); !bytes.Equal(got, fb.Pix[:4]) {
+		t.Fatalf("tiles kept detached pixels: %v, framebuffer %v", got, fb.Pix[:4])
+	}
+}
+
 func TestDrainWaitsForDecoder(t *testing.T) {
 	s := newScreen()
 	fb := testFramebuffer(tileSize+44, tileSize+44)

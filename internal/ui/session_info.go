@@ -139,6 +139,9 @@ func (s *sessionView) connectionDetails(stats session.ConnectionStats) connectio
 
 func (d *connectionDetails) setVideoDecoder(status video.DecoderStatus) {
 	d.videoDecoder, d.hardwareDecode = status.Backend, "Unknown"
+	if status.Name != "" {
+		d.videoDecoder = status.Name
+	}
 	if d.videoDecoder == "" {
 		d.videoDecoder = "Pending"
 		if status.Error != "" {

@@ -23,8 +23,8 @@ func TestInfoKeepsOnlyRequestedFieldsAndObservedDecoderState(t *testing.T) {
 		s, _ := toolbarHarness(t, 1)
 		s.conn.Proto = connection.ProtocolMac
 		s.media = rfb.MediaDiagnostics{State: "Video active", AudioEnabled: true,
-			Video:    video.DecoderStatus{Codec: "HEVC", Backend: "MediaCodec", HardwareKnown: hardware.known, Hardware: hardware.enabled},
-			Playback: audio.PlaybackStatus{Decoder: "MediaCodec"}}
+			Video:    video.DecoderStatus{Codec: "HEVC", Backend: "MediaCodec", Name: "c2.vendor.hevc.decoder", HardwareKnown: hardware.known, Hardware: hardware.enabled},
+			Playback: audio.PlaybackStatus{Decoder: "c2.android.aac.decoder"}}
 		fields := s.connectionInfoFields(session.ConnectionStats{})
 		if len(fields) != 11 {
 			t.Fatal("unexpected fields in the concise report", fields)
@@ -38,12 +38,20 @@ func TestInfoKeepsOnlyRequestedFieldsAndObservedDecoderState(t *testing.T) {
 		}
 		for label, want := range map[string]string{
 			"Video encoding": "HEVC", "Audio encoding": "AAC-ELD",
-			"Video decoder": "MediaCodec", "Audio decoder": "MediaCodec", "Hardware decode": hardware.want,
+			"Video decoder": "c2.vendor.hevc.decoder", "Audio decoder": "c2.android.aac.decoder", "Hardware decode": hardware.want,
 		} {
 			if values[label] != want {
 				t.Fatalf("%s = %q, want %q", label, values[label], want)
 			}
 		}
+	}
+}
+
+func TestVideoDecoderNameFallsBackToBackendWhenUnavailable(t *testing.T) {
+	var details connectionDetails
+	details.setVideoDecoder(video.DecoderStatus{Backend: "MediaCodec"})
+	if details.videoDecoder != "MediaCodec" || details.hardwareDecode != "Unknown" {
+		t.Fatal("missing component name lost the observed backend", details)
 	}
 }
 
@@ -99,10 +107,13 @@ func TestPhoneInfoShowsAllEssentialMetricsWithoutScrolling(t *testing.T) {
 			for _, edge := range []toolbarEdge{toolbarTop, toolbarRight, toolbarBottom, toolbarLeft} {
 				t.Run(fmt.Sprintf("%v/%v/%dx", size, edge, density), func(t *testing.T) {
 					s, h := retentionHarness(t, density)
+					s.conn.Proto = connection.ProtocolMac
 					s.barEdge, s.showInfo = edge, true
 					s.infoAt = time.Now()
 					s.infoStats = session.ConnectionStats{Protocol: "RFB 3.889", Transport: "TCP", RTT: 23 * time.Millisecond, RTTSource: "TCP"}
-					s.media = rfb.MediaDiagnostics{State: "Video active", Video: video.DecoderStatus{Codec: "HEVC", Backend: "MediaCodec"}}
+					s.media = rfb.MediaDiagnostics{State: "Video active", AudioEnabled: true,
+						Video:    video.DecoderStatus{Codec: "HEVC", Backend: "MediaCodec", Name: "c2.exynos.hevc.decoder"},
+						Playback: audio.PlaybackStatus{Decoder: "c2.android.aac.decoder"}}
 					s.bitrate = 12_340_000
 					h.size = size.Mul(density)
 					h.frame()
@@ -116,7 +127,7 @@ func TestPhoneInfoShowsAllEssentialMetricsWithoutScrolling(t *testing.T) {
 							t.Fatalf("%s is clipped: %v in %v", name, metric, card)
 						}
 					}
-					for _, text := range []string{"HEVC", "RFB 3.889", "SRTP/UDP · TCP control", "12.34 Mbps", "Unavailable"} {
+					for _, text := range []string{"HEVC", "RFB 3.889", "SRTP/UDP · TCP control", "12.34 Mbps", "Unavailable", "c2.exynos.hevc.decoder", "c2.android.aac.decoder"} {
 						if !hasSessionControl(h, text) {
 							t.Fatalf("missing live metric %q", text)
 						}

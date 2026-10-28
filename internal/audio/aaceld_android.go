@@ -12,6 +12,8 @@ var androidELD struct {
 	sync.Once
 	err                 error
 	create              func(string) uintptr
+	name                func(uintptr, **byte) int32
+	releaseName         func(uintptr, *byte)
 	configure           func(uintptr, uintptr, uintptr, uintptr, uint32) int32
 	start, stop, delete func(uintptr) int32
 	inputIndex          func(uintptr, int64) int64
@@ -60,6 +62,14 @@ func loadAndroidELD() {
 		}
 		purego.RegisterFunc(target, address)
 	}
+	// Name queries were added in API 28. Missing queries must not prevent
+	// playback on the older Android versions we still support.
+	name, nameErr := purego.Dlsym(h, "AMediaCodec_getName")
+	release, releaseErr := purego.Dlsym(h, "AMediaCodec_releaseName")
+	if nameErr == nil && releaseErr == nil {
+		purego.RegisterFunc(&androidELD.name, name)
+		purego.RegisterFunc(&androidELD.releaseName, release)
+	}
 }
 
 func NewAACELD(f Format) (*Player, error) {
@@ -100,8 +110,31 @@ func NewAACELD(f Format) (*Player, error) {
 		return nil, err
 	}
 	p.decoder = d
-	p.decoderName = "MediaCodec"
+	p.decoderName = d.name()
 	return p, nil
+}
+
+func (d *androidAudioDecoder) name() string {
+	if androidELD.name == nil || androidELD.releaseName == nil {
+		return "MediaCodec"
+	}
+	var name *byte
+	if androidELD.name(d.codec, &name) != 0 || name == nil {
+		return "MediaCodec"
+	}
+	defer androidELD.releaseName(d.codec, name)
+	var text []byte
+	for p := unsafe.Pointer(name); len(text) < 1024; p = unsafe.Add(p, 1) {
+		b := *(*byte)(p)
+		if b == 0 {
+			break
+		}
+		text = append(text, b)
+	}
+	if len(text) == 0 {
+		return "MediaCodec"
+	}
+	return string(text)
 }
 
 func (d *androidAudioDecoder) Decode(packet []byte) ([]byte, error) {

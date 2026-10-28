@@ -98,7 +98,7 @@ func (s *sessionView) connectionInfo(cx *el.Context, bar toolbarBox) el.Element 
 	row := func(field connectionInfoField) el.Element {
 		return el.Div().Name(field.name).Row().Gap(8).Child(
 			el.Div().W(el.Dp(96)).NoShrink().Child(el.Text(field.label).TextSize(11).TextColor(colChromeDim)),
-			el.Text(field.value).Grow().TextSize(12).MaxLines(2),
+			el.Text(field.value).Grow().TextSize(12),
 		)
 	}
 	card := sessionPanelSurface("Connection information").ID("session-info").W(el.Dp(size.X)).

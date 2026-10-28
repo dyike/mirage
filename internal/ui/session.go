@@ -43,10 +43,11 @@ type sessionView struct {
 	inputRate  float64 // complete video access units accepted by the decoder / s
 	inputKnown bool
 
-	panel       string // "", "input", "display", "zoom"
-	showInfo    bool
-	media       rfb.MediaDiagnostics
-	serverScale bool
+	panel           string // "", "input", "display", "zoom"
+	inputSwitchEdit inputSwitchEditor
+	showInfo        bool
+	media           rfb.MediaDiagnostics
+	serverScale     bool
 	// scaleSwitch lives as long as the session: a switch's identity is
 	// its pointer, and a new one each frame never completes a tap.
 	scaleSwitch    *kit.SwitchView

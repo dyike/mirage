@@ -7,9 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dyike/keel/gio/f32"
 	"github.com/dyike/keel/gio/io/input"
-	"github.com/dyike/keel/gio/io/pointer"
 	"github.com/dyike/keel/gio/io/semantic"
 	"github.com/dyike/keel/gio/unit"
 	"github.com/dyike/keel/ui/el"
@@ -19,18 +17,7 @@ import (
 
 func revealEditorInputSwitch(t *testing.T, h *appHarness) {
 	t.Helper()
-	for range 8 {
-		body := h.control(t, "Connection form", semantic.Unknown)
-		if hasSessionControl(h, "Input source switch: Shift") {
-			if b := h.control(t, "Input source switch: Shift", semantic.Button); b.In(body) {
-				return
-			}
-		}
-		at := f32.Pt(float32(body.Max.X-8), float32(body.Min.Y+body.Dy()/2))
-		h.router.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: at, Scroll: f32.Pt(0, 180*h.metric.PxPerDp)})
-		h.frame()
-	}
-	t.Fatal("input source choices could not be scrolled into view")
+	revealInputSwitchControl(t, h, "Connection form", "Input source switch: Custom…", semantic.Button)
 }
 
 func assertControlSelected(t *testing.T, h *appHarness, label string, selected bool) {
@@ -68,7 +55,7 @@ func TestEditorInputSwitchDefaultsAndLayout(t *testing.T) {
 				a.openEditor(connection.Profile{})
 				h := &appHarness{root: el.Root(a), size: image.Pt(390, 844).Mul(density), metric: unit.Metric{PxPerDp: float32(density), PxPerSp: float32(density)}}
 				h.frame()
-				protocolName := map[string]string{connection.ProtocolMac: "Screen Sharing", connection.ProtocolVNC: "VNC", connection.ProtocolRDP: "Remote Desktop"}[proto]
+				protocolName := map[string]string{connection.ProtocolMac: "Mac", connection.ProtocolVNC: "VNC", connection.ProtocolRDP: "Windows"}[proto]
 				h.click(t, protocolName, semantic.Button)
 				revealEditorInputSwitch(t, h)
 				want := connection.InputSwitchSuperSpace
@@ -114,8 +101,17 @@ func TestEditorInputSwitchPersistsThroughReconnectAndSessionChanges(t *testing.T
 			h.frame()
 			revealEditorInputSwitch(t, h)
 			options := inputSwitchOptions(proto)
-			h.click(t, "Input source switch: "+options[i][1], semantic.Button)
-			assertControlSelected(t, h, "Input source switch: "+options[i][1], true)
+			selected := -1
+			for index, option := range options {
+				if option[0] == tc.key {
+					selected = index
+				}
+			}
+			if selected < 0 {
+				t.Fatal("missing preset", tc.key)
+			}
+			h.click(t, "Input source switch: "+options[selected][1], semantic.Button)
+			assertControlSelected(t, h, "Input source switch: "+options[selected][1], true)
 			h.click(t, "Save", semantic.Button)
 			if a.editor != nil {
 				t.Fatalf("could not save connection: %s", a.editor.err)
@@ -134,7 +130,7 @@ func TestEditorInputSwitchPersistsThroughReconnectAndSessionChanges(t *testing.T
 			a.openEditor(profile)
 			h.frame()
 			revealEditorInputSwitch(t, h)
-			assertControlSelected(t, h, "Input source switch: "+options[i][1], true)
+			assertControlSelected(t, h, "Input source switch: "+options[selected][1], true)
 			h.click(t, "Save", semantic.Button)
 			a.connect(profile)
 			if a.prompt == nil || a.prompt.c.InputSwitch != tc.key {
@@ -155,8 +151,10 @@ func TestEditorInputSwitchPersistsThroughReconnectAndSessionChanges(t *testing.T
 			}
 			assertRemoteKeyboardOpen(t, s, h)
 			tapToolbarControl(t, h, "Input mode")
-			assertControlSelected(t, h, options[i][1], true)
-			next := (i + 1) % len(options)
+			revealInputSwitchControl(t, h, "Input mode panel", options[selected][1], semantic.Button)
+			assertControlSelected(t, h, options[selected][1], true)
+			next := (selected + 1) % len(options)
+			revealInputSwitchControl(t, h, "Input mode panel", options[next][1], semantic.Button)
 			tapToolbarControl(t, h, options[next][1])
 			expected[profile.ID] = options[next][0]
 			tapToolbarControl(t, h, "Hide keyboard")

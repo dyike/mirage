@@ -29,6 +29,22 @@ var inputSwitchCases = []struct {
 	}},
 	{connection.InputSwitchCapsLock, []inputEvent{{isKey: true, sym: rfb.XKCapsLock, down: true}, {isKey: true, sym: rfb.XKCapsLock}}},
 	{connection.InputSwitchShift, []inputEvent{{isKey: true, sym: rfb.XKShiftL, down: true}, {isKey: true, sym: rfb.XKShiftL}}},
+	{connection.InputSwitchAltShift, []inputEvent{
+		{isKey: true, sym: rfb.XKAltL, down: true}, {isKey: true, sym: rfb.XKShiftL, down: true},
+		{isKey: true, sym: rfb.XKShiftL}, {isKey: true, sym: rfb.XKAltL},
+	}},
+	{connection.InputSwitchCtrlShift, []inputEvent{
+		{isKey: true, sym: rfb.XKControlL, down: true}, {isKey: true, sym: rfb.XKShiftL, down: true},
+		{isKey: true, sym: rfb.XKShiftL}, {isKey: true, sym: rfb.XKControlL},
+	}},
+	{connection.InputSwitchCtrlAltSpace, []inputEvent{
+		{isKey: true, sym: rfb.XKControlL, down: true}, {isKey: true, sym: rfb.XKAltL, down: true}, {isKey: true, sym: ' ', down: true},
+		{isKey: true, sym: ' '}, {isKey: true, sym: rfb.XKAltL}, {isKey: true, sym: rfb.XKControlL},
+	}},
+	{connection.InputSwitchSuperShiftSpace, []inputEvent{
+		{isKey: true, sym: rfb.XKSuperL, down: true}, {isKey: true, sym: rfb.XKShiftL, down: true}, {isKey: true, sym: ' ', down: true},
+		{isKey: true, sym: ' '}, {isKey: true, sym: rfb.XKShiftL}, {isKey: true, sym: rfb.XKSuperL},
+	}},
 }
 
 func TestSwitchInputReleasesLatchedModifiersBeforeShortcut(t *testing.T) {
@@ -77,7 +93,7 @@ func TestSwitchInputReleasesLatchedModifiersBeforeShortcut(t *testing.T) {
 }
 
 func TestInputSourceButtonUsesDevicePreferenceAndKeepsKeyboard(t *testing.T) {
-	for _, proto := range []string{connection.ProtocolMac, connection.ProtocolVNC} {
+	for _, proto := range []string{connection.ProtocolMac, connection.ProtocolVNC, connection.ProtocolRDP} {
 		t.Run(proto, func(t *testing.T) {
 			s, h := retentionHarness(t, 1)
 			s.conn.Proto = proto
@@ -93,7 +109,7 @@ func TestInputSourceButtonUsesDevicePreferenceAndKeepsKeyboard(t *testing.T) {
 				assertRemoteKeyboardOpen(t, s, h)
 			}
 			defaultIndex := 0
-			if proto == connection.ProtocolVNC {
+			if proto != connection.ProtocolMac {
 				defaultIndex = 1
 			}
 			check(inputSwitchCases[defaultIndex].want)
@@ -129,13 +145,10 @@ func TestInputSourcePanelPersistsPerDeviceInTwoRows(t *testing.T) {
 					tapToolbarControl(t, h, "Show toolbar")
 				}
 				tapToolbarControl(t, h, "Input mode")
-				superSpace := "Win+Space"
-				if proto == connection.ProtocolMac {
-					superSpace = "⌘+Space"
-				}
-				labels := []string{"Ctrl+Space", superSpace, "Caps Lock", "Shift"}
+				options := inputSwitchOptions(proto)[:4]
 				var bounds []image.Rectangle
-				for _, label := range labels {
+				for _, option := range options {
+					label := option[1]
 					b := h.control(t, label, semantic.Button)
 					if b.Dx() < 36*density || b.Dy() != 36*density || !b.In(image.Rectangle{Max: h.size}) {
 						t.Fatalf("input source choice is too small or clipped: %s %v", label, b)
@@ -147,8 +160,8 @@ func TestInputSourcePanelPersistsPerDeviceInTwoRows(t *testing.T) {
 				}
 				// Start with a non-default choice, then exercise every option.
 				for _, i := range []int{2, 3, 1, 0} {
-					tapToolbarControl(t, h, labels[i])
-					key := inputSwitchCases[i].key
+					tapToolbarControl(t, h, options[i][1])
+					key := options[i][0]
 					got, ok := store.OpenAt(s.a.store.Directory()).Get(s.conn.ID)
 					if !ok || s.conn.InputSwitch != key || got.InputSwitch != key || got.Name != saved.Name || got.Shortcut != saved.Shortcut || !got.Favorite {
 						t.Fatalf("device preference was not persisted independently: session=%+v saved=%+v", s.conn, got)

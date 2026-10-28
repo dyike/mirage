@@ -15,15 +15,16 @@ import (
 // editor adds or edits a connection in a modal sheet. Remembered passwords
 // go to the platform vault, never to the connection profile.
 type editor struct {
-	a            *App
-	c            connection.Profile
-	password     string
-	clip         *kit.SwitchView
-	sound        *kit.SwitchView // RDP: play the PC's audio here
-	remember     *kit.SwitchView
-	err          string
-	focusedField string
-	bodySize     image.Point
+	a               *App
+	c               connection.Profile
+	password        string
+	clip            *kit.SwitchView
+	sound           *kit.SwitchView // RDP: play the PC's audio here
+	remember        *kit.SwitchView
+	err             string
+	focusedField    string
+	bodySize        image.Point
+	inputSwitchEdit inputSwitchEditor
 }
 
 func newEditor(a *App, c connection.Profile) *editor {
@@ -100,6 +101,9 @@ func (e *editor) Render(cx *el.Context) el.Element {
 		body.Child(e.group("Network", picker))
 	}
 	body.Child(e.group("Keyboard", e.inputSwitch()))
+	if e.inputSwitchEdit.field != nil {
+		fields = append(fields, editorField{id: "ed-input-switch-custom-text", row: e.inputSwitchEdit.field})
+	}
 	body.Child(e.group("Organization", field("Group", "Optional, e.g. Home", &e.c.Group, false)))
 	body.Decorate(func(gtx core.C, draw func()) {
 		e.revealFocusedField(cx, gtx, body, fields)
@@ -176,9 +180,9 @@ func (e *editor) hostHint() string {
 func (e *editor) protocols() el.Element {
 	seg := el.Div().Grid(3).Gap(4).P(4).Rounded(12)
 	for _, p := range []struct{ id, label, sub string }{
-		{connection.ProtocolMac, "Screen Sharing", "Mac account"},
-		{connection.ProtocolVNC, "VNC", "Linux, Raspberry Pi & more"},
-		{connection.ProtocolRDP, "Remote Desktop", "Windows PCs"},
+		{connection.ProtocolMac, "Mac", "Screen Sharing"},
+		{connection.ProtocolVNC, "VNC", "Linux & more"},
+		{connection.ProtocolRDP, "Windows", "RDP"},
 	} {
 		on := e.c.Proto == p.id
 		_, _, captionInk := choiceColors(on, false)
@@ -231,22 +235,21 @@ func (e *editor) quality() el.Element {
 }
 
 func (e *editor) inputSwitch() el.Element {
-	options := el.Div().Grid(2).Gap(6)
-	for _, option := range inputSwitchOptions(e.c.Proto) {
-		on := e.c.InputSwitchKey() == option[0]
-		button := choiceControl(on, false).ID("ed-input-switch-" + option[0]).Name("Input source switch: " + option[1]).
-			MinH(el.Dp(44)).P(8).Rounded(9).Center().CursorPointer().
-			OnClick(func() { e.c.InputSwitch = option[0] }).Child(el.Text(option[1]).TextSize(14))
-		options.Child(button)
-	}
 	return el.Div().P(16).Gap(8).Child(
-		el.Text("Input source switch").TextSize(13).Medium().TextColor(colMuted),
-		options,
+		inputSwitchPicker("ed-input-switch-", e.c.Proto, e.c.InputSwitchKey(), &e.inputSwitchEdit, false, false, func(value string) { e.c.InputSwitch = value }),
 		el.Text("Saved for this computer. Tap 中/英 in the keyboard to switch.").TextSize(12).TextColor(colMuted).LineHeight(1.4),
 	)
 }
 
 func (e *editor) save(connect bool) {
+	if e.inputSwitchEdit.open {
+		key, err := connection.ParseInputSwitchShortcut(e.inputSwitchEdit.text)
+		if err != nil {
+			e.inputSwitchEdit.err, e.err = err.Error(), err.Error()
+			return
+		}
+		e.c.InputSwitch = key
+	}
 	e.c.Host = strings.TrimSpace(e.c.Host)
 	e.c.Name = strings.TrimSpace(e.c.Name)
 	e.c.User = strings.TrimSpace(e.c.User)

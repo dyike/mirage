@@ -160,6 +160,7 @@ func (w *appWindow) keepRemoteKeyboard(gtx core.C) {
 	a := w.app
 	s := a.sess
 	keep := s != nil && !s.connecting && s.screen.keyboard &&
+		!(s.panel == "input" && s.inputSwitchEdit.open) &&
 		a.editor == nil && a.prompt == nil && a.settings == nil && a.deleting == nil && a.certificate == nil
 	if window := core.CurrentWindow(); window != nil && !window.Focused() {
 		keep = false

@@ -211,7 +211,7 @@ func (s *sessionView) inputPanel(cx *el.Context) el.Element {
 		panel.Child(button)
 	}
 	panel.Child(s.choices("Copy and paste keys", [][2]string{{connection.ShortcutCommand, "⌘ Command"}, {connection.ShortcutControl, "Ctrl"}}, s.conn.ShortcutKey(), s.changeShortcut))
-	panel.Child(s.choices("Input source switch", inputSwitchOptions(s.conn.Proto), s.conn.InputSwitchKey(), s.changeInputSwitch))
+	panel.Child(inputSwitchPicker("input-switch-", s.conn.Proto, s.conn.InputSwitchKey(), &s.inputSwitchEdit, true, s.next != nil, s.changeInputSwitch))
 	return panel
 }
 

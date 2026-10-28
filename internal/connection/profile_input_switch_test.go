@@ -7,7 +7,7 @@ import (
 
 func TestInputSwitchKey(t *testing.T) {
 	for _, proto := range []string{ProtocolMac, ProtocolVNC, ProtocolRDP, ""} {
-		for _, key := range []string{"", "unknown", InputSwitchCtrlSpace, InputSwitchSuperSpace, InputSwitchCapsLock, InputSwitchShift} {
+		for _, key := range []string{"", "unknown", InputSwitchCtrlSpace, InputSwitchSuperSpace, InputSwitchCapsLock, InputSwitchShift, InputSwitchAltShift, InputSwitchCtrlShift, InputSwitchCtrlAltSpace, InputSwitchSuperShiftSpace, "custom:ctrl+alt+f12"} {
 			want := key
 			if key == "" || key == "unknown" {
 				want = InputSwitchSuperSpace
@@ -23,7 +23,7 @@ func TestInputSwitchKey(t *testing.T) {
 }
 
 func TestInputSwitchStoredFormat(t *testing.T) {
-	for _, key := range []string{"", InputSwitchCtrlSpace, InputSwitchSuperSpace, InputSwitchCapsLock, InputSwitchShift} {
+	for _, key := range []string{"", InputSwitchCtrlSpace, InputSwitchSuperSpace, InputSwitchCapsLock, InputSwitchShift, InputSwitchAltShift, InputSwitchCtrlShift, InputSwitchCtrlAltSpace, InputSwitchSuperShiftSpace, "custom:ctrl+alt+f12"} {
 		data, err := json.Marshal(Profile{Proto: ProtocolMac, InputSwitch: key})
 		if err != nil {
 			t.Fatal(err)
@@ -41,6 +41,27 @@ func TestInputSwitchStoredFormat(t *testing.T) {
 		}
 		if restored.InputSwitch != key || restored.InputSwitchKey() != (Profile{Proto: ProtocolMac, InputSwitch: key}).InputSwitchKey() {
 			t.Fatalf("input switch did not round-trip: %+v", restored)
+		}
+	}
+}
+
+func TestCustomInputSwitchValidation(t *testing.T) {
+	for text, want := range map[string]string{
+		"Ctrl+Alt+Space": "custom:ctrl+alt+space", " Windows + Shift ": "custom:super+shift",
+		"⌃+⌥+F12": "custom:ctrl+alt+f12", "Cmd+Caps Lock": "custom:super+caps_lock", "Alt+Shift": "custom:alt+shift",
+	} {
+		got, err := ParseInputSwitchShortcut(text)
+		if err != nil || got != want || len(InputSwitchChord(got)) == 0 {
+			t.Fatalf("%q = %q, %v; want %q", text, got, err, want)
+		}
+	}
+	for _, text := range []string{"", "Ctrl+", "Ctrl+Control", "Space+Ctrl", "Alt+F13", "Ctrl+A+B", "Ctrl+Unknown"} {
+		if _, err := ParseInputSwitchShortcut(text); err == nil {
+			t.Fatalf("invalid custom shortcut accepted: %q", text)
+		}
+		profile := Profile{Proto: ProtocolRDP, InputSwitch: "custom:" + text}
+		if profile.InputSwitchKey() != InputSwitchSuperSpace || len(InputSwitchChord(profile.InputSwitch)) != 0 {
+			t.Fatalf("invalid stored shortcut became a partial chord: %+v", profile)
 		}
 	}
 }

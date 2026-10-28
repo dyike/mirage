@@ -27,7 +27,7 @@ func TestEnglishConnectionControlsFit(t *testing.T) {
 			}
 			check("New Connection", semantic.Button)
 			harness.click(t, "New Connection", semantic.Button)
-			for _, label := range []string{"Cancel", "Save", "Save & Connect", "Screen Sharing", "VNC", "Remote Desktop"} {
+			for _, label := range []string{"Cancel", "Save", "Save & Connect", "Mac", "VNC", "Windows"} {
 				check(label, semantic.Button)
 			}
 			harness.click(t, "Save", semantic.Button)

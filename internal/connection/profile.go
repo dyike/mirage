@@ -38,10 +38,14 @@ const (
 
 // Keys used to switch the remote computer's input source.
 const (
-	InputSwitchCtrlSpace  = "ctrl_space"
-	InputSwitchSuperSpace = "super_space"
-	InputSwitchCapsLock   = "caps_lock"
-	InputSwitchShift      = "shift"
+	InputSwitchCtrlSpace       = "ctrl_space"
+	InputSwitchSuperSpace      = "super_space"
+	InputSwitchCapsLock        = "caps_lock"
+	InputSwitchShift           = "shift"
+	InputSwitchAltShift        = "alt_shift"
+	InputSwitchCtrlShift       = "ctrl_shift"
+	InputSwitchCtrlAltSpace    = "ctrl_alt_space"
+	InputSwitchSuperShiftSpace = "super_shift_space"
 )
 
 // TunnelDirect in Profile.Tunnel connects without a WireGuard tunnel,
@@ -117,7 +121,10 @@ func (c Profile) ShortcutKey() string {
 // InputSwitchKey is the shortcut used to switch the remote input source.
 func (c Profile) InputSwitchKey() string {
 	switch c.InputSwitch {
-	case InputSwitchCtrlSpace, InputSwitchSuperSpace, InputSwitchCapsLock, InputSwitchShift:
+	case InputSwitchCtrlSpace, InputSwitchSuperSpace, InputSwitchCapsLock, InputSwitchShift, InputSwitchAltShift, InputSwitchCtrlShift, InputSwitchCtrlAltSpace, InputSwitchSuperShiftSpace:
+		return c.InputSwitch
+	}
+	if len(InputSwitchChord(c.InputSwitch)) > 0 {
 		return c.InputSwitch
 	}
 	if c.Proto == ProtocolMac {

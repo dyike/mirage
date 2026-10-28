@@ -40,6 +40,10 @@ func TestToolPanelsShareCompactGeometry(t *testing.T) {
 							t.Fatalf("%s kept inconsistent panel sizing: %v", panel.name, bounds)
 						}
 						for _, name := range panel.buttons {
+							if panel.id == "input" {
+								// Additional shortcuts share the compact scrolling panel.
+								revealInputSwitchControl(t, h, panel.name, name, semantic.Button)
+							}
 							if button := h.control(t, name, semantic.Button); button.Dy() != 36*density || !button.In(bounds) {
 								t.Fatalf("%s kept an oversized or clipped option: %v", name, button)
 							}

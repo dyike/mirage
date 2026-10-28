@@ -4,9 +4,39 @@ import (
 	"image"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/dyike/mirage/internal/rdp"
 	"github.com/dyike/mirage/internal/rfb"
 )
+
+type unavailableClipboardRemote struct{ testRemote }
+
+func (*unavailableClipboardRemote) CutText(string) error { return rdp.ErrClipboardUnavailable }
+
+func TestUnavailableClipboardDoesNotDiscardFollowingMouseClick(t *testing.T) {
+	target := &unavailableClipboardRemote{testRemote{events: make(chan inputEvent, 2)}}
+	s := &Input{c: target}
+	s.cond = sync.NewCond(&s.mu)
+	// Focus can request the Android clipboard before RDP has finished
+	// negotiating cliprdr. Queue the focus clipboard and click in one batch.
+	s.CutText("synthetic local clipboard")
+	s.Pointer(1, image.Pt(12, 34), false)
+	s.Pointer(0, image.Pt(12, 34), false)
+	done := make(chan struct{})
+	go func() { defer close(done); s.run() }()
+	defer func() { s.Close(); <-done }()
+	for _, buttons := range []uint8{1, 0} {
+		select {
+		case event := <-target.events:
+			if event.buttons != buttons || event.pos != image.Pt(12, 34) {
+				t.Fatalf("click changed after clipboard rejection: %+v", event)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("clipboard rejection silently discarded the mouse click")
+		}
+	}
+}
 
 func TestInputQueuePreservesKeysAndCoalescesMotion(t *testing.T) {
 	sender := &Input{}

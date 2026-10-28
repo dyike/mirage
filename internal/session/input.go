@@ -124,7 +124,12 @@ func (s *Input) run() {
 			case e.isScroll:
 				err = s.c.Scroll(e.pos.X, e.pos.Y, float64(e.deltaX), float64(e.deltaY))
 			case e.isText:
-				err = s.c.CutText(e.text)
+				// Clipboard availability is independent of desktop input.
+				// RDP can reject an offer while cliprdr is still negotiating;
+				// keep the following click and key releases in this batch.
+				// Transport failures are reported by the connection reader.
+				s.c.CutText(e.text)
+				continue
 			case e.isKey:
 				var keys [128]rfb.Key
 				n := 0

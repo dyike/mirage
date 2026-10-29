@@ -1,6 +1,6 @@
 # Mirage Android 封闭测试
 
-Alpha 当前向测试者提供 `0.1.0`（build 2），最低 Android 7.0。更新 build 3 已于 2026-10-28 提交，控制台显示 `Changes in review`，Google 快速检查仍在运行；检查通过后自动送审，审核通过后自动向现有 Alpha 测试者分发。build 3 尚未确认可安装。控制台已显示至少 12 名测试者加入的条件完成，连续 14 天的条件尚未完成。
+Alpha 当前向测试者提供 `0.1.0`（build 2），最低 Android 7.0。更新 build 4 已于 2026-10-28 12:25（北京时间）提交，取消并重新启动了 build 3 的审核。控制台显示 `Changes in review`，Google 快速检查仍在运行；检查通过后自动送审，审核通过后自动向现有 Alpha 测试者分发。build 4 尚未确认可安装。控制台已显示至少 12 名测试者加入的条件完成，连续 14 天的条件尚未完成。
 
 审核用公网 Windows Server 2025 的专用账号已验证并保存至控制台，Data safety 修正已确认保存。
 

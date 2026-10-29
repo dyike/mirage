@@ -82,13 +82,13 @@ func TestEdgeBackRejectsOtherGestures(t *testing.T) {
 		end    pointer.Kind
 		points []f32.Point
 	}{
-		{"short", pointer.Touch, pointer.Release, []f32.Point{{8, 250}, {30, 251}, {50, 251}}},
-		{"vertical", pointer.Touch, pointer.Release, []f32.Point{{8, 300}, {10, 260}, {100, 200}}},
-		{"diagonal", pointer.Touch, pointer.Release, []f32.Point{{8, 250}, {30, 280}, {150, 400}}},
-		{"middle", pointer.Touch, pointer.Release, []f32.Point{{100, 250}, {130, 250}, {240, 250}}},
-		{"reversed", pointer.Touch, pointer.Release, []f32.Point{{8, 250}, {50, 250}, {130, 250}, {20, 250}}},
-		{"cancelled", pointer.Touch, pointer.Cancel, []f32.Point{{8, 250}, {30, 250}, {130, 250}}},
-		{"mouse", pointer.Mouse, pointer.Release, []f32.Point{{8, 250}, {30, 250}, {130, 250}}},
+		{"short", pointer.Touch, pointer.Release, []f32.Point{{X: 8, Y: 250}, {X: 30, Y: 251}, {X: 50, Y: 251}}},
+		{"vertical", pointer.Touch, pointer.Release, []f32.Point{{X: 8, Y: 300}, {X: 10, Y: 260}, {X: 100, Y: 200}}},
+		{"diagonal", pointer.Touch, pointer.Release, []f32.Point{{X: 8, Y: 250}, {X: 30, Y: 280}, {X: 150, Y: 400}}},
+		{"middle", pointer.Touch, pointer.Release, []f32.Point{{X: 100, Y: 250}, {X: 130, Y: 250}, {X: 240, Y: 250}}},
+		{"reversed", pointer.Touch, pointer.Release, []f32.Point{{X: 8, Y: 250}, {X: 50, Y: 250}, {X: 130, Y: 250}, {X: 20, Y: 250}}},
+		{"cancelled", pointer.Touch, pointer.Cancel, []f32.Point{{X: 8, Y: 250}, {X: 30, Y: 250}, {X: 130, Y: 250}}},
+		{"mouse", pointer.Mouse, pointer.Release, []f32.Point{{X: 8, Y: 250}, {X: 30, Y: 250}, {X: 130, Y: 250}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, h := navigationHarness(t, 2)

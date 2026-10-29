@@ -84,6 +84,16 @@ def configure_manifest(manifest, version):
     # working until Keel supports OnBackInvokedCallback.
     # https://developer.android.com/about/versions/16/behavior-changes-16
     application.set(ANDROID + "enableOnBackInvokedCallback", "false")
+    package = tree.getroot().get("package")
+    if package:
+        provider_name = "com.dyike.mirage.ClipboardProvider"
+        provider = next((p for p in application.findall("provider") if p.get(ANDROID + "name") == provider_name), None)
+        if provider is None:
+            provider = ET.SubElement(application, "provider")
+        provider.set(ANDROID + "name", provider_name)
+        provider.set(ANDROID + "authorities", package + ".clipboard")
+        provider.set(ANDROID + "exported", "false")
+        provider.set(ANDROID + "grantUriPermissions", "true")
     # Gio updates its metrics in onConfigurationChanged. Recreating its
     # Activity on a display-density change instead leaves the new view
     # waiting for a Go window and the whole app black (including chrome).
@@ -95,6 +105,25 @@ def configure_manifest(manifest, version):
             activity.set(ANDROID + "configChanges", "|".join(changes))
     tree.write(manifest, encoding="utf-8", xml_declaration=True)
     return tree
+
+
+def prepare_clipboard(sdk, target):
+    """Keel discovers JARs beside imported Go packages. Build ours from source."""
+    for folder, source_name, jar_name in (
+        ("systemclipboard", "ClipboardProvider", "clipboard_android.jar"),
+    ):
+        package = ROOT / "internal" / folder
+        source = package / f"java/com/dyike/mirage/{source_name}.java"
+        destination = package / jar_name
+        with tempfile.TemporaryDirectory(prefix="mirage-native-java-") as directory:
+            classes = Path(directory) / "classes"
+            classes.mkdir()
+            run(["javac", "-source", "8", "-target", "8", "-bootclasspath",
+                 sdk / f"platforms/android-{target}/android.jar", "-d", classes, source])
+            jar = Path(directory) / jar_name
+            run(["jar", "cf", jar, "-C", classes, "."])
+            shutil.copyfile(jar, destination)
+    return ROOT / "internal/systemclipboard/clipboard_android.jar"
 
 
 def main():
@@ -139,6 +168,7 @@ def main():
     version = module["Version"]
     env = os.environ.copy()
     env["ANDROID_HOME"] = str(sdk)
+    prepare_clipboard(sdk, target)
     out = args.out.expanduser().resolve()
     out.mkdir(parents=True, exist_ok=True)
     suffix = "unsigned" if args.unsigned else "release"

@@ -12,6 +12,7 @@ import (
 	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/el"
 
+	"github.com/dyike/mirage/internal/clip"
 	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/internal/credentials"
 	"github.com/dyike/mirage/internal/discovery"
@@ -283,7 +284,8 @@ func (a *App) dial(c connection.Profile, password string) {
 		scr.onCanvas = s.remoteCanvas
 	}
 	callbacks := session.Callbacks{
-		OnAudioError: func(err error) { s.report("Audio playback failed: " + err.Error()) },
+		OnAudioError:     func(err error) { s.report("Audio playback failed: " + err.Error()) },
+		OnClipboardError: func(err error) { s.report("Couldn't paste clipboard: " + err.Error()) },
 		OnCertificate: func(ctx context.Context, fingerprint string) bool {
 			return a.confirmRDPCertificate(s, ctx, fingerprint)
 		},
@@ -321,6 +323,16 @@ func (a *App) dial(c connection.Profile, password string) {
 			if c.Clip {
 				core.Update(func() { scr.remoteClipboard(text) })
 			}
+		},
+		OnClipboard: func(content clip.Content) {
+			receivedAt := time.Now()
+			core.Update(func() {
+				if a.sess == s && c.Clip {
+					if input, ok := scr.input.(interface{ RemoteClipboardAt(clip.Content, time.Time) }); ok {
+						input.RemoteClipboardAt(content, receivedAt)
+					}
+				}
+			})
 		},
 	}
 	go func() {

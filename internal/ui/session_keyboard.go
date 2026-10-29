@@ -65,6 +65,8 @@ func (s *sessionView) extensionButton(cx *el.Context, id, label, ic string, sele
 		caption = "123"
 	case "Input source":
 		caption = "中/英"
+	case "Paste clipboard":
+		caption = "Paste"
 	}
 	var face el.Element = el.Text(caption).TextSize(12).Medium()
 	if ic != "" {
@@ -197,11 +199,20 @@ func (s *sessionView) keyBar(cx *el.Context) el.Element {
 	}
 	// Row toggles and the keyboard launcher stay outside the scrolling keys.
 	// A pinned dock remains available after the system keyboard is hidden.
-	column.Child(keyboardRow("Modifier and navigation keys", keys, numbers, fn, pin,
+	trailing := []el.Element{}
+	if s.screen.clipboard && s.screen.richClipboard() {
+		trailing = append(trailing, s.extensionButton(cx, "k-paste", "Paste clipboard", "", false, func() {
+			s.screen.resetTextInput()
+			s.screen.releaseLatched()
+			s.screen.shortcut(rfb.XKSuperL, 'v')
+		}))
+	}
+	trailing = append(trailing, numbers, fn, pin,
 		control().ID("k-keyboard").NoShrink().Size(el.Dp(sessionControlSize)).Center().CursorPointer().Name(name).
 			OnClick(func() { s.screen.setKeyboard(!s.screen.keyboard) }).Child(
 			el.Div().Name("Keyboard button face").Size(el.Dp(sessionControlSize)).Rounded(7).Bg(colChromeKey).Center().
 				Child(icon(cx, keyboardIcon, 18, colOnChrome))),
-	))
+	)
+	column.Child(keyboardRow("Modifier and navigation keys", keys, trailing...))
 	return column
 }

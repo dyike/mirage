@@ -47,6 +47,9 @@ func (s *sessionView) copyButton(cx *el.Context, id, name string, text func() st
 		// Refocusing the canvas must not sync diagnostic text back to
 		// the remote clipboard as if it were ordinary copied content.
 		s.screen.lastClip = value
+		if input, ok := s.screen.input.(interface{ IgnoreClipboardText(string) }); ok {
+			input.IgnoreClipboardText(value)
+		}
 		s.copied, s.copyRevision = id, s.copyRevision+1
 	}).Child(el.Text(label).TextSize(11))
 }

@@ -43,6 +43,8 @@ type sessionView struct {
 	inputRate  float64 // complete video access units accepted by the decoder / s
 	inputKnown bool
 
+	clipboardFocused bool
+
 	panel           string // "", "input", "display", "zoom"
 	inputSwitchEdit inputSwitchEditor
 	showInfo        bool
@@ -120,6 +122,19 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 		)
 	}
 	s.sampleRates(cx.Now())
+	if s.screen.clipboard && s.client != nil && s.client.Input.RichClipboard() {
+		window := core.CurrentWindow()
+		cx.Poll(&s.screen.clipboard, 750*time.Millisecond, func() bool {
+			focused := s.screen.focused && (window == nil || window.Focused())
+			if focused && !s.clipboardFocused {
+				s.client.Input.SyncClipboard()
+			}
+			s.clipboardFocused = focused
+			return false
+		})
+	} else {
+		s.clipboardFocused = false
+	}
 	root.Child(el.Widget(s.screen).Grow())
 	if b := s.selectionBubble(cx); b != nil {
 		root.Child(b)

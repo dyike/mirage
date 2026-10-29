@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/dyike/mirage/internal/audio"
+	"github.com/dyike/mirage/internal/clip"
 	"github.com/dyike/mirage/internal/frame"
 	"github.com/dyike/mirage/internal/video"
 )
@@ -45,6 +46,8 @@ type Config struct {
 	// OnUpdate that repaints it.
 	OnResize  func(w, h int)
 	OnCutText func(text string)
+	// OnClipboard enables Apple text/image sharing only with MediaStream.
+	OnClipboard func(clip.Content)
 	// OnCursor receives the remote cursor shape when the server supports
 	// the Cursor pseudo-encoding; the viewer then draws the cursor itself,
 	// with no network round trip. img is premultiplied RGBA owned by the
@@ -173,8 +176,13 @@ type Client struct {
 	pictureMu sync.Mutex
 	fb        frame.Framebuffer
 	// received counts bytes read from the connection, for tracing.
-	received atomic.Int64
-	encoding atomic.Int64 // last decoded picture encoding + 1; zero is unknown
+	received          atomic.Int64
+	encoding          atomic.Int64 // last decoded picture encoding + 1; zero is unknown
+	clipboardActive   atomic.Bool
+	clipboardSequence uint32 // wmu; each pasteboard fetch has a distinct echo ID
+	clipboardSendMu   sync.Mutex
+	clipboardMu       sync.Mutex
+	clipboardOffer    *clipboardConfirmation
 	// mediaReceived counts all incoming UDP media datagrams across restarts.
 	mediaReceived atomic.Int64
 	// fbHeld and fbBusy time how long decoding holds the framebuffer: the
@@ -899,7 +907,7 @@ func (c *Client) serverCutText() error {
 	if err != nil {
 		return err
 	}
-	if c.cfg.OnCutText != nil {
+	if c.cfg.OnCutText != nil && !c.RichClipboard() {
 		c.cfg.OnCutText(latin1ToUTF8(text))
 	}
 	return nil
@@ -1120,6 +1128,9 @@ func (c *Client) PointerEvent(buttons uint8, x, y int) error {
 // CutText sends clipboard text. Classic RFB carries Latin-1 only; other
 // characters become '?'.
 func (c *Client) CutText(text string) error {
+	if c.RichClipboard() {
+		return c.SetClipboard(clip.Content{MIME: clip.Text, Data: []byte(text)})
+	}
 	b := make([]byte, 8, 8+len(text))
 	b[0] = 6
 	for _, r := range text {

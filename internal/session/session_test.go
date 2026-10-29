@@ -6,6 +6,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/dyike/mirage/internal/clip"
 	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/internal/rfb"
 )
@@ -93,6 +94,26 @@ func TestSessionEnvironmentAndClipboard(t *testing.T) {
 	config.OnCutText("synthetic text")
 	if !called {
 		t.Fatal("clipboard callback was not forwarded")
+	}
+}
+
+func TestRichClipboardOnlyForMacHighPerformanceWithSharing(t *testing.T) {
+	clearSessionEnvironment(t)
+	for _, protocol := range []string{connection.ProtocolMac, connection.ProtocolVNC, connection.ProtocolRDP} {
+		for _, quality := range []string{connection.QualityAuto, connection.QualitySmooth, connection.QualityClear} {
+			for _, sharing := range []bool{false, true} {
+				cfg := sessionConfig(connection.Profile{Proto: protocol, Quality: quality, Clip: sharing}, "", Callbacks{OnClipboard: func(clip.Content) {}})
+				want := protocol == connection.ProtocolMac && quality == connection.QualityAuto && sharing
+				if (cfg.OnClipboard != nil) != want {
+					t.Fatalf("rich clipboard enabled incorrectly for %s/%s sharing=%v", protocol, quality, sharing)
+				}
+			}
+		}
+	}
+	t.Setenv("MIRAGE_MEDIA", "0")
+	cfg := sessionConfig(connection.Profile{Proto: connection.ProtocolMac, Quality: connection.QualityAuto, Clip: true}, "", Callbacks{OnClipboard: func(clip.Content) {}})
+	if cfg.OnClipboard != nil {
+		t.Fatal("media override enabled rich clipboard")
 	}
 }
 

@@ -5,3 +5,4 @@ bin/
 *.p12
 *.apks
 __pycache__/
+internal/systemclipboard/clipboard_android.jar

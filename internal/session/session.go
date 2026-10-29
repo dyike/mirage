@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"sync"
 
+	"github.com/dyike/mirage/internal/clip"
 	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/internal/frame"
 	"github.com/dyike/mirage/internal/rdp"
@@ -26,6 +27,8 @@ type Callbacks struct {
 	OnDisplays         func(rfb.DisplayLayout)
 	OnCursor           func(*image.RGBA, image.Point)
 	OnCutText          func(string)
+	OnClipboard        func(clip.Content)
+	OnClipboardError   func(error)
 	OnMediaDiagnostics func(rfb.MediaDiagnostics)
 	OnAudioError       func(error)
 	OnCertificate      func(context.Context, string) bool
@@ -85,7 +88,7 @@ func dialRFB(ctx context.Context, profile connection.Profile, password string, c
 	if err != nil {
 		return nil, authenticationError(err)
 	}
-	return &Client{Name: client.Name, ServerScale: config.AppleScale, Input: newInput(client), client: client}, nil
+	return &Client{Name: client.Name, ServerScale: config.AppleScale, Input: newInput(client, callbacks.OnClipboardError), client: client}, nil
 }
 
 func sessionConfig(profile connection.Profile, password string, callbacks Callbacks) rfb.Config {
@@ -133,6 +136,9 @@ func sessionConfig(profile connection.Profile, password string, callbacks Callba
 	}
 	if profile.Clip {
 		config.OnCutText = callbacks.OnCutText
+		if config.Apple && config.MediaStream {
+			config.OnClipboard = callbacks.OnClipboard
+		}
 	}
 	return config
 }

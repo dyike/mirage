@@ -286,6 +286,11 @@ func (s *screen) touchEvent(gtx core.C, ev pointer.Event) {
 		s.refocusing = s.keyboard
 		gtx.Execute(key.FocusCmd{Tag: s})
 		if len(t.fingers) == 0 {
+			// Returning from another app may retain Gio's focused tag. A
+			// touch still needs to offer the newly copied native content.
+			if s.richClipboard() {
+				s.requestClipboard(gtx)
+			}
 			s.stopGlide() // touching stops a glide, as in UIKit
 			t.scrollVel, t.scrollPending, t.scrollAt, t.scrollLast, t.remoteScroll = f32.Point{}, f32.Point{}, time.Time{}, time.Time{}, false
 			t.most, t.moved, t.startAt = 0, false, at

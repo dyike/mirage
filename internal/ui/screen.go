@@ -610,12 +610,9 @@ func (s *screen) handleInput(gtx core.C) {
 				lostFocus = false
 				s.focused = true
 				s.refocusing = false
-				// Keel v0.3.6's iOS clipboard reader calls CFRelease on
-				// nil when the pasteboard has no readable text. Do not
-				// auto-read it on focus; remote-to-local sync still works.
-				if s.clipboard && runtime.GOOS != "ios" {
-					gtx.Execute(clipboard.ReadCmd{Tag: s})
-				}
+				// The rich bridge reads native text/images. The classic iOS
+				// reader stays disabled because it releases an empty value.
+				s.requestClipboard(gtx)
 			} else {
 				lostFocus = true
 			}
@@ -640,7 +637,7 @@ func (s *screen) handleInput(gtx core.C) {
 func (s *screen) localClipboard(ev transfer.DataEvent) {
 	r := ev.Open()
 	defer r.Close()
-	if !s.clipboard {
+	if !s.clipboard || s.richClipboard() {
 		return
 	}
 	b, err := io.ReadAll(io.LimitReader(r, 1<<20))
@@ -656,6 +653,24 @@ func (s *screen) localClipboard(ev transfer.DataEvent) {
 	}
 	s.lastClip = text
 	s.input.CutText(text)
+}
+
+func (s *screen) richClipboard() bool {
+	input, ok := s.input.(interface{ RichClipboard() bool })
+	return ok && input.RichClipboard()
+}
+
+func (s *screen) requestClipboard(gtx core.C) {
+	if !s.clipboard {
+		return
+	}
+	if s.richClipboard() {
+		if input, ok := s.input.(interface{ SyncClipboard() }); ok {
+			input.SyncClipboard()
+		}
+	} else if runtime.GOOS != "ios" {
+		gtx.Execute(clipboard.ReadCmd{Tag: s})
+	}
 }
 
 func latin1(s string) bool {
@@ -715,13 +730,9 @@ func (s *screen) pointer(gtx core.C, ev pointer.Event) {
 			gtx.Execute(key.SoftKeyboardCmd{Show: true})
 		}
 		gtx.Execute(pointer.GrabCmd{Tag: s, ID: ev.PointerID})
-		// Keel v0.3.6's iOS clipboard reader calls CFRelease on nil when the
-		// pasteboard has no readable text. A physical mouse press reaches this
-		// path immediately, so defer local-to-remote clipboard sync on iPad;
-		// remote-to-local sync remains available.
-		if s.clipboard && runtime.GOOS != "ios" {
-			gtx.Execute(clipboard.ReadCmd{Tag: s})
-		}
+		// Sync native formats before the click; ordinary iOS connections
+		// retain the workaround for Gio's empty-text clipboard reader.
+		s.requestClipboard(gtx)
 		s.buttons = buttonMask(ev.Buttons)
 	case pointer.Release:
 		s.buttons = buttonMask(ev.Buttons)

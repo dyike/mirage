@@ -12,6 +12,21 @@ spec.loader.exec_module(release)
 
 
 class ManifestTests(unittest.TestCase):
+    def test_clipboard_provider_is_private_and_uses_current_package_authority(self):
+        for package in ["com.dyike.mirage", "com.dyike.mirage.preview"]:
+            with self.subTest(package=package), tempfile.TemporaryDirectory() as directory:
+                manifest = Path(directory) / "AndroidManifest.xml"
+                manifest.write_text(f'<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{package}"><application/></manifest>')
+                release.configure_manifest(manifest, "1.2.3")
+                release.configure_manifest(manifest, "1.2.3")
+                application = ET.parse(manifest).getroot().find("application")
+                self.assertEqual(len(application.findall("provider")), 1)
+                provider = application.find("provider")
+                self.assertEqual(provider.get(release.ANDROID + "name"), "com.dyike.mirage.ClipboardProvider")
+                self.assertEqual(provider.get(release.ANDROID + "authorities"), package + ".clipboard")
+                self.assertEqual(provider.get(release.ANDROID + "exported"), "false")
+                self.assertEqual(provider.get(release.ANDROID + "grantUriPermissions"), "true")
+
     def test_density_change_keeps_gio_activity_and_existing_config_handlers(self):
         with tempfile.TemporaryDirectory() as directory:
             manifest = Path(directory) / "AndroidManifest.xml"

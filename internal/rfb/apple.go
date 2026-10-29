@@ -272,6 +272,9 @@ func (c *Client) appleStart() error {
 	vi[34], vi[36], vi[37], vi[38], vi[44] = 0xb0, 0x0c, 0x03, 0x90, 0x40
 	b = append(b, vi...)
 	b = append(b, msgAppleSetMode, 0, 0, appleModeControl)
+	if c.cfg.MediaStream && c.cfg.OnClipboard != nil && c.appleAccepts(msgAppleAutoClipboard) {
+		b = append(b, msgAppleAutoClipboard, 0, 0, 1, 0, 0, 0, 0)
+	}
 	b = append(b, msgAppleEncryption, 0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 1)
 	b = append(b, msgAppleEncryption, 0, 0, 2, 0, 1, 0, 0)
 	return c.send(b)
@@ -280,6 +283,9 @@ func (c *Client) appleStart() error {
 // appleFirstMessages runs once the record layer is up: the setup a
 // standard client sends right after ServerInit.
 func (c *Client) appleFirstMessages() error {
+	if err := c.startClipboard(); err != nil {
+		return err
+	}
 	if err := c.setPixelFormat(rgbaFormat); err != nil {
 		return err
 	}
@@ -868,6 +874,9 @@ type appleCursor struct {
 // (status, accessibility, drop destination, pasteboard, drag); ok is false
 // for message types it does not know.
 func (c *Client) appleMessage(t byte) (ok bool, err error) {
+	if t == msgAppleClipboard {
+		return true, c.receiveClipboard()
+	}
 	var hdr []byte
 	var size func([]byte) int
 	switch t {
@@ -896,6 +905,9 @@ func (c *Client) appleMessage(t byte) (ok bool, err error) {
 		}
 		if len(body) >= 4 {
 			c.trace("apple status %d", be.Uint16(body[2:]))
+			if be.Uint16(body[2:]) == 2 {
+				return true, c.fetchClipboard()
+			}
 		}
 		return true, nil
 	}

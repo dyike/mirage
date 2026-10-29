@@ -26,9 +26,13 @@ type Input struct {
 	cond *sync.Cond
 	q    []inputEvent
 	done bool
+
+	clipboard        clipboardState // sender goroutine only
+	onClipboardError func(error)
 }
 
 type inputEvent struct {
+	clip           *clipboardEvent
 	isScroll       bool
 	deltaX, deltaY float32 // scroll, in pixels of the remote picture
 	isKey          bool
@@ -41,8 +45,11 @@ type inputEvent struct {
 	pos            image.Point
 }
 
-func newInput(c inputTarget) *Input {
+func newInput(c inputTarget, clipboardError ...func(error)) *Input {
 	s := &Input{c: c}
+	if len(clipboardError) > 0 {
+		s.onClipboardError = clipboardError[0]
+	}
 	s.cond = sync.NewCond(&s.mu)
 	go s.run()
 	return s
@@ -55,6 +62,9 @@ func (s *Input) push(e inputEvent) {
 		return
 	}
 	if n := len(s.q); e.move && n > 0 && s.q[n-1].move {
+		s.q[n-1] = e
+	} else if n > 0 && clipboardReadEvent(e) && clipboardReadEvent(s.q[n-1]) {
+		// Repeated focus notifications need only one queued native read.
 		s.q[n-1] = e
 	} else if n > 0 && e.isScroll && s.q[n-1].isScroll {
 		// Scrolling faster than the network takes adds up into one event.
@@ -121,6 +131,9 @@ func (s *Input) run() {
 			e := batch[i]
 			var err error
 			switch {
+			case e.clip != nil:
+				s.handleClipboard(e.clip)
+				continue
 			case e.isScroll:
 				err = s.c.Scroll(e.pos.X, e.pos.Y, float64(e.deltaX), float64(e.deltaY))
 			case e.isText:
@@ -131,10 +144,24 @@ func (s *Input) run() {
 				s.c.CutText(e.text)
 				continue
 			case e.isKey:
+				if s.isPaste(e) {
+					if err := s.syncClipboard(); err != nil {
+						if s.onClipboardError != nil {
+							s.onClipboardError(err)
+						}
+						// Keep processing releases, but never paste stale remote
+						// data after a failed local read or offer.
+						continue
+					}
+				}
 				var keys [128]rfb.Key
 				n := 0
 				for i < len(batch) && batch[i].isKey && n < len(keys) {
+					if n > 0 && s.isPaste(batch[i]) {
+						break
+					}
 					keys[n] = rfb.Key{Keysym: batch[i].sym, Down: batch[i].down}
+					s.trackClipboardModifier(batch[i])
 					n++
 					i++
 				}
@@ -158,6 +185,10 @@ func (s *Input) run() {
 			}
 		}
 	}
+}
+
+func clipboardReadEvent(e inputEvent) bool {
+	return e.clip != nil && e.clip.content.MIME == "" && !e.clip.ignore && e.clip.retry == 0
 }
 
 func (s *Input) SmoothScroll() bool { return s.c.SmoothScroll() }

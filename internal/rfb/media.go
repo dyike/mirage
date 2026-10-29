@@ -71,6 +71,7 @@ func (c *Client) stopMedia(why string, resume bool) {
 		if !c.media.CompareAndSwap(m, nil) {
 			return // a restart replaced the stream
 		}
+		c.stopClipboard()
 		c.economizeRFB()
 		if err := c.setEncodings(append(c.appleEncs, appleMeta...)); err == nil {
 			if err := c.requestUpdate(false); err == nil && !c.pushing.Load() {

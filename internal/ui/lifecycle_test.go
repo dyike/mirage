@@ -8,9 +8,9 @@ import (
 	"github.com/dyike/mirage/internal/session"
 )
 
-func TestIOSActivationReconnectsOnlyAfterReturning(t *testing.T) {
+func TestMobileActivationChecksOnlyAfterReturning(t *testing.T) {
 	calls := 0
-	w := &appWindow{reconnectOnActivation: true, onActivation: func() { calls++ }}
+	w := &appWindow{checkOnActivation: true, onActivation: func() { calls++ }}
 	for _, focused := range []bool{true, true, false, false, true, true} {
 		w.activationChanged(focused)
 	}
@@ -23,6 +23,41 @@ func TestIOSActivationReconnectsOnlyAfterReturning(t *testing.T) {
 	w.activationChanged(true)
 	if calls != 1 {
 		t.Fatal("desktop focus change restarted the session")
+	}
+}
+
+func TestShortBackgroundSwitchKeepsSessionAndExpiryParksIt(t *testing.T) {
+	a := testApp(t)
+	var leases []bool
+	a.keepAlive = func(active bool) error { leases = append(leases, active); return nil }
+	cancelled := false
+	s := &sessionView{a: a, conn: connection.Profile{Host: "studio.local"}, password: "in-memory", screen: newScreen(), connecting: true, cancel: func() { cancelled = true }}
+	a.sess = s
+	a.updateKeepAlive()
+	a.backgroundChanged(true, false)
+	a.backgroundChanged(false, false)
+	if a.sess != s || cancelled || a.parked != nil || len(leases) != 1 || !leases[0] {
+		t.Fatal("a short app switch replaced the session or released its lease")
+	}
+	a.backgroundChanged(true, true)
+	if a.sess != nil || a.parked != s || !cancelled || len(leases) != 2 || leases[1] {
+		t.Fatal("expired lease did not release the connection and preserve its controls")
+	}
+	a.disconnect()
+	if a.parked != nil {
+		t.Fatal("explicit disconnect left an automatic resume pending")
+	}
+}
+
+func TestBackgroundExpiryCancelsPendingReconnect(t *testing.T) {
+	a := testApp(t)
+	previous := &sessionView{conn: connection.Profile{Host: "studio.local"}, screen: newScreen()}
+	a.pending = &reconnect{previous: previous, timer: time.AfterFunc(time.Hour, func() { t.Error("expired background session redialled") })}
+	a.keepAlive = func(bool) error { return nil }
+	a.keepAliveActive = true
+	a.backgroundChanged(true, true)
+	if a.pending != nil || a.parked != previous || a.keepAliveActive {
+		t.Fatal("background reconnect outlived its lease")
 	}
 }
 

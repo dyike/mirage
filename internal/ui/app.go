@@ -59,7 +59,12 @@ type App struct {
 	tunnels      tunnel.Pool
 	tunnelImport *tunnelImport
 	// scanQR reads a QR code with the camera; nil where there is none.
-	scanQR func(done func(text string, err error))
+	scanQR          func(done func(text string, err error))
+	keepAlive       func(bool) error
+	backgroundState func() (background, expired bool)
+	keepAliveActive bool
+	inBackground    bool
+	parked          *sessionView
 }
 
 type Options struct {
@@ -80,10 +85,15 @@ type Options struct {
 	// error (ErrScanCancelled when the user closed it); nil where there is
 	// no camera support.
 	ScanQR func(done func(text string, err error))
+	// KeepAlive protects only an active mobile connection. BackgroundState
+	// reports the native two-minute lease, including early OS expiration.
+	KeepAlive       func(bool) error
+	BackgroundState func() (background, expired bool)
 }
 
 func New(options Options, storage *store.Store, vault credentials.Vault) *App {
 	a := &App{store: storage, vault: vault, keyboardCapture: options.KeyboardCapture, appearance: options.Appearance, systemBars: options.SystemBars, softwareKeyboard: options.SoftwareKeyboard, haptic: options.Haptic, scanQR: options.ScanQR}
+	a.keepAlive, a.backgroundState = options.KeepAlive, options.BackgroundState
 	a.lib = &library{a: a}
 	if options.Host != "" || options.User != "" {
 		protocol := connection.ProtocolVNC
@@ -113,6 +123,8 @@ func (a *App) Start() {
 }
 
 func (a *App) Close() {
+	a.parked = nil
+	defer a.setKeepAlive(false)
 	if a.softwareKeyboard != nil {
 		a.softwareKeyboard(false)
 	}
@@ -129,7 +141,10 @@ func (a *App) Close() {
 
 const maxReconnects = 10
 
-type reconnect struct{ timer *time.Timer }
+type reconnect struct {
+	timer    *time.Timer
+	previous *sessionView
+}
 
 // reconnectDelay is 0 for the first attempt, then 1, 2, 4… seconds up to 30.
 func reconnectDelay(attempt int) time.Duration {
@@ -149,7 +164,7 @@ func (a *App) reconnectLater(previous *sessionView, attempt int, cause error) {
 		return
 	}
 	a.cancelReconnect()
-	r := &reconnect{}
+	r := &reconnect{previous: previous}
 	a.pending = r
 	a.status = fmt.Sprintf("Reconnecting to %s…", c.Title())
 	r.timer = time.AfterFunc(reconnectDelay(attempt), func() {
@@ -210,6 +225,7 @@ func (a *App) resumeSessionWith(closeClient func(*session.Client)) {
 }
 
 func (a *App) Render(cx *el.Context) el.Element {
+	a.pollBackground(cx)
 	if a.keyboardCapture != nil && (a.sess == nil || a.sess.connecting) {
 		a.keyboardCapture(false)
 	}
@@ -269,6 +285,7 @@ func (a *App) dial(c connection.Profile, password string) {
 		return
 	}
 	a.cancelReconnect() // a new connection supersedes a pending redial
+	a.parked = nil
 	a.status = ""
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	scr := newScreen()
@@ -278,6 +295,8 @@ func (a *App) dial(c connection.Profile, password string) {
 	s := &sessionView{a: a, conn: c, password: password, screen: scr, cancel: cancel, connecting: true, started: time.Now(), rateAt: time.Now(), hideBar: true, barEdge: toolbarRight, showInfo: os.Getenv("MIRAGE_DIAGNOSTICS") == "1"}
 	s.screen.keyBarPinned = a.store.Preferences().KeyBarPinned
 	a.sess = s
+	s.ended = make(chan struct{})
+	a.updateKeepAlive()
 	if c.Proto == connection.ProtocolRDP {
 		scr.upscale = true       // the desktop is sized to this view
 		scr.localMomentum = true // Windows wheel events carry no inertia
@@ -336,6 +355,7 @@ func (a *App) dial(c connection.Profile, password string) {
 		},
 	}
 	go func() {
+		defer close(s.ended)
 		defer cancel()
 		cfg, tunneled, err := a.tunnelFor(c)
 		if err == nil && tunneled {
@@ -376,10 +396,17 @@ func (a *App) dial(c connection.Profile, password string) {
 			if a.sess != s {
 				return
 			}
+			defer a.updateKeepAlive()
 			a.sess = nil
 			if s.next != nil {
 				a.redial(s, *s.next)
 				return
+			}
+			if a.backgroundState != nil {
+				if background, _ := a.backgroundState(); background {
+					a.parked = s
+					return
+				}
 			}
 			if session.Retryable(err) {
 				a.reconnectLater(s, 1, err)
@@ -396,6 +423,7 @@ func (a *App) fail(s *sessionView, err error) {
 	if a.sess != s {
 		return
 	}
+	defer a.updateKeepAlive()
 	a.sess = nil
 	if s.reconnect > 0 && session.Retryable(err) {
 		a.reconnectLater(s, s.reconnect+1, err)
@@ -421,6 +449,8 @@ func (a *App) fail(s *sessionView, err error) {
 
 // disconnect cancels a connection in progress or closes the session.
 func (a *App) disconnect() {
+	a.parked = nil
+	defer a.updateKeepAlive()
 	s := a.sess
 	if s == nil {
 		return

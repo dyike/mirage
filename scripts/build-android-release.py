@@ -77,6 +77,18 @@ def configure_manifest(manifest, version):
     tree = ET.parse(manifest)
     tree.getroot().set(ANDROID + "versionName", version)
     application = tree.getroot().find("application")
+    for name in ("FOREGROUND_SERVICE", "FOREGROUND_SERVICE_CONNECTED_DEVICE", "CHANGE_NETWORK_STATE", "WAKE_LOCK"):
+        permission = "android.permission." + name
+        if not any(p.get(ANDROID + "name") == permission for p in tree.getroot().findall("uses-permission")):
+            ET.SubElement(tree.getroot(), "uses-permission", {ANDROID + "name": permission})
+    service_name = "com.dyike.mirage.SessionService"
+    service = next((s for s in application.findall("service") if s.get(ANDROID + "name") == service_name), None)
+    if service is None:
+        service = ET.SubElement(application, "service")
+    service.set(ANDROID + "name", service_name)
+    service.set(ANDROID + "exported", "false")
+    service.set(ANDROID + "stopWithTask", "true")
+    service.set(ANDROID + "foregroundServiceType", "connectedDevice")
     application.set(ANDROID + "allowBackup", "false")
     application.set(ANDROID + "debuggable", "false")
     # Keel 0.4.0 delivers Back through Activity.onBackPressed. API 36 stops
@@ -111,6 +123,7 @@ def prepare_clipboard(sdk, target):
     """Keel discovers JARs beside imported Go packages. Build ours from source."""
     for folder, source_name, jar_name in (
         ("systemclipboard", "ClipboardProvider", "clipboard_android.jar"),
+        ("mobilebackground", "SessionService", "background_android.jar"),
     ):
         package = ROOT / "internal" / folder
         source = package / f"java/com/dyike/mirage/{source_name}.java"

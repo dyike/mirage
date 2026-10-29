@@ -12,6 +12,24 @@ spec.loader.exec_module(release)
 
 
 class ManifestTests(unittest.TestCase):
+    def test_background_session_service_is_private_and_has_network_permissions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = Path(directory) / "AndroidManifest.xml"
+            manifest.write_text('<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.dyike.mirage.preview"><application/></manifest>')
+            release.configure_manifest(manifest, "1.2.3")
+            release.configure_manifest(manifest, "1.2.3")
+            root = ET.parse(manifest).getroot()
+            service = root.find("application").findall("service")
+            self.assertEqual(len(service), 1)
+            self.assertEqual(service[0].get(release.ANDROID + "name"), "com.dyike.mirage.SessionService")
+            self.assertEqual(service[0].get(release.ANDROID + "exported"), "false")
+            self.assertEqual(service[0].get(release.ANDROID + "stopWithTask"), "true")
+            self.assertEqual(service[0].get(release.ANDROID + "foregroundServiceType"), "connectedDevice")
+            permissions = [p.get(release.ANDROID + "name") for p in root.findall("uses-permission")]
+            self.assertEqual(len(permissions), len(set(permissions)))
+            for permission in ("FOREGROUND_SERVICE", "FOREGROUND_SERVICE_CONNECTED_DEVICE", "CHANGE_NETWORK_STATE", "WAKE_LOCK"):
+                self.assertIn("android.permission." + permission, permissions)
+
     def test_clipboard_provider_is_private_and_uses_current_package_authority(self):
         for package in ["com.dyike.mirage", "com.dyike.mirage.preview"]:
             with self.subTest(package=package), tempfile.TemporaryDirectory() as directory:

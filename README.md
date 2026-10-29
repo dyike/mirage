@@ -117,9 +117,11 @@ CGO_ENABLED=0 go build ./internal/connection ./internal/session ./internal/store
 
 ### 发布到 Google Play
 
-正式发布使用 `python3 scripts/build-android-release.py` 生成并验证上传签名 AAB；目标 API 36，包含 arm64 和 x86_64。密钥配置、商店资料与账号验证步骤见 [Google Play 发布说明](docs/google-play-release.md)。开发 APK 使用 `python3 scripts/build-android.py` 构建；加 `--preview` 可与 Google Play 版并行安装。两个脚本都会编译 Android 剪贴板 Java helper，注册图片 ContentProvider。直接调用 `keel build -target android` 缺少这些组件，无法跨应用粘贴图片。
+正式发布使用 `python3 scripts/build-android-release.py` 生成并验证上传签名 AAB；目标 API 36，包含 arm64 和 x86_64。密钥配置、商店资料与账号验证步骤见 [Google Play 发布说明](docs/google-play-release.md)。开发 APK 使用 `python3 scripts/build-android.py` 构建；加 `--preview` 可与 Google Play 版并行安装。两个脚本都会编译 Android 剪贴板和后台会话的 Java helper，注册图片 ContentProvider 和连接保活服务。直接调用 `keel build -target android` 缺少这些组件，无法跨应用粘贴图片或在后台保留连接。
 
 Mac 高性能模式开启 Share clipboard 后，macOS、Windows、Linux、Android、iOS/iPadOS 客户端可双向复制 UTF-8 文本和图片。接收的图片统一转成 PNG；文本上限为 1 MiB，图片上限为 32 MiB、3200 万像素。关闭共享或回退到普通画面模式后停用此扩展通道。iOS/iPadOS 和 macOS 若提示读取其他应用的剪贴板，需要在系统中允许。
+
+移动端切到后台后，会话最多保留 2 分钟。期间返回会先刷新画面，连接无响应时才重连；超时后关闭连接，返回时自动恢复。Android 使用前台服务，并将后台唤醒锁限制在这两分钟内；主动断开连接或关闭应用会释放保活资源。iOS/iPadOS 申请限时后台执行，系统可能提前收回执行权限，因此无法保证完整保留两分钟。
 
 ### 安装到 iOS 真机
 

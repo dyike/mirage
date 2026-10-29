@@ -44,6 +44,9 @@ type sessionView struct {
 	inputKnown bool
 
 	clipboardFocused bool
+	resumeChecking   bool
+	resumeGeneration uint64
+	ended            chan struct{}
 
 	panel           string // "", "input", "display", "zoom"
 	inputSwitchEdit inputSwitchEditor

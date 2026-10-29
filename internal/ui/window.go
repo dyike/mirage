@@ -22,26 +22,26 @@ import (
 // current page background instead of the window framework's default colour.
 func (a *App) WindowContent() core.Widget {
 	return &appWindow{
-		app:                   a,
-		content:               el.Root(a),
-		reconnectOnActivation: runtime.GOOS == "ios",
-		onActivation:          a.resumeSession,
+		app:               a,
+		content:           el.Root(a),
+		checkOnActivation: runtime.GOOS == "ios" || runtime.GOOS == "android",
+		onActivation:      a.activateSession,
 	}
 }
 
 type appWindow struct {
-	app                   *App
-	content               core.Widget
-	reconnectOnActivation bool
-	inactive              bool
-	onActivation          func()
-	appearanceSet         bool
-	dark                  bool
-	barBackground         color.NRGBA
-	remoteKeyboardActive  bool
-	keyboardViewport      image.Point
-	keyboardPress         struct{}
-	backGesture           backGesture
+	app                  *App
+	content              core.Widget
+	checkOnActivation    bool
+	inactive             bool
+	onActivation         func()
+	appearanceSet        bool
+	dark                 bool
+	barBackground        color.NRGBA
+	remoteKeyboardActive bool
+	keyboardViewport     image.Point
+	keyboardPress        struct{}
+	backGesture          backGesture
 }
 
 func (*appWindow) FillsWindow() bool { return true }
@@ -119,12 +119,10 @@ func (w *appWindow) Layout(gtx core.C) core.D {
 	return dims
 }
 
-// activationChanged turns an iOS foreground transition into a fresh network
-// session. UIKit freezes the process in the background, and the suspended TCP
-// connection can look open after returning even though it no longer carries
-// pictures or input. Desktop focus changes do not use this policy.
+// activationChanged checks mobile connections on return; healthy sessions
+// keep their transport and decoder. Native background leases expire separately.
 func (w *appWindow) activationChanged(focused bool) {
-	if !w.reconnectOnActivation {
+	if !w.checkOnActivation {
 		return
 	}
 	if !focused {

@@ -13,6 +13,7 @@ import (
 	"github.com/dyike/keel/ui/window"
 
 	"github.com/dyike/mirage/internal/credentials"
+	"github.com/dyike/mirage/internal/mobilebackground"
 	"github.com/dyike/mirage/internal/probe"
 	"github.com/dyike/mirage/internal/store"
 	"github.com/dyike/mirage/internal/ui"
@@ -63,7 +64,12 @@ func Run() {
 	if *rdpCheckUI {
 		prefillHost = ""
 	}
-	a := ui.New(ui.Options{Host: prefillHost, User: *user, Proto: *proto, RDPCert: *rdpCert, Connect: *connect, Password: os.Getenv("MIRAGE_PASSWORD"), KeyboardCapture: keyboardCapture.setActive, Appearance: setAppearance, SystemBars: setSystemBars, SoftwareKeyboard: setSoftwareKeyboard, Haptic: haptic, ScanQR: scanQR}, store.Open(), credentials.New())
+	options := ui.Options{Host: prefillHost, User: *user, Proto: *proto, RDPCert: *rdpCert, Connect: *connect, Password: os.Getenv("MIRAGE_PASSWORD"), KeyboardCapture: keyboardCapture.setActive, Appearance: setAppearance, SystemBars: setSystemBars, SoftwareKeyboard: setSoftwareKeyboard, Haptic: haptic, ScanQR: scanQR}
+	if runtime.GOOS == "android" || runtime.GOOS == "ios" {
+		options.KeepAlive = mobilebackground.SetActive
+		options.BackgroundState = mobilebackground.State
+	}
+	a := ui.New(options, store.Open(), credentials.New())
 	a.Start()
 	window.Open(window.Options{
 		Title:   "Mirage",

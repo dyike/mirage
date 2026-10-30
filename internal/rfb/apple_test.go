@@ -277,7 +277,7 @@ func TestAppleSession(t *testing.T) {
 	}
 
 	c.PointerEvent(ButtonLeft, 3, 1) // button change: encrypted, in desktop pixels
-	c.PointerEvent(ButtonLeft, 0, 0) // motion: plain
+	c.PointerEvent(ButtonLeft, 0, 0) // drag: same encrypted path as the press
 	m := <-pointer
 	if m[0] != msgApplePointer {
 		t.Fatalf("first pointer message % x", m)
@@ -287,8 +287,13 @@ func TestAppleSession(t *testing.T) {
 	if m[12] != 0xff || m[13] != ButtonLeft || binary.BigEndian.Uint16(m[14:]) != 7 || binary.BigEndian.Uint16(m[16:]) != 3 {
 		t.Errorf("encrypted pointer block % x", m[2:])
 	}
-	if m := <-pointer; !bytes.Equal(m, []byte{5, ButtonLeft, 0, 1, 0, 1}) {
-		t.Errorf("motion % x", m)
+	m = <-pointer
+	if len(m) != 18 || m[0] != msgApplePointer {
+		t.Fatalf("drag must use encrypted pointer message, got % x", m)
+	}
+	blk.Decrypt(m[2:], m[2:])
+	if m[12] != 0xff || m[13] != ButtonLeft || binary.BigEndian.Uint16(m[14:]) != 1 || binary.BigEndian.Uint16(m[16:]) != 1 {
+		t.Errorf("encrypted drag block % x", m[2:])
 	}
 }
 

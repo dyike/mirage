@@ -24,6 +24,7 @@ import (
 	"github.com/dyike/keel/ui/core"
 
 	"github.com/dyike/mirage/internal/frame"
+	"github.com/dyike/mirage/internal/inputtrace"
 	"github.com/dyike/mirage/internal/rfb"
 	"github.com/dyike/mirage/internal/session"
 	"github.com/dyike/mirage/internal/video"
@@ -345,6 +346,7 @@ func (s *screen) drain() {
 // setCursor runs under the frame lock.
 func (s *screen) setCursor(img *image.RGBA, hotspot image.Point) {
 	bounds := cursorOpaqueBounds(img)
+	inputtrace.Printf("cursor hotspot=%v opaque=%v", hotspot, bounds)
 	s.hasCursor = !bounds.Empty()
 	if !s.hasCursor {
 		s.cursor, s.cursorHot = paint.ImageOp{}, image.Point{}
@@ -571,6 +573,9 @@ func (s *screen) handleInput(gtx core.C) {
 		}
 		switch ev := ev.(type) {
 		case pointer.Event:
+			if ev.Kind == pointer.Press || ev.Kind == pointer.Release || ev.Kind == pointer.Drag || ev.Kind == pointer.Cancel {
+				inputtrace.Printf("raw pointer kind=%v source=%v id=%v position=%v buttons=%v modifiers=%v dpi=%v", ev.Kind, ev.Source, ev.PointerID, ev.Position, ev.Buttons, ev.Modifiers, gtx.Metric.PxPerDp)
+			}
 			if ev.Kind == pointer.Cancel {
 				// Gio broadcasts cancellation without a source or pointer ID,
 				// including when UIKit cancels a touch or another widget grabs it.
@@ -701,6 +706,7 @@ func (s *screen) pointer(gtx core.C, ev pointer.Event) {
 	}
 	switch ev.Kind {
 	case pointer.Cancel:
+		inputtrace.Printf("ui pointer cancel held=%#x last=%v", s.buttons, s.lastSent)
 		// Gio strips the source from broadcast cancellation. End presses,
 		// but keep the touch locator visible on an otherwise idle desktop.
 		if !s.touchPointer {
@@ -713,6 +719,9 @@ func (s *screen) pointer(gtx core.C, ev pointer.Event) {
 		return
 	}
 	pos := s.remotePoint(ev.Position)
+	if ev.Kind == pointer.Press || ev.Kind == pointer.Release || s.buttons != 0 {
+		inputtrace.Printf("ui pointer kind=%v local=%v remote=%v view=%v picture=%dx%d origin=%v scale=%v dpi=%v video=%v cursorHot=%v cursorSize=%v", ev.Kind, ev.Position, pos, s.viewSize, s.uiW, s.uiH, s.origin, s.scale, gtx.Metric.PxPerDp, s.video, s.cursorHot, s.cursor.Size())
+	}
 	switch ev.Kind {
 	case pointer.Enter:
 		return

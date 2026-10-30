@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/zlib"
 	"crypto/rand"
+	"encoding/binary"
 	"fmt"
 	"math"
 	"strings"
@@ -108,7 +109,9 @@ func (o *mediaOffer) message() []byte {
 	if o.fps60 {
 		flags |= mediaFlag60FPS
 	}
-	be.PutUint32(m[6:], flags)
+	// Unlike the surrounding network-order fields, the daemon reads and
+	// forwards this flags word in host order to ScreensharingAgent.
+	binary.LittleEndian.PutUint32(m[6:], flags)
 	be.PutUint16(m[0x0a:], uint16(len(audio)))
 	be.PutUint16(m[0x0c:], uint16(len(video)))
 	copy(m[0x14:], o.session[:])

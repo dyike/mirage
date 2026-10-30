@@ -49,6 +49,22 @@ func TestMediaOfferMessage(t *testing.T) {
 	}
 }
 
+// The daemon forwards this word in host (little-endian) order to the
+// agent. The no-cursor bit must be in byte 6, not byte 9, or the remote
+// video can contain a second cursor alongside the viewer's local one.
+func TestMediaOfferDisablesEmbeddedCursor(t *testing.T) {
+	for _, fps60 := range []bool{false, true} {
+		m := newMediaOffer(negotiatorNearby, []int{payloadHEVC}, fps60).message()
+		want := byte(mediaFlagNoCursor)
+		if fps60 {
+			want |= byte(mediaFlag60FPS)
+		}
+		if !bytes.Equal(m[6:10], []byte{want, 0, 0, 0}) {
+			t.Errorf("fps60=%v: media flags % x, want %02x 00 00 00", fps60, m[6:10], want)
+		}
+	}
+}
+
 func TestPlistDataRoundTrip(t *testing.T) {
 	blob := bytes.Repeat([]byte{9}, 300)
 	b := binaryPlist([]plistEntry{{"a", int64(5)}, {"avcMediaStreamNegotiatorMediaBlob", blob}, {"z", "x"}})

@@ -77,6 +77,13 @@ func (s *screen) selectionTick(gtx core.C) {
 	if t.selecting && s.edgeScroll(gtx) {
 		gtx.Execute(op.InvalidateCmd{})
 	}
+	if s.buttons&rfb.ButtonLeft != 0 && !s.touchPointer && s.panSelectionAt(gtx, s.pointerAt) {
+		// Physical mouse selections need the same viewport panning as touch.
+		// Otherwise a selection stops at the visible part of a zoomed desktop.
+		s.lastSent = s.remotePoint(s.pointerAt)
+		s.input.Pointer(s.buttons, s.lastSent, true)
+		gtx.Execute(op.InvalidateCmd{})
+	}
 	if b := s.bubble; b != nil {
 		if now.After(b.until) {
 			s.bubble = nil
@@ -162,13 +169,25 @@ func (s *screen) edgeScroll(gtx core.C) bool {
 	for _, f := range s.touch.fingers {
 		at = f.last
 	}
+	if !s.panSelectionAt(gtx, at) {
+		return false
+	}
+	s.touch.cursor = s.clampRemote(s.remoteF(at.Add(s.touch.grab)))
+	s.input.Pointer(rfb.ButtonLeft, imagePt(ptOf(s.touch.cursor)), true)
+	return true
+}
+
+func (s *screen) panSelectionAt(gtx core.C, at f32.Point) bool {
+	if s.scale == 0 {
+		return false
+	}
 	zone, speed := float32(gtx.Dp(edgeScrollZone)), float32(gtx.Dp(edgeScrollSpeed))
 	push := func(pos, size float32) float32 {
 		switch {
 		case pos < zone:
-			return speed * (zone - pos) / zone
+			return speed * min(1, (zone-pos)/zone)
 		case pos > size-zone:
-			return -speed * (pos - (size - zone)) / zone
+			return -speed * min(1, (pos-(size-zone))/zone)
 		}
 		return 0
 	}
@@ -179,12 +198,7 @@ func (s *screen) edgeScroll(gtx core.C) bool {
 	before := s.origin
 	s.pan = s.pan.Add(d)
 	s.transform(s.viewSize)
-	if s.origin == before {
-		return false // already at the desktop's edge
-	}
-	s.touch.cursor = s.clampRemote(s.remoteF(at.Add(s.touch.grab)))
-	s.input.Pointer(rfb.ButtonLeft, imagePt(ptOf(s.touch.cursor)), true)
-	return true
+	return s.origin != before
 }
 
 // offerSelection shows the selection actions for a selection from one

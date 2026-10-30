@@ -19,6 +19,8 @@ import (
 	"math"
 	"math/big"
 	"time"
+
+	"github.com/dyike/mirage/internal/inputtrace"
 )
 
 // macOS Screen Sharing speaks an extended dialect when the client answers
@@ -778,6 +780,7 @@ func (c *Client) applePseudo(enc int32, r image.Rectangle) (ok bool, resized boo
 		// The viewer draws the pointer where the user puts it; the
 		// server's idea of it is only traced.
 		c.trace("cursor at %d,%d", r.Min.X, r.Min.Y)
+		inputtrace.Printf("mac cursor position=%v", r.Min)
 		if c.cfg.OnCursorPosition != nil {
 			c.cfg.OnCursorPosition(r.Min)
 		}
@@ -810,6 +813,7 @@ func (c *Client) appleCursor(r image.Rectangle) error {
 	}
 	id := be.Uint32(h[:])
 	c.trace("cursor image id %d", id)
+	inputtrace.Printf("mac cursor id=%d hotspot=%v size=%v", id, r.Min, r.Size())
 	if id <= 999 {
 		// A system cursor has no bitmap. Clear the previous custom shape so
 		// the viewer can use its default pointer instead of a stale image.
@@ -957,7 +961,7 @@ func (c *Client) applePointer(x, y int) (int, int, bool) {
 	return int((float64(x) + 0.5) * fx), int((float64(y) + 0.5) * fy), true
 }
 
-// encryptedPointer builds message 0x10, which macOS wants for button
+// encryptedPointer builds message 0x10 for mouse motion and button
 // changes: the pointer event in one AES block under the record key.
 func (c *Client) encryptedPointer(buttons uint8, x, y int) ([]byte, error) {
 	m := make([]byte, 18)

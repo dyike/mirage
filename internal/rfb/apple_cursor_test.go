@@ -4,7 +4,10 @@ import (
 	"bufio"
 	"bytes"
 	"image"
+	"io"
+	"net"
 	"testing"
+	"time"
 )
 
 func TestAppleSystemCursorClearsCustomShapeAndKeepsCache(t *testing.T) {
@@ -37,5 +40,36 @@ func TestAppleSystemCursorClearsCustomShapeAndKeepsCache(t *testing.T) {
 	}
 	if hotspots[0] != hot || hotspots[1] != (image.Point{}) || hotspots[2] != hot {
 		t.Fatalf("wrong cursor hotspots: %v", hotspots)
+	}
+}
+
+func TestAppleSameSizeLayoutRearmsCursorUpdates(t *testing.T) {
+	for _, push := range []bool{false, true} {
+		t.Run(map[bool]string{false: "poll", true: "push"}[push], func(t *testing.T) {
+			client, server := net.Pipe()
+			defer client.Close()
+			defer server.Close()
+			var wire bytes.Buffer
+			wire.Write([]byte{0, 0, 1}) // FramebufferUpdate body, one rectangle
+			wire.Write(rectHeader(image.Rectangle{}, EncAppleDisplayLayout))
+			wire.Write(displayLayoutPayload(image.Pt(1280, 720), image.Pt(1280, 720), 1))
+			c := &Client{conn: client, r: bufio.NewReader(&wire), apple: true, appleExt: true, setUp: true}
+			c.appleCmds[msgAppleAutoUpdate/8] |= 0x80 >> (msgAppleAutoUpdate % 8)
+			c.resizeFB(1280, 720)
+			c.pushing.Store(push)
+			done := make(chan error, 1)
+			go func() { done <- c.framebufferUpdate() }()
+			server.SetReadDeadline(time.Now().Add(time.Second))
+			packet := make([]byte, 26)
+			if _, err := io.ReadFull(server, packet); err != nil {
+				t.Fatalf("same-size layout did not refresh and rearm cursor updates: %v", err)
+			}
+			if packet[0] != 3 || packet[1] != 0 || packet[10] != msgAppleAutoUpdate {
+				t.Fatalf("unexpected layout recovery: %x", packet)
+			}
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

@@ -20,6 +20,7 @@ import (
 	"github.com/dyike/mirage/internal/audio"
 	"github.com/dyike/mirage/internal/clip"
 	"github.com/dyike/mirage/internal/frame"
+	"github.com/dyike/mirage/internal/inputtrace"
 	"github.com/dyike/mirage/internal/video"
 )
 
@@ -703,6 +704,7 @@ func (c *Client) framebufferUpdate() error {
 	c.fbBusy = 0
 	c.dirty = c.dirty[:0]
 	resized := false
+	layoutChanged := false
 	for i := 0; n == 0xFFFF || i < n; i++ {
 		var rh [12]byte
 		if _, err := io.ReadFull(c.r, rh[:]); err != nil {
@@ -711,6 +713,7 @@ func (c *Client) framebufferUpdate() error {
 		r := image.Rect(0, 0, int(be.Uint16(rh[4:])), int(be.Uint16(rh[6:]))).
 			Add(image.Pt(int(be.Uint16(rh[0:])), int(be.Uint16(rh[2:]))))
 		enc := int32(be.Uint32(rh[8:]))
+		layoutChanged = layoutChanged || c.apple && enc == EncAppleDisplayLayout
 		c.trace("rect enc=%d %v", enc, r)
 		if c.apple {
 			ok, rs, err := c.applePseudo(enc, r)
@@ -785,9 +788,17 @@ func (c *Client) framebufferUpdate() error {
 	}
 	// Before the Apple setup is sent, the requests it makes cover the new
 	// size already.
-	if resized && (!c.apple || c.setUp) {
+	// A Mac agent/display transition disarms cursor updates even when the
+	// framebuffer dimensions stay the same. Polling mode also needs an
+	// explicit AutoFramebufferUpdate to restore the cursor SELECT stream.
+	if (resized || layoutChanged) && (!c.apple || c.setUp) {
 		if err := c.requestUpdate(false); err != nil {
 			return err
+		}
+		if layoutChanged && !c.pushing.Load() {
+			if err := c.rearmAutoUpdate(); err != nil {
+				return err
+			}
 		}
 		if c.continuous {
 			if err := c.enableContinuous(true); err != nil {
@@ -1074,6 +1085,7 @@ func (c *Client) sendKeys(keys []Key) error {
 // Coordinates are framebuffer pixels; under AppleScale they are converted
 // to the server's native pixels, aiming at the middle of the pixel.
 func (c *Client) PointerEvent(buttons uint8, x, y int) error {
+	picturePos := image.Pt(x, y)
 	const wheel = ButtonWheelUp | ButtonWheelDown | ButtonWheelLeft | ButtonWheelRight
 	if ax, ay, ok := c.applePointer(x, y); ok {
 		x, y = ax, ay
@@ -1106,10 +1118,17 @@ func (c *Client) PointerEvent(buttons uint8, x, y int) error {
 	if c.inputBlocked() {
 		return nil
 	}
+	if buttons != c.lastButtons {
+		size := c.size.Load()
+		inputtrace.Printf("rfb pointer picture=%v desktop=%v buttons=%#x apple=%v encrypted=%v pictureSize=%dx%d layoutScale=%v layout=%+v", picturePos, image.Pt(x, y), buttons, c.apple, c.apple && c.appleAccepts(msgApplePointer), size>>32, size&0xffffffff, math.Float64frombits(c.layoutScale.Load()), c.layout.Load())
+	}
 	if buttons&wheel != 0 {
 		c.trace("wheel %#x at %d,%d", buttons, x, y)
 	}
-	if c.apple && buttons != c.lastButtons && c.appleAccepts(msgApplePointer) {
+	// Keep motion, dragging and button transitions on Apple's encrypted
+	// input path. Mixing plain motion with encrypted clicks bypasses the
+	// server's cursor tracking for the motion events.
+	if c.apple && c.appleAccepts(msgApplePointer) {
 		c.lastButtons = buttons
 		m, err := c.encryptedPointer(buttons, x, y)
 		if err != nil {

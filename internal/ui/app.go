@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/color"
 	"os"
+	"runtime"
 	"time"
 
 	"github.com/dyike/keel/ui/core"
@@ -27,6 +28,8 @@ var black = color.NRGBA{A: 255}
 
 // app routes between the library and a session, and owns the dialogs.
 type App struct {
+	desktop                bool // native desktop chrome; independent of window width
+	titleNavigation        bool // navigation toggles are hosted by the window title bar
 	store                  *store.Store
 	lib                    *library
 	editor                 *editor
@@ -93,6 +96,7 @@ type Options struct {
 
 func New(options Options, storage *store.Store, vault credentials.Vault) *App {
 	a := &App{store: storage, vault: vault, keyboardCapture: options.KeyboardCapture, appearance: options.Appearance, systemBars: options.SystemBars, softwareKeyboard: options.SoftwareKeyboard, haptic: options.Haptic, scanQR: options.ScanQR}
+	a.desktop = runtime.GOOS != "ios" && runtime.GOOS != "android"
 	a.keepAlive, a.backgroundState = options.KeepAlive, options.BackgroundState
 	a.lib = &library{a: a}
 	if options.Host != "" || options.User != "" {
@@ -191,6 +195,7 @@ func (a *App) redial(previous *sessionView, profile connection.Profile) {
 }
 
 func (s *sessionView) restoreControls(previous *sessionView) {
+	s.desktopKeys = previous.desktopKeys
 	s.screen.setKeyboard(previous.screen.keyboard)
 	s.showNumbers, s.showSymbols, s.showFn = previous.showNumbers, previous.showSymbols, previous.showFn
 	s.screen.keyBarPinned = previous.screen.keyBarPinned
@@ -232,6 +237,9 @@ func (a *App) Render(cx *el.Context) el.Element {
 	var root el.Element
 	if a.sess != nil {
 		root = a.sess.Render(cx)
+		if a.desktop && !a.store.Preferences().SidebarCollapsed {
+			root = el.Div().Grow().Child(root, a.lib.sessionSidebar(cx))
+		}
 	} else {
 		root = a.lib.Render(cx)
 	}
@@ -292,7 +300,7 @@ func (a *App) dial(c connection.Profile, password string) {
 	scr.keyboardCapture = a.keyboardCapture
 	scr.clipboard = c.Clip
 	scr.haptic = a.haptic
-	s := &sessionView{a: a, conn: c, password: password, screen: scr, cancel: cancel, connecting: true, started: time.Now(), rateAt: time.Now(), hideBar: true, barEdge: toolbarRight, showInfo: os.Getenv("MIRAGE_DIAGNOSTICS") == "1"}
+	s := &sessionView{a: a, conn: c, password: password, screen: scr, cancel: cancel, connecting: true, started: time.Now(), rateAt: time.Now(), hideBar: !a.desktop, barEdge: toolbarRight, showInfo: os.Getenv("MIRAGE_DIAGNOSTICS") == "1"}
 	s.screen.keyBarPinned = a.store.Preferences().KeyBarPinned
 	a.sess = s
 	s.ended = make(chan struct{})
@@ -450,6 +458,9 @@ func (a *App) fail(s *sessionView, err error) {
 // disconnect cancels a connection in progress or closes the session.
 func (a *App) disconnect() {
 	a.parked = nil
+	if a.lib != nil {
+		a.lib.sessionTarget = nil
+	}
 	defer a.updateKeepAlive()
 	s := a.sess
 	if s == nil {

@@ -14,6 +14,7 @@ import (
 	"github.com/dyike/keel/gio/unit"
 	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/el"
+	"github.com/dyike/keel/ui/kit"
 	"github.com/dyike/keel/ui/theme"
 )
 
@@ -21,12 +22,70 @@ import (
 // Controls keep their safe insets; the status/home-indicator regions use the
 // current page background instead of the window framework's default colour.
 func (a *App) WindowContent() core.Widget {
-	return &appWindow{
+	content := &appWindow{
 		app:               a,
 		content:           el.Root(a),
 		checkOnActivation: runtime.GOOS == "ios" || runtime.GOOS == "android",
 		onActivation:      a.activateSession,
 	}
+	if a.desktop && runtime.GOOS == "windows" {
+		a.titleNavigation = true
+		return el.Root(&desktopWindowFrame{content: content, title: kit.TitleBar("Mirage").Leading(&windowNavigation{app: a})})
+	}
+	return content
+}
+
+// Leading controls are outside kit.TitleBar's drag region.
+type windowNavigation struct{ app *App }
+
+func (v *windowNavigation) Render(cx *el.Context) el.Element {
+	a := v.app
+	row := el.Div().Row().Gap(4)
+	button := func(name, symbol string, on bool, click func()) el.Element {
+		b := control().Name(name).Selected(on).Size(el.Dp(32)).Rounded(6).Center().CursorPointer().
+			OnClick(click).Hover(func(style *el.Style) { style.Bg(theme.SubtleHover) }).
+			Child(icon(cx, symbol, 18, theme.Text))
+		if on {
+			b.Bg(theme.SubtleHover)
+		}
+		return b
+	}
+	if s := a.sess; s != nil {
+		label := "Hide connections"
+		if a.store.Preferences().SidebarCollapsed {
+			label = "Show connections"
+		}
+		row.Child(button(label, "sidebar", !a.store.Preferences().SidebarCollapsed, a.lib.toggleSessionSidebar))
+		label = "Collapse menu"
+		if s.hideBar {
+			label = "Expand menu"
+		}
+		if !s.connecting {
+			row.Child(button(label, "toolbar", !s.hideBar, s.toggleDesktopMenu))
+		}
+	} else if width, _ := cx.ViewportSize(); width >= 700 {
+		label := "Hide sidebar"
+		if a.store.Preferences().SidebarCollapsed {
+			label = "Show sidebar"
+		}
+		row.Child(button(label, "sidebar", !a.store.Preferences().SidebarCollapsed, a.lib.toggleSessionSidebar))
+	}
+	return row
+}
+
+// Keep native-window actions outside the session view and its overlay root.
+// The inner root receives only the space below the title bar, so dialogs and
+// remote keyboard/mouse capture cannot cover or intercept window controls.
+type desktopWindowFrame struct {
+	content core.Widget
+	title   *kit.TitleBarView
+}
+
+func (f *desktopWindowFrame) Render(cx *el.Context) el.Element {
+	return el.Div().Grow().Child(
+		el.Div().NoShrink().Child(f.title.Render(cx)),
+		el.Widget(f.content).Grow(),
+	)
 }
 
 type appWindow struct {
@@ -47,6 +106,12 @@ type appWindow struct {
 func (*appWindow) FillsWindow() bool { return true }
 
 func (w *appWindow) Layout(gtx core.C) core.D {
+	if w.app.desktop {
+		// Mobile backgrounds deliberately bleed beyond their safe area. On
+		// desktop that would paint over the enclosing window title controls.
+		area := clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops)
+		defer area.Pop()
+	}
 	// Routing can change while processing input inside el.Root. Record its
 	// drawing first so the backdrop uses the destination page in this frame.
 	w.app.viewPx, w.app.pxPerDp = gtx.Constraints.Max, gtx.Metric.PxPerDp

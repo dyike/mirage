@@ -24,6 +24,8 @@ type library struct {
 	menuFor string // connection whose card menu is open
 	// tunnelMenu shows the default WireGuard tunnel's quick switch.
 	tunnelMenu bool
+	// Selection is navigation state, separate from the active protocol view.
+	sessionTarget *connection.Profile
 }
 
 func (l *library) Render(cx *el.Context) el.Element {
@@ -177,7 +179,11 @@ func (l *library) main(cx *el.Context, conns []connection.Profile, width float32
 	actions.Child(newConnection)
 	header := el.Div().Name("Connection header").NoShrink().Pt(28).Px(padding).Pb(22).Gap(16).Bg(colGround)
 	if width >= 700 {
-		header.Child(el.Div().Row().Gap(12).Child(l.toggleSidebar(cx, width), el.Div().Grow(), actions))
+		row := el.Div().Row().Gap(12)
+		if !l.a.titleNavigation {
+			row.Child(l.toggleSidebar(cx, width))
+		}
+		header.Child(row.Child(el.Div().Grow(), actions))
 	}
 	titleSize := float32(28)
 	if width < 700 {

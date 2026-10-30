@@ -25,6 +25,12 @@ func sessionPanelSurface(name string) *el.DivEl {
 
 func (s *sessionView) toolPanel(cx *el.Context, name, title string) *el.DivEl {
 	width, _ := cx.ViewportSize()
+	if s.a.desktop {
+		// The desktop popup owns scrolling; do not nest the mobile 360 dp
+		// scroll area inside it or leave most of a tall window unused.
+		return el.Div().Name(name).W(el.Dp(min(384, width-16) - 26)).Gap(10).
+			Child(el.Text(title).TextSize(14).Bold())
+	}
 	return sessionPanelSurface(name).W(el.Dp(min(sessionPanelWidth, width-24))).
 		MaxH(el.Dp(s.panelHeight(cx))).ScrollY().P(12).Gap(10).
 		Child(el.Text(title).TextSize(14).Bold())

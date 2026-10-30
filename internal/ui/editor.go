@@ -112,10 +112,15 @@ func (e *editor) Render(cx *el.Context) el.Element {
 	if e.err != "" {
 		body.Child(el.Text(e.err).TextSize(14).TextColor(theme.RGB(0xB3261E)))
 	}
+	connectAfterSave := e.a.sess == nil
+	saveLabel := "Save & Connect"
+	if !connectAfterSave {
+		saveLabel = "Save connection"
+	}
 	footer := el.Div().NoShrink().Px(24).Pt(14).Pb(18).Border(0, colLine).Child(
 		el.Div().ID("ed-connect").H(el.Dp(50)).Rounded(12).Bg(colAccent).TextColor(colSurface).Center().
-			CursorPointer().Name("Save & Connect").FocusStyle(noFocusOutline).OnClick(func() { e.save(true) }).
-			Child(el.Text("Save & Connect").TextSize(16).Medium()),
+			CursorPointer().Name(saveLabel).FocusStyle(noFocusOutline).OnClick(func() { e.save(connectAfterSave) }).
+			Child(el.Text(saveLabel).TextSize(16).Medium()),
 	)
 	w, h, radius := min(580, width-32), min(760, height-32), float32(16)
 	if width < 600 {

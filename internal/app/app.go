@@ -72,11 +72,14 @@ func Run() {
 	a := ui.New(options, store.Open(), credentials.New())
 	a.Start()
 	window.Open(window.Options{
-		Title:   "Mirage",
-		Width:   1280,
-		Height:  840,
-		Content: a.WindowContent(),
-		OnClose: a.Close,
+		// Windows uses an explicit Keel title bar; its controls stay visible
+		// above the full-window remote desktop and all local overlays.
+		Frameless: runtime.GOOS == "windows",
+		Title:     "Mirage",
+		Width:     1280,
+		Height:    840,
+		Content:   a.WindowContent(),
+		OnClose:   a.Close,
 	})
 	if *rdpCheckUI {
 		core.Update(func() {

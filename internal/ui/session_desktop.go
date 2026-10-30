@@ -1,0 +1,145 @@
+package ui
+
+import (
+	"fmt"
+	"time"
+
+	"github.com/dyike/keel/ui/el"
+	"github.com/dyike/mirage/internal/connection"
+	"github.com/dyike/mirage/internal/rfb"
+)
+
+// Only the persistent toolbar and key row reserve canvas space. Transient tools
+// overlay the picture without changing its transform or requesting an RDP resize.
+func (s *sessionView) desktopSession(cx *el.Context) el.Element {
+	width, height := cx.ViewportSize()
+	root := el.Div().Grow().Bg(black).TextColor(colOnChrome)
+	header := el.Div().Name("Desktop toolbar").Row().H(el.Dp(44)).NoShrink().Px(8).Gap(6).Bg(colChrome)
+	if !s.a.titleNavigation {
+		header.Child(s.a.lib.sessionSidebarToggle(cx))
+		label := "Collapse menu"
+		if s.hideBar {
+			label = "Expand menu"
+		}
+		header.Child(s.tool(cx, "desktop-menu", label, "toolbar", !s.hideBar, s.toggleDesktopMenu))
+	}
+	if width >= 760 || s.hideBar {
+		header.Child(el.Div().Grow().Child(el.Text(s.conn.Title()).TextSize(13).Medium()))
+	}
+	if !s.hideBar {
+		actions := el.Div().Row().Gap(4)
+		actions.Child(
+			s.desktopAction(cx, "tb-display", "Display", "monitor", s.panel == "display", func() { s.toggle("display") }),
+			s.desktopAction(cx, "tb-zoom", "Zoom", "zoom", s.panel == "zoom", func() { s.toggle("zoom") }),
+			s.desktopAction(cx, "desktop-keys", "Special keys", "keyboard", s.desktopKeys, func() { s.desktopKeys = !s.desktopKeys }),
+			s.desktopAction(cx, "tb-input", "Input", "trackpad", s.panel == "input", func() { s.toggle("input") }),
+			s.tool(cx, "tb-refresh", "Refresh screen", "refresh", false, s.refresh),
+			s.informationButton(cx),
+			s.tool(cx, "desktop-help", "Desktop controls", "help", s.showHelp, func() {
+				s.showHelp, s.showInfo, s.panel = !s.showHelp, false, ""
+			}),
+		)
+		header.Child(el.Div().Grow().ScrollX().Child(actions))
+	}
+	// Disconnect remains reachable when the menu is collapsed or narrow.
+	header.Child(s.tool(cx, "tb-close", "Disconnect", "disconnect", false, s.a.disconnect))
+	root.Child(header)
+	if s.desktopKeys && !s.hideBar {
+		root.Child(s.desktopKeyRow(cx))
+	}
+	body := el.Div().Row().Items(el.Stretch).Grow()
+	body.Child(el.Div().Name("Remote desktop canvas").Grow().Child(el.Widget(s.screen).Grow()))
+	root.Child(body)
+	var panel el.Element
+	switch s.panel {
+	case "display":
+		panel = s.displayPanel(cx)
+	case "zoom":
+		panel = s.zoomPanel(cx)
+	case "input":
+		panel = s.inputPanel(cx)
+	}
+	if s.showInfo && s.client != nil {
+		s.sampleConnectionStats(cx.Now())
+		cx.Poll(&s.infoStats, time.Second, func() bool { return s.sampleConnectionStats(time.Now()) })
+		info := el.Div().Gap(8).Child(el.Div().Row().Child(
+			el.Text("Connection info").TextSize(14).Bold().Grow(),
+			s.copyButton(cx, "desktop-copy-info", "Copy connection information", s.connectionInfoText),
+		))
+		for _, field := range s.connectionInfoFields(s.infoStats) {
+			info.Child(el.Div().Gap(2).Child(el.Text(field.label).TextSize(11).TextColor(colChromeDim), el.Text(field.value).TextSize(12)))
+		}
+		panel = info
+	}
+	if s.showHelp {
+		panel = el.Div().Gap(12).Child(
+			el.Text("Desktop controls").TextSize(14).Bold(),
+			el.Text("Use your mouse and physical keyboard directly in the remote desktop. Click the picture to return keyboard focus.").TextSize(12),
+			el.Text("Special keys provides shortcuts and F1–F12. Display, Zoom and Input float over the picture without resizing it.").TextSize(12),
+			el.Text("Collapse menu hides the tools and special keys. Expand menu restores them. Disconnect ends only this connection.").TextSize(12),
+		)
+	}
+	if panel != nil {
+		top := float32(52)
+		if s.desktopKeys && !s.hideBar {
+			top += 44
+		}
+		pane := sessionPanelSurface("Desktop tools popup").Absolute().Right(8).Top(top).
+			W(el.Dp(min(384, width-16))).MaxH(el.Dp(max(0, height-top-8))).P(12).Gap(8)
+		pane.Child(el.Div().Row().NoShrink().H(el.Dp(36)).Child(el.Text("Session tools").TextSize(12).Grow(), s.tool(cx, "desktop-panel-close", "Close session tools", "close", false, func() {
+			s.panel, s.showInfo, s.showHelp = "", false, false
+		})))
+		pane.Child(el.Div().Name("Desktop tools content").MaxH(el.Dp(max(0, height-top-78))).ScrollY().Child(panel))
+		root.Child(pane)
+	}
+	if s.notice != "" {
+		root.Child(el.Div().Name("Session message").Row().NoShrink().Bg(colChrome).Px(12).Gap(8).Child(
+			el.Div().Grow().MaxH(el.Dp(64)).ScrollY().Child(el.Text(s.notice).TextSize(12)),
+			s.tool(cx, "desktop-dismiss", "Dismiss session message", "close", false, func() { s.notice = "" }),
+		))
+	}
+	return root
+}
+
+func (s *sessionView) toggleDesktopMenu() {
+	s.hideBar = !s.hideBar
+	s.panel, s.showInfo, s.showHelp = "", false, false
+}
+
+func (s *sessionView) desktopAction(cx *el.Context, id, label, ic string, selected bool, fn func()) el.Element {
+	b := control().ID(id).Name(label).Selected(selected).NoShrink().H(el.Dp(36)).Px(10).Rounded(7).Row().Gap(6).CursorPointer().OnClick(fn).
+		Child(el.Text(label).TextSize(12))
+	if ic != "" {
+		b.Child(icon(cx, ic, 16, colOnChrome))
+	}
+	if selected {
+		b.Bg(colChromeHi)
+	}
+	return b
+}
+
+func (s *sessionView) desktopKeyRow(cx *el.Context) el.Element {
+	keys := el.Div().Row().Gap(4)
+	shortcut := func(id, label string, fn func()) {
+		keys.Child(s.desktopAction(cx, id, label, "", false, func() {
+			s.screen.releaseLatched()
+			fn()
+			s.screen.focusKeyboard()
+		}))
+	}
+	shortcut("desktop-escape", "Esc", func() { s.screen.tap(rfb.XKEscape) })
+	if s.conn.Proto == connection.ProtocolMac {
+		shortcut("desktop-cmd-tab", "Cmd+Tab", func() { s.screen.shortcut(rfb.XKSuperL, rfb.XKTab) })
+		shortcut("desktop-cmd-space", "Cmd+Space", func() { s.screen.shortcut(rfb.XKSuperL, ' ') })
+	} else {
+		shortcut("desktop-alt-tab", "Alt+Tab", func() { s.screen.shortcut(rfb.XKAltL, rfb.XKTab) })
+		shortcut("desktop-ctrl-alt-del", "Ctrl+Alt+Del", func() { s.screen.chord(rfb.XKControlL, rfb.XKAltL, rfb.XKDelete) })
+	}
+	for i := range 12 {
+		shortcut(fmt.Sprintf("desktop-f%d", i+1), fmt.Sprintf("F%d", i+1), func() { s.screen.tap(rfb.XKF1 + uint32(i)) })
+	}
+	return el.Div().Name("Desktop special keys").Row().NoShrink().H(el.Dp(44)).Px(8).Bg(colChrome).Child(
+		el.Div().Grow().ScrollX().Child(keys),
+		s.tool(cx, "desktop-keys-close", "Hide special keys", "close", false, func() { s.desktopKeys = false }),
+	)
+}

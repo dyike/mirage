@@ -74,6 +74,7 @@ type sessionView struct {
 	copyRevision   uint64
 	introDismissed bool
 	showHelp       bool
+	desktopKeys    bool
 	// The RDP desktop follows the view; resizes settle before one is sent.
 	resizeTimer *time.Timer
 	resizeTo    image.Point
@@ -100,7 +101,9 @@ func (s *sessionView) resizeRemote() {
 }
 
 func (s *sessionView) Render(cx *el.Context) el.Element {
-	s.updateChromeLayout(cx)
+	if !s.a.desktop {
+		s.updateChromeLayout(cx)
+	}
 	s.screen.keyboardInset = 0
 	s.screen.keyboardTopInset = 0
 	bar := s.toolbarGeometry(cx)
@@ -113,6 +116,9 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 	}
 	root := el.Div().Grow().Bg(color.NRGBA{A: 255}).TextColor(colOnChrome)
 	if s.connecting {
+		if s.a.desktop && !s.a.titleNavigation {
+			root.Child(el.Div().Absolute().Top(4).Left(8).Child(s.a.lib.sessionSidebarToggle(cx)))
+		}
 		label := "Connecting to " + s.conn.Title() + "…"
 		if s.reconnect > 0 {
 			label = "Reconnecting to " + s.conn.Title() + "…"
@@ -137,6 +143,10 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 		})
 	} else {
 		s.clipboardFocused = false
+	}
+	if s.a.desktop {
+		s.screen.keyboardInset, s.screen.keyboardTopInset = 0, 0
+		return s.desktopSession(cx)
 	}
 	root.Child(el.Widget(s.screen).Grow())
 	if b := s.selectionBubble(cx); b != nil {

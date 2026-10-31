@@ -30,6 +30,10 @@ type appHarness struct {
 }
 
 func (harness *appHarness) frame() {
+	harness.frameAt(time.Now())
+}
+
+func (harness *appHarness) frameAt(now time.Time) {
 	size := harness.size
 	if size == (image.Point{}) {
 		size = image.Pt(1194, 834)
@@ -40,7 +44,7 @@ func (harness *appHarness) frame() {
 	}
 	for range 3 {
 		harness.ops.Reset()
-		harness.root.Layout(layout.Context{Ops: &harness.ops, Source: harness.router.Source(), Now: time.Now(), Constraints: layout.Exact(size), Metric: metric})
+		harness.root.Layout(layout.Context{Ops: &harness.ops, Source: harness.router.Source(), Now: now, Constraints: layout.Exact(size), Metric: metric})
 		harness.router.Frame(&harness.ops)
 		if harness.afterFrame != nil {
 			harness.afterFrame()
@@ -78,6 +82,14 @@ func (harness *appHarness) click(t *testing.T, name string, class semantic.Class
 	position := f32.Pt(float32(bounds.Min.X+bounds.Dx()/2), float32(bounds.Min.Y+bounds.Dy()/2))
 	harness.router.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: position}, pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: position}, pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: position})
 	harness.frame()
+	harness.settleSidebar(name)
+}
+
+func (harness *appHarness) settleSidebar(name string) {
+	switch name {
+	case "Hide sidebar", "Show sidebar", "Hide connections", "Show connections":
+		harness.frameAt(time.Now().Add(sidebarMotionDuration + time.Millisecond))
+	}
 }
 
 func (harness *appHarness) typeIn(t *testing.T, name, text string) {

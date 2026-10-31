@@ -244,15 +244,20 @@ func (a *App) Render(cx *el.Context) el.Element {
 	var root el.Element
 	if a.sess != nil {
 		root = a.sess.Render(cx)
-		if a.desktop && !a.lib.sidebarCollapsed() {
-			root = el.Div().Grow().Child(root, a.lib.sessionSidebar(cx))
+		if a.desktop {
+			width, _ := cx.ViewportSize()
+			if extent := a.lib.sessionSidebarExtent(cx, width); extent > 0 {
+				panelWidth := min(sessionSidebarWidth, width)
+				root = el.Div().Grow().Child(root, sidebarViewport(extent).Absolute().Left(0).Top(0).Bottom(0).
+					Child(a.lib.sessionSidebar(cx).Translate(extent-panelWidth, 0)))
+			}
 		}
 	} else {
 		root = a.lib.Render(cx)
 	}
 	if a.titleNavigation && runtime.GOOS == "darwin" {
 		width, _ := cx.ViewportSize()
-		if sidebar, line := macSidebarChrome(a, width); sidebar > 0 {
+		if sidebar, line := macSidebarChrome(cx, a, width); sidebar > 0 {
 			// Keep the content divider inside this root so its modal overlays
 			// cover and dim it along with the rest of the page.
 			root = el.Div().Grow().Child(root,

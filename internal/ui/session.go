@@ -10,6 +10,7 @@ import (
 	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/keel/ui/kit"
+	"github.com/dyike/keel/ui/motion"
 	"github.com/dyike/keel/ui/theme"
 
 	"github.com/dyike/mirage/internal/connection"
@@ -59,6 +60,7 @@ type sessionView struct {
 	scaleRemote      func(float64) error // tests; nil sends to the client
 	hideBar          bool
 	sidebarCollapsed bool
+	sidebarMotion    motion.Value
 	autoHideBar      bool
 	chromeSpace      f32.Point
 	barPosition      f32.Point // horizontal centre and top edge, in dp

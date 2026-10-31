@@ -56,7 +56,7 @@ func (l *library) toggleSessionSidebar() {
 	}
 }
 
-func (l *library) sessionSidebar(cx *el.Context) el.Element {
+func (l *library) sessionSidebar(cx *el.Context) *el.DivEl {
 	width, height := cx.ViewportSize()
 	active := l.a.sess
 	top := float32(44)

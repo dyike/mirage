@@ -31,7 +31,10 @@ func (a *App) WindowContent() core.Widget {
 	}
 	if a.desktop && (runtime.GOOS == "windows" || runtime.GOOS == "darwin") {
 		a.titleNavigation = true
-		frame := &desktopWindowFrame{content: content, title: kit.TitleBar("").Leading(&windowNavigation{app: a}).Trailing(&windowSessionTools{app: a})}
+		frame := &desktopWindowFrame{content: content}
+		frame.title = kit.TitleBar("").
+			Leading(&titlebarControlRegion{view: &windowNavigation{app: a}, area: &frame.navigationArea}).
+			Trailing(&titlebarControlRegion{view: &windowSessionTools{app: a}, area: &frame.toolsArea})
 		frame.root = el.Root(frame)
 		return frame
 	}
@@ -49,8 +52,8 @@ func (v *windowNavigation) Render(cx *el.Context) el.Element {
 		row.Child(el.Div().Name("Mirage brand").Px(8).Center().Child(el.Text("Mirage").Bold().TextColor(ink)))
 	}
 	button := func(name, symbol string, on bool, click func()) el.Element {
-		b := control().Name(name).Selected(on).Size(el.Dp(32)).Rounded(6).Center().CursorPointer().
-			OnClick(click).Hover(func(style *el.Style) { style.Bg(hover) }).
+		b := control().ID("window-sidebar-toggle").Name(name).Selected(on).Size(el.Dp(32)).NoShrink().Rounded(6).Center().CursorPointer().
+			OnClick(click).OnDoubleClick(func() {}).Hover(func(style *el.Style) { style.Bg(hover) }).
 			Child(icon(cx, symbol, 18, ink))
 		if on {
 			b.Bg(hover)
@@ -77,11 +80,29 @@ func (v *windowNavigation) Render(cx *el.Context) el.Element {
 // The inner root receives only the space below the title bar, so dialogs and
 // remote keyboard/mouse capture cannot cover or intercept window controls.
 type desktopWindowFrame struct {
-	content    core.Widget
-	title      *kit.TitleBarView
-	root       core.Widget
-	dragArea   [4]float32
-	centerArea image.Rectangle
+	content                   core.Widget
+	title                     *kit.TitleBarView
+	root                      core.Widget
+	dragArea                  [4]float32
+	centerArea                image.Rectangle
+	navigationArea, toolsArea image.Rectangle
+}
+
+// Measure the actual control boxes every frame, including during sidebar
+// animation, before publishing the native titlebar double-click region.
+type titlebarControlRegion struct {
+	view el.View
+	area *image.Rectangle
+}
+
+func (v *titlebarControlRegion) Render(cx *el.Context) el.Element {
+	return el.Div().Row().NoShrink().Child(v.view.Render(cx)).Decorate(func(gtx core.C, draw func()) {
+		if gtx.Enabled() {
+			origin, visible := cx.PaintGeometry()
+			*v.area = image.Rectangle{Min: origin, Max: origin.Add(gtx.Constraints.Max)}.Intersect(visible)
+		}
+		draw()
+	})
 }
 
 func (*desktopWindowFrame) FillsWindow() bool { return true }
@@ -93,17 +114,39 @@ type titleAreaWindow struct {
 
 func (w titleAreaWindow) TitleBarArea(x, y, width, height float32) {
 	*w.area = [4]float32{x, y, width, height}
-	w.WindowControls.TitleBarArea(x, y, width, height)
 }
 
 func (f *desktopWindowFrame) Layout(gtx core.C) core.D {
 	f.dragArea = [4]float32{}
 	f.centerArea = image.Rectangle{}
-	if window := core.CurrentWindow(); window != nil {
+	f.navigationArea, f.toolsArea = image.Rectangle{}, image.Rectangle{}
+	window := core.CurrentWindow()
+	if window != nil {
 		restore := core.SetCurrentWindow(titleAreaWindow{WindowControls: window, area: &f.dragArea})
 		defer restore()
 	}
 	dims := f.root.Layout(gtx)
+	if gtx.Enabled() {
+		scale := gtx.Metric.PxPerDp
+		if scale <= 0 {
+			scale = 1
+		}
+		// The platform's double-click monitor does not consult Gio's button
+		// hit testing. Explicitly exclude both control groups in its rectangle.
+		left, right := f.dragArea[0], f.dragArea[0]+f.dragArea[2]
+		if !f.navigationArea.Empty() {
+			left = max(left, float32(f.navigationArea.Max.X)/scale)
+		}
+		if !f.toolsArea.Empty() {
+			right = min(right, float32(f.toolsArea.Min.X)/scale)
+		}
+		f.dragArea[0], f.dragArea[2] = left, max(0, right-left)
+	}
+	if window != nil {
+		a := f.dragArea
+		window.TitleBarArea(a[0], a[1], a[2], a[3])
+		syncNativeTitlebarControls(window, f.navigationArea, f.toolsArea, gtx.Metric.PxPerDp)
+	}
 	if content, ok := f.content.(*appWindow); ok {
 		content.syncDesktopCapture(gtx)
 	}
@@ -172,15 +215,11 @@ func windowControlColors(a *App) (ink, hover color.NRGBA) {
 	return theme.Text, theme.SubtleHover
 }
 
-func macSidebarChrome(a *App, width float32) (float32, color.NRGBA) {
+func macSidebarChrome(cx *el.Context, a *App, width float32) (float32, color.NRGBA) {
 	if a.sess != nil {
-		if !a.lib.sidebarCollapsed() {
-			return min(sessionSidebarWidth, width), colChromeKey
-		}
-	} else if a.lib.sidebarVisible(width) {
-		return sidebarWidth, colLine
+		return a.lib.sessionSidebarExtent(cx, width), colChromeKey
 	}
-	return 0, color.NRGBA{}
+	return a.lib.homeSidebarExtent(cx, width), colLine
 }
 
 // AppKit owns the traffic lights. Only reserve their space here; drawing a
@@ -192,7 +231,7 @@ func (f *desktopWindowFrame) macTitlebar(cx *el.Context, a *App) *el.DivEl {
 		bg = colChrome
 	}
 	bar := el.Div().Name("macOS titlebar").NoShrink().H(el.Dp(39)).Bg(bg)
-	if sidebar, line := macSidebarChrome(a, width); sidebar > 0 {
+	if sidebar, line := macSidebarChrome(cx, a, width); sidebar > 0 {
 		sidebarBg := colSidebar
 		if a.sess != nil {
 			sidebarBg = colChrome
@@ -200,7 +239,7 @@ func (f *desktopWindowFrame) macTitlebar(cx *el.Context, a *App) *el.DivEl {
 		bar.Child(el.Div().Absolute().Left(0).Top(0).W(el.Dp(sidebar)).H(el.Dp(39)).Bg(sidebarBg))
 		bar.Child(el.Div().Name("Titlebar sidebar divider").Absolute().Left(sidebar - 1).Top(0).Bottom(0).W(el.Dp(1)).Bg(line))
 	}
-	navigation := (&windowNavigation{app: a}).Render(cx)
+	navigation := (&titlebarControlRegion{view: &windowNavigation{app: a}, area: &f.navigationArea}).Render(cx)
 	drag := el.Div().Grow().W(el.Dp(0)).H(el.Dp(39)).Decorate(func(gtx core.C, draw func()) {
 		if gtx.Enabled() {
 			origin, visible := cx.PaintGeometry()
@@ -213,7 +252,7 @@ func (f *desktopWindowFrame) macTitlebar(cx *el.Context, a *App) *el.DivEl {
 		draw()
 	})
 	bar.Child(el.Div().Row().Items(el.Center).H(el.Dp(39)).Pl(86).Pr(12).Gap(8).Child(
-		navigation, drag, (&windowSessionTools{app: a}).Render(cx),
+		navigation, drag, (&titlebarControlRegion{view: &windowSessionTools{app: a}, area: &f.toolsArea}).Render(cx),
 	))
 	return bar
 }
@@ -279,13 +318,13 @@ func (w *appWindow) Layout(gtx core.C) core.D {
 		}
 	}
 	paint.Fill(gtx.Ops, bg)
-	if !dark && w.app.lib.sidebarVisible(width) {
+	if sidebar := w.app.lib.sidebarMotion.Get(); !dark && sidebar > 0 {
 		// The drawing origin is already shifted into the safe area. Extend
 		// this background strip beyond it on the left, top and bottom; the
 		// framebuffer clips it to the physical screen. Its right edge uses
 		// exactly the same width/rounding as the sidebar's actual layout.
 		const extent = 1 << 20
-		strip := clip.Rect(image.Rect(-extent, -extent, gtx.Dp(unit.Dp(sidebarWidth)), extent)).Push(gtx.Ops)
+		strip := clip.Rect(image.Rect(-extent, -extent, gtx.Dp(unit.Dp(sidebar)), extent)).Push(gtx.Ops)
 		paint.Fill(gtx.Ops, colSidebar)
 		strip.Pop()
 	}

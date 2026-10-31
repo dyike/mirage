@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/dyike/keel/gio/f32"
 	"github.com/dyike/keel/gio/io/semantic"
@@ -192,5 +193,38 @@ func TestMacSidebarDividerStaysBehindSettings(t *testing.T) {
 		if got := color.NRGBAModel.Convert(pixels.At(at.X, at.Y)); got != colGround {
 			t.Fatalf("remote=%v: sidebar divider painted over settings at %v: got=%v want=%v", remote, at, got, colGround)
 		}
+	}
+}
+
+func TestMacSidebarMotionKeepsTitlebarAndModalAligned(t *testing.T) {
+	a := testApp(t)
+	a.desktop = true
+	h := &appHarness{root: a.WindowContent(), size: image.Pt(834, 834)}
+	now := time.Unix(1000, 0)
+	h.frameAt(now)
+	a.lib.toggleSessionSidebar()
+	h.frameAt(now)
+	h.frameAt(now.Add(50 * time.Millisecond))
+	content := h.control(t, "Sidebar divider", semantic.Unknown)
+	title := h.control(t, "Titlebar sidebar divider", semantic.Unknown)
+	reveal := h.control(t, "Sidebar reveal", semantic.Unknown)
+	if content.Min.X != title.Min.X || content.Max.X != reveal.Max.X || content.Min.X <= 0 || content.Max.X >= sidebarWidth {
+		t.Fatalf("titlebar and body separated during motion: title=%v content=%v reveal=%v", title, content, reveal)
+	}
+	a.openSettings()
+	h.frameAt(now.Add(50 * time.Millisecond))
+	page := h.control(t, "Settings page", semantic.Unknown)
+	at := image.Pt(content.Min.X, page.Min.Y+12)
+	if !at.In(page) {
+		t.Fatalf("settings does not cover the moving divider: %v %v", page, at)
+	}
+	pixels := snapshotHarness(t, h)
+	if got := color.NRGBAModel.Convert(pixels.At(at.X, at.Y)); got != colGround {
+		t.Fatalf("animated divider painted above modal: got=%v want=%v", got, colGround)
+	}
+	a.closeSettings()
+	h.frameAt(now.Add(210 * time.Millisecond))
+	if hasSessionControl(h, "Sidebar divider") || hasSessionControl(h, "Titlebar sidebar divider") {
+		t.Fatal("completed animation left a divider behind")
 	}
 }

@@ -69,6 +69,7 @@ func tapToolbarControl(t *testing.T, h *appHarness, name string) {
 		pointer.Event{Kind: pointer.Release, Source: pointer.Touch, PointerID: 1, Position: at, Time: time.Second + 20*time.Millisecond},
 	)
 	h.frame()
+	h.settleSidebar(name)
 }
 
 func hasSessionControl(h *appHarness, name string) bool {

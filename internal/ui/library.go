@@ -8,6 +8,7 @@ import (
 
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/keel/ui/kit"
+	"github.com/dyike/keel/ui/motion"
 	"github.com/dyike/keel/ui/theme"
 
 	"github.com/dyike/mirage"
@@ -24,6 +25,7 @@ type library struct {
 	query                string
 	menuFor              string // connection whose card menu is open
 	homeSidebarCollapsed bool
+	sidebarMotion        motion.Value
 	// tunnelMenu shows the default WireGuard tunnel's quick switch.
 	tunnelMenu bool
 	// Selection is navigation state, separate from the active protocol view.
@@ -34,10 +36,16 @@ func (l *library) Render(cx *el.Context) el.Element {
 	w, _ := cx.ViewportSize()
 	conns := l.a.store.List()
 	root := el.Div().Row().Items(el.Stretch).Grow().Bg(colGround).TextColor(colInk)
-	if l.sidebarVisible(w) {
-		root.Child(l.sidebar(cx, conns))
+	extent := l.homeSidebarExtent(cx, w)
+	if extent > 0 {
+		if l.a.desktop {
+			root.Child(sidebarViewport(extent).Child(l.sidebar(cx, conns).
+				Absolute().Left(extent - sidebarWidth).Top(0).Bottom(0)))
+		} else {
+			root.Child(l.sidebar(cx, conns))
+		}
 	}
-	return root.Child(l.main(cx, conns, w))
+	return root.Child(l.main(cx, conns, w, extent))
 }
 
 func (l *library) sidebarVisible(width float32) bool {
@@ -70,7 +78,7 @@ func (l *library) search(cx *el.Context) el.Element {
 	)
 }
 
-func (l *library) sidebar(cx *el.Context, conns []connection.Profile) el.Element {
+func (l *library) sidebar(cx *el.Context, conns []connection.Profile) *el.DivEl {
 	nav := el.Div().W(el.Dp(sidebarWidth)).NoShrink().Bg(colSidebar).Border(0, colLine).
 		Pt(28).Pb(20).Px(16).Gap(22)
 	nav.Child(
@@ -149,7 +157,7 @@ func (l *library) visible(conns []connection.Profile) []connection.Profile {
 	return out
 }
 
-func (l *library) main(cx *el.Context, conns []connection.Profile, width float32) el.Element {
+func (l *library) main(cx *el.Context, conns []connection.Profile, width, sidebarExtent float32) el.Element {
 	title := "All Connections"
 	switch {
 	case l.section == "recent":
@@ -243,10 +251,7 @@ func (l *library) main(cx *el.Context, conns []connection.Profile, width float32
 		body.Child(list)
 		return page
 	}
-	available := width - 2*padding
-	if l.sidebarVisible(width) {
-		available -= sidebarWidth
-	}
+	available := width - 2*padding - sidebarExtent
 	cols := max(1, int((available+18)/258))
 	grid := el.Div().Grid(cols).Gap(18).MaxW(el.Dp(float32(cols*360 + (cols-1)*18)))
 	for _, c := range shown {

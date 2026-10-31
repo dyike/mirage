@@ -13,13 +13,32 @@ import (
 // future terminal view can use the same saved-profile list and selection state.
 func (l *library) sessionSidebarToggle(cx *el.Context) el.Element {
 	label := "Hide connections"
-	if l.a.store.Preferences().SidebarCollapsed {
+	if l.sidebarCollapsed() {
 		label = "Show connections"
 	}
-	return l.a.sess.tool(cx, "session-connections-toggle", label, "sidebar", !l.a.store.Preferences().SidebarCollapsed, l.toggleSessionSidebar)
+	return l.a.sess.tool(cx, "session-connections-toggle", label, "sidebar", !l.sidebarCollapsed(), l.toggleSessionSidebar)
+}
+
+func (l *library) sidebarCollapsed() bool {
+	if l.a.titleNavigation {
+		if s := l.a.sess; s != nil {
+			return s.sidebarCollapsed
+		}
+		return l.homeSidebarCollapsed
+	}
+	return l.a.store.Preferences().SidebarCollapsed
 }
 
 func (l *library) toggleSessionSidebar() {
+	if l.a.titleNavigation {
+		if s := l.a.sess; s != nil {
+			s.sidebarCollapsed = !s.sidebarCollapsed
+		} else {
+			l.homeSidebarCollapsed = !l.homeSidebarCollapsed
+		}
+		l.sessionTarget = nil
+		return
+	}
 	prefs := l.a.store.Preferences()
 	prefs.SidebarCollapsed = !prefs.SidebarCollapsed
 	if err := l.a.store.SetPreferences(prefs); err != nil {
@@ -39,6 +58,9 @@ func (l *library) sessionSidebar(cx *el.Context) el.Element {
 	width, height := cx.ViewportSize()
 	active := l.a.sess
 	top := float32(44)
+	if l.a.titleNavigation {
+		top = 0
+	}
 	if active.desktopKeys && !active.hideBar && !active.connecting {
 		top += 44
 	}

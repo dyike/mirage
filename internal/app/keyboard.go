@@ -6,6 +6,7 @@ type keyboardCapture struct {
 	mu     sync.Mutex
 	active bool
 	update func(bool)
+	start  func(func(uint32, bool))
 }
 
 func (capture *keyboardCapture) setActive(active bool) {

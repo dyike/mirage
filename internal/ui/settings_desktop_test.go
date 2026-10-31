@@ -47,7 +47,7 @@ func TestRemoteSettingsShortcutStaysLocal(t *testing.T) {
 	}
 	h.click(t, "Close settings", semantic.Button)
 	h.frame()
-	if !h.router.Source().Focused(s.screen) {
-		t.Fatal("closing settings did not restore remote keyboard focus")
+	if h.router.Source().Focused(s.screen) {
+		t.Fatal("closing local settings stole keyboard focus for the remote canvas")
 	}
 }

@@ -244,7 +244,7 @@ func (a *App) Render(cx *el.Context) el.Element {
 	var root el.Element
 	if a.sess != nil {
 		root = a.sess.Render(cx)
-		if a.desktop && !a.store.Preferences().SidebarCollapsed {
+		if a.desktop && !a.lib.sidebarCollapsed() {
 			root = el.Div().Grow().Child(root, a.lib.sessionSidebar(cx))
 		}
 	} else {
@@ -308,6 +308,9 @@ func (a *App) dial(c connection.Profile, password string) {
 	scr.clipboard = c.Clip
 	scr.haptic = a.haptic
 	s := &sessionView{a: a, conn: c, password: password, screen: scr, cancel: cancel, connecting: true, started: time.Now(), rateAt: time.Now(), hideBar: !a.desktop, barEdge: toolbarRight, showInfo: os.Getenv("MIRAGE_DIAGNOSTICS") == "1"}
+	if runtime.GOOS == "windows" && a.desktop {
+		s.hideBar, s.sidebarCollapsed = true, true
+	}
 	s.screen.keyBarPinned = a.store.Preferences().KeyBarPinned
 	a.sess = s
 	s.ended = make(chan struct{})

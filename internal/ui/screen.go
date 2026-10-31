@@ -107,19 +107,23 @@ type screen struct {
 	touchPointer bool // the visible pointer is controlled by a touch gesture
 
 	// Touch input and the on-screen keyboard (touch.go).
-	mode            pointerMode
-	touch           touchState
-	glide           momentum // two-finger flick still scrolling
-	localMomentum   bool     // RDP: the remote has no momentum of its own
-	keyboard        bool     // the on-screen keyboard should be up
-	keyBarPinned    bool     // keep extension keys visible without the system keyboard
-	kbdPending      bool     // keyboard state changed; applied in Layout
-	refocusing      bool
-	textEvents      bool
-	textInput       *remoteTextInput // Android's editable InputConnection state
-	focused         bool
-	keyboardCapture func(bool)
-	latch           map[uint32]bool
+	mode             pointerMode
+	touch            touchState
+	glide            momentum // two-finger flick still scrolling
+	localMomentum    bool     // RDP: the remote has no momentum of its own
+	keyboard         bool     // the on-screen keyboard should be up
+	keyBarPinned     bool     // keep extension keys visible without the system keyboard
+	kbdPending       bool     // keyboard state changed; applied in Layout
+	refocusing       bool
+	textEvents       bool
+	windowsText      bool             // Windows IMEs can commit text without a raw key-down.
+	textInput        *remoteTextInput // Editable document for Android and Windows IME commits.
+	focused          bool
+	desktopFocusOnly bool // Desktop capture requires an actual click/focus on the canvas.
+	canvasPressed    bool
+	keyboardCapture  func(bool)
+	nativeKeys       map[uint32]bool
+	latch            map[uint32]bool
 
 	// Keep the desktop at its original scale while the software keyboard or
 	// extra key rows cover it; local panning reveals obscured content.
@@ -158,7 +162,8 @@ type presentationTarget interface {
 func newScreen() *screen {
 	mobile := runtime.GOOS == "ios" || runtime.GOOS == "android"
 	s := &screen{clipboard: true, textEvents: mobile, touchPointer: mobile, keyboardPanning: true, viewMode: displayFit}
-	if runtime.GOOS == "android" {
+	s.windowsText = runtime.GOOS == "windows"
+	if runtime.GOOS == "android" || s.windowsText {
 		s.textInput = &remoteTextInput{}
 	}
 	s.surfOp = paint.NewSurfaceOp(&s.surf)
@@ -394,7 +399,7 @@ func (s *screen) Layout(gtx core.C) core.D {
 	s.glideTick(gtx)
 	s.selectionTick(gtx)
 	s.applyKeyboard(gtx)
-	if s.keyboardCapture != nil && gtx.Source.Enabled() {
+	if s.keyboardCapture != nil && gtx.Source.Enabled() && !s.desktopFocusOnly {
 		// Desktop capture constrains the local input method; on iPad it also
 		// tells the UIKit hardware-key bridge when the remote surface owns
 		// keyboard focus. Other mobile platforms provide a no-op capture.
@@ -726,6 +731,7 @@ func (s *screen) pointer(gtx core.C, ev pointer.Event) {
 	case pointer.Enter:
 		return
 	case pointer.Press:
+		s.canvasPressed = true
 		// Clicking back into the window is when a viewer usually brings
 		// text copied elsewhere, so offer the local clipboard then.
 		s.resetTextInput()
@@ -812,6 +818,9 @@ func (s *screen) wheel(gtx core.C, d f32.Point, pos image.Point) {
 }
 
 func (s *screen) key(ev key.Event) {
+	if s.windowsText && s.windowsTextKey(ev) {
+		return
+	}
 	s.dismissSelection() // typing changes or replaces the selection
 	down := ev.State == key.Press
 	if down && ev.Name != key.NameShift && ev.Name != key.NameCtrl && ev.Name != key.NameAlt && ev.Name != key.NameSuper && ev.Name != key.NameCommand {
@@ -826,6 +835,10 @@ func (s *screen) key(ev key.Event) {
 // releaseAll lifts every key we pressed, so losing focus mid-chord does not
 // leave a modifier stuck on the remote machine.
 func (s *screen) releaseAll() {
+	for sym := range s.nativeKeys {
+		s.input.Key(sym, false)
+		delete(s.nativeKeys, sym)
+	}
 	s.cancelTouch()
 	if s.buttons != 0 {
 		s.input.Pointer(0, s.lastSent, false)

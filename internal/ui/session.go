@@ -55,26 +55,27 @@ type sessionView struct {
 	serverScale     bool
 	// scaleSwitch lives as long as the session: a switch's identity is
 	// its pointer, and a new one each frame never completes a tap.
-	scaleSwitch    *kit.SwitchView
-	scaleRemote    func(float64) error // tests; nil sends to the client
-	hideBar        bool
-	autoHideBar    bool
-	chromeSpace    f32.Point
-	barPosition    f32.Point // horizontal centre and top edge, in dp
-	barEdge        toolbarEdge
-	barPlaced      bool
-	barDrag        toolbarDrag
-	showFn         bool
-	showNumbers    bool
-	showSymbols    bool
-	password       string
-	next           *connection.Profile
-	notice         string
-	copied         string // copy control currently showing feedback
-	copyRevision   uint64
-	introDismissed bool
-	showHelp       bool
-	desktopKeys    bool
+	scaleSwitch      *kit.SwitchView
+	scaleRemote      func(float64) error // tests; nil sends to the client
+	hideBar          bool
+	sidebarCollapsed bool
+	autoHideBar      bool
+	chromeSpace      f32.Point
+	barPosition      f32.Point // horizontal centre and top edge, in dp
+	barEdge          toolbarEdge
+	barPlaced        bool
+	barDrag          toolbarDrag
+	showFn           bool
+	showNumbers      bool
+	showSymbols      bool
+	password         string
+	next             *connection.Profile
+	notice           string
+	copied           string // copy control currently showing feedback
+	copyRevision     uint64
+	introDismissed   bool
+	showHelp         bool
+	desktopKeys      bool
 	// The RDP desktop follows the view; resizes settle before one is sent.
 	resizeTimer *time.Timer
 	resizeTo    image.Point

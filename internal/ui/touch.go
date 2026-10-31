@@ -144,11 +144,18 @@ func (s *screen) setKeyboard(on bool) {
 }
 
 func (s *screen) focusKeyboard() {
+	if s.desktopFocusOnly {
+		return
+	}
 	s.kbdPending, s.refocusing = true, true
 }
 
 // applyKeyboard runs in Layout, where commands can be executed.
 func (s *screen) applyKeyboard(gtx core.C) {
+	if s.desktopFocusOnly {
+		s.kbdPending = false
+		return
+	}
 	if !s.kbdPending || !gtx.Enabled() {
 		return
 	}

@@ -19,10 +19,11 @@ const sidebarWidth = 264
 
 // library is the home screen: saved connections as cards, by section.
 type library struct {
-	a       *App
-	section string // "all", "recent", or "group:<name>"
-	query   string
-	menuFor string // connection whose card menu is open
+	a                    *App
+	section              string // "all", "recent", or "group:<name>"
+	query                string
+	menuFor              string // connection whose card menu is open
+	homeSidebarCollapsed bool
 	// tunnelMenu shows the default WireGuard tunnel's quick switch.
 	tunnelMenu bool
 	// Selection is navigation state, separate from the active protocol view.
@@ -40,7 +41,7 @@ func (l *library) Render(cx *el.Context) el.Element {
 }
 
 func (l *library) sidebarVisible(width float32) bool {
-	return width >= 700 && !l.a.store.Preferences().SidebarCollapsed
+	return width >= 700 && !l.sidebarCollapsed()
 }
 
 func (l *library) toggleSidebar(cx *el.Context, width float32) el.Element {
@@ -50,6 +51,10 @@ func (l *library) toggleSidebar(cx *el.Context, width float32) el.Element {
 	}
 	return control().ID("toggle-sidebar").Size(el.Dp(44)).NoShrink().Rounded(10).Center().
 		Bg(colField).CursorPointer().Name(label).OnClick(func() {
+		if l.a.titleNavigation {
+			l.toggleSessionSidebar()
+			return
+		}
 		prefs := l.a.store.Preferences()
 		prefs.SidebarCollapsed = !prefs.SidebarCollapsed
 		if err := l.a.store.SetPreferences(prefs); err != nil {

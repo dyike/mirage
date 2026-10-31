@@ -31,7 +31,7 @@ func (a *App) WindowContent() core.Widget {
 	}
 	if a.desktop && runtime.GOOS == "windows" {
 		a.titleNavigation = true
-		frame := &desktopWindowFrame{content: content, title: kit.TitleBar("Mirage").Leading(&windowNavigation{app: a})}
+		frame := &desktopWindowFrame{content: content, title: kit.TitleBar("").Leading(&windowNavigation{app: a}).Trailing(&windowSessionTools{app: a})}
 		frame.root = el.Root(frame)
 		return frame
 	}
@@ -44,6 +44,7 @@ type windowNavigation struct{ app *App }
 func (v *windowNavigation) Render(cx *el.Context) el.Element {
 	a := v.app
 	row := el.Div().Row().Gap(4).Disabled(a.editor != nil || a.prompt != nil || a.settings != nil || a.deleting != nil || a.certificate != nil || a.tunnelImport != nil)
+	row.Child(el.Div().Name("Mirage brand").Px(8).Center().Child(el.Text("Mirage").Bold().TextColor(theme.Text)))
 	button := func(name, symbol string, on bool, click func()) el.Element {
 		b := control().Name(name).Selected(on).Size(el.Dp(32)).Rounded(6).Center().CursorPointer().
 			OnClick(click).Hover(func(style *el.Style) { style.Bg(theme.SubtleHover) }).
@@ -53,25 +54,18 @@ func (v *windowNavigation) Render(cx *el.Context) el.Element {
 		}
 		return b
 	}
-	if s := a.sess; s != nil {
+	if a.sess != nil {
 		label := "Hide connections"
-		if a.store.Preferences().SidebarCollapsed {
+		if a.lib.sidebarCollapsed() {
 			label = "Show connections"
 		}
-		row.Child(button(label, "sidebar", !a.store.Preferences().SidebarCollapsed, a.lib.toggleSessionSidebar))
-		label = "Collapse menu"
-		if s.hideBar {
-			label = "Expand menu"
-		}
-		if !s.connecting {
-			row.Child(button(label, "toolbar", !s.hideBar, s.toggleDesktopMenu))
-		}
+		row.Child(button(label, "sidebar", !a.lib.sidebarCollapsed(), a.lib.toggleSessionSidebar))
 	} else if width, _ := cx.ViewportSize(); width >= 700 {
 		label := "Hide sidebar"
-		if a.store.Preferences().SidebarCollapsed {
+		if a.lib.sidebarCollapsed() {
 			label = "Show sidebar"
 		}
-		row.Child(button(label, "sidebar", !a.store.Preferences().SidebarCollapsed, a.lib.toggleSessionSidebar))
+		row.Child(button(label, "sidebar", !a.lib.sidebarCollapsed(), a.lib.toggleSessionSidebar))
 	}
 	return row
 }
@@ -80,10 +74,11 @@ func (v *windowNavigation) Render(cx *el.Context) el.Element {
 // The inner root receives only the space below the title bar, so dialogs and
 // remote keyboard/mouse capture cannot cover or intercept window controls.
 type desktopWindowFrame struct {
-	content  core.Widget
-	title    *kit.TitleBarView
-	root     core.Widget
-	dragArea [4]float32
+	content    core.Widget
+	title      *kit.TitleBarView
+	root       core.Widget
+	dragArea   [4]float32
+	centerArea image.Rectangle
 }
 
 func (*desktopWindowFrame) FillsWindow() bool { return true }
@@ -100,27 +95,58 @@ func (w titleAreaWindow) TitleBarArea(x, y, width, height float32) {
 
 func (f *desktopWindowFrame) Layout(gtx core.C) core.D {
 	f.dragArea = [4]float32{}
+	f.centerArea = image.Rectangle{}
 	if window := core.CurrentWindow(); window != nil {
 		restore := core.SetCurrentWindow(titleAreaWindow{WindowControls: window, area: &f.dragArea})
 		defer restore()
 	}
 	dims := f.root.Layout(gtx)
+	if content, ok := f.content.(*appWindow); ok {
+		content.syncDesktopCapture(gtx)
+	}
 	if gtx.Enabled() && f.dragArea[2] > 0 && f.dragArea[3] > 0 {
 		a := f.dragArea
-		area := clip.Rect(image.Rect(gtx.Dp(unit.Dp(a[0])), gtx.Dp(unit.Dp(a[1])),
-			gtx.Dp(unit.Dp(a[0]+a[2])), gtx.Dp(unit.Dp(a[1]+a[3])))).Push(gtx.Ops)
+		rect := image.Rect(gtx.Dp(unit.Dp(a[0])), gtx.Dp(unit.Dp(a[1])), gtx.Dp(unit.Dp(a[0]+a[2])), gtx.Dp(unit.Dp(a[1]+a[3])))
+		regions := []image.Rectangle{rect}
+		if center := f.centerArea.Intersect(rect); !center.Empty() {
+			regions = []image.Rectangle{image.Rect(rect.Min.X, rect.Min.Y, center.Min.X, rect.Max.Y), image.Rect(center.Max.X, rect.Min.Y, rect.Max.X, rect.Max.Y)}
+		}
 		// Win32's WM_NCHITTEST reads Router.ActionAt. The action must share
 		// an area with a hit node, not only a visual decorator's empty clip.
-		system.ActionInputOp(system.ActionMove).Add(gtx.Ops)
-		event.Op(gtx.Ops, f)
-		area.Pop()
+		for _, region := range regions {
+			if region.Empty() {
+				continue
+			}
+			area := clip.Rect(region).Push(gtx.Ops)
+			system.ActionInputOp(system.ActionMove).Add(gtx.Ops)
+			event.Op(gtx.Ops, f)
+			area.Pop()
+		}
 	}
 	return dims
 }
 
 func (f *desktopWindowFrame) Render(cx *el.Context) el.Element {
+	header := el.Div().NoShrink().H(el.Dp(39)).Child(f.title.Render(cx))
+	if content, ok := f.content.(*appWindow); ok {
+		if s := content.app.sess; s != nil {
+			width, _ := cx.ViewportSize()
+			nameWidth, _, _, _ := titleSessionGeometry(width, !s.hideBar && !s.connecting)
+			groupWidth := nameWidth
+			left := (width - groupWidth) / 2
+			group := el.Div().Name("Titlebar device name").W(el.Dp(nameWidth)).Center().Child(el.Text(s.conn.Title()).TextSize(13).Medium().MaxLines(1).TextColor(theme.Text))
+			header.Child(el.Div().Name("Centered session controls").Absolute().Top(0).Left(left).W(el.Dp(groupWidth)).H(el.Dp(38)).Row().Items(el.Center).Child(group).
+				Decorate(func(gtx core.C, draw func()) {
+					if gtx.Enabled() {
+						origin, visible := cx.PaintGeometry()
+						f.centerArea = image.Rectangle{Min: origin, Max: origin.Add(gtx.Constraints.Max)}.Intersect(visible)
+					}
+					draw()
+				}))
+		}
+	}
 	return el.Div().Grow().Child(
-		el.Div().NoShrink().Child(f.title.Render(cx)),
+		header,
 		el.Widget(f.content).Grow(),
 	)
 }
@@ -158,6 +184,12 @@ func (w *appWindow) Layout(gtx core.C) core.D {
 	}
 	w.activationChanged(focused)
 	w.handleBack(gtx)
+	if s := w.app.sess; w.app.desktop && s != nil && !s.connecting {
+		s.screen.desktopFocusOnly = true
+		if gtx.Enabled() {
+			s.screen.canvasPressed = false
+		}
+	}
 	recording := op.Record(gtx.Ops)
 	inputArea := clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops)
 	event.Op(gtx.Ops, &w.keyboardPress)
@@ -165,6 +197,7 @@ func (w *appWindow) Layout(gtx core.C) core.D {
 	inputArea.Pop()
 	content := recording.Stop()
 	w.keepRemoteKeyboard(gtx)
+	w.syncDesktopCapture(gtx)
 	dark := w.app.sess != nil
 	width := float32(gtx.Metric.PxToDp(gtx.Constraints.Max.X))
 	fullForm := width < 600 && (w.app.editor != nil || w.app.settings != nil)
@@ -259,6 +292,22 @@ func (w *appWindow) keepRemoteKeyboard(gtx core.C) {
 	}
 	a := w.app
 	s := a.sess
+	if a.desktop {
+		if s != nil && !s.connecting {
+			scr := s.screen
+			if scr.canvasPressed {
+				// Reapply only this real canvas press after el.Root's background
+				// focus clearing; toolbar/side-panel clicks must never do this.
+				gtx.Execute(key.FocusCmd{Tag: scr})
+			} else if pressed {
+				scr.refocusing, scr.kbdPending = false, false
+				if gtx.Source.Focused(scr) {
+					gtx.Execute(key.FocusCmd{})
+				}
+			}
+		}
+		return
+	}
 	keep := s != nil && !s.connecting && (s.screen.keyboard || a.desktop && s.screen.refocusing) &&
 		!(s.panel == "input" && s.inputSwitchEdit.open) &&
 		a.editor == nil && a.prompt == nil && a.settings == nil && a.deleting == nil && a.certificate == nil
@@ -288,5 +337,33 @@ func (w *appWindow) keepRemoteKeyboard(gtx core.C) {
 		s.screen.applyKeyboard(gtx)
 	} else if resized && software {
 		gtx.Execute(key.SoftKeyboardCmd{Show: true})
+	}
+}
+
+// Run after local roots have resolved focus, including the outer titlebar root.
+// Pending focus requests are never authority to intercept the local keyboard.
+func (w *appWindow) syncDesktopCapture(gtx core.C) {
+	a := w.app
+	if !a.desktop || !gtx.Enabled() {
+		return
+	}
+	s := a.sess
+	if s == nil || s.connecting {
+		return
+	}
+	scr := s.screen
+	active := gtx.Source.Focused(scr) && a.settings == nil && a.editor == nil && a.prompt == nil && a.deleting == nil && a.certificate == nil
+	if window := core.CurrentWindow(); window != nil && !window.Focused() {
+		active = false
+	}
+	if !active {
+		scr.refocusing, scr.kbdPending = false, false
+		if scr.focused {
+			scr.releaseAll()
+		}
+	}
+	scr.focused = active
+	if scr.keyboardCapture != nil {
+		scr.keyboardCapture(active)
 	}
 }

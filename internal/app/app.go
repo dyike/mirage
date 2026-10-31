@@ -70,6 +70,9 @@ func Run() {
 		options.BackgroundState = mobilebackground.State
 	}
 	a := ui.New(options, store.Open(), credentials.New())
+	if keyboardCapture.start != nil {
+		keyboardCapture.start(a.RemoteHardwareKey)
+	}
 	a.Start()
 	window.Open(window.Options{
 		// Windows uses an explicit Keel title bar; its controls stay visible

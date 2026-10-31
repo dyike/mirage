@@ -63,10 +63,18 @@ func TestWindowsTitleDragUsesNativeHitTest(t *testing.T) {
 		h.metric = unit.Metric{PxPerDp: density, PxPerSp: density}
 		h.size = image.Pt(int(1194*density), int(834*density))
 		h.frame()
+		group := h.control(t, "Centered session controls", semantic.Unknown)
 		for _, x := range []float32{w.dragX + 10, w.dragX + w.dragWidth/2, w.dragX + w.dragWidth - 10} {
+			if image.Pt(int(x*density), int(19*density)).In(group) {
+				continue
+			}
 			if action, ok := h.router.ActionAt(f32.Pt(x*density, 19*density)); !ok || action != system.ActionMove {
 				t.Errorf("title at x=%v density=%v is not a native move region: action=%v found=%v", x, density, action, ok)
 			}
+		}
+		tool := h.control(t, "Display", semantic.Button)
+		if action, ok := h.router.ActionAt(f32.Pt(float32(tool.Min.X+tool.Dx()/2), float32(tool.Min.Y+tool.Dy()/2))); ok && action == system.ActionMove {
+			t.Fatal("centered tool became a native drag handle")
 		}
 		for _, at := range []f32.Point{f32.Pt(20, 19), f32.Pt(1170, 19), f32.Pt(700, 400)} {
 			if action, ok := h.router.ActionAt(at.Mul(density)); ok && action == system.ActionMove {
@@ -97,8 +105,8 @@ func TestWindowsFrameRoutesRemoteAndLocalTyping(t *testing.T) {
 		t.Errorf("physical keys did not reach remote: %+v", s.screen.input.(*recordedInput).q)
 	}
 	tapToolbarControl(t, h, "Collapse menu")
-	if !h.router.Source().Focused(s.screen) {
-		t.Error("collapsing the session menu lost remote keyboard focus")
+	if h.router.Source().Focused(s.screen) {
+		t.Error("collapsing the local session menu retained remote keyboard focus")
 	}
 	tapToolbarControl(t, h, "Expand menu")
 	s.screen.input.(*recordedInput).q = nil
@@ -175,7 +183,8 @@ func TestWindowsTitleControlsStayOutsideSessionAndDialogs(t *testing.T) {
 	}
 	for _, name := range []string{"Hide connections", "Collapse menu"} {
 		bounds := h.control(t, name, semantic.Button)
-		if bounds.Max.Y > 38 || float32(bounds.Max.X) > w.dragX {
+		_, draggable := h.router.ActionAt(f32.Pt(float32(bounds.Min.X+bounds.Dx()/2), float32(bounds.Min.Y+bounds.Dy()/2)))
+		if bounds.Max.Y > 38 || draggable {
 			t.Fatalf("navigation toggle is outside title bar or inside drag region: %s %v drag=%v", name, bounds, w.dragX)
 		}
 	}

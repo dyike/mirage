@@ -43,13 +43,18 @@ func (s *sessionView) desktopSession(cx *el.Context) el.Element {
 	}
 	// Disconnect remains reachable when the menu is collapsed or narrow.
 	header.Child(s.tool(cx, "tb-close", "Disconnect", "disconnect", false, s.a.disconnect))
-	root.Child(header)
-	if s.desktopKeys && !s.hideBar {
+	if !s.a.titleNavigation {
+		root.Child(header)
+	}
+	if s.desktopKeys && !s.hideBar && !s.a.titleNavigation {
 		root.Child(s.desktopKeyRow(cx))
 	}
 	body := el.Div().Row().Items(el.Stretch).Grow()
 	body.Child(el.Div().Name("Remote desktop canvas").Grow().Child(el.Widget(s.screen).Grow()))
 	root.Child(body)
+	if s.desktopKeys && !s.hideBar && s.a.titleNavigation {
+		root.Child(el.Div().Absolute().Top(0).Left(0).Right(0).Child(s.desktopKeyRow(cx)))
+	}
 	var panel el.Element
 	switch s.panel {
 	case "display":
@@ -81,6 +86,9 @@ func (s *sessionView) desktopSession(cx *el.Context) el.Element {
 	}
 	if panel != nil {
 		top := float32(52)
+		if s.a.titleNavigation {
+			top = 8
+		}
 		if s.desktopKeys && !s.hideBar {
 			top += 44
 		}

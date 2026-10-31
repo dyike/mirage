@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"net"
 	"slices"
 	"strings"
 	"time"
@@ -130,7 +131,7 @@ func (l *library) sidebar(cx *el.Context, conns []connection.Profile) *el.DivEl 
 	}
 	nav.Child(el.Div().Gap(2).Child(
 		el.Text("Discovery").TextSize(12).Medium().TextColor(colMuted).Px(12).Pb(6),
-		item("nearby", "Nearby Computers", "nearby", len(l.discovered())),
+		item("nearby", "Nearby Computers", "nearby", len(l.a.found)),
 	), el.Div().Grow(),
 		control().Row().Gap(12).H(el.Dp(44)).Px(12).Rounded(10).CursorPointer().Name("Settings").OnClick(l.a.openSettings).Child(icon(cx, "settings", 18, colInk), el.Text("Settings").TextSize(15)),
 	)
@@ -381,20 +382,42 @@ func (l *library) listCard(cx *el.Context, c connection.Profile) el.Element {
 }
 
 func (l *library) discovered() []discovery.Service {
+	if l.section == "nearby" {
+		return l.a.found
+	}
 	var found []discovery.Service
 	for _, candidate := range l.a.found {
-		saved := false
-		for _, profile := range l.a.store.List() {
-			if strings.TrimSuffix(profile.Host, ":5900") == strings.TrimSuffix(candidate.Host, ":5900") {
-				saved = true
-				break
-			}
-		}
-		if !saved {
+		if _, saved := l.savedDiscovery(candidate); !saved {
 			found = append(found, candidate)
 		}
 	}
 	return found
+}
+
+func discoveryEndpoint(host, protocol string) string {
+	protocolKey, defaultPort := connection.ProtocolVNC, "5900"
+	if protocol == connection.ProtocolRDP {
+		protocolKey, defaultPort = connection.ProtocolRDP, "3389"
+	}
+	host = strings.TrimSpace(host)
+	name, port, err := net.SplitHostPort(host)
+	if err != nil {
+		name, port = strings.Trim(host, "[]"), defaultPort
+	}
+	if ip := net.ParseIP(name); ip != nil {
+		name = ip.String()
+	}
+	return protocolKey + "/" + net.JoinHostPort(strings.TrimSuffix(strings.ToLower(name), "."), port)
+}
+
+func (l *library) savedDiscovery(candidate discovery.Service) (connection.Profile, bool) {
+	endpoint := discoveryEndpoint(candidate.Host, candidate.Proto)
+	for _, profile := range l.a.store.List() {
+		if discoveryEndpoint(profile.Host, profile.Proto) == endpoint {
+			return profile, true
+		}
+	}
+	return connection.Profile{}, false
 }
 
 func (l *library) discoverySection(cx *el.Context, width float32) el.Element {
@@ -409,17 +432,30 @@ func (l *library) discoverySection(cx *el.Context, width float32) el.Element {
 		grid.Grid(1)
 	}
 	for _, candidate := range l.discovered() {
+		name, protocol := candidate.Name, protoLabel[candidate.Proto]
+		actionLabel, actionName := "Add", "Add "+candidate.Name
+		action := func() {
+			prefs := l.a.store.Preferences()
+			l.a.openEditor(connection.Profile{Name: candidate.Name, Host: candidate.Host, Proto: candidate.Proto, Quality: prefs.Quality, Clip: prefs.Clipboard})
+		}
+		if profile, saved := l.savedDiscovery(candidate); saved {
+			name, protocol = profile.Title(), protoLabel[profile.Proto]+" · Saved"
+			actionLabel, actionName = "Connect", "Connect to "+profile.Title()
+			action = func() { l.a.connect(profile) }
+		}
 		grid.Child(el.Div().Row().Gap(12).P(10).Rounded(12).Bg(colSurface).Border(1, theme.RGB(0xC9C5BB)).BorderDashed(true).Child(
 			el.Div().Size(el.Dp(36)).Rounded(9).Bg(colGround).Center().Child(icon(cx, "monitor", 18, colMuted)),
-			el.Div().Grow().Gap(3).Child(el.Text(candidate.Name).TextSize(15).Medium().MaxLines(1), el.Text(candidate.Host).TextSize(12).Mono().TextColor(colMuted).MaxLines(1)),
-			control().ID("add-found-"+candidate.Host).H(el.Dp(36)).Px(14).Rounded(9).Bg(colGround).Border(1, colLine).Center().CursorPointer().Name("Add "+candidate.Name).OnClick(func() {
-				prefs := l.a.store.Preferences()
-				l.a.openEditor(connection.Profile{Name: candidate.Name, Host: candidate.Host, Proto: candidate.Proto, Quality: prefs.Quality, Clip: prefs.Clipboard})
-			}).Child(el.Text("Add").TextSize(14).Medium()),
+			el.Div().Grow().W(el.Dp(0)).Gap(3).Child(el.Text(name).TextSize(15).Medium().MaxLines(1), el.Text(candidate.Host).TextSize(12).Mono().TextColor(colMuted).MaxLines(1), el.Text(protocol).TextSize(11).TextColor(colMuted).MaxLines(1)),
+			control().ID("add-found-"+candidate.Host).H(el.Dp(36)).Px(14).NoShrink().Rounded(9).Bg(colGround).Border(1, colLine).Center().CursorPointer().Name(actionName).OnClick(action).
+				Child(el.Text(actionLabel).TextSize(14).Medium()),
 		))
 	}
 	if len(l.discovered()) == 0 && !l.a.scanning {
-		section.Child(el.Text("No new computers found. You can still add one with New Connection.").TextSize(13).TextColor(colMuted))
+		message := "No new computers found. You can still add one with New Connection."
+		if l.section == "nearby" {
+			message = "No computers found. Enable remote desktop on the other computer, or add it manually."
+		}
+		section.Child(el.Text(message).TextSize(13).TextColor(colMuted))
 	}
 	return section.Child(grid)
 }

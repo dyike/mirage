@@ -149,7 +149,7 @@ func bonjourAddressed(_ uintptr, flags, _ uint32, status int32, _ *byte, address
 	request.scan.found[connection.Host] = connection
 }
 
-func Browse(ctx context.Context) ([]Service, error) {
+func browseServices(ctx context.Context) ([]Service, error) {
 	if err := loadBonjour(); err != nil {
 		return nil, err
 	}

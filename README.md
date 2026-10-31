@@ -19,7 +19,7 @@ internal/
   session/                   建连、会话配置、异步输入发送
   store/                     连接档案、偏好和缩略图持久化
   credentials/               系统凭据存储
-  discovery/                 Bonjour / mDNS 设备发现
+  discovery/                 Bonjour / mDNS 与局域网远程桌面发现
   tunnel/                    进程内 WireGuard 隧道（用户态协议栈）与配置解析
   rfb/                       RFB 握手、认证、编码和 Apple 协议扩展
   rdp/                       RDP 认证、会话、GFX 图形引擎、剪贴板与音频通道
@@ -80,6 +80,22 @@ go test ./internal/video -run '^TestMF' -count=1 -v
 每个连接可以选择“默认”“直连”或指定某个配置。默认配置只用于它路由（AllowedIPs）覆盖、且不在本机所在网段内的主机，所以同一个连接在家和在外都能用；`.local` 名称始终直连。
 
 ## 开发与测试
+
+### 局域网设备发现
+
+Mirage 同时查询 `_rfb._tcp`、`_rdp._tcp` 的 Bonjour/mDNS 广播，并检测直连 IPv4 局域网中的 RDP、VNC 服务。没有发布 Bonjour 服务的 Windows、Linux 主机也可出现在 Nearby Computers 中；已保存且在线的连接会显示 Connect 按钮，首页只列出尚未保存的发现结果。
+
+主动检测覆盖 TCP 3389、3390、5900、5901，只进行协议识别，不提交账号密码。GNOME 同时开启 Remote Login 和 Desktop Sharing 时，后者可能使用 3390；TigerVNC 等虚拟桌面常使用 5901。检测会校验 RDP 协商响应或 VNC 版本报文，避免把其他开放端口当作远程桌面。
+
+每次主动检测最多 6 秒、64 个并发连接，每个连接最多 300 毫秒。只检查直连的私有或链路本地 IPv4 网段，跳过回环和点对点接口；大于 `/24` 的网段只检查本机所在的 `/24`，总目标数最多 1024 个。其他端口或跨网段的服务依赖已有的 Bonjour 广播，也可手动添加；仅 IPv6 的服务请手动添加。发现不到设备时，先确认远程桌面服务已开启、防火墙允许连接、设备 IP 未变化。
+
+可显式运行当前局域网的发现测试：
+
+```sh
+MIRAGE_TEST_DISCOVERY=1 go test ./internal/discovery -run '^TestLocalDiscoveryIntegration$' -v -count=1
+```
+
+### 常规检查
 
 ```sh
 go run ./cmd/mirage

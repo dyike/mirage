@@ -18,6 +18,61 @@ type Service struct {
 	Name, Host, Proto string
 }
 
+// Browse combines advertised services with protocol probes on directly attached
+// IPv4 LANs. A desktop does not need to publish a Bonjour service to be found.
+func Browse(ctx context.Context) ([]Service, error) {
+	return browseSources(ctx, browseLAN, browseServices)
+}
+
+func browseSources(ctx context.Context, sources ...func(context.Context) ([]Service, error)) ([]Service, error) {
+	type result struct {
+		index int
+		found []Service
+		err   error
+	}
+	results := make(chan result, len(sources))
+	for i, source := range sources {
+		go func() {
+			found, err := source(ctx)
+			results <- result{i, found, err}
+		}()
+	}
+	ordered := make([][]Service, len(sources))
+	var failures []error
+	for range sources {
+		result := <-results
+		ordered[result.index] = result.found
+		if result.err != nil {
+			failures = append(failures, result.err)
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	// Later sources carry richer metadata: prefer Bonjour's instance name over
+	// the IP-only label from a probe, independently of completion order.
+	byEndpoint := map[string]Service{}
+	for _, found := range ordered {
+		for _, service := range found {
+			byEndpoint[service.Proto+"/"+service.Host] = service
+		}
+	}
+	found := make([]Service, 0, len(byEndpoint))
+	for _, service := range byEndpoint {
+		found = append(found, service)
+	}
+	slices.SortFunc(found, func(a, b Service) int {
+		if n := strings.Compare(a.Name, b.Name); n != 0 {
+			return n
+		}
+		return strings.Compare(a.Proto+"/"+a.Host, b.Proto+"/"+b.Host)
+	})
+	if len(found) == 0 {
+		return found, errors.Join(failures...)
+	}
+	return found, nil
+}
+
 type discoveredService struct {
 	name, target, protocol string
 	port                   uint16

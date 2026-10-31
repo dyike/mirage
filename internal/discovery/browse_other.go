@@ -4,6 +4,6 @@ package discovery
 
 import "context"
 
-func Browse(ctx context.Context) ([]Service, error) {
+func browseServices(ctx context.Context) ([]Service, error) {
 	return browseMulticast(ctx)
 }

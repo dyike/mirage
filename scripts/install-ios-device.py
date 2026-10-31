@@ -85,7 +85,16 @@ def physical_devices() -> list[dict[str, str]]:
         connection = properties.get("connection", record.get("connectionProperties", {}))
         state = properties.get("state", record.get("deviceProperties", {}))
         software = properties.get("software", {})
-        if hardware.get("reality") != "physical":
+        reality = hardware.get("reality")
+        # Xcode 27 omits reality on physical devices while retaining it on
+        # simulators. Keep accepting the older explicit physical marker.
+        physical = reality == "physical" or (
+            reality is None
+            and hardware.get("platform") == "iOS"
+            and hardware.get("deviceType") in ("iPhone", "iPad")
+            and record.get("visibilityClass") != "simulators"
+        )
+        if not physical:
             continue
         if connection.get("pairingState") != "paired":
             continue

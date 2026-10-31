@@ -24,6 +24,23 @@ def details(connection, *, legacy=False):
 
 
 class DeviceConnectionTests(unittest.TestCase):
+    def test_xcode_27_physical_devices_without_reality_are_detected(self):
+        def record(udid, **hardware):
+            return {"properties": {
+                "hardware": {"platform": "iOS", "deviceType": "iPhone", "udid": udid, **hardware},
+                "connection": {"pairingState": "paired"},
+                "state": {"name": udid},
+            }}
+
+        simulator = record("hidden-simulator")
+        simulator["visibilityClass"] = "simulators"
+        records = [record("phone"), record("ipad", deviceType="iPad"),
+                   record("legacy", reality="physical"), record("sim", reality="simulated"),
+                   record("unknown", deviceType="unknown"), simulator]
+        response = subprocess.CompletedProcess([], 0, json.dumps({"result": {"devices": records}}), "")
+        with patch.object(installer, "run", return_value=response):
+            self.assertEqual({d["udid"] for d in installer.physical_devices()}, {"phone", "ipad", "legacy"})
+
     def test_probe_can_reconnect_a_device_listed_as_unavailable(self):
         with patch.object(installer, "run", return_value=details({"state": "connected"})) as run:
             installer.check_device_connection(DEVICE)

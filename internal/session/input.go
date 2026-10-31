@@ -27,7 +27,10 @@ type Input struct {
 	q    []inputEvent
 	done bool
 
-	clipboard        clipboardState // sender goroutine only
+	stopped          chan struct{}
+	clipboard        clipboardState // clipboard worker; modifiers belong to input worker
+	clipboardCond    *sync.Cond     // uses mu, like the input queue
+	clipboardQueue   []*clipboardEvent
 	onClipboardError func(error)
 }
 
@@ -109,12 +112,26 @@ func (s *Input) CutText(text string) {
 
 func (s *Input) Close() {
 	s.mu.Lock()
+	if !s.done && s.stopped != nil {
+		close(s.stopped)
+	}
 	s.done = true
+	if s.clipboardCond != nil {
+		s.clipboardCond.Signal()
+	}
 	s.mu.Unlock()
 	s.cond.Signal()
 }
 
 func (s *Input) run() {
+	s.mu.Lock()
+	s.stopped = make(chan struct{})
+	if s.done {
+		close(s.stopped)
+	}
+	s.clipboardCond = sync.NewCond(&s.mu)
+	s.mu.Unlock()
+	go s.runClipboard()
 	var batch []inputEvent
 	for {
 		s.mu.Lock()
@@ -132,7 +149,7 @@ func (s *Input) run() {
 			var err error
 			switch {
 			case e.clip != nil:
-				s.handleClipboard(e.clip)
+				s.queueClipboard(e.clip)
 				continue
 			case e.isScroll:
 				err = s.c.Scroll(e.pos.X, e.pos.Y, float64(e.deltaX), float64(e.deltaY))
@@ -145,7 +162,15 @@ func (s *Input) run() {
 				continue
 			case e.isKey:
 				if s.isPaste(e) {
-					if err := s.syncClipboard(); err != nil {
+					result := make(chan error, 1)
+					s.queueClipboard(&clipboardEvent{paste: result})
+					var err error
+					select {
+					case err = <-result:
+					case <-s.stopped:
+						return
+					}
+					if err != nil {
 						if s.onClipboardError != nil {
 							s.onClipboardError(err)
 						}
@@ -188,7 +213,7 @@ func (s *Input) run() {
 }
 
 func clipboardReadEvent(e inputEvent) bool {
-	return e.clip != nil && e.clip.content.MIME == "" && !e.clip.ignore && e.clip.retry == 0
+	return e.clip != nil && e.clip.paste == nil && e.clip.content.MIME == "" && !e.clip.ignore && e.clip.retry == 0
 }
 
 func (s *Input) SmoothScroll() bool { return s.c.SmoothScroll() }

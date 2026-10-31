@@ -28,7 +28,7 @@ def main():
         stage = Path(temp)
         for name in ("cmd", "internal"):
             shutil.copytree(root / name, stage / name)
-        for name in ("go.mod", "go.sum", "appicon.png"):
+        for name in ("go.mod", "go.sum", "assets.go", "appicon.png"):
             shutil.copy2(root / name, stage / name)
         config = json.loads((root / "keel.json").read_text())
         config.update(name="Mirage RDP", appid="com.dyike.mirage.rdppreview")

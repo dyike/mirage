@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/dyike/mirage/internal/clip"
+	"github.com/dyike/mirage/internal/inputtrace"
 	"github.com/dyike/mirage/internal/rfb"
 	"github.com/dyike/mirage/internal/systemclipboard"
 )
@@ -15,6 +16,7 @@ type richClipboardTarget interface {
 }
 
 type clipboardEvent struct {
+	paste      chan error // explicit paste barrier, ordered after earlier clipboard events
 	content    clip.Content
 	ignore     bool
 	retry      uint64
@@ -45,11 +47,47 @@ func (s *Input) RichClipboard() bool {
 	return ok && target.RichClipboard()
 }
 
-// SyncClipboard is ordered with input: a paste key waits for the current
-// clipboard to be offered, even if focus just returned from another app.
+// SyncClipboard schedules background synchronization. Only an explicit paste
+// waits for the current clipboard; clicks and ordinary keys never wait for it.
 func (s *Input) SyncClipboard() {
 	if s.RichClipboard() {
 		s.push(inputEvent{clip: &clipboardEvent{}})
+	}
+}
+
+func (s *Input) queueClipboard(event *clipboardEvent) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.done {
+		return
+	}
+	if n := len(s.clipboardQueue); n > 0 && clipboardReadEvent(inputEvent{clip: event}) && clipboardReadEvent(inputEvent{clip: s.clipboardQueue[n-1]}) {
+		return // One pending read is enough while a slow native read is running.
+	}
+	s.clipboardQueue = append(s.clipboardQueue, event)
+	s.clipboardCond.Signal()
+}
+
+func (s *Input) runClipboard() {
+	for {
+		s.mu.Lock()
+		for len(s.clipboardQueue) == 0 && !s.done {
+			s.clipboardCond.Wait()
+		}
+		if s.done {
+			s.clipboardQueue = nil
+			s.mu.Unlock()
+			return
+		}
+		event := s.clipboardQueue[0]
+		s.clipboardQueue[0] = nil
+		s.clipboardQueue = s.clipboardQueue[1:]
+		s.mu.Unlock()
+		if event.paste != nil {
+			event.paste <- s.syncClipboardForInput(true)
+		} else {
+			s.handleClipboard(event)
+		}
 	}
 }
 
@@ -168,6 +206,14 @@ func (s *Input) readClipboard() (clip.Content, error) {
 }
 
 func (s *Input) syncClipboard() error {
+	return s.syncClipboardForInput(false)
+}
+
+// Only a paste needs to wait for remote acceptance. Ordinary synchronization
+// runs on the clipboard worker, separate from mouse motion and key delivery.
+func (s *Input) syncClipboardForInput(confirm bool) error {
+	started := time.Now()
+	defer func() { inputtrace.Printf("clipboard sync confirm=%v elapsed=%v", confirm, time.Since(started)) }()
 	if !s.RichClipboard() {
 		return clip.ErrUnsupported
 	}
@@ -186,7 +232,7 @@ func (s *Input) syncClipboard() error {
 		return errors.New("clipboard is too large")
 	}
 	rawHash := content.Hash()
-	if s.clipboard.deferred == nil && s.clipboard.observedKnown && rawHash == s.clipboard.observed {
+	if !confirm && s.clipboard.deferred == nil && s.clipboard.observedKnown && rawHash == s.clipboard.observed {
 		s.clearPendingClipboard()
 		return nil
 	}
@@ -203,12 +249,12 @@ func (s *Input) syncClipboard() error {
 		// over the Mac update retained while the app was in the background.
 		s.clipboard.deferred = nil
 	}
-	if s.clipboard.known && hash == s.clipboard.last {
+	if !confirm && s.clipboard.known && hash == s.clipboard.last {
 		s.clearPendingClipboard()
 		s.clipboard.observed, s.clipboard.observedKnown = rawHash, true
 		return nil
 	}
-	if err = s.offerClipboard(content); err == nil {
+	if err = s.offerClipboard(content, confirm); err == nil {
 		s.clipboard.observed, s.clipboard.observedKnown = rawHash, true
 	}
 	return err
@@ -221,9 +267,9 @@ func (s *Input) clearPendingClipboard() {
 	s.clipboard.retries = 0
 }
 
-func (s *Input) offerClipboard(content clip.Content) error {
+func (s *Input) offerClipboard(content clip.Content, waitForAcceptance ...bool) error {
 	send := s.c.(richClipboardTarget).SetClipboard
-	if confirmed, ok := s.c.(interface{ SetClipboardConfirmed(clip.Content) error }); ok {
+	if confirmed, ok := s.c.(interface{ SetClipboardConfirmed(clip.Content) error }); ok && len(waitForAcceptance) > 0 && waitForAcceptance[0] {
 		send = confirmed.SetClipboardConfirmed
 	}
 	if err := send(content); err != nil {
@@ -232,7 +278,7 @@ func (s *Input) offerClipboard(content clip.Content) error {
 			owned := content.Clone()
 			s.clipboard.pending = &owned
 		}
-		// Retries run on the input worker. The timer only queues an event,
+		// Retries run on the clipboard worker. The timer only queues an event,
 		// so closing the session or replacing a copy safely invalidates it.
 		if s.cond != nil && !s.clipboard.retryQueued && s.clipboard.retries < 3 {
 			s.clipboard.retryQueued = true

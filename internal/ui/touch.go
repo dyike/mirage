@@ -159,7 +159,7 @@ func (s *screen) applyKeyboard(gtx core.C) {
 	}
 	s.kbdPending = false
 	gtx.Execute(key.FocusCmd{Tag: s})
-	gtx.Execute(key.SoftKeyboardCmd{Show: s.keyboard})
+	gtx.Execute(key.SoftKeyboardCmd{Show: s.keyboard && s.textEvents})
 }
 
 func (s *screen) latched(sym uint32) bool { return s.latch[sym] }

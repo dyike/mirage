@@ -10,6 +10,7 @@ import (
 	"github.com/dyike/keel/ui/kit"
 	"github.com/dyike/keel/ui/theme"
 
+	"github.com/dyike/mirage"
 	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/internal/discovery"
 )
@@ -69,7 +70,7 @@ func (l *library) sidebar(cx *el.Context, conns []connection.Profile) el.Element
 		Pt(28).Pb(20).Px(16).Gap(22)
 	nav.Child(
 		el.Div().ID("sidebar-brand").Name("Mirage sidebar header").Row().H(el.Dp(44)).Items(el.Center).Gap(10).Px(8).Child(
-			el.Div().Size(el.Dp(30)).Rounded(8).Bg(colInk).Center().Child(icon(cx, "monitor", 18, colGround)),
+			kit.Image(mirage.AppIcon(), "Mirage app icon").Size(30, 30).Fit(kit.ImageContain).Rounded(8).Render(cx),
 			el.Text("Mirage").TextSize(20).Bold(),
 		),
 		l.search(cx),

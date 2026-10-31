@@ -20,7 +20,7 @@ func (settings *settings) privacyPage(cx *el.Context) el.Element {
 		body.Child(el.Text(paragraph).TextSize(14))
 	}
 	return el.Div().Name("Privacy policy page").W(el.Dp(w)).H(el.Dp(h)).Rounded(radius).Bg(colGround).TextColor(colInk).Child(
-		el.Div().Name("Privacy policy header").NoShrink().P(24).Pb(18).Child(el.Text("Privacy Policy").TextSize(20).Bold()),
+		settings.header(cx, "Privacy policy header", "Privacy Policy"),
 		body,
 		el.Div().Name("Privacy policy actions").NoShrink().Px(24).Pt(12).Pb(24).Row().Justify(el.End).Child(
 			kit.Button("Back to Settings", func() { settings.privacy = false }).Appearance(quietButtonAppearance).Render(cx),

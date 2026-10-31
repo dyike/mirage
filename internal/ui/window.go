@@ -8,6 +8,7 @@ import (
 	"github.com/dyike/keel/gio/io/event"
 	"github.com/dyike/keel/gio/io/key"
 	"github.com/dyike/keel/gio/io/pointer"
+	"github.com/dyike/keel/gio/io/system"
 	"github.com/dyike/keel/gio/op"
 	"github.com/dyike/keel/gio/op/clip"
 	"github.com/dyike/keel/gio/op/paint"
@@ -30,7 +31,9 @@ func (a *App) WindowContent() core.Widget {
 	}
 	if a.desktop && runtime.GOOS == "windows" {
 		a.titleNavigation = true
-		return el.Root(&desktopWindowFrame{content: content, title: kit.TitleBar("Mirage").Leading(&windowNavigation{app: a})})
+		frame := &desktopWindowFrame{content: content, title: kit.TitleBar("Mirage").Leading(&windowNavigation{app: a})}
+		frame.root = el.Root(frame)
+		return frame
 	}
 	return content
 }
@@ -40,7 +43,7 @@ type windowNavigation struct{ app *App }
 
 func (v *windowNavigation) Render(cx *el.Context) el.Element {
 	a := v.app
-	row := el.Div().Row().Gap(4)
+	row := el.Div().Row().Gap(4).Disabled(a.editor != nil || a.prompt != nil || a.settings != nil || a.deleting != nil || a.certificate != nil || a.tunnelImport != nil)
 	button := func(name, symbol string, on bool, click func()) el.Element {
 		b := control().Name(name).Selected(on).Size(el.Dp(32)).Rounded(6).Center().CursorPointer().
 			OnClick(click).Hover(func(style *el.Style) { style.Bg(theme.SubtleHover) }).
@@ -77,8 +80,42 @@ func (v *windowNavigation) Render(cx *el.Context) el.Element {
 // The inner root receives only the space below the title bar, so dialogs and
 // remote keyboard/mouse capture cannot cover or intercept window controls.
 type desktopWindowFrame struct {
-	content core.Widget
-	title   *kit.TitleBarView
+	content  core.Widget
+	title    *kit.TitleBarView
+	root     core.Widget
+	dragArea [4]float32
+}
+
+func (*desktopWindowFrame) FillsWindow() bool { return true }
+
+type titleAreaWindow struct {
+	core.WindowControls
+	area *[4]float32
+}
+
+func (w titleAreaWindow) TitleBarArea(x, y, width, height float32) {
+	*w.area = [4]float32{x, y, width, height}
+	w.WindowControls.TitleBarArea(x, y, width, height)
+}
+
+func (f *desktopWindowFrame) Layout(gtx core.C) core.D {
+	f.dragArea = [4]float32{}
+	if window := core.CurrentWindow(); window != nil {
+		restore := core.SetCurrentWindow(titleAreaWindow{WindowControls: window, area: &f.dragArea})
+		defer restore()
+	}
+	dims := f.root.Layout(gtx)
+	if gtx.Enabled() && f.dragArea[2] > 0 && f.dragArea[3] > 0 {
+		a := f.dragArea
+		area := clip.Rect(image.Rect(gtx.Dp(unit.Dp(a[0])), gtx.Dp(unit.Dp(a[1])),
+			gtx.Dp(unit.Dp(a[0]+a[2])), gtx.Dp(unit.Dp(a[1]+a[3])))).Push(gtx.Ops)
+		// Win32's WM_NCHITTEST reads Router.ActionAt. The action must share
+		// an area with a hit node, not only a visual decorator's empty clip.
+		system.ActionInputOp(system.ActionMove).Add(gtx.Ops)
+		event.Op(gtx.Ops, f)
+		area.Pop()
+	}
+	return dims
 }
 
 func (f *desktopWindowFrame) Render(cx *el.Context) el.Element {
@@ -222,7 +259,7 @@ func (w *appWindow) keepRemoteKeyboard(gtx core.C) {
 	}
 	a := w.app
 	s := a.sess
-	keep := s != nil && !s.connecting && s.screen.keyboard &&
+	keep := s != nil && !s.connecting && (s.screen.keyboard || a.desktop && s.screen.refocusing) &&
 		!(s.panel == "input" && s.inputSwitchEdit.open) &&
 		a.editor == nil && a.prompt == nil && a.settings == nil && a.deleting == nil && a.certificate == nil
 	if window := core.CurrentWindow(); window != nil && !window.Focused() {
@@ -249,7 +286,7 @@ func (w *appWindow) keepRemoteKeyboard(gtx core.C) {
 	if keep && (restore || pressed || !gtx.Source.Focused(s.screen)) {
 		s.screen.focusKeyboard()
 		s.screen.applyKeyboard(gtx)
-	} else if resized {
+	} else if resized && software {
 		gtx.Execute(key.SoftKeyboardCmd{Show: true})
 	}
 }

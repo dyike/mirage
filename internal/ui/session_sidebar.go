@@ -30,6 +30,9 @@ func (l *library) toggleSessionSidebar() {
 		}
 	}
 	l.sessionTarget = nil
+	if s := l.a.sess; s != nil && !s.connecting {
+		s.screen.focusKeyboard()
+	}
 }
 
 func (l *library) sessionSidebar(cx *el.Context) el.Element {

@@ -17,11 +17,30 @@ type settings struct {
 }
 
 func (a *App) openSettings() {
+	if a.desktop && a.keyboardCapture != nil {
+		a.keyboardCapture(false)
+	}
 	prefs := a.store.Preferences()
 	if prefs.Quality == "" {
 		prefs.Quality = connection.QualityAuto
 	}
 	a.settings = &settings{a: a, prefs: prefs, clip: kit.Switch("", prefs.Clipboard).Color(colOnline).FocusRing(false)}
+}
+
+func (a *App) closeSettings() {
+	a.settings = nil
+	if a.desktop && a.sess != nil && !a.sess.connecting {
+		a.sess.screen.focusKeyboard()
+	}
+}
+
+func (settings *settings) header(cx *el.Context, name, title string) el.Element {
+	header := el.Div().Name(name).NoShrink().P(24).Pb(18).Row().Items(el.Center).Child(el.Text(title).TextSize(20).Bold().Grow())
+	if settings.a.desktop {
+		header.Child(control().ID("close-settings").Name("Close settings").Size(el.Dp(32)).Rounded(8).Center().CursorPointer().
+			OnClick(settings.a.closeSettings).Child(icon(cx, "close", 18, colInk)))
+	}
+	return header
 }
 
 func (settings *settings) Render(cx *el.Context) el.Element {
@@ -48,17 +67,17 @@ func (settings *settings) Render(cx *el.Context) el.Element {
 		w, h, radius = width, height, 0
 	}
 	return el.Div().Name("Settings page").W(el.Dp(w)).H(el.Dp(h)).Rounded(radius).Bg(colGround).TextColor(colInk).Child(
-		el.Div().Name("Settings header").NoShrink().P(24).Pb(18).Child(el.Text("Settings").TextSize(20).Bold()),
+		settings.header(cx, "Settings header", "Settings"),
 		body,
 		el.Div().Name("Settings actions").NoShrink().Px(24).Pt(12).Pb(24).Row().Justify(el.End).Gap(10).Child(
-			kit.Button("Cancel", func() { settings.a.settings = nil }).Variant(kit.ButtonSecondary).Appearance(quietButtonAppearance).Render(cx),
+			kit.Button("Cancel", settings.a.closeSettings).Variant(kit.ButtonSecondary).Appearance(quietButtonAppearance).Render(cx),
 			kit.Button("Save", func() {
 				settings.prefs.Clipboard = settings.clip.Value()
 				if err := settings.a.store.SetPreferences(settings.prefs); err != nil {
 					settings.err = "Couldn't save your settings: " + err.Error()
 					return
 				}
-				settings.a.settings = nil
+				settings.a.closeSettings()
 			}).Appearance(quietButtonAppearance).Render(cx),
 		),
 	)

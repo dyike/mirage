@@ -231,6 +231,13 @@ func (a *App) resumeSessionWith(closeClient func(*session.Client)) {
 
 func (a *App) Render(cx *el.Context) el.Element {
 	a.pollBackground(cx)
+	if a.desktop && a.editor == nil && a.prompt == nil && a.deleting == nil && a.certificate == nil && a.tunnelImport == nil {
+		cx.Shortcut("mod+,", func() {
+			if a.settings == nil {
+				a.openSettings()
+			}
+		})
+	}
 	if a.keyboardCapture != nil && (a.sess == nil || a.sess.connecting) {
 		a.keyboardCapture(false)
 	}
@@ -250,7 +257,7 @@ func (a *App) Render(cx *el.Context) el.Element {
 		cx.Overlay("prompt", el.Modal(a.prompt.Render(cx)).OnDismiss(func() { a.prompt = nil }))
 	}
 	if a.settings != nil {
-		cx.Overlay("settings", el.Modal(a.settings.Render(cx)).OnDismiss(func() { a.settings = nil }))
+		cx.Overlay("settings", el.Modal(a.settings.Render(cx)).OnDismiss(a.closeSettings))
 	}
 	if a.tunnelImport != nil {
 		cx.Overlay("tunnel-import", el.Modal(a.tunnelImport.Render(cx)).OnDismiss(func() { a.tunnelImport = nil }))

@@ -20,6 +20,34 @@ type clipboardRemote struct {
 	fail    bool
 }
 
+type confirmingClipboardRemote struct {
+	clipboardRemote
+	confirmations int
+}
+
+func (r *confirmingClipboardRemote) SetClipboardConfirmed(c clip.Content) error {
+	r.confirmations++
+	return errors.New("remote confirmation pending")
+}
+
+func TestPointerClipboardSyncDoesNotWaitForConfirmation(t *testing.T) {
+	r := &confirmingClipboardRemote{clipboardRemote: clipboardRemote{enabled: true}}
+	s := &Input{c: r}
+	s.clipboard.read = func() (clip.Content, error) {
+		return clip.Content{MIME: clip.Text, Data: []byte("local copy")}, nil
+	}
+	if err := s.syncClipboard(); err != nil {
+		t.Fatal(err)
+	}
+	if r.confirmations != 0 || len(r.clips) != 1 {
+		t.Fatal("ordinary pointer/focus sync waited for confirmation")
+	}
+	// A cached background offer must still be confirmed before a paste.
+	if err := s.syncClipboardForInput(true); err == nil || r.confirmations != 1 {
+		t.Fatal("paste bypassed remote clipboard confirmation")
+	}
+}
+
 func (r *clipboardRemote) RichClipboard() bool { return r.enabled }
 func (r *clipboardRemote) SetClipboard(c clip.Content) error {
 	if r.fail {
@@ -221,7 +249,9 @@ func TestDelayedMacNotificationDoesNotReplaceConfirmedLocalCopy(t *testing.T) {
 	local := clip.Content{MIME: clip.Text, Data: []byte("new Android copy")}
 	s.clipboard.read = func() (clip.Content, error) { return local.Clone(), nil }
 	s.clipboard.write = func(value clip.Content) error { local = value.Clone(); return nil }
-	receivedBeforeSend := time.Now()
+	// Windows clocks can give successive time.Now calls the same timestamp.
+	// Make the intended ordering explicit instead of depending on clock resolution.
+	receivedBeforeSend := time.Now().Add(-time.Second)
 	if err := s.syncClipboard(); err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +259,7 @@ func TestDelayedMacNotificationDoesNotReplaceConfirmedLocalCopy(t *testing.T) {
 	if string(local.Data) != "new Android copy" {
 		t.Fatal("delayed UI callback erased the confirmed local copy")
 	}
-	s.handleClipboard(&clipboardEvent{content: clip.Content{MIME: clip.Text, Data: []byte("new Mac copy")}, receivedAt: time.Now()})
+	s.handleClipboard(&clipboardEvent{content: clip.Content{MIME: clip.Text, Data: []byte("new Mac copy")}, receivedAt: s.clipboard.synchronizedAt.Add(time.Second)})
 	if string(local.Data) != "new Mac copy" {
 		t.Fatal("new Mac copy was suppressed along with stale notifications")
 	}

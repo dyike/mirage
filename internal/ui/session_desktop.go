@@ -104,6 +104,7 @@ func (s *sessionView) desktopSession(cx *el.Context) el.Element {
 func (s *sessionView) toggleDesktopMenu() {
 	s.hideBar = !s.hideBar
 	s.panel, s.showInfo, s.showHelp = "", false, false
+	s.screen.focusKeyboard()
 }
 
 func (s *sessionView) desktopAction(cx *el.Context, id, label, ic string, selected bool, fn func()) el.Element {

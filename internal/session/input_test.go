@@ -6,9 +6,61 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dyike/mirage/internal/clip"
 	"github.com/dyike/mirage/internal/rdp"
 	"github.com/dyike/mirage/internal/rfb"
 )
+
+func TestSlowClipboardDoesNotBlockMouseOrTyping(t *testing.T) {
+	for _, operation := range []string{"read", "write"} {
+		t.Run(operation, func(t *testing.T) {
+			remote := &clipboardRemote{enabled: true, testRemote: testRemote{events: make(chan inputEvent, 8)}}
+			s := &Input{c: remote}
+			s.cond = sync.NewCond(&s.mu)
+			entered, release := make(chan struct{}), make(chan struct{})
+			s.clipboard.read = func() (clip.Content, error) {
+				if operation == "read" {
+					close(entered)
+					<-release
+				}
+				return clip.Content{}, clip.ErrEmpty
+			}
+			s.clipboard.write = func(clip.Content) error {
+				close(entered)
+				<-release
+				return nil
+			}
+			done := make(chan struct{})
+			go func() { defer close(done); s.run() }()
+			defer func() { s.Close(); close(release); <-done }()
+			if operation == "read" {
+				s.SyncClipboard()
+			} else {
+				s.RemoteClipboard(clip.Content{MIME: clip.Text, Data: []byte("remote copy")})
+			}
+			select {
+			case <-entered:
+			case <-time.After(time.Second):
+				t.Fatal("clipboard operation did not start")
+			}
+			s.Pointer(1, image.Pt(12, 34), false)
+			s.Pointer(1, image.Pt(56, 78), true)
+			s.Pointer(0, image.Pt(56, 78), false)
+			s.Key('a', true)
+			s.Key('a', false)
+			for i := range 5 {
+				select {
+				case event := <-remote.events:
+					if i == 0 && event.buttons != 1 || i == 1 && event.pos != image.Pt(56, 78) || i == 2 && event.buttons != 0 || i >= 3 && (!event.isKey || event.sym != 'a') {
+						t.Fatalf("input order changed at %d: %+v", i, event)
+					}
+				case <-time.After(time.Second):
+					t.Fatalf("%s blocked input event %d", operation, i)
+				}
+			}
+		})
+	}
+}
 
 type unavailableClipboardRemote struct{ testRemote }
 

@@ -8,7 +8,12 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/dyike/keel/gio/f32"
+	"github.com/dyike/keel/gio/io/key"
+	"github.com/dyike/keel/gio/io/pointer"
 	"github.com/dyike/keel/gio/io/semantic"
+	"github.com/dyike/keel/gio/io/system"
+	"github.com/dyike/keel/gio/unit"
 	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/locale"
 	"github.com/dyike/keel/ui/theme"
@@ -18,6 +23,108 @@ type desktopTestWindow struct {
 	minimized, closed, maximized bool
 	dragWidth                    float32
 	dragX                        float32
+}
+
+func TestWindowsFrameMouseMotionTracksCanvas(t *testing.T) {
+	s, h := toolbarHarness(t, 1)
+	s.a.desktop = true
+	h.root = s.a.WindowContent()
+	w := &desktopTestWindow{}
+	restore := core.SetCurrentWindow(w)
+	defer restore()
+	for _, density := range []float32{1, 1.25, 1.5, 2} {
+		h.metric = unit.Metric{PxPerDp: density, PxPerSp: density}
+		h.size = image.Pt(int(1194*density), int(834*density))
+		h.frame()
+		canvas := h.control(t, "Remote desktop canvas", semantic.Unknown)
+		for _, step := range []float32{0.4, 0.5, 0.6, 0.7} {
+			at := f32.Pt(float32(canvas.Min.X)+float32(canvas.Dx())*step, float32(canvas.Min.Y)+float32(canvas.Dy())/2)
+			s.screen.input.(*recordedInput).q = nil
+			h.router.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: at})
+			h.frame()
+			q := s.screen.input.(*recordedInput).q
+			local := at.Sub(f32.Pt(float32(canvas.Min.X), float32(canvas.Min.Y)))
+			want := s.screen.remotePoint(local)
+			if len(q) == 0 || q[len(q)-1].pos != want || !q[len(q)-1].move || s.screen.pointerAt != local {
+				t.Fatalf("motion lost or translated incorrectly: dpi=%v screen=%v want=%v events=%+v pointer=%v local=%v", density, at, want, q, s.screen.pointerAt, local)
+			}
+		}
+	}
+}
+
+func TestWindowsTitleDragUsesNativeHitTest(t *testing.T) {
+	s, h := toolbarHarness(t, 1)
+	s.a.desktop = true
+	h.root = s.a.WindowContent()
+	w := &desktopTestWindow{}
+	restore := core.SetCurrentWindow(w)
+	defer restore()
+	for _, density := range []float32{1, 1.25, 1.5, 2} {
+		h.metric = unit.Metric{PxPerDp: density, PxPerSp: density}
+		h.size = image.Pt(int(1194*density), int(834*density))
+		h.frame()
+		for _, x := range []float32{w.dragX + 10, w.dragX + w.dragWidth/2, w.dragX + w.dragWidth - 10} {
+			if action, ok := h.router.ActionAt(f32.Pt(x*density, 19*density)); !ok || action != system.ActionMove {
+				t.Errorf("title at x=%v density=%v is not a native move region: action=%v found=%v", x, density, action, ok)
+			}
+		}
+		for _, at := range []f32.Point{f32.Pt(20, 19), f32.Pt(1170, 19), f32.Pt(700, 400)} {
+			if action, ok := h.router.ActionAt(at.Mul(density)); ok && action == system.ActionMove {
+				t.Errorf("window button or canvas became a move region: %v density=%v", at, density)
+			}
+		}
+	}
+}
+
+func TestWindowsFrameRoutesRemoteAndLocalTyping(t *testing.T) {
+	s, h := toolbarHarness(t, 1)
+	s.a.desktop = true
+	h.root = s.a.WindowContent()
+	w := &desktopTestWindow{}
+	restore := core.SetCurrentWindow(w)
+	defer restore()
+	h.frame()
+	at := f32.Pt(700, 400)
+	h.router.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Position: at, Buttons: pointer.ButtonPrimary}, pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: at})
+	h.frame()
+	if !h.router.Source().Focused(s.screen) {
+		t.Error("clicking the remote canvas did not retain keyboard focus")
+	}
+	s.screen.input.(*recordedInput).q = nil
+	h.router.Queue(key.Event{Name: "A", State: key.Press}, key.Event{Name: "A", State: key.Release})
+	h.frame()
+	if len(s.screen.input.(*recordedInput).q) != 2 {
+		t.Errorf("physical keys did not reach remote: %+v", s.screen.input.(*recordedInput).q)
+	}
+	tapToolbarControl(t, h, "Collapse menu")
+	if !h.router.Source().Focused(s.screen) {
+		t.Error("collapsing the session menu lost remote keyboard focus")
+	}
+	tapToolbarControl(t, h, "Expand menu")
+	s.screen.input.(*recordedInput).q = nil
+	h.typeIn(t, "Search session connections", "test-host")
+	if s.a.lib.query != "test-host" || len(s.screen.input.(*recordedInput).q) != 0 {
+		t.Errorf("sidebar typing misrouted: query=%q remote=%+v", s.a.lib.query, s.screen.input.(*recordedInput).q)
+	}
+	// Real mouse events arrive in different frames, including after a local
+	// editor owned the keyboard. Returning to the picture must restore input.
+	for _, kind := range []pointer.Kind{pointer.Press, pointer.Release} {
+		buttons := pointer.Buttons(0)
+		if kind == pointer.Press {
+			buttons = pointer.ButtonPrimary
+		}
+		h.router.Queue(pointer.Event{Kind: kind, Source: pointer.Mouse, Position: at, Buttons: buttons})
+		h.frame()
+	}
+	if !h.router.Source().Focused(s.screen) {
+		t.Error("returning from sidebar input lost remote focus")
+	}
+	s.screen.input.(*recordedInput).q = nil
+	tapToolbarControl(t, h, "New Connection")
+	h.typeIn(t, "Host", "test.example")
+	if s.a.editor.c.Host != "test.example" || len(s.screen.input.(*recordedInput).q) != 0 {
+		t.Error("local connection form did not retain its own input")
+	}
 }
 
 func (*desktopTestWindow) Frameless() bool                       { return true }

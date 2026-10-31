@@ -115,7 +115,7 @@ func TestExpandedKeyboardReopensWhenNativeFocusTagWasRetained(t *testing.T) {
 			h.router.TextInputState()
 			window.focused = true
 			h.frame()
-			if state := h.router.TextInputState(); state != input.TextInputOpen {
+			if state := h.router.TextInputState(); textEvents && state != input.TextInputOpen || !textEvents && state == input.TextInputOpen {
 				t.Fatalf("activation did not reopen the native keyboard: %v", state)
 			}
 			assertRemoteKeyboardOpen(t, s, h)
@@ -133,7 +133,7 @@ func TestExpandedKeyboardRestoresOnNativeViewportChange(t *testing.T) {
 				h.router.TextInputState()
 				h.size = size
 				h.frame()
-				if state := h.router.TextInputState(); state != input.TextInputOpen {
+				if state := h.router.TextInputState(); textEvents && state != input.TextInputOpen || !textEvents && state == input.TextInputOpen {
 					t.Fatalf("viewport %v did not restore expanded keyboard: %v", size, state)
 				}
 				assertRemoteKeyboardOpen(t, s, h)

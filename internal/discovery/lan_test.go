@@ -3,6 +3,7 @@ package discovery
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"io"
 	"net"
@@ -59,6 +60,11 @@ func TestLANHostBudgetBoundsMultipleInterfaces(t *testing.T) {
 
 func desktopTestServer(t *testing.T, protocol string, response []byte) (string, <-chan error) {
 	t.Helper()
+	var certificate *tls.Certificate
+	if protocol == connection.ProtocolRDP && len(response) == 19 && response[11] == 2 && (response[15] == 1 || response[15] == 2) {
+		cert := desktopTestCertificate(t, "TEST-PC", nil)
+		certificate = &cert
+	}
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -86,6 +92,15 @@ func desktopTestServer(t *testing.T, protocol string, response []byte) (string, 
 		}
 		if _, err := conn.Write(response); err != nil {
 			done <- err
+			return
+		}
+		if certificate != nil {
+			server := tls.Server(conn, &tls.Config{Certificates: []tls.Certificate{*certificate}, MinVersion: tls.VersionTLS12})
+			if err := server.Handshake(); err == nil {
+				done <- errors.New("discovery completed TLS instead of stopping at the certificate")
+				return
+			}
+			done <- nil
 			return
 		}
 		var extra [1]byte
@@ -119,9 +134,14 @@ func TestDesktopProbesRecognizeRDPAndVNCWithoutAuthentication(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			host, server := desktopTestServer(t, test.protocol, test.response)
-			valid, err := probeDesktop(context.Background(), host, test.protocol)
+			valid, name, err := probeDesktop(context.Background(), host, test.protocol)
 			if err != nil || valid != test.valid {
 				t.Fatalf("probe: valid=%v err=%v, want=%v", valid, err, test.valid)
+			}
+			if test.name == "rdp-nla" || test.name == "rdp-tls" {
+				if name != "TEST-PC" {
+					t.Fatalf("RDP certificate name missing: %q", name)
+				}
 			}
 			if err := <-server; err != nil {
 				t.Fatal(err)

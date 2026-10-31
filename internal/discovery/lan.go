@@ -118,10 +118,13 @@ func probeLANHosts(parent context.Context, hosts []netip.Addr, ports []desktopPo
 				}
 				host := net.JoinHostPort(task.address.String(), strconv.Itoa(int(task.service.port)))
 				probeCtx, stop := context.WithTimeout(ctx, lanProbeTimeout)
-				valid, err := probeDesktop(probeCtx, host, task.service.protocol)
+				valid, name, err := probeDesktop(probeCtx, host, task.service.protocol)
 				stop()
 				if valid {
-					results <- result{service: Service{Name: task.address.String(), Host: host, Proto: task.service.protocol}}
+					if name == "" {
+						name = task.address.String()
+					}
+					results <- result{service: Service{Name: name, Host: host, Proto: task.service.protocol}}
 				} else if errors.Is(err, os.ErrPermission) {
 					results <- result{err: err}
 				}
@@ -159,10 +162,10 @@ func probeLANHosts(parent context.Context, hosts []netip.Addr, ports []desktopPo
 	return found, permission
 }
 
-func probeDesktop(ctx context.Context, host, protocol string) (bool, error) {
+func probeDesktop(ctx context.Context, host, protocol string) (bool, string, error) {
 	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp4", host)
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
@@ -172,43 +175,55 @@ func probeDesktop(ctx context.Context, host, protocol string) (bool, error) {
 		deadline = due
 	}
 	if err := conn.SetDeadline(deadline); err != nil {
-		return false, err
+		return false, "", err
 	}
 	if protocol == connection.ProtocolVNC {
 		var greeting [12]byte
 		if _, err := io.ReadFull(conn, greeting[:]); err != nil {
-			return false, err
+			return false, "", err
 		}
 		if string(greeting[:4]) != "RFB " || greeting[7] != '.' || greeting[11] != '\n' {
-			return false, nil
+			return false, "", nil
 		}
 		for _, i := range []int{4, 5, 6, 8, 9, 10} {
 			if greeting[i] < '0' || greeting[i] > '9' {
-				return false, nil
+				return false, "", nil
 			}
 		}
-		return true, nil
+		return true, "", nil
 	}
 	// Only negotiate the transport (TLS/CredSSP). Discovery never supplies
 	// credentials, attempts authentication or enters a desktop session.
 	request := []byte{3, 0, 0, 19, 14, 0xe0, 0, 0, 0, 0, 0, 1, 0, 8, 0, 3, 0, 0, 0}
 	if _, err := io.Copy(conn, bytes.NewReader(request)); err != nil {
-		return false, err
+		return false, "", err
 	}
 	var header [4]byte
 	if _, err := io.ReadFull(conn, header[:]); err != nil {
-		return false, err
+		return false, "", err
 	}
 	length := int(binary.BigEndian.Uint16(header[2:]))
 	if header[0] != 3 || header[1] != 0 || (length != 11 && length != 19) {
-		return false, nil
+		return false, "", nil
 	}
 	confirm := make([]byte, length-4)
 	if _, err := io.ReadFull(conn, confirm); err != nil {
-		return false, err
+		return false, "", err
 	}
 	if int(confirm[0])+1 != len(confirm) || confirm[1] != 0xd0 || confirm[2] != 0 || confirm[3] != 0 || confirm[6] != 0 {
-		return false, nil
+		return false, "", nil
 	}
-	return len(confirm) == 7 || ((confirm[7] == 2 || confirm[7] == 3) && binary.LittleEndian.Uint16(confirm[9:11]) == 8), nil
+	if len(confirm) == 7 {
+		return true, "", nil
+	}
+	if (confirm[7] != 2 && confirm[7] != 3) || binary.LittleEndian.Uint16(confirm[9:11]) != 8 {
+		return false, "", nil
+	}
+	selected := binary.LittleEndian.Uint32(confirm[11:15])
+	if confirm[7] == 2 && (selected == 1 || selected == 2) {
+		// A TLS failure only loses the label, not an already identified RDP
+		// service. Reading the certificate never authenticates or trusts it.
+		return true, rdpCertificateName(ctx, conn), nil
+	}
+	return true, "", nil
 }

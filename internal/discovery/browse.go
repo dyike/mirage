@@ -21,7 +21,16 @@ type Service struct {
 // Browse combines advertised services with protocol probes on directly attached
 // IPv4 LANs. A desktop does not need to publish a Bonjour service to be found.
 func Browse(ctx context.Context) ([]Service, error) {
-	return browseSources(ctx, browseLAN, browseServices)
+	found, err := browseSources(ctx, browseLAN, browseServices)
+	if err != nil {
+		return found, err
+	}
+	resolveComputerNames(ctx, found, net.DefaultResolver.LookupAddr)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	sortServices(found)
+	return found, nil
 }
 
 func browseSources(ctx context.Context, sources ...func(context.Context) ([]Service, error)) ([]Service, error) {
@@ -49,8 +58,8 @@ func browseSources(ctx context.Context, sources ...func(context.Context) ([]Serv
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	// Later sources carry richer metadata: prefer Bonjour's instance name over
-	// the IP-only label from a probe, independently of completion order.
+	// Prefer Bonjour's instance name over a probe's certificate or IP label,
+	// independently of completion order.
 	byEndpoint := map[string]Service{}
 	for _, found := range ordered {
 		for _, service := range found {
@@ -61,16 +70,20 @@ func browseSources(ctx context.Context, sources ...func(context.Context) ([]Serv
 	for _, service := range byEndpoint {
 		found = append(found, service)
 	}
+	sortServices(found)
+	if len(found) == 0 {
+		return found, errors.Join(failures...)
+	}
+	return found, nil
+}
+
+func sortServices(found []Service) {
 	slices.SortFunc(found, func(a, b Service) int {
 		if n := strings.Compare(a.Name, b.Name); n != 0 {
 			return n
 		}
 		return strings.Compare(a.Proto+"/"+a.Host, b.Proto+"/"+b.Host)
 	})
-	if len(found) == 0 {
-		return found, errors.Join(failures...)
-	}
-	return found, nil
 }
 
 type discoveredService struct {

@@ -63,6 +63,8 @@ func (s *sessionView) desktopSession(cx *el.Context) el.Element {
 		panel = s.zoomPanel(cx)
 	case "input":
 		panel = s.inputPanel(cx)
+	case "more":
+		panel = s.desktopOverflowTools(cx)
 	}
 	if s.showInfo && s.client != nil {
 		s.sampleConnectionStats(cx.Now())

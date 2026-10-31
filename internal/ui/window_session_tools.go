@@ -1,30 +1,68 @@
 package ui
 
 import (
+	"runtime"
+
 	"github.com/dyike/keel/ui/el"
-	"github.com/dyike/keel/ui/theme"
 )
 
-// Windows session actions share the titlebar; the remaining middle region
+// Desktop session actions share the titlebar; the remaining middle region
 // still belongs to native window dragging. Disconnect never goes in overflow.
 type windowSessionTools struct {
 	app *App
 }
 
-func titleSessionGeometry(width float32, expanded bool) (nameWidth, size, gap, toolsWidth float32) {
-	size, gap = 30, 3
-	if width < 1000 {
-		size, gap = 16, 0
+type titleSessionLayout struct {
+	nameWidth, size, gap, toolsWidth float32
+	visibleTools                     int
+	overflow                         bool
+}
+
+func titleSessionGeometry(width float32, expanded bool) titleSessionLayout {
+	return titleSessionGeometryForPlatform(width, expanded, runtime.GOOS)
+}
+
+func titleSessionGeometryForPlatform(width float32, expanded bool, platform string) titleSessionLayout {
+	l := titleSessionLayout{size: 30, gap: 4}
+	nativeControls := float32(162)
+	if platform == "darwin" {
+		nativeControls = 12
 	}
+	rightWidth := nativeControls + 2*l.size + l.gap
 	if expanded {
-		toolsWidth = 7*size + 6*gap + 8
+		// Reserve the centered name, native controls, menu toggle and exit
+		// before fitting actions. Overflow takes one normal-sized slot.
+		available := (width-64)/2 - 8 - rightWidth - l.gap
+		slots := max(1, min(7, int((available+l.gap)/(l.size+l.gap))))
+		l.visibleTools = slots
+		l.overflow = slots < 7
+		if l.overflow {
+			l.visibleTools--
+		}
+		l.toolsWidth = float32(slots)*(l.size+l.gap) - l.gap
+		rightWidth += l.gap + l.toolsWidth
 	}
-	rightWidth := float32(162) + 2*size + gap
-	if expanded {
-		rightWidth += toolsWidth
+	rightWidth = max(132, rightWidth)
+	l.nameWidth = min(float32(180), max(float32(8), width-2*rightWidth-16))
+	return l
+}
+
+type titleSessionAction struct {
+	id, label, symbol string
+	selected          bool
+	run               func()
+}
+
+func (s *sessionView) titleSessionActions() []titleSessionAction {
+	return []titleSessionAction{
+		{"display", "Display", "monitor", s.panel == "display", func() { s.toggle("display") }},
+		{"zoom", "Zoom", "zoom", s.panel == "zoom", func() { s.toggle("zoom") }},
+		{"keys", "Special keys", "keyboard", s.desktopKeys, func() { s.desktopKeys = !s.desktopKeys }},
+		{"input", "Input", "trackpad", s.panel == "input", func() { s.toggle("input") }},
+		{"refresh", "Refresh screen", "refresh", false, s.refresh},
+		{"info", "Show connection information", "info", s.showInfo, func() { s.showInfo = !s.showInfo; s.showHelp = false; s.panel = "" }},
+		{"help", "Desktop controls", "help", s.showHelp, func() { s.showHelp = !s.showHelp; s.showInfo = false; s.panel = "" }},
 	}
-	nameWidth = min(float32(180), max(float32(8), width-2*rightWidth-16))
-	return
 }
 
 func (v *windowSessionTools) Render(cx *el.Context) el.Element {
@@ -33,26 +71,25 @@ func (v *windowSessionTools) Render(cx *el.Context) el.Element {
 		return el.Div().Hidden(true)
 	}
 	width, _ := cx.ViewportSize()
-	_, size, gap, toolsWidth := titleSessionGeometry(width, !s.hideBar && !s.connecting)
-	row := el.Div().Name("Titlebar session tools").Row().Gap(gap).Items(el.Center)
+	l := titleSessionGeometry(width, !s.hideBar && !s.connecting)
+	row := el.Div().Name("Titlebar session tools").Row().Gap(l.gap).Items(el.Center).NoShrink()
+	ink, hover := windowControlColors(a)
 	button := func(id, label, symbol string, selected bool, fn func()) el.Element {
-		b := control().ID(id).Name(label).Selected(selected).W(el.Dp(size)).H(el.Dp(30)).Rounded(6).Center().CursorPointer().OnClick(fn).
-			Hover(func(style *el.Style) { style.Bg(theme.SubtleHover) }).Child(icon(cx, symbol, 17, theme.Text))
+		b := control().ID(id).Name(label).Selected(selected).Size(el.Dp(l.size)).NoShrink().Rounded(6).Center().CursorPointer().OnClick(fn).
+			Hover(func(style *el.Style) { style.Bg(hover) }).Child(icon(cx, symbol, 17, ink))
 		if selected {
-			b.Bg(theme.SubtleHover)
+			b.Bg(hover)
 		}
 		return b
 	}
-	if toolsWidth > 0 {
-		tools := el.Div().Name("Desktop toolbar").Row().Gap(gap).Child(
-			button("title-display", "Display", "monitor", s.panel == "display", func() { s.toggle("display") }),
-			button("title-zoom", "Zoom", "zoom", s.panel == "zoom", func() { s.toggle("zoom") }),
-			button("title-keys", "Special keys", "keyboard", s.desktopKeys, func() { s.desktopKeys = !s.desktopKeys }),
-			button("title-input", "Input", "trackpad", s.panel == "input", func() { s.toggle("input") }),
-			button("title-refresh", "Refresh screen", "refresh", false, s.refresh),
-			button("title-info", "Show connection information", "info", s.showInfo, func() { s.showInfo = !s.showInfo; s.showHelp = false; s.panel = "" }),
-			button("title-help", "Desktop controls", "help", s.showHelp, func() { s.showHelp = !s.showHelp; s.showInfo = false; s.panel = "" }),
-		)
+	if l.toolsWidth > 0 {
+		tools := el.Div().Name("Desktop toolbar").Row().Gap(l.gap).NoShrink()
+		for _, action := range s.titleSessionActions()[:l.visibleTools] {
+			tools.Child(button("title-"+action.id, action.label, action.symbol, action.selected, action.run))
+		}
+		if l.overflow {
+			tools.Child(button("title-more", "More tools", "more", s.panel == "more", func() { s.toggle("more") }))
+		}
 		row.Child(tools)
 	}
 	if !s.connecting {
@@ -64,4 +101,20 @@ func (v *windowSessionTools) Render(cx *el.Context) el.Element {
 	}
 	row.Child(button("title-disconnect", "Disconnect", "disconnect", false, a.disconnect))
 	return row
+}
+
+func (s *sessionView) desktopOverflowTools(cx *el.Context) el.Element {
+	width, _ := cx.ViewportSize()
+	l := titleSessionGeometry(width, true)
+	if !l.overflow {
+		return nil
+	}
+	menu := el.Div().Name("More session tools").Gap(6)
+	for _, action := range s.titleSessionActions()[l.visibleTools:] {
+		menu.Child(s.desktopAction(cx, "overflow-"+action.id, action.label, action.symbol, action.selected, func() {
+			s.panel = ""
+			action.run()
+		}))
+	}
+	return menu
 }

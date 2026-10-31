@@ -74,15 +74,23 @@ func Run() {
 		keyboardCapture.start(a.RemoteHardwareKey)
 	}
 	a.Start()
+	minWidth := 0
+	if runtime.GOOS != "ios" && runtime.GOOS != "android" {
+		// Leave room to cross the library's 700 dp sidebar breakpoint.
+		minWidth = 600
+	}
 	window.Open(window.Options{
-		// Windows uses an explicit Keel title bar; its controls stay visible
-		// above the full-window remote desktop and all local overlays.
-		Frameless: runtime.GOOS == "windows",
-		Title:     "Mirage",
-		Width:     1280,
-		Height:    840,
-		Content:   a.WindowContent(),
-		OnClose:   a.Close,
+		// Desktop navigation shares the titlebar. macOS keeps AppKit's
+		// standard traffic lights above the custom chrome.
+		Frameless:           runtime.GOOS == "windows" || runtime.GOOS == "darwin",
+		NativeTrafficLights: runtime.GOOS == "darwin",
+		TrafficLightLayout:  &window.TrafficLightLayout{Height: 38, Left: 14, Spacing: 20},
+		Title:               "Mirage",
+		Width:               1280,
+		Height:              840,
+		MinWidth:            minWidth,
+		Content:             a.WindowContent(),
+		OnClose:             a.Close,
 	})
 	if *rdpCheckUI {
 		core.Update(func() {

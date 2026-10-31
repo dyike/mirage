@@ -9,6 +9,8 @@ import (
 	"github.com/dyike/mirage/internal/connection"
 )
 
+const sessionSidebarWidth float32 = 280
+
 // Connection navigation belongs to the library, not to the remote screen. A
 // future terminal view can use the same saved-profile list and selection state.
 func (l *library) sessionSidebarToggle(cx *el.Context) el.Element {
@@ -65,7 +67,7 @@ func (l *library) sessionSidebar(cx *el.Context) el.Element {
 		top += 44
 	}
 	panel := el.Div().Name("Session connections sidebar").Absolute().Left(0).Top(top).
-		W(el.Dp(min(280, width))).H(el.Dp(max(0, height-top))).Bg(colChrome).TextColor(colOnChrome).P(12).Gap(12)
+		W(el.Dp(min(sessionSidebarWidth, width))).H(el.Dp(max(0, height-top))).Bg(colChrome).TextColor(colOnChrome).P(12).Gap(12)
 	panel.Child(el.Div().Row().NoShrink().H(el.Dp(36)).Child(
 		el.Text("Connections").TextSize(15).Bold().Grow(),
 		active.tool(cx, "session-new-connection", "New Connection", "plus", false, func() { l.a.openEditor(connection.Profile{}) }),

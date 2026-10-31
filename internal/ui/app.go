@@ -250,6 +250,15 @@ func (a *App) Render(cx *el.Context) el.Element {
 	} else {
 		root = a.lib.Render(cx)
 	}
+	if a.titleNavigation && runtime.GOOS == "darwin" {
+		width, _ := cx.ViewportSize()
+		if sidebar, line := macSidebarChrome(a, width); sidebar > 0 {
+			// Keep the content divider inside this root so its modal overlays
+			// cover and dim it along with the rest of the page.
+			root = el.Div().Grow().Child(root,
+				el.Div().Name("Sidebar divider").Absolute().Left(sidebar-1).Top(0).Bottom(0).W(el.Dp(1)).Bg(line))
+		}
+	}
 	if a.editor != nil {
 		cx.Overlay("editor", el.Modal(a.editor.Render(cx)).OnDismiss(a.closeEditor))
 	}
@@ -308,7 +317,7 @@ func (a *App) dial(c connection.Profile, password string) {
 	scr.clipboard = c.Clip
 	scr.haptic = a.haptic
 	s := &sessionView{a: a, conn: c, password: password, screen: scr, cancel: cancel, connecting: true, started: time.Now(), rateAt: time.Now(), hideBar: !a.desktop, barEdge: toolbarRight, showInfo: os.Getenv("MIRAGE_DIAGNOSTICS") == "1"}
-	if runtime.GOOS == "windows" && a.desktop {
+	if a.desktop && (runtime.GOOS == "windows" || runtime.GOOS == "darwin") {
 		s.hideBar, s.sidebarCollapsed = true, true
 	}
 	s.screen.keyBarPinned = a.store.Preferences().KeyBarPinned

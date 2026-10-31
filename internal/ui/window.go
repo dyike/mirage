@@ -29,7 +29,7 @@ func (a *App) WindowContent() core.Widget {
 		checkOnActivation: runtime.GOOS == "ios" || runtime.GOOS == "android",
 		onActivation:      a.activateSession,
 	}
-	if a.desktop && runtime.GOOS == "windows" {
+	if a.desktop && (runtime.GOOS == "windows" || runtime.GOOS == "darwin") {
 		a.titleNavigation = true
 		frame := &desktopWindowFrame{content: content, title: kit.TitleBar("").Leading(&windowNavigation{app: a}).Trailing(&windowSessionTools{app: a})}
 		frame.root = el.Root(frame)
@@ -44,13 +44,16 @@ type windowNavigation struct{ app *App }
 func (v *windowNavigation) Render(cx *el.Context) el.Element {
 	a := v.app
 	row := el.Div().Row().Gap(4).Disabled(a.editor != nil || a.prompt != nil || a.settings != nil || a.deleting != nil || a.certificate != nil || a.tunnelImport != nil)
-	row.Child(el.Div().Name("Mirage brand").Px(8).Center().Child(el.Text("Mirage").Bold().TextColor(theme.Text)))
+	ink, hover := windowControlColors(a)
+	if runtime.GOOS != "darwin" {
+		row.Child(el.Div().Name("Mirage brand").Px(8).Center().Child(el.Text("Mirage").Bold().TextColor(ink)))
+	}
 	button := func(name, symbol string, on bool, click func()) el.Element {
 		b := control().Name(name).Selected(on).Size(el.Dp(32)).Rounded(6).Center().CursorPointer().
-			OnClick(click).Hover(func(style *el.Style) { style.Bg(theme.SubtleHover) }).
-			Child(icon(cx, symbol, 18, theme.Text))
+			OnClick(click).Hover(func(style *el.Style) { style.Bg(hover) }).
+			Child(icon(cx, symbol, 18, ink))
 		if on {
-			b.Bg(theme.SubtleHover)
+			b.Bg(hover)
 		}
 		return b
 	}
@@ -128,13 +131,21 @@ func (f *desktopWindowFrame) Layout(gtx core.C) core.D {
 
 func (f *desktopWindowFrame) Render(cx *el.Context) el.Element {
 	header := el.Div().NoShrink().H(el.Dp(39)).Child(f.title.Render(cx))
+	var app *App
+	if content, ok := f.content.(*appWindow); ok {
+		app = content.app
+		if runtime.GOOS == "darwin" {
+			header = f.macTitlebar(cx, app)
+		}
+	}
 	if content, ok := f.content.(*appWindow); ok {
 		if s := content.app.sess; s != nil {
 			width, _ := cx.ViewportSize()
-			nameWidth, _, _, _ := titleSessionGeometry(width, !s.hideBar && !s.connecting)
+			nameWidth := titleSessionGeometry(width, !s.hideBar && !s.connecting).nameWidth
 			groupWidth := nameWidth
 			left := (width - groupWidth) / 2
-			group := el.Div().Name("Titlebar device name").W(el.Dp(nameWidth)).Center().Child(el.Text(s.conn.Title()).TextSize(13).Medium().MaxLines(1).TextColor(theme.Text))
+			ink, _ := windowControlColors(content.app)
+			group := el.Div().Name("Titlebar device name").W(el.Dp(nameWidth)).Center().Child(el.Text(s.conn.Title()).TextSize(13).Medium().MaxLines(1).TextColor(ink))
 			header.Child(el.Div().Name("Centered session controls").Absolute().Top(0).Left(left).W(el.Dp(groupWidth)).H(el.Dp(38)).Row().Items(el.Center).Child(group).
 				Decorate(func(gtx core.C, draw func()) {
 					if gtx.Enabled() {
@@ -149,6 +160,62 @@ func (f *desktopWindowFrame) Render(cx *el.Context) el.Element {
 		header,
 		el.Widget(f.content).Grow(),
 	)
+}
+
+func windowControlColors(a *App) (ink, hover color.NRGBA) {
+	if runtime.GOOS == "darwin" {
+		if a.sess != nil {
+			return colOnChrome, colChromeHi
+		}
+		return colInk, colField
+	}
+	return theme.Text, theme.SubtleHover
+}
+
+func macSidebarChrome(a *App, width float32) (float32, color.NRGBA) {
+	if a.sess != nil {
+		if !a.lib.sidebarCollapsed() {
+			return min(sessionSidebarWidth, width), colChromeKey
+		}
+	} else if a.lib.sidebarVisible(width) {
+		return sidebarWidth, colLine
+	}
+	return 0, color.NRGBA{}
+}
+
+// AppKit owns the traffic lights. Only reserve their space here; drawing a
+// kit.TitleBar on macOS would add a second set of window buttons.
+func (f *desktopWindowFrame) macTitlebar(cx *el.Context, a *App) *el.DivEl {
+	width, _ := cx.ViewportSize()
+	bg := colGround
+	if a.sess != nil {
+		bg = colChrome
+	}
+	bar := el.Div().Name("macOS titlebar").NoShrink().H(el.Dp(39)).Bg(bg)
+	if sidebar, line := macSidebarChrome(a, width); sidebar > 0 {
+		sidebarBg := colSidebar
+		if a.sess != nil {
+			sidebarBg = colChrome
+		}
+		bar.Child(el.Div().Absolute().Left(0).Top(0).W(el.Dp(sidebar)).H(el.Dp(39)).Bg(sidebarBg))
+		bar.Child(el.Div().Name("Titlebar sidebar divider").Absolute().Left(sidebar - 1).Top(0).Bottom(0).W(el.Dp(1)).Bg(line))
+	}
+	navigation := (&windowNavigation{app: a}).Render(cx)
+	drag := el.Div().Grow().W(el.Dp(0)).H(el.Dp(39)).Decorate(func(gtx core.C, draw func()) {
+		if gtx.Enabled() {
+			origin, visible := cx.PaintGeometry()
+			rect := image.Rectangle{Min: origin, Max: origin.Add(gtx.Constraints.Max)}.Intersect(visible)
+			px := gtx.Metric.PxPerDp
+			if window := core.CurrentWindow(); window != nil {
+				window.TitleBarArea(float32(rect.Min.X)/px, float32(rect.Min.Y)/px, float32(rect.Dx())/px, float32(rect.Dy())/px)
+			}
+		}
+		draw()
+	})
+	bar.Child(el.Div().Row().Items(el.Center).H(el.Dp(39)).Pl(86).Pr(12).Gap(8).Child(
+		navigation, drag, (&windowSessionTools{app: a}).Render(cx),
+	))
+	return bar
 }
 
 type appWindow struct {

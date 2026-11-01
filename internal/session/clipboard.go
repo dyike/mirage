@@ -30,6 +30,7 @@ type clipboardState struct {
 	observed       [32]byte
 	observedKnown  bool
 	read           func() (clip.Content, error)
+	readForSync    func() (clip.Content, error)
 	write          func(clip.Content) error
 	pending        *clip.Content
 	deferred       *clip.Content // remote update waiting for native clipboard access
@@ -194,15 +195,26 @@ func (s *Input) applyRemoteClipboard(content clip.Content) error {
 }
 
 func (s *Input) readClipboard() (clip.Content, error) {
-	read := s.clipboard.read
-	if read == nil {
-		read = systemclipboard.Read
-	}
-	content, err := read()
+	content, err := s.readNativeClipboard(false)
 	if err != nil {
 		return clip.Content{}, err
 	}
 	return content.Normalize()
+}
+
+func (s *Input) readNativeClipboard(explicitPaste bool) (clip.Content, error) {
+	read := s.clipboard.read
+	if !explicitPaste {
+		if s.clipboard.readForSync != nil {
+			read = s.clipboard.readForSync
+		} else if read == nil {
+			read = systemclipboard.ReadForSync
+		}
+	}
+	if read == nil {
+		read = systemclipboard.Read
+	}
+	return read()
 }
 
 func (s *Input) syncClipboard() error {
@@ -217,11 +229,7 @@ func (s *Input) syncClipboardForInput(confirm bool) error {
 	if !s.RichClipboard() {
 		return clip.ErrUnsupported
 	}
-	read := s.clipboard.read
-	if read == nil {
-		read = systemclipboard.Read
-	}
-	content, err := read()
+	content, err := s.readNativeClipboard(confirm)
 	if err != nil {
 		if errors.Is(err, clip.ErrEmpty) && s.clipboard.deferred != nil {
 			return s.applyRemoteClipboard(*s.clipboard.deferred)

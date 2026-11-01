@@ -11,7 +11,45 @@ import (
 
 	"github.com/dyike/mirage/internal/clip"
 	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/internal/systemclipboard"
 )
+
+func TestBackgroundClipboardDoesNotRequestPastePermission(t *testing.T) {
+	r := &clipboardRemote{enabled: true}
+	s := &Input{c: r}
+	reads, writes := 0, 0
+	local := clip.Content{MIME: clip.Text, Data: []byte("new copy on iPad")}
+	s.clipboard.readForSync = func() (clip.Content, error) {
+		return clip.Content{}, systemclipboard.ErrPasteRequired
+	}
+	s.clipboard.read = func() (clip.Content, error) {
+		reads++
+		return local.Clone(), nil
+	}
+	s.clipboard.write = func(clip.Content) error { writes++; return nil }
+	for range 5 {
+		if err := s.syncClipboard(); !errors.Is(err, systemclipboard.ErrPasteRequired) {
+			t.Fatal("background synchronization bypassed the passive reader")
+		}
+	}
+	s.handleClipboard(&clipboardEvent{content: clip.Content{MIME: clip.Text, Data: []byte("remote update")}})
+	if reads != 0 || writes != 0 || s.clipboard.deferred == nil {
+		t.Fatal("remote update prompted for permission or erased an uninspected local copy")
+	}
+	if err := s.syncClipboardForInput(true); err != nil {
+		t.Fatal(err)
+	}
+	if reads != 1 || len(r.clips) != 1 || r.clips[0].Hash() != local.Hash() || s.clipboard.deferred != nil {
+		t.Fatal("explicit paste did not publish the latest local copy")
+	}
+	// Once an explicit paste or native write establishes a known revision,
+	// remote-to-local updates can still sync without another content read.
+	s.clipboard.readForSync = func() (clip.Content, error) { return local.Clone(), nil }
+	s.handleClipboard(&clipboardEvent{content: clip.Content{MIME: clip.Text, Data: []byte("next remote copy")}})
+	if reads != 1 || writes != 1 {
+		t.Fatal("known clipboard could not receive remote content without prompting")
+	}
+}
 
 type clipboardRemote struct {
 	testRemote

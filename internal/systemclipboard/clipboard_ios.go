@@ -18,6 +18,7 @@ type iosClipboard struct {
 	dispatch      func(uintptr, objc.Block)
 	png           func(objc.ID) objc.ID
 	width, height func(uintptr) uintptr
+	snapshot      clipboardSnapshot
 }
 
 var loadIOSClipboard = sync.OnceValues(func() (*iosClipboard, error) {
@@ -84,6 +85,7 @@ func Read() (clip.Content, error) {
 	var content clip.Content
 	err := withIOSClipboard(func(b *iosClipboard, board objc.ID) error {
 		sel := objc.RegisterName
+		revision := objc.Send[int](board, sel("changeCount"))
 		var data objc.ID
 		if objc.Send[bool](board, sel("hasImages")) {
 			content.MIME = clip.PNG
@@ -117,7 +119,22 @@ func Read() (clip.Content, error) {
 			}
 			content.Data = append([]byte(nil), unsafe.Slice((*byte)(unsafe.Pointer(pointer)), int(size))...)
 		}
+		if revision == objc.Send[int](board, sel("changeCount")) {
+			b.snapshot.remember(revision, content)
+		}
 		return nil
+	})
+	return content, err
+}
+
+// Inspect only revision metadata during focus, touches and remote updates.
+// Reading string/image/data here can raise iPadOS's paste permission alert.
+func ReadForSync() (clip.Content, error) {
+	var content clip.Content
+	err := withIOSClipboard(func(b *iosClipboard, board objc.ID) error {
+		var err error
+		content, err = b.snapshot.recall(objc.Send[int](board, objc.RegisterName("changeCount")), board.Send(objc.RegisterName("numberOfItems")) == 0)
+		return err
 	})
 	return content, err
 }
@@ -127,7 +144,7 @@ func Write(content clip.Content) error {
 	if err != nil {
 		return err
 	}
-	return withIOSClipboard(func(_ *iosClipboard, board objc.ID) error {
+	return withIOSClipboard(func(b *iosClipboard, board objc.ID) error {
 		sel := objc.RegisterName
 		pointer := unsafe.Pointer(unsafe.SliceData(content.Data))
 		if content.MIME == clip.PNG {
@@ -141,6 +158,7 @@ func Write(content clip.Content) error {
 			board.Send(sel("setString:"), text)
 			text.Send(sel("release"))
 		}
+		b.snapshot.remember(objc.Send[int](board, sel("changeCount")), content)
 		runtime.KeepAlive(content.Data)
 		return nil
 	})

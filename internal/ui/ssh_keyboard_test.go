@@ -60,6 +60,7 @@ func TestSSHSoftwareKeyboardExtensions(t *testing.T) {
 	if !term.keyboard || !h.router.Source().Focused(term) {
 		t.Fatal("auxiliary keys lost keyboard focus")
 	}
+	h.click(t, "More keys", semantic.Button)
 	h.click(t, "Numbers", semantic.Button)
 	h.click(t, "7", semantic.Button)
 	if got := model.keys[len(model.keys)-1]; got.Code != '7' || got.Text != "7" {

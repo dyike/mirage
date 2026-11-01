@@ -71,7 +71,7 @@ func (l *library) sessionSidebar(cx *el.Context) *el.DivEl {
 	}
 	bottom := float32(0)
 	if active.terminalView != nil {
-		bottom = active.keyboardDockHeight(cx)
+		bottom = keyRowHeight + active.sshExtraKeysHeight(cx)
 	}
 	panel := el.Div().Name("Session connections sidebar").Absolute().Left(0).Top(top).
 		W(el.Dp(min(sessionSidebarWidth, width))).H(el.Dp(max(0, height-top-bottom))).Bg(colChrome).TextColor(colOnChrome).P(12).Gap(12)

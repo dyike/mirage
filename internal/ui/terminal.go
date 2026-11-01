@@ -35,6 +35,7 @@ type terminalSession interface {
 }
 
 type terminalView struct {
+	moreKeys                          bool
 	pastePending                      bool
 	focusRequested                    bool
 	keyboard, hideKeyboard, ctrl      bool

@@ -57,21 +57,10 @@ func (a *App) backgroundChanged(background, expired bool) bool {
 			a.updateKeepAlive()
 			changed = true
 		}
-		if s := a.sess; s != nil && s.conn.Proto == connection.ProtocolSSH {
-			for _, tab := range a.sshTabList() {
-				if tab.sshEnded != "" {
-					continue
-				}
-				a.finishSSHTab(tab, "SSH connection closed after the background time limit. Reconnect to start a new shell.")
-				if tab.cancel != nil {
-					tab.cancel()
-				}
-				if tab.terminal != nil {
-					go tab.terminal.Close()
-				}
-			}
-			changed = true
-		} else if s := a.sess; s != nil {
+		// Exhausting background execution time suspends SSH work; it is not a
+		// transport failure. Keep the socket and shell so a short app switch
+		// can resume them. Actual network errors still end the affected tab.
+		if s := a.sess; s != nil && s.conn.Proto != connection.ProtocolSSH {
 			a.parkSession(s)
 			changed = true
 		}

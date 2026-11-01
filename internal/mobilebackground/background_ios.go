@@ -81,7 +81,11 @@ func loadIOSKeeper() {
 		}},
 		{Cmd: iosSel("prepareSessionBackground:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) { iosBeginLease() }},
 		{Cmd: iosSel("sessionEnteredBackground:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) { iosBackground.Store(true); iosBeginLease() }},
-		{Cmd: iosSel("sessionEnteredForeground:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) { iosBackground.Store(false); iosEndLease() }},
+		{Cmd: iosSel("sessionEnteredForeground:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) {
+			iosBackground.Store(false)
+			iosEndLease()
+			iosExpired.Store(false)
+		}},
 		{Cmd: iosSel("expireSessionLease"), Fn: func(_ objc.ID, _ objc.SEL) { iosExpireLease() }},
 	})
 	if err != nil {

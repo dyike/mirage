@@ -51,10 +51,6 @@ func (s *sessionView) keyboardDockHeight(cx *el.Context) float32 {
 }
 
 func (s *sessionView) extensionButton(cx *el.Context, id, label, ic string, selected bool, fn func()) el.Element {
-	bg, fg := colChromeKey, colOnChrome
-	if selected {
-		bg, fg = theme.RGB(0xE9EEF8), theme.RGB(0x14305E)
-	}
 	caption := label
 	switch label {
 	case "Function keys":
@@ -68,13 +64,22 @@ func (s *sessionView) extensionButton(cx *el.Context, id, label, ic string, sele
 	case "Paste clipboard":
 		caption = "Paste"
 	}
+	return keyboardExtensionButton(cx, id, label, caption, ic, selected, func() { s.screen.focusKeyboard(); fn() })
+}
+
+// Shared by remote desktop and SSH keyboard docks.
+func keyboardExtensionButton(cx *el.Context, id, label, caption, ic string, selected bool, fn func()) el.Element {
+	bg, fg := colChromeKey, colOnChrome
+	if selected {
+		bg, fg = theme.RGB(0xE9EEF8), theme.RGB(0x14305E)
+	}
 	var face el.Element = el.Text(caption).TextSize(12).Medium()
 	if ic != "" {
 		face = icon(cx, ic, 18, fg)
 	}
 	return el.Div().ID(id).Focusable(false).NoShrink().MinW(el.Dp(sessionControlSize)).H(el.Dp(sessionControlSize)).Px(6).
 		Rounded(7).Bg(bg).TextColor(fg).Center().CursorPointer().Name(label).Selected(selected).
-		OnClick(func() { s.screen.focusKeyboard(); fn() }).Child(face)
+		OnClick(fn).Child(face)
 }
 
 func (s *sessionView) extensionKey(cx *el.Context, id, label string, sym uint32, modifier bool) el.Element {

@@ -106,7 +106,7 @@ func TestSSHNewTabChooserRetainsCurrentSession(t *testing.T) {
 	}
 	h.control(t, "Save & Connect", semantic.Button)
 }
-func TestSSHBackgroundExpiryClosesAllTransports(t *testing.T) {
+func TestSSHBackgroundExpiryPreservesShells(t *testing.T) {
 	a := testApp(t)
 	a.keepAlive = func(bool) error { return nil }
 	one, _, c1 := sshTabModel(t, a, "One", "one.example")
@@ -115,9 +115,11 @@ func TestSSHBackgroundExpiryClosesAllTransports(t *testing.T) {
 	if !a.keepAliveActive {
 		t.Fatal("background lease missing")
 	}
-	a.backgroundChanged(true, true)
-	if *c1 != 1 || *c2 != 1 || one.sshEnded == "" || two.sshEnded == "" || a.keepAliveActive || a.sess != two {
-		t.Fatal("expiry did not close all transports and retain tabs")
+	for _, expired := range []bool{false, true, true} {
+		a.backgroundChanged(true, expired)
+		if *c1 != 0 || *c2 != 0 || one.sshEnded != "" || two.sshEnded != "" || !a.keepAliveActive || a.sess != two {
+			t.Fatal("background transition closed SSH transports or changed the active tab")
+		}
 	}
 	a.backgroundChanged(false, false)
 	if a.sess != two || len(a.sshTabs) != 2 {

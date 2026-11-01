@@ -74,7 +74,7 @@ go test ./internal/video -run '^TestMF' -count=1 -v
 
 ## SSH
 
-SSH 顶部的“+”打开新 Tab，可以选择已保存的主机，也可以新建 SSH 连接。不同 host 可以同时连接，同一 host 也可打开多个独立 shell。切换 Tab 保留各自的终端输出、滚动位置和连接；× 和 Disconnect 只关闭对应 Tab。断线或 shell 退出后保留输出，点击 Reconnect 创建新会话。移动端后台保活时间耗尽后会关闭所有 SSH 连接并保留 Tab，返回后需手动重连。
+SSH 顶部的“+”打开新 Tab，可以选择已保存的主机，也可以新建 SSH 连接。不同 host 可以同时连接，同一 host 也可打开多个独立 shell。切换 Tab 保留各自的终端输出、滚动位置和连接；× 和 Disconnect 只关闭对应 Tab。断线或 shell 退出后保留输出，点击 Reconnect 创建新会话。移动端会申请后台执行时间；额度耗尽后不主动关闭 SSH，返回时尽量继续原来的 shell。系统暂停或网络中断仍可能导致连接失效。
 
 新建连接时选择 SSH，填写主机和用户名；默认端口为 22，也可填写 `server.example.com:2222`。Authentication 可选择 Password、Private key 或 Kerberos。私钥登录填写本机文件路径，例如 `~/.ssh/id_ed25519`。加密私钥在 Password 中填写解锁口令，未加密私钥可留空。Remember password 将密码或私钥口令保存到系统凭据库；私钥内容不写入连接档案，连接时读取指定文件。
 

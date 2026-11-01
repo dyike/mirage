@@ -88,6 +88,7 @@ func TestSSHTerminalRendering(t *testing.T) {
 	h := &appHarness{root: el.Root(a)}
 	h.frame()
 	h.control(t, "Disconnect", semantic.Button)
+	h.click(t, "More keys", semantic.Button)
 	h.control(t, "Paste", semantic.Button)
 	img := snapshotHarness(t, h)
 	if dir := os.Getenv("MIRAGE_TEST_SCREENSHOTS"); dir != "" {
@@ -119,6 +120,18 @@ func TestSSHCompactDisconnectRemainsVisible(t *testing.T) {
 		bounds := h.control(t, "Disconnect", semantic.Button)
 		if !bounds.In(image.Rectangle{Max: size}) {
 			t.Fatalf("Disconnect clipped at %v: %v", size, bounds)
+		}
+		var baseline int
+		for i, label := range []string{"Escape", "Tab", "Control", "Left arrow", "Down arrow", "Up arrow", "Right arrow", "More keys"} {
+			keyBounds := h.control(t, label, semantic.Button)
+			if !keyBounds.In(image.Rectangle{Max: size}) {
+				t.Fatalf("%s clipped at %v: %v", label, size, keyBounds)
+			}
+			if i == 0 {
+				baseline = keyBounds.Min.Y
+			} else if keyBounds.Min.Y != baseline {
+				t.Fatalf("%s is not in common key row", label)
+			}
 		}
 		var check func(input.SemanticNode)
 		check = func(node input.SemanticNode) {

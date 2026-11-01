@@ -9,30 +9,29 @@ import (
 	"github.com/dyike/mirage/internal/rfb"
 )
 
-func TestWindowsEnglishCommitWithOrWithoutKeyDown(t *testing.T) {
-	for _, rawDown := range []bool{false, true} {
-		s, h := keyboardHarness(t)
-		s.textEvents, s.windowsText, s.textInput = false, true, &remoteTextInput{}
-		// Native events may arrive in separate rendered frames.
-		var events []event.Event
-		if rawDown {
-			events = append(events, key.Event{Name: "A", State: key.Press})
-		}
-		events = append(events, key.EditEvent{Text: "a"}, key.Event{Name: "A", State: key.Release})
-		for _, ev := range events {
-			h.router.Queue(ev)
-			h.frame()
-		}
-		want := []inputEvent{{isKey: true, sym: 'a', down: true}, {isKey: true, sym: 'a'}}
-		if got := s.input.(*recordedInput).q; !reflect.DeepEqual(got, want) {
-			t.Fatalf("rawDown=%v: character lost or duplicated: %+v", rawDown, got)
-		}
+func TestWindowsPhysicalKeysIgnoreLocalIMECommits(t *testing.T) {
+	s, h := keyboardHarness(t)
+	s.textEvents, s.windowsKeyboard, s.textInput = false, true, nil
+	for _, ev := range []event.Event{
+		key.CompositionEvent{Start: 0, End: 1},
+		key.EditEvent{Text: "中文"},
+		key.Event{Name: "A", State: key.Press},
+		key.Event{Name: "A", State: key.Release},
+		key.EditEvent{Text: "a"},
+		key.CompositionEvent{Start: -1, End: -1},
+	} {
+		h.router.Queue(ev)
+		h.frame()
+	}
+	want := []inputEvent{{isKey: true, sym: 'a', down: true}, {isKey: true, sym: 'a'}}
+	if got := s.input.(*recordedInput).q; !reflect.DeepEqual(got, want) {
+		t.Fatalf("local IME changed physical input: %+v", got)
 	}
 }
 
 func TestWindowsShortcutReleaseSurvivesModifierChange(t *testing.T) {
 	s, h := keyboardHarness(t)
-	s.textEvents, s.windowsText, s.textInput = false, true, &remoteTextInput{}
+	s.textEvents, s.windowsKeyboard, s.textInput = false, true, nil
 	for _, ev := range []key.Event{
 		{Name: key.NameCtrl, Modifiers: key.ModCtrl, State: key.Press},
 		{Name: "C", Modifiers: key.ModCtrl, State: key.Press},
@@ -52,7 +51,7 @@ func TestWindowsControlShortcutsWithoutModifierEvents(t *testing.T) {
 	for _, letter := range []key.Name{"C", "D", "Z"} {
 		t.Run(string(letter), func(t *testing.T) {
 			s, h := keyboardHarness(t)
-			s.textEvents, s.windowsText, s.textInput = false, true, &remoteTextInput{}
+			s.textEvents, s.windowsKeyboard, s.textInput = false, true, nil
 			// Ctrl may already be held when the canvas receives focus, or an
 			// IME may consume its standalone event. The character still carries
 			// the modifier snapshot; the remote must receive a real Ctrl chord.
@@ -85,7 +84,7 @@ func TestWindowsControlShortcutsWithoutModifierEvents(t *testing.T) {
 
 func TestWindowsInferredControlReleasesOnFocusLoss(t *testing.T) {
 	s, h := keyboardHarness(t)
-	s.windowsText = true
+	s.windowsKeyboard = true
 	h.router.Queue(key.Event{Name: "C", Modifiers: key.ModCtrl, State: key.Press})
 	h.frame()
 	h.router.Queue(key.FocusEvent{Focus: false})

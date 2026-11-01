@@ -19,9 +19,9 @@ import (
 func touchScreen() *screen {
 	s := newScreen()
 	// These fixtures model the platform-neutral raw-key/touch path. Windows
-	// text-commit routing is exercised explicitly by windows_text_test.go.
-	if s.windowsText {
-		s.windowsText, s.textInput = false, nil
+	// modifier reconciliation is exercised explicitly by windows_text_test.go.
+	if s.windowsKeyboard {
+		s.windowsKeyboard, s.textInput = false, nil
 	}
 	s.viewMode = displayFit // gesture fixtures use a fully visible 1024×768 desktop
 	s.uiW, s.uiH, s.scale = 1024, 768, 1

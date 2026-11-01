@@ -34,7 +34,7 @@ func TestKeyBatchPreservesWireOrderAndModifiers(t *testing.T) {
 				c.appleCmds[msgApplePointer/8] |= 0x80 >> (msgApplePointer % 8)
 				c.cfg.PlainKeys = dialect == "apple-plain"
 			}
-			keys := []Key{{XKControlL, true}, {'c', true}, {'c', false}, {XKControlL, false}, {XKControlL + 1, true}, {'d', true}, {'d', false}, {XKControlL + 1, false}, {XKAltL, true}, {XKShiftL, true}, {'A', true}, {'A', false}, {XKShiftL, false}, {XKAltL, false}, {RuneKeysym('你'), true}, {RuneKeysym('你'), false}, {XKControlL, true}}
+			keys := []Key{{XKControlL, true}, {'c', true}, {'c', false}, {XKControlL, false}, {XKControlL + 1, true}, {'d', true}, {'d', false}, {XKControlL + 1, false}, {XKSuperL, true}, {'q', true}, {'q', false}, {XKSuperL, false}, {XKAltL, true}, {XKShiftL, true}, {'A', true}, {'A', false}, {XKShiftL, false}, {XKAltL, false}, {RuneKeysym('你'), true}, {RuneKeysym('你'), false}, {XKControlL, true}}
 			if err := c.KeyEvents(keys); err != nil {
 				t.Fatal(err)
 			}

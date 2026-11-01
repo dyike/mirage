@@ -68,36 +68,6 @@ func (s *screen) syncWindowsModifiers(ev key.Event) {
 	}
 }
 
-// Windows delivers ordinary characters through WM_CHAR/IME commits. Some IMEs
-// consume WM_KEYDOWN but still deliver WM_KEYUP; forwarding only that release
-// cannot type into a remote English input source. Shortcuts and navigation keep
-// their raw down/up path, while text commits provide complete character pairs.
-func (s *screen) windowsTextKey(ev key.Event) bool {
-	if ev.State == key.Release {
-		if _, held := s.keys.down[ev.Name]; held {
-			return false // Match a shortcut press even if its modifier was released first.
-		}
-	}
-	const shortcuts = key.ModCtrl | key.ModAlt | key.ModCommand | key.ModSuper
-	if ev.Modifiers&shortcuts != 0 {
-		return false
-	}
-	if ev.Name == key.NameShift || ev.Name == key.NameCtrl || ev.Name == key.NameAlt || ev.Name == key.NameCommand || ev.Name == key.NameSuper {
-		return false
-	}
-	if s.textInput != nil && s.textInput.composing {
-		return true // Candidate navigation/confirmation belongs to the local IME.
-	}
-	if ev.Name == key.NameSpace {
-		return true
-	}
-	if _, named := namedKeys[ev.Name]; named {
-		return false
-	}
-	r, size := utf8.DecodeRuneInString(string(ev.Name))
-	return size == len(ev.Name) && unicode.IsPrint(r)
-}
-
 var namedKeys = map[key.Name]uint32{
 	key.NameReturn:         rfb.XKReturn,
 	key.NameEnter:          rfb.XKKPEnter,

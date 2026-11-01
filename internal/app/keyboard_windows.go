@@ -87,8 +87,9 @@ func newKeyboardCapture() *keyboardCapture {
 						}()
 					}
 				}
-				state.resumeModifiers(k.VK, active, emit)
-				sym, consume := state.event(k.VK, down, active)
+				vk := windowsPhysicalVK(k.VK, k.Scan, k.Flags)
+				state.resumeModifiers(vk, active, emit)
+				sym, consume := state.event(vk, down, active)
 				if active && sym != 0 {
 					emit(sym, down)
 				}

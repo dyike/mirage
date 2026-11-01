@@ -128,3 +128,53 @@ func TestWindowsCaptureDoesNotMoveHeldKeysToNewSession(t *testing.T) {
 		t.Fatal("old release leaked locally")
 	}
 }
+
+func TestWindowsPhysicalUSChords(t *testing.T) {
+	for _, tc := range []struct {
+		name                                                                        string
+		modifier, modifierScan, flags, letter, letterScan, wantModifier, wantLetter uint32
+	}{
+		{"Control C with remapped letter", 0x11, 0x1d, 0, 'J', 0x2e, rfb.XKControlL, 'c'},
+		{"right Control C", 0x11, 0x1d, 1, 'C', 0x2e, rfb.XKControlL + 1, 'c'},
+		{"Command Q on AZERTY", 0x5b, 0x5b, 1, 'A', 0x10, rfb.XKSuperL, 'q'},
+		{"right Command Q", 0x5c, 0x5c, 1, 'Q', 0x10, rfb.XKSuperL + 1, 'q'},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var s windowsKeyboardState
+			var got []rfb.Key
+			mod := windowsPhysicalVK(tc.modifier, tc.modifierScan, tc.flags)
+			letter := windowsPhysicalVK(tc.letter, tc.letterScan, 0)
+			for _, step := range []struct {
+				vk   uint32
+				down bool
+			}{{mod, true}, {letter, true}, {letter, false}, {mod, false}} {
+				sym, consume := s.event(step.vk, step.down, true)
+				if !consume {
+					t.Fatal("remote chord leaked into local Windows/IME")
+				}
+				got = append(got, rfb.Key{Keysym: sym, Down: step.down})
+			}
+			want := []rfb.Key{{tc.wantModifier, true}, {tc.wantLetter, true}, {tc.wantLetter, false}, {tc.wantModifier, false}}
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("got %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
+func TestWindowsPhysicalPunctuationAndFallback(t *testing.T) {
+	for _, tc := range []struct{ vk, scan, flags, want uint32 }{
+		{'M', 0x27, 0, 0xba}, {0xde, 0x10, 0, 'Q'},
+		{0x25, 0x4b, 1, 0x25}, {0x64, 0x4b, 0, 0x64},
+		{'C', 0, 0, 'C'}, {0xb3, 0, 0, 0xb3},
+	} {
+		if got := windowsPhysicalVK(tc.vk, tc.scan, tc.flags); got != tc.want {
+			t.Fatalf("%+v: got %x", tc, got)
+		}
+	}
+	var s windowsKeyboardState
+	s.event(windowsPhysicalVK(0x10, 0x2a, 0), true, true)
+	if sym, _ := s.event(windowsPhysicalVK('M', 0x27, 0), true, true); sym != ':' {
+		t.Fatalf("US shifted punctuation = %x", sym)
+	}
+}

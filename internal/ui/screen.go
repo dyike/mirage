@@ -116,8 +116,8 @@ type screen struct {
 	kbdPending       bool     // keyboard state changed; applied in Layout
 	refocusing       bool
 	textEvents       bool
-	windowsText      bool             // Windows IMEs can commit text without a raw key-down.
-	textInput        *remoteTextInput // Editable document for Android and Windows IME commits.
+	windowsKeyboard  bool             // Reconcile modifiers on the Windows fallback key path.
+	textInput        *remoteTextInput // Editable document for Android IME commits.
 	focused          bool
 	desktopFocusOnly bool // Desktop capture requires an actual click/focus on the canvas.
 	canvasPressed    bool
@@ -162,8 +162,8 @@ type presentationTarget interface {
 func newScreen() *screen {
 	mobile := runtime.GOOS == "ios" || runtime.GOOS == "android"
 	s := &screen{clipboard: true, textEvents: mobile, touchPointer: mobile, keyboardPanning: true, viewMode: displayFit}
-	s.windowsText = runtime.GOOS == "windows"
-	if runtime.GOOS == "android" || s.windowsText {
+	s.windowsKeyboard = runtime.GOOS == "windows"
+	if runtime.GOOS == "android" {
 		s.textInput = &remoteTextInput{}
 	}
 	s.surfOp = paint.NewSurfaceOp(&s.surf)
@@ -818,11 +818,8 @@ func (s *screen) wheel(gtx core.C, d f32.Point, pos image.Point) {
 }
 
 func (s *screen) key(ev key.Event) {
-	if s.windowsText {
+	if s.windowsKeyboard {
 		s.syncWindowsModifiers(ev)
-		if s.windowsTextKey(ev) {
-			return
-		}
 	}
 	s.dismissSelection() // typing changes or replaces the selection
 	down := ev.State == key.Press

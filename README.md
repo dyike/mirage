@@ -139,6 +139,18 @@ CGO_ENABLED=0 go build ./internal/connection ./internal/session ./internal/store
 
 当前使用已发布的 Keel v0.4.0，不依赖相邻目录中的本地源码。更新依赖版本后运行 `go mod tidy`，并一并提交 `go.mod` 和 `go.sum`；打包使用 `keel build`。
 
+### Windows 安装包与签名
+
+`scripts/build-windows-installer.ps1` 使用 Keel 和 Inno Setup 6 打包。正式发布需要受信任的代码签名证书，将包含私钥的证书安装到当前用户的个人证书存储，然后运行：
+
+```powershell
+./scripts/build-windows-installer.ps1 -CertificateThumbprint '你的证书指纹' -RequireSignature
+```
+
+也可通过 `MIRAGE_WINDOWS_SIGN_THUMBPRINT` 指定证书。脚本先签名并验证主程序，再由 Inno Setup 签名安装程序、卸载程序和安装期间的临时副本，使用 SHA-256 和 RFC 3161 时间戳。Windows SDK 提供 `signtool.exe`；不在默认位置时传 `-SignToolPath`。安装编译器可用 `-InnoSetupPath` 指定。`-RequireSignature` 会在缺少签名配置时直接失败；不配置证书的开发构建仍可生成，但会明确提示未签名。产物旁的 `.sha256` 和 `.manifest.json` 记录最终哈希与签名状态。
+
+Defender 自动隔离与 SmartScreen 的未知发布者提示需要分别处理。已遇到主程序 `Trojan:Win32/Bearfoos.A!ml`、安装包 `Trojan:Win32/Bearfoos.B!ml` 的检测，应将实际被报毒的主程序和安装包通过 [Microsoft Security Intelligence](https://www.microsoft.com/en-us/wdsi/filesubmission/) 的 Software developer 入口提交复核。签名可以标识发布者和检测篡改，但不能保证消除恶意软件误报；更换签名或重新构建后的文件具有不同哈希，应记录对应版本。SmartScreen 信誉与签名的关系见 [微软文档](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation)。
+
 ### 发布到 Google Play
 
 正式发布使用 `python3 scripts/build-android-release.py` 生成并验证上传签名 AAB；目标 API 36，包含 arm64 和 x86_64。密钥配置、商店资料与账号验证步骤见 [Google Play 发布说明](docs/google-play-release.md)。开发 APK 使用 `python3 scripts/build-android.py` 构建；加 `--preview` 可与 Google Play 版并行安装。两个脚本都会编译 Android 剪贴板和后台会话的 Java helper，注册图片 ContentProvider 和连接保活服务。直接调用 `keel build -target android` 缺少这些组件，无法跨应用粘贴图片或在后台保留连接。

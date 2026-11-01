@@ -1,9 +1,58 @@
 package app
 
 import (
-	"github.com/dyike/mirage/internal/rfb"
+	"reflect"
 	"testing"
+
+	"github.com/dyike/mirage/internal/rfb"
 )
+
+func TestWindowsCaptureResumesLocalControlBeforeTerminalShortcut(t *testing.T) {
+	for _, ctrl := range []uint32{0xa2, 0xa3} {
+		var s windowsKeyboardState
+		if _, consume := s.event(ctrl, true, false); consume {
+			t.Fatal("local Ctrl press was swallowed")
+		}
+		s.reset() // canvas acquired focus while Ctrl was already held
+		var got []rfb.Key
+		emit := func(sym uint32, down bool) { got = append(got, rfb.Key{Keysym: sym, Down: down}) }
+		for _, step := range []struct {
+			vk   uint32
+			down bool
+		}{{'C', true}, {'C', true}, {'C', false}, {ctrl, false}} {
+			s.resumeModifiers(step.vk, true, emit)
+			sym, consume := s.event(step.vk, step.down, true)
+			if sym != 0 {
+				emit(sym, step.down)
+			}
+			if consume != (step.vk != ctrl) {
+				t.Fatalf("Ctrl release must reach both local Windows and the remote: vk=%x consume=%v", step.vk, consume)
+			}
+		}
+		control := uint32(rfb.XKControlL) + ctrl - 0xa2
+		want := []rfb.Key{{control, true}, {'c', true}, {'c', true}, {'c', false}, {control, false}}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("Ctrl+C lost modifier/order: got %+v, want %+v", got, want)
+		}
+		if sym, _ := s.event('A', true, true); sym != 'a' || s.held[ctrl] != 0 {
+			t.Fatal("Ctrl stayed held after terminal interrupt")
+		}
+	}
+}
+
+func TestWindowsResumedModifierReleaseAfterFocusLoss(t *testing.T) {
+	var s windowsKeyboardState
+	s.event(0xa0, true, false)
+	s.resumeModifiers('A', true, func(uint32, bool) {})
+	if sym, _ := s.event('A', true, true); sym != 'A' {
+		t.Fatal("resumed Shift was not applied to the captured key")
+	}
+	s.reset()
+	s.resumeModifiers('B', true, func(uint32, bool) { t.Fatal("old remote modifier migrated into another capture") })
+	if sym, consume := s.event(0xa0, false, false); sym != 0 || consume {
+		t.Fatal("focus loss swallowed the resumed local Shift release")
+	}
+}
 
 func BenchmarkWindowsRemoteKeyboard(b *testing.B) {
 	var s windowsKeyboardState

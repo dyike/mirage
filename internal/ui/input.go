@@ -28,6 +28,46 @@ type keyState struct {
 	down map[key.Name]uint32
 }
 
+// Focus changes and IMEs can hide a standalone modifier event on Windows.
+// Reconcile the snapshot on each ordinary key before forwarding its keysym;
+// a keysym alone cannot carry Ctrl (and would type "c" instead of interrupting).
+func (s *screen) syncWindowsModifiers(ev key.Event) {
+	switch ev.Name {
+	case key.NameCtrl, key.NameShift, key.NameAlt, key.NameSuper, key.NameCommand:
+		return // The explicit down/up owns its own transition.
+	}
+	for _, modifier := range [...]struct {
+		name key.Name
+		mods key.Modifiers
+	}{
+		{key.NameCtrl, key.ModCtrl},
+		{key.NameShift, key.ModShift},
+		{key.NameAlt, key.ModAlt},
+		{key.NameSuper, key.ModSuper | key.ModCommand},
+	} {
+		name := modifier.name
+		if name == key.NameSuper {
+			_, commandHeld := s.keys.down[key.NameCommand]
+			_, superHeld := s.keys.down[key.NameSuper]
+			if commandHeld || !superHeld && ev.Modifiers.Contain(key.ModCommand) {
+				name = key.NameCommand
+			}
+		}
+		_, held := s.keys.down[name]
+		down := ev.Modifiers&modifier.mods != 0
+		if held == down {
+			continue
+		}
+		state := key.Release
+		if down {
+			state = key.Press
+		}
+		if sym, ok := s.keys.keysym(key.Event{Name: name, State: state}, down); ok {
+			s.input.Key(sym, down)
+		}
+	}
+}
+
 // Windows delivers ordinary characters through WM_CHAR/IME commits. Some IMEs
 // consume WM_KEYDOWN but still deliver WM_KEYUP; forwarding only that release
 // cannot type into a remote English input source. Shortcuts and navigation keep

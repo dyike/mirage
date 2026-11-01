@@ -71,11 +71,7 @@ func newKeyboardCapture() *keyboardCapture {
 				}
 				w := target.Load()
 				active := w != 0 && uintptr(windows.GetForegroundWindow()) == w
-				sym, consume := state.event(k.VK, down, active)
-				if !consume {
-					return pass()
-				}
-				if active && sym != 0 {
+				emit := func(sym uint32, down bool) {
 					select {
 					case queue <- nativeKeyboardEvent{sym, down, currentGeneration}:
 					default:
@@ -90,6 +86,14 @@ func newKeyboardCapture() *keyboardCapture {
 							})
 						}()
 					}
+				}
+				state.resumeModifiers(k.VK, active, emit)
+				sym, consume := state.event(k.VK, down, active)
+				if active && sym != 0 {
+					emit(sym, down)
+				}
+				if !consume {
+					return pass()
 				}
 				return 1
 			})

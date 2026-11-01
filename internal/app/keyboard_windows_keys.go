@@ -2,15 +2,38 @@ package app
 
 import "github.com/dyike/mirage/internal/rfb"
 
-// VK state is owned exclusively by the hook thread. A captured down always
+// VK state is owned exclusively by the hook thread. A captured physical down
 // consumes its matching up, including after focus leaves the remote canvas.
 type windowsKeyboardState struct {
 	held       [256]uint32
 	suppressed [256]bool
+	physical   [256]bool
+	localUp    [256]bool // Resumed modifiers already delivered their down locally.
 }
 
-// Old held keys cannot migrate into a new focus/session. Their releases are
-// still swallowed, since the local application never received their presses.
+var windowsModifierVKs = [...]uint32{0x10, 0xa0, 0xa1, 0x11, 0xa2, 0xa3, 0x12, 0xa4, 0xa5, 0x5b, 0x5c}
+
+// The hook also sees local presses. If a modifier was held before the canvas
+// acquired focus, send its down before the first captured key. Previously the
+// letter was captured alone, so holding Ctrl while clicking back into Terminal
+// turned Ctrl+C into plain c. Suppressed keys from an earlier capture must still
+// wait for their physical release instead of migrating to another session.
+func (s *windowsKeyboardState) resumeModifiers(vk uint32, active bool, emit func(uint32, bool)) {
+	if !active {
+		return
+	}
+	for _, modifier := range windowsModifierVKs {
+		if modifier != vk && s.physical[modifier] && s.held[modifier] == 0 && !s.suppressed[modifier] {
+			if sym, _ := s.event(modifier, true, true); sym != 0 {
+				s.localUp[modifier] = true
+				emit(sym, true)
+			}
+		}
+	}
+}
+
+// Old held keys cannot migrate into a new focus/session. Releases of captured
+// physical presses stay swallowed; resumed local modifiers keep their local up.
 func (s *windowsKeyboardState) reset() {
 	for vk, sym := range s.held {
 		if sym != 0 {
@@ -23,20 +46,27 @@ func (s *windowsKeyboardState) event(vk uint32, down, active bool) (uint32, bool
 	if vk >= uint32(len(s.held)) {
 		return 0, false
 	}
+	s.physical[vk] = down
+	consume := true
+	if !down && s.localUp[vk] {
+		// Windows saw this modifier's original local down. It must also see
+		// its up, even though the resumed remote chord needs that release too.
+		consume, s.localUp[vk] = false, false
+	}
 	if s.suppressed[vk] {
 		if !down {
 			s.suppressed[vk] = false
 		}
-		return 0, true
+		return 0, consume
 	}
 	if sym := s.held[vk]; sym != 0 {
 		if !down {
 			s.held[vk] = 0
 		}
 		if !active {
-			return 0, true
+			return 0, consume
 		}
-		return sym, true
+		return sym, consume
 	}
 	if !active || !down {
 		return 0, false

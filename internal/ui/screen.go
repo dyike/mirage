@@ -818,8 +818,11 @@ func (s *screen) wheel(gtx core.C, d f32.Point, pos image.Point) {
 }
 
 func (s *screen) key(ev key.Event) {
-	if s.windowsText && s.windowsTextKey(ev) {
-		return
+	if s.windowsText {
+		s.syncWindowsModifiers(ev)
+		if s.windowsTextKey(ev) {
+			return
+		}
 	}
 	s.dismissSelection() // typing changes or replaces the selection
 	down := ev.State == key.Press

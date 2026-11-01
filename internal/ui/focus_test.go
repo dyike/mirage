@@ -4,7 +4,9 @@ import (
 	"image/color"
 	"testing"
 
+	"github.com/dyike/keel/gio/f32"
 	"github.com/dyike/keel/gio/io/key"
+	"github.com/dyike/keel/gio/io/pointer"
 	"github.com/dyike/keel/gio/io/semantic"
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/keel/ui/theme"
@@ -34,6 +36,8 @@ func TestSettingsChoiceFillsRemainStableOnFocus(t *testing.T) {
 		harness.router.Queue(key.Event{Name: name, State: key.Press}, key.Event{Name: name, State: key.Release})
 		harness.frame()
 	}
+	// Start at the quality group; terminal appearance controls precede it.
+	harness.click(t, "Auto", semantic.Button)
 	check("Auto", colInk)
 	next()
 	check("Fast", colField)
@@ -57,6 +61,11 @@ func TestSettingsChoiceFillsRemainStableOnFocus(t *testing.T) {
 	}
 	next()
 	check("Paste Configuration", theme.Subtle)
+	// The added terminal group makes the settings body scrollable.
+	body := harness.control(t, "Settings content", semantic.Unknown)
+	at := f32.Pt(float32(body.Min.X+20), float32(body.Min.Y+20))
+	harness.router.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: at, Scroll: f32.Pt(0, 220)})
+	harness.frame()
 	next()
 	check("Privacy Policy", theme.Subtle)
 	next()

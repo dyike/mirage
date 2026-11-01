@@ -21,11 +21,16 @@ import (
 // session is one open connection: the remote screen, full bleed, with a
 // floating toolbar, its panels and the special-key bar.
 type sessionView struct {
-	a      *App
-	conn   connection.Profile
-	client *session.Client
-	screen *screen
-	cancel func()
+	sshTabID     uint64
+	sshEnded     string
+	sshIdentity  *rdpCertificatePrompt
+	a            *App
+	conn         connection.Profile
+	client       *session.Client
+	terminal     *session.Terminal
+	terminalView *terminalView
+	screen       *screen
+	cancel       func()
 
 	connecting bool
 	name       string
@@ -104,6 +109,12 @@ func (s *sessionView) resizeRemote() {
 }
 
 func (s *sessionView) Render(cx *el.Context) el.Element {
+	if s.conn.Proto == connection.ProtocolSSH && s.sshEnded != "" && s.terminalView == nil {
+		return s.sshFailureView()
+	}
+	if s.terminalView != nil {
+		return s.sshSession(cx)
+	}
 	if !s.a.desktop {
 		s.updateChromeLayout(cx)
 	}

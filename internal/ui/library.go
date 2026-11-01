@@ -264,7 +264,9 @@ func (l *library) main(cx *el.Context, conns []connection.Profile, width, sideba
 
 func (l *library) card(cx *el.Context, c connection.Profile) el.Element {
 	thumb := control().H(el.Dp(158)).Rounded(12).Bg(theme.RGB(0x3E5C6E)).Border(1, theme.RGB(0xD6D3CB)).CursorPointer().Name("Connect to " + c.Title()).OnClick(func() { l.a.connect(c) })
-	if img := l.a.store.Thumbnail(c.ID); img != nil {
+	if c.Proto == connection.ProtocolSSH {
+		thumb.Bg(theme.RGB(0x19262B)).Child(el.Div().Grow().Center().Gap(8).Child(icon(cx, "terminal", 28, theme.RGB(0x9BD2BC)), el.Text("Open SSH terminal").TextSize(12).TextColor(theme.RGB(0xD0DCE3))))
+	} else if img := l.a.store.Thumbnail(c.ID); img != nil {
 		thumb.Child(kit.Image(img, "Preview of "+c.Title()).Size(0, 158).Fit(kit.ImageContain).Rounded(12).Render(cx))
 	} else {
 		thumb.Child(el.Div().Grow().Center().Gap(8).Child(icon(cx, "monitor", 28, theme.RGB(0xD0DCE3)), el.Text("Connect to see a preview").TextSize(12).TextColor(theme.RGB(0xD0DCE3))))
@@ -364,10 +366,14 @@ func (l *library) compactNavigation(conns []connection.Profile) el.Element {
 }
 
 func (l *library) listCard(cx *el.Context, c connection.Profile) el.Element {
+	symbol := "monitor"
+	if c.Proto == connection.ProtocolSSH {
+		symbol = "terminal"
+	}
 	id := "card-" + c.ID
 	card := control().ID(id).Row().Gap(14).P(14).Rounded(12).Bg(colSurface).Border(1, colLine).Name(c.Title()).OnContextMenu(func() { l.menuFor = c.ID }).Child(
 		control().Grow().Row().Gap(14).CursorPointer().Name("Connect to "+c.Title()).OnClick(func() { l.a.connect(c) }).Child(
-			el.Div().Size(el.Dp(44)).Rounded(10).Bg(colGround).Center().Child(icon(cx, "monitor", 22, colMuted)),
+			el.Div().Size(el.Dp(44)).Rounded(10).Bg(colGround).Center().Child(icon(cx, symbol, 22, colMuted)),
 			el.Div().Grow().Gap(3).Child(el.Text(c.Title()).TextSize(15).Medium().MaxLines(1), el.Text(c.Host).TextSize(12).Mono().TextColor(colMuted).MaxLines(1)),
 		),
 	)
@@ -396,7 +402,9 @@ func (l *library) discovered() []discovery.Service {
 
 func discoveryEndpoint(host, protocol string) string {
 	protocolKey, defaultPort := connection.ProtocolVNC, "5900"
-	if protocol == connection.ProtocolRDP {
+	if protocol == connection.ProtocolSSH {
+		protocolKey, defaultPort = connection.ProtocolSSH, "22"
+	} else if protocol == connection.ProtocolRDP {
 		protocolKey, defaultPort = connection.ProtocolRDP, "3389"
 	}
 	host = strings.TrimSpace(host)

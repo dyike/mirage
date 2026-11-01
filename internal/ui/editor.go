@@ -64,6 +64,9 @@ func (e *editor) Render(cx *el.Context) el.Element {
 	login := []el.Element{}
 	if e.c.Proto != connection.ProtocolVNC {
 		hint := "Mac account name"
+		if e.c.Proto == connection.ProtocolSSH {
+			hint = "SSH username"
+		}
 		if e.c.Proto == connection.ProtocolRDP {
 			hint = "Windows username or email"
 		}
@@ -76,6 +79,12 @@ func (e *editor) Render(cx *el.Context) el.Element {
 			passwordHint = "Leave blank to keep saved password"
 		}
 	}
+	if e.c.Proto == connection.ProtocolSSH {
+		login = append(login, field("Private key file", "Optional absolute path; leave blank for password", &e.c.SSHKeyFile, false))
+		if e.c.SSHKeyFile != "" {
+			passwordHint = "Private key passphrase (if encrypted)"
+		}
+	}
 	login = append(login, field("Password", passwordHint, &e.password, true))
 	if e.a.vault != nil {
 		login = append(login, e.row("Remember password", e.remember.Render(cx)))
@@ -85,7 +94,7 @@ func (e *editor) Render(cx *el.Context) el.Element {
 		body.Child(el.Text("VNC passwords use only the first 8 characters. Sessions may be unencrypted. Use a trusted network or VPN.").
 			TextSize(12).TextColor(colMuted).Px(4).LineHeight(1.5))
 	}
-	{
+	if e.c.Proto != connection.ProtocolSSH {
 		rows := []el.Element{e.quality()}
 		if e.c.Proto == connection.ProtocolMac && e.c.Quality == connection.QualityAuto {
 			rows = append(rows, el.Div().P(16).Child(videoPresetPicker("ed-video-", e.c.VideoPreset, false, false, func(value string) { e.c.VideoPreset = value })))
@@ -100,7 +109,9 @@ func (e *editor) Render(cx *el.Context) el.Element {
 	if picker := e.tunnelPicker(); picker != nil {
 		body.Child(e.group("Network", picker))
 	}
-	body.Child(e.group("Keyboard", e.inputSwitch()))
+	if e.c.Proto != connection.ProtocolSSH {
+		body.Child(e.group("Keyboard", e.inputSwitch()))
+	}
 	if e.inputSwitchEdit.field != nil {
 		fields = append(fields, editorField{id: "ed-input-switch-custom-text", row: e.inputSwitchEdit.field})
 	}
@@ -112,7 +123,7 @@ func (e *editor) Render(cx *el.Context) el.Element {
 	if e.err != "" {
 		body.Child(el.Text(e.err).TextSize(14).TextColor(theme.RGB(0xB3261E)))
 	}
-	connectAfterSave := e.a.sess == nil
+	connectAfterSave := e.a.sess == nil || e.a.sess.conn.Proto == connection.ProtocolSSH && e.c.Proto == connection.ProtocolSSH
 	saveLabel := "Save & Connect"
 	if !connectAfterSave {
 		saveLabel = "Save connection"
@@ -174,6 +185,8 @@ func (e *editor) revealFocusedField(cx *el.Context, gtx core.C, body el.Element,
 
 func (e *editor) hostHint() string {
 	switch e.c.Proto {
+	case connection.ProtocolSSH:
+		return "server.example.com or 192.168.1.10:22"
 	case connection.ProtocolVNC:
 		return "10.0.0.12 or 10.0.0.12:5901"
 	case connection.ProtocolRDP:
@@ -183,11 +196,12 @@ func (e *editor) hostHint() string {
 }
 
 func (e *editor) protocols() el.Element {
-	seg := el.Div().Grid(3).Gap(4).P(4).Rounded(12)
+	seg := el.Div().Grid(4).Gap(4).P(4).Rounded(12)
 	for _, p := range []struct{ id, label, sub string }{
 		{connection.ProtocolMac, "Mac", "Screen Sharing"},
 		{connection.ProtocolVNC, "Linux", "VNC"},
 		{connection.ProtocolRDP, "Windows", "RDP"},
+		{connection.ProtocolSSH, "SSH", "Terminal"},
 	} {
 		on := e.c.Proto == p.id
 		_, _, captionInk := choiceColors(on, false)
@@ -259,16 +273,23 @@ func (e *editor) save(connect bool) {
 	e.c.Name = strings.TrimSpace(e.c.Name)
 	e.c.User = strings.TrimSpace(e.c.User)
 	e.c.Group = strings.TrimSpace(e.c.Group)
+	e.c.SSHKeyFile = strings.TrimSpace(e.c.SSHKeyFile)
 	e.c.Clip = e.clip.Value()
 	e.c.NoAudio = !e.sound.Value()
 	e.c.InputSwitch = e.c.InputSwitchKey()
 	switch {
+	case e.c.Proto == connection.ProtocolSSH && e.c.User == "":
+		e.err = "Enter your SSH username."
+		return
 	case e.c.Host == "":
 		e.err = "Enter a hostname or IP address."
 		return
 	case e.c.Proto == connection.ProtocolMac && e.c.User == "":
 		e.err = "Enter your Mac account name to use Screen Sharing."
 		return
+	}
+	if old, ok := e.a.store.Get(e.c.ID); ok && old.Host != e.c.Host {
+		e.c.SSHHostKey = ""
 	}
 	remember := e.a.vault != nil && e.remember.Value()
 	if remember && e.password == "" && !e.c.Remember {
@@ -363,6 +384,10 @@ func (p *prompt) Render(cx *el.Context) el.Element {
 		p.a.prompt = nil
 		p.a.dial(p.c, p.password)
 	}
+	passwordLabel, passwordHint := "Password", "Enter your password"
+	if p.c.Proto == connection.ProtocolSSH && p.c.SSHKeyFile != "" {
+		passwordLabel, passwordHint = "Private key passphrase", "Leave blank for an unencrypted key"
+	}
 	who := p.c.Host
 	if p.c.User != "" {
 		who = p.c.User + " @ " + p.c.Host
@@ -372,8 +397,8 @@ func (p *prompt) Render(cx *el.Context) el.Element {
 		el.Text("Connect to "+p.c.Title()).TextSize(18).Bold(),
 		el.Text(who).TextSize(13).Mono().TextColor(colMuted),
 		el.Div().Gap(8).Child(
-			el.Text("Password").TextSize(13).Medium().TextColor(colMuted),
-			el.Input().ID("pw").Name("Password").Placeholder("Enter your password").Password().Mono().TextSize(16).
+			el.Text(passwordLabel).TextSize(13).Medium().TextColor(colMuted),
+			el.Input().ID("pw").Name(passwordLabel).Placeholder(passwordHint).Password().Mono().TextSize(16).
 				H(el.Dp(44)).Px(14).Rounded(10).Bg(colGround).Border(1, colLine).
 				FocusStyle(func(style *el.Style) { style.BorderColor(colLine) }).
 				Bind(&p.password).OnSubmit(func(password string) { p.password = password; go1() }),

@@ -398,6 +398,25 @@ func (w *appWindow) keepRemoteKeyboard(gtx core.C) {
 	}
 	a := w.app
 	s := a.sess
+	if s != nil && s.terminalView != nil {
+		t := s.terminalView
+		keep := !a.desktop && t.keyboard && s.sshEnded == "" && a.editor == nil && a.prompt == nil && a.settings == nil && a.deleting == nil && a.certificate == nil && s.sshIdentity == nil && !a.sshNewTab
+		if window := core.CurrentWindow(); window != nil && !window.Focused() {
+			keep = false
+		}
+		if a.softwareKeyboardActive != keep {
+			a.softwareKeyboardActive = keep
+			if a.softwareKeyboard != nil {
+				a.softwareKeyboard(keep)
+			}
+		}
+		if keep && (!w.remoteKeyboardActive || pressed || !gtx.Source.Focused(t)) {
+			gtx.Execute(key.FocusCmd{Tag: t})
+			gtx.Execute(key.SoftKeyboardCmd{Show: true})
+		}
+		w.remoteKeyboardActive = keep
+		return
+	}
 	if a.desktop {
 		if s != nil && !s.connecting {
 			scr := s.screen

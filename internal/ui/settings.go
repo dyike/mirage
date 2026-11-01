@@ -30,7 +30,11 @@ func (a *App) openSettings() {
 func (a *App) closeSettings() {
 	a.settings = nil
 	if a.desktop && a.sess != nil && !a.sess.connecting {
-		a.sess.screen.focusKeyboard()
+		if a.sess.terminalView != nil {
+			a.sess.terminalView.focusRequested = true
+		} else {
+			a.sess.screen.focusKeyboard()
+		}
 	}
 }
 
@@ -55,9 +59,10 @@ func (settings *settings) Render(cx *el.Context) el.Element {
 	}
 	defaults = append(defaults, form.row("Share clipboard", settings.clip.Render(cx)))
 	body := el.Div().ID("settings-content").Name("Settings content").H(el.Dp(0)).Grow().ScrollY().Px(24).Pb(16).Gap(22).Child(
+		settings.terminalAppearance(),
 		form.group("New Connection Defaults", defaults...),
 		settings.wireguard(cx),
-		el.Div().Gap(8).Child(el.Text("Supported Connections").TextSize(13).TextColor(colMuted), el.Text("Mac Screen Sharing · VNC · Windows Remote Desktop").TextSize(15)),
+		el.Div().Gap(8).Child(el.Text("Supported Connections").TextSize(13).TextColor(colMuted), el.Text("Mac Screen Sharing · VNC · Windows Remote Desktop · SSH").TextSize(15)),
 		el.Div().Gap(8).Child(el.Text("Local Storage").TextSize(13).TextColor(colMuted), el.Text(settings.a.store.Directory()).TextSize(12).Mono(), el.Text("Connections are stored on this device. Enable Remember password to save passwords securely on this device.").TextSize(13).TextColor(colMuted)),
 		kit.Button("Privacy Policy", func() { settings.privacy = true }).Variant(kit.ButtonSecondary).Appearance(quietButtonAppearance).Render(cx),
 		el.Text(settings.err).TextSize(13),

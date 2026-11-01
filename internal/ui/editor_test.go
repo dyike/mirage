@@ -5,8 +5,10 @@ import (
 	"image/color"
 	"testing"
 
+	"github.com/dyike/keel/gio/f32"
 	"github.com/dyike/keel/gio/gpu/headless"
 	"github.com/dyike/keel/gio/io/key"
+	"github.com/dyike/keel/gio/io/pointer"
 	"github.com/dyike/keel/gio/io/semantic"
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/keel/ui/kit"
@@ -175,5 +177,35 @@ func TestPasswordPromptRemembersOnlyWhenSelected(t *testing.T) {
 	}
 	if got, _ := a.store.Get(c.ID); got.Remember {
 		t.Fatal("forget choice did not persist")
+	}
+}
+
+func TestConnectionEditorIgnoresOutsidePress(t *testing.T) {
+	for _, source := range []pointer.Source{pointer.Mouse, pointer.Touch} {
+		t.Run(source.String(), func(t *testing.T) {
+			a := testApp(t)
+			h := &appHarness{root: el.Root(a)}
+			h.frame()
+			h.click(t, "New Connection", semantic.Button)
+			draft := a.editor
+			draft.c.Host = "server.example.com"
+			draft.password = "unfinished password"
+			h.frame()
+			for _, kind := range []pointer.Kind{pointer.Press, pointer.Release} {
+				buttons := pointer.Buttons(0)
+				if source == pointer.Mouse && kind == pointer.Press {
+					buttons = pointer.ButtonPrimary
+				}
+				h.router.Queue(pointer.Event{Kind: kind, Source: source, PointerID: 1, Position: f32.Pt(10, 400), Buttons: buttons})
+				h.frame()
+			}
+			if a.editor != draft || draft.c.Host != "server.example.com" || draft.password != "unfinished password" {
+				t.Fatal("outside press closed the editor or discarded its draft")
+			}
+			h.click(t, "Cancel", semantic.Button)
+			if a.editor != nil {
+				t.Fatal("explicit Cancel no longer closes the editor")
+			}
+		})
 	}
 }

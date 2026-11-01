@@ -53,7 +53,7 @@ func Run() {
 	tuneGC()
 	host := flag.String("host", "", "prefill the host field")
 	user := flag.String("user", "", "prefill the username field")
-	proto := flag.String("proto", "", "prefill the protocol: vnc, mac or rdp")
+	proto := flag.String("proto", "", "prefill the protocol: vnc, mac, rdp or ssh")
 	rdpCert := flag.String("rdp-cert", "", "trusted RDP certificate SHA-256 for -host")
 	connect := flag.Bool("connect", false, "connect to -host on startup without saving (development)")
 	rdpCheckUI := flag.Bool("rdp-check-ui", false, "run credential-free RDP checks after UI startup")

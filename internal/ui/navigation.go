@@ -37,6 +37,8 @@ func (a *App) backDestination() (backTarget, func()) {
 		return backTarget{owner: s}, func() { a.settings = nil }
 	case a.prompt != nil:
 		return backTarget{owner: a.prompt}, func() { a.prompt = nil }
+	case a.sshNewTab:
+		return backTarget{owner: a}, func() { a.sshNewTab = false }
 	case a.editor != nil:
 		return backTarget{owner: a.editor}, a.closeEditor
 	}

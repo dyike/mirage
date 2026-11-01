@@ -63,11 +63,18 @@ func (l *library) sessionSidebar(cx *el.Context) *el.DivEl {
 	if l.a.titleNavigation {
 		top = 0
 	}
+	if active.conn.Proto == connection.ProtocolSSH {
+		top = 44
+	}
 	if active.desktopKeys && !active.hideBar && !active.connecting {
 		top += 44
 	}
+	bottom := float32(0)
+	if active.terminalView != nil {
+		bottom = active.keyboardDockHeight(cx)
+	}
 	panel := el.Div().Name("Session connections sidebar").Absolute().Left(0).Top(top).
-		W(el.Dp(min(sessionSidebarWidth, width))).H(el.Dp(max(0, height-top))).Bg(colChrome).TextColor(colOnChrome).P(12).Gap(12)
+		W(el.Dp(min(sessionSidebarWidth, width))).H(el.Dp(max(0, height-top-bottom))).Bg(colChrome).TextColor(colOnChrome).P(12).Gap(12)
 	panel.Child(el.Div().Row().NoShrink().H(el.Dp(36)).Child(
 		el.Text("Connections").TextSize(15).Bold().Grow(),
 		active.tool(cx, "session-new-connection", "New Connection", "plus", false, func() { l.a.openEditor(connection.Profile{}) }),
@@ -93,6 +100,9 @@ func (l *library) sessionSidebar(cx *el.Context) *el.DivEl {
 			status += " · Connected"
 			if active.connecting {
 				status = protocol + " · Connecting"
+			}
+			if active.sshEnded != "" {
+				status = protocol + " · Ended"
 			}
 		}
 		return control().Name("Session connection: "+c.Title()).Selected(selected).NoShrink().Rounded(8).Bg(bg).P(10).Gap(3).
@@ -136,12 +146,17 @@ func (l *library) sessionSidebar(cx *el.Context) *el.DivEl {
 		list.Child(el.Text("No other matching connections").TextSize(12).TextColor(colChromeDim).Py(12))
 	}
 	panel.Child(list)
+	if target := l.sessionTarget; target != nil && active.conn.Proto == connection.ProtocolSSH && target.Proto == connection.ProtocolSSH {
+		panel.Child(active.desktopAction(cx, "session-open-ssh-tab", "Open in new SSH tab", "", false, func() { l.sessionTarget = nil; l.a.connect(*target) }))
+		return panel
+	}
 	if target := l.sessionTarget; target != nil {
 		panel.Child(el.Div().Name("Switch connection confirmation").MaxH(el.Dp(min(240, max(80, height-top-160)))).ScrollY().P(10).Rounded(8).Bg(colChromeKey).Gap(8).Child(
 			el.Text("Connect to "+target.Title()+"?").TextSize(13).Medium(),
-			el.Text("This ends the current connection. Only one connection can be active at a time.").TextSize(12).TextColor(colChromeDim),
+			el.Text("This ends the current connection and any open SSH tabs.").TextSize(12).TextColor(colChromeDim),
 			active.desktopAction(cx, "session-switch-confirm", "Switch connection", "", false, func() {
 				l.sessionTarget = nil
+				l.a.closeSSHTabs()
 				l.a.disconnect()
 				l.a.connect(*target)
 			}),

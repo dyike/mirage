@@ -36,6 +36,7 @@ var (
 // Protocol badge colours: ink and background.
 var protoBadge = map[string][2]uint32{
 	connection.ProtocolMac: {0x1F4F99, 0xE2EAF6},
+	connection.ProtocolSSH: {0x276058, 0xDDF1EC},
 	connection.ProtocolRDP: {0x8A3F0E, 0xF7E7D9},
 	connection.ProtocolVNC: {0x33373D, 0xE8E7E3},
 }
@@ -44,10 +45,14 @@ var protoLabel = map[string]string{
 	connection.ProtocolMac: "Screen Sharing",
 	connection.ProtocolVNC: "VNC",
 	connection.ProtocolRDP: "Remote Desktop",
+	connection.ProtocolSSH: "SSH",
 }
 
 // Icons drawn as 24×24 strokes, like the design.
 var iconPaths = map[string]string{
+	"copy":                `<rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>`,
+	"paste":               `<rect x="8" y="3" width="8" height="4" rx="1"/><path d="M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M8 12h8M8 16h6"/>`,
+	"terminal":            `<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m6 8 4 4-4 4m7 0h5"/>`,
 	"info":                `<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/>`,
 	"help":                `<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 0 1 5 0c0 2-2.5 2-2.5 4M12 17h.01"/>`,
 	"pin":                 `<path d="m16 3 5 5-4 1-4 4v4l-6-6h4l4-4zM9 15l-6 6"/>`,

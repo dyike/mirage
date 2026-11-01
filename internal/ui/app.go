@@ -28,6 +28,10 @@ var black = color.NRGBA{A: 255}
 
 // app routes between the library and a session, and owns the dialogs.
 type App struct {
+	sshRevealTab           bool
+	sshTabs                []*sessionView
+	sshTabSequence         uint64
+	sshNewTab              bool
 	desktop                bool // native desktop chrome; independent of window width
 	titleNavigation        bool // navigation toggles are hosted by the window title bar
 	store                  *store.Store
@@ -136,6 +140,7 @@ func (a *App) Close() {
 		a.scanCancel()
 	}
 	a.cancelReconnect()
+	a.closeSSHTabs()
 	a.disconnect()
 	a.tunnels.Close()
 	if a.keyboardCapture != nil {
@@ -244,7 +249,12 @@ func (a *App) Render(cx *el.Context) el.Element {
 	var root el.Element
 	if a.sess != nil {
 		root = a.sess.Render(cx)
-		if a.desktop {
+		if a.sess.conn.Proto == connection.ProtocolSSH {
+			width, _ := cx.ViewportSize()
+			extent := a.lib.sessionSidebarExtent(cx, width)
+			root = el.Div().Grow().Child(a.sess.sshHeader(cx), el.Div().Grow().Pl(extent).Child(root))
+		}
+		if a.desktop || a.sess.terminal != nil {
 			width, _ := cx.ViewportSize()
 			if extent := a.lib.sessionSidebarExtent(cx, width); extent > 0 {
 				panelWidth := min(sessionSidebarWidth, width)
@@ -264,8 +274,11 @@ func (a *App) Render(cx *el.Context) el.Element {
 				el.Div().Name("Sidebar divider").Absolute().Left(sidebar-1).Top(0).Bottom(0).W(el.Dp(1)).Bg(line))
 		}
 	}
+	if a.sshNewTab {
+		cx.Overlay("ssh-new-tab", el.Modal(a.sshNewTabDialog(cx)).OnDismiss(func() { a.sshNewTab = false }))
+	}
 	if a.editor != nil {
-		cx.Overlay("editor", el.Modal(a.editor.Render(cx)).OnDismiss(a.closeEditor))
+		cx.Overlay("editor", el.Modal(a.editor.Render(cx)).KeepOnOutsidePress().OnDismiss(a.closeEditor))
 	}
 	if a.prompt != nil {
 		cx.Overlay("prompt", el.Modal(a.prompt.Render(cx)).OnDismiss(func() { a.prompt = nil }))
@@ -310,7 +323,7 @@ func (a *App) connect(c connection.Profile) {
 
 // dial opens a session for c.
 func (a *App) dial(c connection.Profile, password string) {
-	if a.sess != nil {
+	if a.sess != nil && (c.Proto != connection.ProtocolSSH || a.sess.conn.Proto != connection.ProtocolSSH) {
 		return
 	}
 	a.cancelReconnect() // a new connection supersedes a pending redial
@@ -326,9 +339,17 @@ func (a *App) dial(c connection.Profile, password string) {
 		s.hideBar, s.sidebarCollapsed = true, true
 	}
 	s.screen.keyBarPinned = a.store.Preferences().KeyBarPinned
-	a.sess = s
+	if c.Proto == connection.ProtocolSSH {
+		a.addSSHTab(s)
+	} else {
+		a.sess = s
+	}
 	s.ended = make(chan struct{})
 	a.updateKeepAlive()
+	if c.Proto == connection.ProtocolSSH {
+		a.dialSSH(s, ctx)
+		return
+	}
 	if c.Proto == connection.ProtocolRDP {
 		scr.upscale = true       // the desktop is sized to this view
 		scr.localMomentum = true // Windows wheel events carry no inertia
@@ -338,7 +359,7 @@ func (a *App) dial(c connection.Profile, password string) {
 		OnAudioError:     func(err error) { s.report("Audio playback failed: " + err.Error()) },
 		OnClipboardError: func(err error) { s.report("Couldn't paste clipboard: " + err.Error()) },
 		OnCertificate: func(ctx context.Context, fingerprint string) bool {
-			return a.confirmRDPCertificate(s, ctx, fingerprint)
+			return a.confirmServerIdentity(s, ctx, fingerprint)
 		},
 		DisplaySize:     a.viewPx,
 		DisplayScale:    a.pxPerDp,
@@ -452,6 +473,10 @@ func (a *App) dial(c connection.Profile, password string) {
 }
 
 func (a *App) fail(s *sessionView, err error) {
+	if s.conn.Proto == connection.ProtocolSSH {
+		a.finishSSHTab(s, "Couldn't connect: "+err.Error())
+		return
+	}
 	if a.sess != s {
 		return
 	}
@@ -490,6 +515,10 @@ func (a *App) disconnect() {
 	if s == nil {
 		return
 	}
+	if s.conn.Proto == connection.ProtocolSSH {
+		a.closeSSHTab(s)
+		return
+	}
 	s.next = nil
 	if s.screen.keyboardCapture != nil {
 		s.screen.keyboardCapture(false)
@@ -501,6 +530,9 @@ func (a *App) disconnect() {
 	if s.connecting {
 		s.cancel()
 		return
+	}
+	if s.terminal != nil {
+		go s.terminal.Close()
 	}
 	if s.client != nil {
 		go s.client.Close()

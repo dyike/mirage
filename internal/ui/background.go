@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"github.com/dyike/mirage/internal/connection"
 	"time"
 
 	"github.com/dyike/keel/ui/core"
@@ -20,7 +21,15 @@ func (a *App) setKeepAlive(active bool) {
 	a.keepAliveActive = active
 }
 
-func (a *App) updateKeepAlive() { a.setKeepAlive(a.sess != nil || a.pending != nil) }
+func (a *App) updateKeepAlive() {
+	active := a.pending != nil || a.sess != nil && a.sess.conn.Proto != connection.ProtocolSSH
+	for _, s := range a.sshTabList() {
+		if s.sshEnded == "" {
+			active = true
+		}
+	}
+	a.setKeepAlive(active)
+}
 
 func (a *App) pollBackground(cx *el.Context) {
 	if a.backgroundState == nil || (a.sess == nil && a.parked == nil && a.pending == nil) {
@@ -48,7 +57,21 @@ func (a *App) backgroundChanged(background, expired bool) bool {
 			a.updateKeepAlive()
 			changed = true
 		}
-		if s := a.sess; s != nil {
+		if s := a.sess; s != nil && s.conn.Proto == connection.ProtocolSSH {
+			for _, tab := range a.sshTabList() {
+				if tab.sshEnded != "" {
+					continue
+				}
+				a.finishSSHTab(tab, "SSH connection closed after the background time limit. Reconnect to start a new shell.")
+				if tab.cancel != nil {
+					tab.cancel()
+				}
+				if tab.terminal != nil {
+					go tab.terminal.Close()
+				}
+			}
+			changed = true
+		} else if s := a.sess; s != nil {
 			a.parkSession(s)
 			changed = true
 		}
@@ -70,6 +93,8 @@ func (a *App) parkSession(s *sessionView) {
 	a.status = "Connection paused while the app was in the background."
 	if s.connecting {
 		s.cancel()
+	} else if s.terminal != nil {
+		go s.terminal.Close()
 	} else if s.client != nil {
 		go s.client.Close()
 	}

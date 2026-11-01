@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"github.com/dyike/mirage/internal/connection"
 	"time"
 
 	"github.com/dyike/keel/gio/op/clip"
@@ -28,6 +29,9 @@ func (l *library) homeSidebarExtent(cx *el.Context, width float32) float32 {
 }
 
 func (l *library) sessionSidebarExtent(cx *el.Context, width float32) float32 {
+	if !l.a.desktop && l.a.sess.conn.Proto == connection.ProtocolSSH {
+		return 0
+	}
 	target := float32(0)
 	if !l.sidebarCollapsed() {
 		target = min(sessionSidebarWidth, width)

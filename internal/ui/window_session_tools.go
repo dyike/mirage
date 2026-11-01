@@ -67,7 +67,7 @@ func (s *sessionView) titleSessionActions() []titleSessionAction {
 
 func (v *windowSessionTools) Render(cx *el.Context) el.Element {
 	a, s := v.app, v.app.sess
-	if s == nil {
+	if s == nil || s.terminal != nil {
 		return el.Div().Hidden(true)
 	}
 	width, _ := cx.ViewportSize()

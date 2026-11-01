@@ -118,10 +118,14 @@ func (s *sessionView) toggleDesktopMenu() {
 }
 
 func (s *sessionView) desktopAction(cx *el.Context, id, label, ic string, selected bool, fn func()) el.Element {
-	b := control().ID(id).Name(label).Selected(selected).NoShrink().H(el.Dp(36)).Px(10).Rounded(7).Row().Gap(6).CursorPointer().OnClick(fn).
-		Child(el.Text(label).TextSize(12))
+	return sessionAction(cx, id, label, ic, selected, 36, 12, 16, fn)
+}
+
+func sessionAction(cx *el.Context, id, label, ic string, selected bool, height, textSize, iconSize float32, fn func()) el.Element {
+	b := control().ID(id).Name(label).Selected(selected).NoShrink().H(el.Dp(height)).Px(10).Rounded(7).Row().Gap(6).CursorPointer().OnClick(fn).
+		Child(el.Text(label).TextSize(textSize))
 	if ic != "" {
-		b.Child(icon(cx, ic, 16, colOnChrome))
+		b.Child(icon(cx, ic, iconSize, colOnChrome))
 	}
 	if selected {
 		b.Bg(colChromeHi)

@@ -32,18 +32,18 @@ func TestKeyboardPresentationRecoversFailedFocusAndStaleResponder(t *testing.T) 
 		t.Fatal("new keyboard request was not scheduled")
 	}
 	// A first request made before the window is key must not steal focus.
-	if action, again := p.retry(true, false, false, false, false); action != keyboardRecoveryNone || !again {
+	if action, again := p.retry(true, false, false, false, false, false); action != keyboardRecoveryNone || !again {
 		t.Fatal("activation race was not deferred")
 	}
-	if action, again := p.retry(true, false, true, false, false); action != keyboardRecoveryFocus || !again {
+	if action, again := p.retry(true, false, true, false, false, false); action != keyboardRecoveryFocus || !again {
 		t.Fatal("failed initial becomeFirstResponder was not retried")
 	}
 	// A focused UITextView can still have no keyboard. Router/native focus
 	// must not count as proof that UIKit presented its input view.
-	if action, again := p.retry(true, false, true, true, false); action != keyboardRecoveryRestart || again {
+	if action, again := p.retry(true, false, true, true, false, false); action != keyboardRecoveryRestart || again {
 		t.Fatal("stale responder was not recovered within the bounded budget")
 	}
-	if action, again := p.retry(true, false, true, true, false); action != keyboardRecoveryNone || again {
+	if action, again := p.retry(true, false, true, true, false, false); action != keyboardRecoveryNone || again {
 		t.Fatal("exhausted recovery continued polling")
 	}
 	if p.request(false) {
@@ -62,7 +62,7 @@ func TestKeyboardPresentationPreservesPinyinAndDoesNotExtendPendingBudget(t *tes
 		if p.request(false) {
 			t.Fatal("repeated focus refresh replaced an outstanding request")
 		}
-		action, again := p.retry(true, false, true, true, true)
+		action, again := p.retry(true, false, true, true, true, false)
 		if action != keyboardRecoveryNone || again != (attempt < 2) {
 			t.Fatal("recovery restarted a responder with marked Pinyin or extended its budget")
 		}
@@ -83,12 +83,26 @@ func TestKeyboardPresentationStopsWhenShownHiddenOrOwnershipChanges(t *testing.T
 			case "dialog or background":
 				enabled = false
 			}
-			if action, again := p.retry(enabled, visible, true, true, false); action != keyboardRecoveryNone || again || p.pending {
+			if action, again := p.retry(enabled, visible, true, true, false, false); action != keyboardRecoveryNone || again || p.pending {
 				t.Fatal("stale retry could reopen a hidden or unrelated keyboard")
 			}
 			if !p.request(false) {
 				t.Fatal("subsequent explicit keyboard request could not be retried")
 			}
 		})
+	}
+}
+
+func TestKeyboardPresentationDoesNotRestartAnOpeningKeyboard(t *testing.T) {
+	var p keyboardPresentation
+	p.request(false)
+	for attempt := range 3 {
+		action, again := p.retry(true, false, true, true, false, true)
+		if action != keyboardRecoveryNone || again != (attempt < 2) {
+			t.Fatal("recovery interrupted UIKit presentation and moved the key dock")
+		}
+	}
+	if p.request(false) {
+		t.Fatal("focus refresh replenished retries during the same opening")
 	}
 }

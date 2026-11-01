@@ -35,7 +35,7 @@ func init() {
 }
 
 func iosInstallSurfaceRestorer() {
-	keyboardHidden := false // UIKit main thread only.
+	var keyboard keyboardLayoutState
 	queue := func(self objc.ID) {
 		selector := iosInputSel("restoreSurfaces")
 		objc.ID(objc.GetClass("NSObject")).Send(iosInputSel("cancelPreviousPerformRequestsWithTarget:selector:object:"), self, selector, objc.ID(0))
@@ -43,14 +43,20 @@ func iosInstallSurfaceRestorer() {
 		self.Send(iosInputSel("performSelector:withObject:afterDelay:"), selector, objc.ID(0), float64(0))
 	}
 	class, err := objc.RegisterClass("MirageSurfaceRestorer", objc.GetClass("NSObject"), nil, nil, []objc.MethodDef{
+		{Cmd: iosInputSel("keyboardWillShow:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) {
+			keyboard.willShow()
+		}},
+		{Cmd: iosInputSel("keyboardWillHide:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) {
+			keyboard.willHide()
+		}},
 		{Cmd: iosInputSel("keyboardDidHide:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) {
-			keyboardHidden = true
-			queue(self)
+			if keyboard.didHide() {
+				queue(self)
+			}
 		}},
 		{Cmd: iosInputSel("sceneDidActivate:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) { queue(self) }},
 		{Cmd: iosInputSel("restoreSurfaces"), Fn: func(_ objc.ID, _ objc.SEL) {
-			resetKeyboard := keyboardHidden
-			keyboardHidden = false
+			resetKeyboard := keyboard.takeHidden()
 			application := objc.ID(objc.GetClass("UIApplication")).Send(iosInputSel("sharedApplication"))
 			scenes := application.Send(iosInputSel("connectedScenes")).Send(iosInputSel("allObjects"))
 			for i, n := uintptr(0), uintptr(scenes.Send(iosInputSel("count"))); i < n; i++ {
@@ -66,7 +72,7 @@ func iosInstallSurfaceRestorer() {
 					}
 					if resetKeyboard {
 						// Keel's own handler clears its cached keyboard height.
-						// The final did-hide event wins over intermediate frame events.
+						// A newer show has already invalidated any stale hide.
 						controller.Send(iosInputSel("keyboardWillHide:"), objc.ID(0))
 					}
 					root := controller.Send(iosInputSel("view"))
@@ -83,6 +89,8 @@ func iosInstallSurfaceRestorer() {
 	iosSurfaceRestorer = objc.ID(class).Send(iosInputSel("new"))
 	center := objc.ID(objc.GetClass("NSNotificationCenter")).Send(iosInputSel("defaultCenter"))
 	for _, notice := range []struct{ name, selector string }{
+		{"UIKeyboardWillShowNotification", "keyboardWillShow:"},
+		{"UIKeyboardWillHideNotification", "keyboardWillHide:"},
 		{"UIKeyboardDidHideNotification", "keyboardDidHide:"},
 		{"UISceneDidActivateNotification", "sceneDidActivate:"},
 	} {

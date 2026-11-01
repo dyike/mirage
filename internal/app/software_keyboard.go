@@ -43,7 +43,7 @@ func (p *keyboardPresentation) request(visible bool) bool {
 
 func (p *keyboardPresentation) cancel() { *p = keyboardPresentation{} }
 
-func (p *keyboardPresentation) retry(enabled, visible, ready, focused, composing bool) (keyboardRecoveryAction, bool) {
+func (p *keyboardPresentation) retry(enabled, visible, ready, focused, composing, opening bool) (keyboardRecoveryAction, bool) {
 	if !p.pending {
 		return keyboardRecoveryNone, false
 	}
@@ -53,7 +53,9 @@ func (p *keyboardPresentation) retry(enabled, visible, ready, focused, composing
 	}
 	p.tries++
 	p.pending = p.tries < 3
-	if !ready {
+	// Restarting an in-flight UIKit presentation briefly restores the full
+	// viewport and drops the key dock. Wait for its completion instead.
+	if !ready || opening {
 		return keyboardRecoveryNone, p.pending
 	}
 	if !focused {

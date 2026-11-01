@@ -18,12 +18,13 @@ import (
 var iosInputViews sync.Map // native UITextView -> *iosInputView; UIKit thread only
 
 type iosInputView struct {
-	owner, editor objc.ID
-	resetting     bool
-	keyboardShown bool
-	wantsKeyboard bool
-	restoring     bool
-	presentation  keyboardPresentation
+	owner, editor   objc.ID
+	resetting       bool
+	keyboardShown   bool
+	keyboardOpening bool
+	wantsKeyboard   bool
+	restoring       bool
+	presentation    keyboardPresentation
 }
 
 type iosInputRect struct{ X, Y, W, H float64 }
@@ -105,7 +106,7 @@ func (v *iosInputView) retryKeyboard() {
 	ready := v.keyboardWindowReady()
 	focused := byte(v.editor.Send(iosInputSel("isFirstResponder"))) != 0
 	composing := v.editor.Send(iosInputSel("markedTextRange")) != 0
-	action, again := v.presentation.retry(v.wantsKeyboard && remoteSoftwareKeyboard.active.Load(), v.keyboardShown, ready, focused, composing)
+	action, again := v.presentation.retry(v.wantsKeyboard && remoteSoftwareKeyboard.active.Load(), v.keyboardShown, ready, focused, composing, v.keyboardOpening)
 	switch action {
 	case keyboardRecoveryFocus:
 		v.editor.Send(iosInputSel("becomeFirstResponder"))
@@ -221,17 +222,30 @@ func init() {
 		}},
 		{Cmd: iosInputSel("mirageKeyboardShown:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) {
 			if v := iosInputState(self); v != nil && byte(self.Send(iosInputSel("isFirstResponder"))) != 0 {
+				v.keyboardOpening = false
 				v.keyboardShown = true
 				v.cancelKeyboardRecovery()
 			}
 		}},
+		{Cmd: iosInputSel("mirageKeyboardOpening:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) {
+			if v := iosInputState(self); v != nil && v.wantsKeyboard && remoteSoftwareKeyboard.active.Load() {
+				v.keyboardOpening = true
+			}
+		}},
+		{Cmd: iosInputSel("mirageKeyboardClosing:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) {
+			if v := iosInputState(self); v != nil {
+				v.keyboardOpening = false
+			}
+		}},
 		{Cmd: iosInputSel("mirageKeyboardHidden:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) {
 			if v := iosInputState(self); v != nil {
+				v.keyboardOpening = false
 				v.keyboardShown = false
 			}
 		}},
 		{Cmd: iosInputSel("mirageKeyboardSuspended:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) {
 			if v := iosInputState(self); v != nil {
+				v.keyboardOpening = false
 				v.keyboardShown = false
 				v.cancelKeyboardRecovery()
 			}
@@ -272,6 +286,8 @@ func init() {
 			iosInputViews.Store(editor, v)
 			center := objc.ID(objc.GetClass("NSNotificationCenter")).Send(iosInputSel("defaultCenter"))
 			for _, notice := range []struct{ name, selector string }{
+				{"UIKeyboardWillShowNotification", "mirageKeyboardOpening:"},
+				{"UIKeyboardWillHideNotification", "mirageKeyboardClosing:"},
 				{"UIKeyboardDidShowNotification", "mirageKeyboardShown:"},
 				{"UIKeyboardDidHideNotification", "mirageKeyboardHidden:"},
 				{"UIWindowDidBecomeKeyNotification", "mirageKeyboardWindowReady:"},
@@ -312,6 +328,7 @@ func init() {
 			return true
 		}
 		v.wantsKeyboard = false
+		v.keyboardOpening = false
 		v.keyboardShown = false
 		v.cancelKeyboardRecovery()
 		v.resetting = true

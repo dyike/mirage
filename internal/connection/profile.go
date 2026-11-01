@@ -10,6 +10,7 @@ import (
 const (
 	ProtocolMac = "mac" // macOS Screen Sharing (Apple dialect, account login)
 	ProtocolVNC = "vnc" // any VNC server (VNC password)
+	ProtocolSSH = "ssh" // Secure Shell terminal
 	ProtocolRDP = "rdp" // Windows Remote Desktop
 )
 
@@ -55,6 +56,8 @@ const TunnelDirect = "direct"
 // Profile is one saved remote computer. Passwords are not stored.
 type Profile struct {
 	ID          string `json:"id"`
+	SSHHostKey  string `json:"ssh_host_key,omitempty"`
+	SSHKeyFile  string `json:"ssh_key_file,omitempty"`
 	Name        string `json:"name"`
 	Host        string `json:"host"`
 	User        string `json:"user,omitempty"`

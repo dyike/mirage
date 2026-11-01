@@ -30,6 +30,8 @@ type Store struct {
 }
 
 type Preferences struct {
+	TerminalFontSize int    `json:"terminal_font_size,omitempty"`
+	TerminalTheme    string `json:"terminal_theme,omitempty"`
 	View             string `json:"view"`
 	Quality          string `json:"quality"`
 	VideoPreset      string `json:"video_preset,omitempty"`

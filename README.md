@@ -1,6 +1,6 @@
 # Mirage
 
-Mirage 是纯 Go 原生远程桌面客户端，界面使用 Keel，支持 macOS 屏幕共享、VNC 和 Windows 远程桌面（RDP）。RDP 只在 Windows 11 上验证过，支持 NLA、H.264 硬解、动态分辨率、剪贴板文本、音频和断线重连；已知限制见 [RDP 实现记录](docs/rdp-implementation.md)。
+Mirage 是纯 Go 原生远程桌面客户端，界面使用 Keel，支持 macOS 屏幕共享、VNC、Windows 远程桌面（RDP）和 SSH 终端。RDP 只在 Windows 11 上验证过，支持 NLA、H.264 硬解、动态分辨率、剪贴板文本、音频和断线重连；已知限制见 [RDP 实现记录](docs/rdp-implementation.md)。
 
 ## 代码组织
 
@@ -22,6 +22,7 @@ internal/
   discovery/                 Bonjour / mDNS 与局域网远程桌面发现
   tunnel/                    进程内 WireGuard 隧道（用户态协议栈）与配置解析
   rfb/                       RFB 握手、认证、编码和 Apple 协议扩展
+  ssh/                       SSH 认证、主机密钥验证、PTY 与 shell 通道
   rdp/                       RDP 认证、会话、GFX 图形引擎、剪贴板与音频通道
   frame/                     协议与渲染器共用的 RGBA 帧缓存
   audio/                     音频播放
@@ -48,7 +49,7 @@ UI 使用 `frame.Framebuffer` 读取帧缓存，并可读取 RFB 显示器信息
 
 桌面端远程画面使用直接按键输入；Windows 聚焦远程画面后按美式英文物理键位发送按键，本地输入法不参与远程输入；中英文切换由远程 Mac 的输入法处理。`Ctrl+C` 中断远程终端程序，Windows 键对应 Mac 的 Command，因此 `Win+Q` 退出远程应用，`Win+C/V` 复制和粘贴。离开远程画面后，键盘交回本地应用。Mac 沿用远程焦点内的 Roman 输入源限制。Windows/Linux 使用 `Ctrl+,`、Mac 使用 `⌘+,` 打开应用设置，设置和隐私页右上角的 X 关闭设置且不保存修改。移动端不启用这些快捷键和关闭按钮，保留原有输入法行为。
 
-连接期间也可通过左上角的侧栏按钮查看连接列表，搜索名称、主机、分组或协议。左侧导航沿用首页的折叠偏好，以覆盖方式展开，当前连接始终可见。支持新建连接和打开设置；选择其他主机后需点击“Switch connection”才会结束当前连接并开始认证。目前只支持一个活动连接，SSH 尚未实现；连接导航独立于远程画面，后续可复用于终端会话。
+连接期间也可通过左上角的侧栏按钮查看连接列表，搜索名称、主机、分组或协议。左侧导航沿用首页的折叠偏好，以覆盖方式展开，当前连接始终可见。支持新建连接和打开设置；选择其他主机后需点击“Switch connection”才会结束当前连接并开始认证。桌面连接仍只保留一个活动会话；SSH 支持多个独立 Tab。SSH 侧栏中的其他 SSH 主机可通过 Open in new SSH tab 打开；切换到桌面协议时会结束所有 SSH Tab。
 
 网络回调在工作线程执行；UI 通过 `core.Update` 在帧锁内更新状态。共享帧缓存继续使用读写双方约定的锁，硬件视频继续通过原生缓冲区绘制。此次结构调整不增加图像序列化或帧拷贝。
 
@@ -69,6 +70,25 @@ RDP 的 AVC420/H.264 根据本机解码器探测结果启用：Apple Silicon Mac
 ```powershell
 $env:MIRAGE_TEST_WINDOWS_VIDEO = '1'
 go test ./internal/video -run '^TestMF' -count=1 -v
+```
+
+## SSH
+
+SSH 顶部的“+”打开新 Tab，可以选择已保存的主机，也可以新建 SSH 连接。不同 host 可以同时连接，同一 host 也可打开多个独立 shell。切换 Tab 保留各自的终端输出、滚动位置和连接；× 和 Disconnect 只关闭对应 Tab。断线或 shell 退出后保留输出，点击 Reconnect 创建新会话。移动端后台保活时间耗尽后会关闭所有 SSH 连接并保留 Tab，返回后需手动重连。
+
+新建连接时选择 SSH，填写主机和用户名；默认端口为 22，也可填写 `server.example.com:2222`。密码登录时留空 Private key file；私钥登录填写本机文件路径，例如 `~/.ssh/id_ed25519`。加密私钥在 Password 中填写解锁口令，未加密私钥可留空。Remember password 将密码或私钥口令保存到系统凭据库；私钥内容不写入连接档案，连接时读取指定文件。
+
+首次连接以及服务器主机密钥变化时，需要核对并确认 SHA-256 指纹。确认后指纹保存在该连接中；修改主机地址会清除旧指纹。SSH 复用连接的直连或 WireGuard 设置。
+
+终端默认字号为 16，在应用全局设置 Settings → SSH Terminal 中用 A− / A+ 在 12–28 之间调节，点击字号恢复默认。Dark / Light 切换深浅背景；点击 Save 后字号和主题保存在本机，并应用于所有 SSH Tab。Cancel 或关闭设置不会保存修改。低对比度的 ANSI 和真彩色文字会自动调整前景色，改善深蓝字、灰字和同色前景背景的可读性。
+
+终端支持交互式 shell、ANSI 颜色、中文显示、方向键、Tab、Ctrl+C、F1–F12 和窗口尺寸同步。滚轮查看最多 5000 行历史，支持触控板小幅滚动；可拖选当前画面中的文字，Copy screen 复制整屏，Paste 按终端的 bracketed-paste 模式粘贴。Mac 用 ⌘C/⌘V 复制选区和粘贴，其他桌面系统使用 Ctrl+Shift+C/V；Ctrl+C 始终发送到远端。远端程序开启鼠标模式后，点击、拖动和滚轮会转发到程序；按住 Shift 可改为本地选择。中文输入法的预编辑文字留在本地，确认候选词后才发送。Keyboard 按钮可唤起软键盘。选区对应当前显示的内容；画面更新或滚动时会清除选区，避免复制到已经变化的文字。断线不会自动重放命令；重新连接将创建新的 shell。
+
+当前私钥入口为文件路径，尚无移动端文件导入界面；未接入 SSH agent、跳板机或 SFTP。SSH 协议已通过本地测试服务器验证，移动端输入法和真实服务器仍需实际设备验收。
+
+```sh
+go run ./cmd/mirage -host server.example.com -user tester -proto ssh
+go test -race ./internal/ssh ./internal/session -run 'TestAddress|TestTerminal'
 ```
 
 ## WireGuard

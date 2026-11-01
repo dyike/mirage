@@ -1,0 +1,197 @@
+package session
+
+import (
+	"context"
+	"fmt"
+	"image/color"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/vt"
+	"github.com/dyike/mirage/internal/connection"
+	sshclient "github.com/dyike/mirage/internal/ssh"
+)
+
+// Terminal owns the emulator and serializes input without blocking UI frames.
+type Terminal struct {
+	Mu         sync.Mutex
+	Emulator   *vt.Emulator // protected by Mu, including snapshots
+	client     *sshclient.Client
+	commands   chan func()
+	done       chan struct{}
+	once       sync.Once
+	readerDone chan struct{}
+	changed    func()
+	mouseModes map[ansi.Mode]bool
+}
+
+type TerminalOptions struct {
+	Dialer         sshclient.Dialer
+	ConfirmHostKey func(context.Context, string) bool
+	Changed        func()
+}
+
+func DialTerminal(ctx context.Context, p connection.Profile, password string, opts TerminalOptions) (*Terminal, error) {
+	t := &Terminal{Emulator: vt.NewEmulator(80, 24), commands: make(chan func(), 128), done: make(chan struct{}), changed: opts.Changed}
+	t.mouseModes = make(map[ansi.Mode]bool)
+	t.Emulator.SetCallbacks(vt.Callbacks{
+		EnableMode: func(mode ansi.Mode) {
+			if terminalMouseMode(mode) {
+				t.mouseModes[mode] = true
+			}
+		},
+		DisableMode: func(mode ansi.Mode) { delete(t.mouseModes, mode) },
+	})
+	t.Emulator.SetScrollbackSize(5000)
+	// Readable ANSI colors against the terminal's dark canvas.
+	for i, rgb := range []uint32{0x1D2028, 0xE87979, 0x8BCF91, 0xE8CE82, 0x82AAE8, 0xC59AE8, 0x7BC7D1, 0xD8DEE9, 0x667085, 0xF39B9B, 0xAFE1AC, 0xF2DEA0, 0xA9C8FF, 0xDFB6FF, 0xA4E5ED, 0xFFFFFF} {
+		t.Emulator.SetIndexedColor(i, color.NRGBA{R: uint8(rgb >> 16), G: uint8(rgb >> 8), B: uint8(rgb), A: 255})
+	}
+	var privateKey []byte
+	var err error
+	if p.SSHKeyFile != "" {
+		path := p.SSHKeyFile
+		if strings.HasPrefix(path, "~/") {
+			if home, e := os.UserHomeDir(); e == nil {
+				path = filepath.Join(home, path[2:])
+			}
+		}
+		var f *os.File
+		f, err = os.Open(path)
+		if err == nil {
+			privateKey, err = io.ReadAll(io.LimitReader(f, 1<<20+1))
+			f.Close()
+			if len(privateKey) == 0 {
+				err = fmt.Errorf("SSH private key file is empty")
+			}
+			if len(privateKey) > 1<<20 {
+				err = fmt.Errorf("SSH private key exceeds 1 MiB")
+			}
+		}
+		if err != nil {
+			t.Emulator.Close()
+			return nil, err
+		}
+	}
+	// Keep consuming emulator replies independently of the network. Backpressure
+	// is bounded; a stalled peer closes the session instead of blocking painting.
+	output := make(chan []byte, 256)
+	overflow := make(chan struct{})
+	t.readerDone = make(chan struct{})
+	go func() {
+		defer close(t.readerDone)
+		defer close(output)
+		buf := make([]byte, 32768)
+		for {
+			n, err := t.Emulator.Read(buf)
+			if n > 0 {
+				data := append([]byte(nil), buf[:n]...)
+				select {
+				case output <- data:
+				default:
+					close(overflow)
+					t.Emulator.InputPipe().(io.Closer).Close()
+					return
+				}
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	t.client, err = sshclient.Dial(ctx, p.Host, sshclient.Config{User: p.User, Password: password, PrivateKey: privateKey, HostKey: p.SSHHostKey, ConfirmHostKey: opts.ConfirmHostKey, Dialer: opts.Dialer, Output: t, Columns: 80, Rows: 24})
+	if err != nil {
+		t.closeEmulator()
+		return nil, err
+	}
+	go func() {
+		select {
+		case <-overflow:
+			t.Close()
+		case <-t.done:
+		}
+	}()
+	go func() {
+		for data := range output {
+			if _, err := t.client.Input.Write(data); err != nil {
+				break
+			}
+		}
+		t.Close()
+	}()
+	go func() {
+		for {
+			select {
+			case <-t.done:
+				return
+			case fn := <-t.commands:
+				fn()
+			}
+		}
+	}()
+	return t, nil
+}
+func (t *Terminal) Write(data []byte) (int, error) {
+	t.Mu.Lock()
+	n, err := t.Emulator.Write(data)
+	t.Mu.Unlock()
+	if t.changed != nil {
+		t.changed()
+	}
+	return n, err
+}
+func (t *Terminal) enqueue(fn func()) bool {
+	select {
+	case <-t.done:
+		return false
+	default:
+	}
+	select {
+	case t.commands <- fn:
+		return true
+	default:
+		return false
+	}
+}
+func (t *Terminal) Key(k uv.KeyPressEvent) bool {
+	return t.enqueue(func() { t.Mu.Lock(); defer t.Mu.Unlock(); t.Emulator.SendKey(k) })
+}
+func (t *Terminal) Text(text string, paste bool) bool {
+	return t.enqueue(func() {
+		t.Mu.Lock()
+		defer t.Mu.Unlock()
+		if paste {
+			t.Emulator.Paste(text)
+		} else {
+			t.Emulator.SendText(text)
+		}
+	})
+}
+func (t *Terminal) Resize(w, h int) bool {
+	return t.enqueue(func() {
+		t.Mu.Lock()
+		t.Emulator.Resize(w, h)
+		t.Mu.Unlock()
+		_ = t.client.Resize(w, h)
+		if t.changed != nil {
+			t.changed()
+		}
+	})
+}
+func (t *Terminal) Wait() error { defer t.Close(); return t.client.Wait() }
+func (t *Terminal) Close()      { t.once.Do(func() { close(t.done); t.client.Close(); t.closeEmulator() }) }
+
+func (t *Terminal) closeEmulator() {
+	t.Emulator.InputPipe().(io.Closer).Close()
+	if t.readerDone != nil {
+		<-t.readerDone
+	}
+	t.Mu.Lock()
+	t.Emulator.Close()
+	t.Mu.Unlock()
+}

@@ -1,0 +1,140 @@
+// Package ssh implements interactive SSH transport independently of the UI.
+package ssh
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"strings"
+	"time"
+
+	cryptossh "golang.org/x/crypto/ssh"
+)
+
+type Dialer interface {
+	DialContext(context.Context, string, string) (net.Conn, error)
+}
+type Config struct {
+	User, Password string
+	PrivateKey     []byte
+	HostKey        string
+	ConfirmHostKey func(context.Context, string) bool
+	Dialer         Dialer
+	Output         io.Writer
+	Columns, Rows  int
+}
+
+type Client struct {
+	client *cryptossh.Client
+	shell  *cryptossh.Session
+	Input  io.WriteCloser
+}
+
+func Address(host string) (string, error) {
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return "", errors.New("SSH host is required")
+	}
+	if _, _, err := net.SplitHostPort(host); err == nil {
+		return host, nil
+	}
+	if strings.Contains(host, ":") && net.ParseIP(strings.Trim(host, "[]")) == nil {
+		return "", fmt.Errorf("invalid SSH address: %s", host)
+	}
+	return net.JoinHostPort(strings.Trim(host, "[]"), "22"), nil
+}
+
+func Dial(ctx context.Context, host string, cfg Config) (*Client, error) {
+	addr, err := Address(host)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(cfg.User) == "" {
+		return nil, errors.New("SSH username is required")
+	}
+	auth := []cryptossh.AuthMethod{cryptossh.Password(cfg.Password)}
+	if len(cfg.PrivateKey) != 0 {
+		signer, err := cryptossh.ParsePrivateKey(cfg.PrivateKey)
+		var encrypted *cryptossh.PassphraseMissingError
+		if errors.As(err, &encrypted) {
+			signer, err = cryptossh.ParsePrivateKeyWithPassphrase(cfg.PrivateKey, []byte(cfg.Password))
+		}
+		if err != nil {
+			return nil, fmt.Errorf("SSH private key: %w", err)
+		}
+		auth = []cryptossh.AuthMethod{cryptossh.PublicKeys(signer)}
+	}
+	dialer := cfg.Dialer
+	if dialer == nil {
+		dialer = &net.Dialer{Timeout: 20 * time.Second}
+	}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	success := false
+	defer func() {
+		if !success {
+			conn.Close()
+		}
+	}()
+	// Cancellation covers handshake, host-key approval and PTY/shell setup.
+	stopped := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() { conn.Close(); close(stopped) })
+	defer func() {
+		if !stop() {
+			<-stopped
+		}
+	}()
+	cc, channels, requests, err := cryptossh.NewClientConn(conn, addr, &cryptossh.ClientConfig{
+		User: cfg.User, Auth: auth,
+		HostKeyCallback: func(_ string, _ net.Addr, key cryptossh.PublicKey) error {
+			fingerprint := cryptossh.FingerprintSHA256(key)
+			if cfg.HostKey != "" && cfg.HostKey == fingerprint {
+				return nil
+			}
+			if cfg.ConfirmHostKey != nil && cfg.ConfirmHostKey(ctx, fingerprint) {
+				return nil
+			}
+			return errors.New("SSH host key was not trusted")
+		},
+	})
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, err
+	}
+	client := cryptossh.NewClient(cc, channels, requests)
+	shell, err := client.NewSession()
+	if err != nil {
+		client.Close()
+		return nil, err
+	}
+	input, err := shell.StdinPipe()
+	if err != nil {
+		client.Close()
+		return nil, err
+	}
+	shell.Stdout, shell.Stderr = cfg.Output, cfg.Output
+	if err = shell.RequestPty("xterm-256color", max(1, cfg.Rows), max(1, cfg.Columns), cryptossh.TerminalModes{cryptossh.ECHO: 1, cryptossh.TTY_OP_ISPEED: 38400, cryptossh.TTY_OP_OSPEED: 38400}); err == nil {
+		err = shell.Shell()
+	}
+	if err != nil {
+		client.Close()
+		return nil, err
+	}
+	if ctx.Err() != nil {
+		client.Close()
+		return nil, ctx.Err()
+	}
+	success = true
+	return &Client{client: client, shell: shell, Input: input}, nil
+}
+func (c *Client) Wait() error  { return c.shell.Wait() }
+func (c *Client) Close() error { return c.client.Close() }
+func (c *Client) Resize(columns, rows int) error {
+	return c.shell.WindowChange(max(1, rows), max(1, columns))
+}

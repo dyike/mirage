@@ -41,6 +41,7 @@ type terminalView struct {
 	keyboard, hideKeyboard, ctrl      bool
 	session                           *sessionView
 	terminal                          terminalSession
+	cellBaseline                      int
 	columns, rows                     int
 	scroll                            int
 	paste, copyScreen, showKeyboard   bool
@@ -154,6 +155,10 @@ func (t *terminalView) Layout(gtx core.C) core.D {
 	dim := label.Layout(measure)
 	recording.Stop()
 	cw, ch := max(1, dim.Size.X), max(gtx.Sp(unit.Sp(float32(t.fontSize())*1.4)), dim.Size.Y)
+	t.cellBaseline = 0
+	if runtime.GOOS == "android" {
+		cw, ch, t.cellBaseline = terminalGridMetrics(gtx, t.fontSize(), terminalTypeface("android"))
+	}
 	cols, rows := max(1, size.X/cw), max(1, size.Y/ch)
 	if cols != t.columns || rows != t.rows {
 		if t.terminal.Resize(cols, rows) {
@@ -316,7 +321,14 @@ func (t *terminalView) Layout(gtx core.C) core.D {
 
 func terminalLabel(value string, size int) material.LabelStyle {
 	l := material.Label(theme.Material, unit.Sp(size), value)
-	l.Font = font.Font{Typeface: theme.MonoFace}
+	l.Font = font.Font{Typeface: terminalTypeface(runtime.GOOS)}
 	l.MaxLines = 1
 	return l
+}
+
+func terminalTypeface(platform string) font.Typeface {
+	if platform == "android" {
+		return "Android System Monospace, Droid Sans Mono, Noto Sans Mono, Roboto Mono, Go Mono, Noto Sans CJK SC, Noto Sans SC, NotoSansSymbols-Regular-Subsetted, NotoSansSymbols-Regular, NotoSansSymbols2-Regular, NotoColorEmoji, " + theme.MonoFace
+	}
+	return theme.MonoFace
 }

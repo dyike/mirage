@@ -76,11 +76,19 @@ func (t *terminalView) layoutIME(gtx core.C, cw, ch int) {
 		local := gtx
 		local.Constraints.Min = image.Point{}
 		local.Constraints.Max = image.Pt(width, ch)
-		label.Layout(local)
+		if t.cellBaseline > 0 {
+			paintTerminalGlyph(local, label, width, ch, t.cellBaseline)
+		} else {
+			label.Layout(local)
+		}
 		offset.Pop()
 		paint.FillShape(gtx.Ops, t.palette().caret, clip.Rect(image.Rect(x, y+ch-1, x+width, y+ch)).Op())
 		caretX = min(x+ansi.StringWidth(string(i.text[:end]))*cw, gtx.Constraints.Max.X-1)
 	}
 	gtx.Execute(key.SnippetCmd{Tag: t, Snippet: key.Snippet{Range: key.Range{Start: 0, End: len(i.text)}, Text: string(i.text)}})
-	gtx.Execute(key.SelectionCmd{Tag: t, Range: key.Range{Start: start, End: end}, Caret: key.Caret{Pos: f32.Pt(float32(caretX), float32(y)+float32(ch)*.8), Ascent: float32(ch) * .8, Descent: float32(ch) * .2}, CompositionBounds: bounds})
+	baseline := float32(ch) * .8
+	if t.cellBaseline > 0 {
+		baseline = float32(t.cellBaseline)
+	}
+	gtx.Execute(key.SelectionCmd{Tag: t, Range: key.Range{Start: start, End: end}, Caret: key.Caret{Pos: f32.Pt(float32(caretX), float32(y)+baseline), Ascent: baseline, Descent: float32(ch) - baseline}, CompositionBounds: bounds})
 }

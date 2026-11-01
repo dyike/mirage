@@ -31,3 +31,33 @@ func TestIOSFontHasChineseOutlines(t *testing.T) {
 		}
 	}
 }
+
+func TestAndroidSystemSymbolAndEmojiGlyphs(t *testing.T) {
+	directory := os.Getenv("MIRAGE_TEST_ANDROID_FONT_DIR")
+	if directory == "" {
+		t.Skip("set MIRAGE_TEST_ANDROID_FONT_DIR to device fonts")
+	}
+	faces := androidTerminalFallbackFaces(directory)
+	names := map[string]bool{}
+	for _, face := range faces {
+		name := string(face.Font.Typeface)
+		if names[name] {
+			t.Fatalf("duplicate fallback family %s", name)
+		}
+		names[name] = true
+	}
+	for _, r := range "❯➜←↓↑→─│┌┐└┘😀😂🎉🚀👍" {
+		found := false
+		for _, f := range faces {
+			face := f.Face.Face()
+			glyph, ok := face.NominalGlyph(r)
+			if ok && glyph != 0 && face.GlyphData(glyph) != nil {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("no drawable fallback for %c (U+%04X)", r, r)
+		}
+	}
+}

@@ -124,6 +124,7 @@ def prepare_clipboard(sdk, target):
     for folder, source_name, jar_name in (
         ("systemclipboard", "ClipboardProvider", "clipboard_android.jar"),
         ("mobilebackground", "SessionService", "background_android.jar"),
+        ("terminalemoji", "TerminalEmoji", "emoji_android.jar"),
     ):
         package = ROOT / "internal" / folder
         source = package / f"java/com/dyike/mirage/{source_name}.java"

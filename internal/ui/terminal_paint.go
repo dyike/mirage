@@ -3,6 +3,7 @@ package ui
 import (
 	"image"
 	"image/color"
+	"runtime"
 
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/dyike/keel/gio/font"
@@ -16,6 +17,8 @@ import (
 )
 
 type terminalRowKey struct {
+	baseline                int
+	typeface                font.Typeface
 	fontSize                int
 	palette                 terminalPalette
 	version                 uint64
@@ -48,7 +51,7 @@ func (t *terminalView) paintTerminalRows(gtx core.C, cw, ch int) {
 				hi = min(f.Columns-1, b-start)
 			}
 		}
-		k := terminalRowKey{fontSize: fontSize, palette: palette, version: f.Versions[y], columns: f.Columns, cw: cw, ch: ch, lo: lo, hi: hi, metric: gtx.Metric, shaper: theme.Material.Shaper}
+		k := terminalRowKey{baseline: t.cellBaseline, typeface: terminalTypeface(runtime.GOOS), fontSize: fontSize, palette: palette, version: f.Versions[y], columns: f.Columns, cw: cw, ch: ch, lo: lo, hi: hi, metric: gtx.Metric, shaper: theme.Material.Shaper}
 		cache := &t.rowPaints[y]
 		if !cache.valid || cache.key != k {
 			cache.ops.Reset()
@@ -86,13 +89,18 @@ func paintTerminalRow(gtx core.C, row []uv.Cell, k terminalRowKey) {
 			g.Constraints.Max = image.Pt(k.cw*cell.Width+2, k.ch)
 			label := terminalLabel(cell.Content, k.fontSize)
 			label.Color = fg
+			label.Font.Typeface = k.typeface
 			if cell.Style.Attrs&uv.AttrBold != 0 {
 				label.Font.Weight = font.Bold
 			}
 			if cell.Style.Attrs&uv.AttrItalic != 0 {
 				label.Font.Style = font.Italic
 			}
-			label.Layout(g)
+			if k.baseline > 0 {
+				paintTerminalGlyph(g, label, k.cw*cell.Width, k.ch, k.baseline)
+			} else {
+				label.Layout(g)
+			}
 			offset.Pop()
 		}
 		if cell.Style.Underline != uv.UnderlineNone {

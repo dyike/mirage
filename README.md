@@ -76,7 +76,27 @@ go test ./internal/video -run '^TestMF' -count=1 -v
 
 SSH 顶部的“+”打开新 Tab，可以选择已保存的主机，也可以新建 SSH 连接。不同 host 可以同时连接，同一 host 也可打开多个独立 shell。切换 Tab 保留各自的终端输出、滚动位置和连接；× 和 Disconnect 只关闭对应 Tab。断线或 shell 退出后保留输出，点击 Reconnect 创建新会话。移动端后台保活时间耗尽后会关闭所有 SSH 连接并保留 Tab，返回后需手动重连。
 
-新建连接时选择 SSH，填写主机和用户名；默认端口为 22，也可填写 `server.example.com:2222`。密码登录时留空 Private key file；私钥登录填写本机文件路径，例如 `~/.ssh/id_ed25519`。加密私钥在 Password 中填写解锁口令，未加密私钥可留空。Remember password 将密码或私钥口令保存到系统凭据库；私钥内容不写入连接档案，连接时读取指定文件。
+新建连接时选择 SSH，填写主机和用户名；默认端口为 22，也可填写 `server.example.com:2222`。Authentication 可选择 Password、Private key 或 Kerberos。私钥登录填写本机文件路径，例如 `~/.ssh/id_ed25519`。加密私钥在 Password 中填写解锁口令，未加密私钥可留空。Remember password 将密码或私钥口令保存到系统凭据库；私钥内容不写入连接档案，连接时读取指定文件。
+
+Kerberos 在应用内完成类似 `kinit` 的取票流程，适用于 iPad、手机和桌面端：
+
+1. 选择 Kerberos，Username 填远程系统的登录用户名，Principal 填 `alice@EXAMPLE.COM`；两者可以不同。
+2. 将 Mac 上 `krb5.conf` 的完整内容粘贴到配置框，至少包含 `[libdefaults]` 和 `[realms]`，并为使用的 realm 显式填写 `kdc`。若原文件使用 `include` 或 `includedir`，需先合并内容。
+3. Password 填 principal 的密码。应用向 KDC 获取票据，再通过 SSH `gssapi-with-mic` 登录；服务器需要开启 GSSAPI 认证。
+4. 使用 IP 或别名连接时，Service host 填服务 principal `host/server.example.com@EXAMPLE.COM` 中的 `server.example.com`。留空时使用 SSH 主机名。
+
+```ini
+[libdefaults]
+ default_realm = EXAMPLE.COM
+[realms]
+ EXAMPLE.COM = {
+  kdc = kdc.example.com:88
+ }
+[domain_realm]
+ .example.com = EXAMPLE.COM
+```
+
+KDC 使用 TCP，沿用 SSH 连接的直连或 WireGuard 通道，取消连接也会终止 KDC 请求。配置和 principal 随连接保存；密码仅在启用 Remember password 时进入系统凭据库。每次连接重新取票，认证完成后释放内存中的票据，不读取 Mac 的系统票据缓存，也不向远程主机委派凭据。当前支持 principal + 密码；不支持 keytab、PKINIT 或企业 SSO 扩展。配置、取消和 KDC 转发已通过本地测试，真实 KDC 与 iPad 登录仍需联调。
 
 首次连接以及服务器主机密钥变化时，需要核对并确认 SHA-256 指纹。确认后指纹保存在该连接中；修改主机地址会清除旧指纹。SSH 复用连接的直连或 WireGuard 设置。
 

@@ -55,22 +55,26 @@ const TunnelDirect = "direct"
 
 // Profile is one saved remote computer. Passwords are not stored.
 type Profile struct {
-	ID          string `json:"id"`
-	SSHHostKey  string `json:"ssh_host_key,omitempty"`
-	SSHKeyFile  string `json:"ssh_key_file,omitempty"`
-	Name        string `json:"name"`
-	Host        string `json:"host"`
-	User        string `json:"user,omitempty"`
-	RDPCert     string `json:"rdp_cert,omitempty"`  // explicitly trusted SHA-256 leaf certificate
-	RDPScale    uint32 `json:"rdp_scale,omitempty"` // Windows desktop percentage; 0 chooses automatically
-	Proto       string `json:"proto"`
-	Quality     string `json:"quality"`
-	VideoPreset string `json:"video_preset,omitempty"`
-	Group       string `json:"group,omitempty"`
-	Clip        bool   `json:"clipboard"`
-	NoAudio     bool   `json:"no_audio,omitempty"` // RDP: leave the PC's audio there; plays here by default
-	Shortcut    string `json:"shortcut,omitempty"` // ShortcutCommand, ShortcutControl or "" for the protocol's
-	InputSwitch string `json:"input_switch,omitempty"`
+	ID                string `json:"id"`
+	SSHHostKey        string `json:"ssh_host_key,omitempty"`
+	SSHKeyFile        string `json:"ssh_key_file,omitempty"`
+	SSHAuth           string `json:"ssh_auth,omitempty"`
+	KerberosPrincipal string `json:"kerberos_principal,omitempty"`
+	KerberosConfig    string `json:"kerberos_config,omitempty"`
+	KerberosHost      string `json:"kerberos_host,omitempty"`
+	Name              string `json:"name"`
+	Host              string `json:"host"`
+	User              string `json:"user,omitempty"`
+	RDPCert           string `json:"rdp_cert,omitempty"`  // explicitly trusted SHA-256 leaf certificate
+	RDPScale          uint32 `json:"rdp_scale,omitempty"` // Windows desktop percentage; 0 chooses automatically
+	Proto             string `json:"proto"`
+	Quality           string `json:"quality"`
+	VideoPreset       string `json:"video_preset,omitempty"`
+	Group             string `json:"group,omitempty"`
+	Clip              bool   `json:"clipboard"`
+	NoAudio           bool   `json:"no_audio,omitempty"` // RDP: leave the PC's audio there; plays here by default
+	Shortcut          string `json:"shortcut,omitempty"` // ShortcutCommand, ShortcutControl or "" for the protocol's
+	InputSwitch       string `json:"input_switch,omitempty"`
 	// Tunnel selects the WireGuard configuration: "" the default one,
 	// TunnelDirect none, otherwise a configuration's ID.
 	Tunnel   string    `json:"tunnel,omitempty"`
@@ -148,4 +152,21 @@ func NewID() string {
 	var bytes [8]byte
 	rand.Read(bytes[:])
 	return hex.EncodeToString(bytes[:])
+}
+
+const (
+	SSHAuthPassword   = "password"
+	SSHAuthPrivateKey = "private_key"
+	SSHAuthKerberos   = "kerberos"
+)
+
+// Preserve authentication for profiles saved before explicit method selection.
+func (p Profile) SSHAuthMethod() string {
+	if p.SSHAuth != "" {
+		return p.SSHAuth
+	}
+	if p.SSHKeyFile != "" {
+		return SSHAuthPrivateKey
+	}
+	return SSHAuthPassword
 }

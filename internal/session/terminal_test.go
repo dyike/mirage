@@ -174,7 +174,7 @@ func TestTerminalPasswordPTYInputResizeAndClose(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	dialer := &routedSSHDialer{target: f.address}
-	term, err := DialTerminal(ctx, connection.Profile{Host: "internal.example", User: "tester", SSHHostKey: f.fingerprint}, "secret", TerminalOptions{Dialer: dialer})
+	term, err := DialTerminal(ctx, connection.Profile{Host: "internal.example", User: "tester", SSHHostKey: f.fingerprint, SSHAuth: connection.SSHAuthPassword, SSHKeyFile: "/unused/stale/private-key"}, "secret", TerminalOptions{Dialer: dialer})
 	if err != nil {
 		t.Fatal(err)
 	}

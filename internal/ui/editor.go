@@ -80,9 +80,16 @@ func (e *editor) Render(cx *el.Context) el.Element {
 		}
 	}
 	if e.c.Proto == connection.ProtocolSSH {
-		login = append(login, field("Private key file", "Optional absolute path; leave blank for password", &e.c.SSHKeyFile, false))
-		if e.c.SSHKeyFile != "" {
+		login = append(login, e.sshAuthentication())
+		switch e.c.SSHAuthMethod() {
+		case connection.SSHAuthPrivateKey:
+			login = append(login, field("Private key file", "Absolute path to a private key", &e.c.SSHKeyFile, false))
 			passwordHint = "Private key passphrase (if encrypted)"
+		case connection.SSHAuthKerberos:
+			configRow := e.kerberosConfiguration()
+			fields = append(fields, editorField{id: "ed-krb5-config", row: configRow})
+			login = append(login, field("Principal", "user@EXAMPLE.COM", &e.c.KerberosPrincipal, false), field("Service host", "Optional; defaults to SSH hostname", &e.c.KerberosHost, false), configRow)
+			passwordHint = "Kerberos password to obtain a ticket"
 		}
 	}
 	login = append(login, field("Password", passwordHint, &e.password, true))
@@ -274,6 +281,13 @@ func (e *editor) save(connect bool) {
 	e.c.User = strings.TrimSpace(e.c.User)
 	e.c.Group = strings.TrimSpace(e.c.Group)
 	e.c.SSHKeyFile = strings.TrimSpace(e.c.SSHKeyFile)
+	if e.c.Proto == connection.ProtocolSSH {
+		e.c.SSHAuth = e.c.SSHAuthMethod()
+		if err := e.validateSSHAuthentication(); err != nil {
+			e.err = err.Error()
+			return
+		}
+	}
 	e.c.Clip = e.clip.Value()
 	e.c.NoAudio = !e.sound.Value()
 	e.c.InputSwitch = e.c.InputSwitchKey()
@@ -318,7 +332,7 @@ func (e *editor) save(connect bool) {
 	}
 	e.a.closeEditor()
 	if connect {
-		if c.Remember && e.password == "" {
+		if e.password == "" && (c.Remember || c.Proto == connection.ProtocolSSH && c.SSHAuthMethod() == connection.SSHAuthKerberos) {
 			e.a.connect(c)
 		} else {
 			e.a.dial(c, e.password)
@@ -385,8 +399,11 @@ func (p *prompt) Render(cx *el.Context) el.Element {
 		p.a.dial(p.c, p.password)
 	}
 	passwordLabel, passwordHint := "Password", "Enter your password"
-	if p.c.Proto == connection.ProtocolSSH && p.c.SSHKeyFile != "" {
+	if p.c.Proto == connection.ProtocolSSH && p.c.SSHAuthMethod() == connection.SSHAuthPrivateKey {
 		passwordLabel, passwordHint = "Private key passphrase", "Leave blank for an unencrypted key"
+	}
+	if p.c.Proto == connection.ProtocolSSH && p.c.SSHAuthMethod() == connection.SSHAuthKerberos {
+		passwordLabel, passwordHint = "Kerberos password", "Password for "+p.c.KerberosPrincipal
 	}
 	who := p.c.Host
 	if p.c.User != "" {

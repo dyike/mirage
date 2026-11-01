@@ -17,13 +17,14 @@ type Dialer interface {
 	DialContext(context.Context, string, string) (net.Conn, error)
 }
 type Config struct {
-	User, Password string
-	PrivateKey     []byte
-	HostKey        string
-	ConfirmHostKey func(context.Context, string) bool
-	Dialer         Dialer
-	Output         io.Writer
-	Columns, Rows  int
+	User, Password                                              string
+	AuthMethod, KerberosPrincipal, KerberosConfig, KerberosHost string
+	PrivateKey                                                  []byte
+	HostKey                                                     string
+	ConfirmHostKey                                              func(context.Context, string) bool
+	Dialer                                                      Dialer
+	Output                                                      io.Writer
+	Columns, Rows                                               int
 }
 
 type Client struct {
@@ -54,8 +55,33 @@ func Dial(ctx context.Context, host string, cfg Config) (*Client, error) {
 	if strings.TrimSpace(cfg.User) == "" {
 		return nil, errors.New("SSH username is required")
 	}
-	auth := []cryptossh.AuthMethod{cryptossh.Password(cfg.Password)}
-	if len(cfg.PrivateKey) != 0 {
+	method := cfg.AuthMethod
+	if method == "" {
+		method = "password"
+		if len(cfg.PrivateKey) > 0 {
+			method = "private_key"
+		}
+	}
+	var auth []cryptossh.AuthMethod
+	switch method {
+	case "kerberos":
+		gss, cleanup, err := newKerberos(ctx, cfg)
+		if err != nil {
+			return nil, err
+		}
+		defer cleanup()
+		target := strings.TrimSpace(cfg.KerberosHost)
+		if target == "" {
+			target, _, _ = net.SplitHostPort(addr)
+		}
+		auth = []cryptossh.AuthMethod{cryptossh.GSSAPIWithMICAuthMethod(gss, target)}
+	case "password":
+		auth = []cryptossh.AuthMethod{cryptossh.Password(cfg.Password)}
+	case "private_key":
+		if len(cfg.PrivateKey) == 0 {
+			return nil, errors.New("SSH private key is required")
+		}
+
 		signer, err := cryptossh.ParsePrivateKey(cfg.PrivateKey)
 		var encrypted *cryptossh.PassphraseMissingError
 		if errors.As(err, &encrypted) {
@@ -65,6 +91,8 @@ func Dial(ctx context.Context, host string, cfg Config) (*Client, error) {
 			return nil, fmt.Errorf("SSH private key: %w", err)
 		}
 		auth = []cryptossh.AuthMethod{cryptossh.PublicKeys(signer)}
+	default:
+		return nil, fmt.Errorf("unsupported SSH authentication method: %s", method)
 	}
 	dialer := cfg.Dialer
 	if dialer == nil {

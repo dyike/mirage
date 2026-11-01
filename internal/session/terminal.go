@@ -54,7 +54,7 @@ func DialTerminal(ctx context.Context, p connection.Profile, password string, op
 	}
 	var privateKey []byte
 	var err error
-	if p.SSHKeyFile != "" {
+	if p.SSHAuthMethod() == connection.SSHAuthPrivateKey {
 		path := p.SSHKeyFile
 		if strings.HasPrefix(path, "~/") {
 			if home, e := os.UserHomeDir(); e == nil {
@@ -104,7 +104,7 @@ func DialTerminal(ctx context.Context, p connection.Profile, password string, op
 			}
 		}
 	}()
-	t.client, err = sshclient.Dial(ctx, p.Host, sshclient.Config{User: p.User, Password: password, PrivateKey: privateKey, HostKey: p.SSHHostKey, ConfirmHostKey: opts.ConfirmHostKey, Dialer: opts.Dialer, Output: t, Columns: 80, Rows: 24})
+	t.client, err = sshclient.Dial(ctx, p.Host, sshclient.Config{User: p.User, Password: password, AuthMethod: p.SSHAuthMethod(), KerberosPrincipal: p.KerberosPrincipal, KerberosConfig: p.KerberosConfig, KerberosHost: p.KerberosHost, PrivateKey: privateKey, HostKey: p.SSHHostKey, ConfirmHostKey: opts.ConfirmHostKey, Dialer: opts.Dialer, Output: t, Columns: 80, Rows: 24})
 	if err != nil {
 		t.closeEmulator()
 		return nil, err

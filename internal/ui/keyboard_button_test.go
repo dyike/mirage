@@ -20,7 +20,7 @@ func TestKeyboardButtonStaysOutsideToolbarAcrossViewportChanges(t *testing.T) {
 					s.hideBar = hidden
 					h.frame()
 					button := h.control(t, "Keyboard", semantic.Button)
-					want := image.Rect(size.X-56, size.Y-56, size.X-12, size.Y-12)
+					want := image.Rect(size.X-49, size.Y-44, size.X-5, size.Y)
 					want.Min, want.Max = want.Min.Mul(density), want.Max.Mul(density)
 					if button != want {
 						t.Fatalf("hidden=%v: keyboard button moved: got=%v want=%v", hidden, button, want)
@@ -64,6 +64,7 @@ func TestIndependentKeyboardButtonTogglesWhileToolbarHidden(t *testing.T) {
 				t.Fatal("collapse button did not hide keyboard without expanding toolbar")
 			}
 			before := h.control(t, "Keyboard", semantic.Button)
+			face := h.control(t, "Keyboard button face", semantic.Unknown)
 			// Moving the hidden toolbar must not move the keyboard shortcut.
 			s.barPlaced, s.barPosition = true, f32.Pt(200, 120)
 			h.frame()
@@ -72,6 +73,9 @@ func TestIndependentKeyboardButtonTogglesWhileToolbarHidden(t *testing.T) {
 			}
 			tapToolbarControl(t, h, "Keyboard")
 			assertRemoteKeyboardOpen(t, s, h)
+			if expanded := h.control(t, "Keyboard button face", semantic.Unknown); expanded != face {
+				t.Fatalf("expanding moved the keyboard button: %v -> %v", face, expanded)
+			}
 			if !s.hideBar || !s.a.softwareKeyboardActive {
 				t.Fatal("independent button did not restore keyboard while toolbar remained hidden")
 			}

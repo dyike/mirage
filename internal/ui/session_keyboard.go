@@ -108,7 +108,7 @@ func (s *sessionView) characterKey(cx *el.Context, ch rune) el.Element {
 }
 
 func keyboardRow(name string, keys el.Element, trailing ...el.Element) el.Element {
-	row := el.Div().Name(name).Row().NoShrink().H(el.Dp(keyRowHeight)).Px(8).Gap(4).Bg(colChrome).Border(1, theme.RGB(0x2E3034)).
+	row := el.Div().Name(name).Row().Items(el.Center).NoShrink().H(el.Dp(keyRowHeight)).Px(8).Gap(4).Bg(colChrome).Border(1, theme.RGB(0x2E3034)).
 		Child(el.Div().Grow().ScrollX().Child(keys))
 	return row.Child(trailing...)
 }

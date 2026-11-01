@@ -104,7 +104,7 @@ func (s *sessionView) keyboardButton(cx *el.Context) el.Element {
 	}).Child(el.Div().Name("Keyboard button face").Size(el.Dp(36)).Rounded(10).Center().
 		Bg(colChrome).Border(1, theme.RGB(0x2E3034)).Shadow(theme.ElevationSm).
 		Child(icon(cx, "keyboard", 20, colOnChrome)))
-	return el.Div().Absolute().Right(12).Bottom(12).Child(button)
+	return el.Div().Absolute().Right(5).Bottom(0).Child(button)
 }
 
 func (s *sessionView) toolbarSpace(cx *el.Context) f32.Point {

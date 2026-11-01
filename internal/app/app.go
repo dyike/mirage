@@ -79,6 +79,8 @@ func Run() {
 		// Leave room to cross the library's 700 dp sidebar breakpoint.
 		minWidth = 600
 	}
+	width, height := initialWindowSize(1280, 840)
+	minWidth = min(minWidth, width)
 	window.Open(window.Options{
 		// Desktop navigation shares the titlebar. macOS keeps AppKit's
 		// standard traffic lights above the custom chrome.
@@ -86,8 +88,8 @@ func Run() {
 		NativeTrafficLights: runtime.GOOS == "darwin",
 		TrafficLightLayout:  &window.TrafficLightLayout{Height: 38, Left: 14, Spacing: 20},
 		Title:               "Mirage",
-		Width:               1280,
-		Height:              840,
+		Width:               width,
+		Height:              height,
 		MinWidth:            minWidth,
 		Content:             a.WindowContent(),
 		OnClose:             a.Close,

@@ -327,3 +327,27 @@ func (s *Input) trackClipboardModifier(e inputEvent) {
 		s.clipboard.modifiers &^= mask
 	}
 }
+
+// A Command-C/X followed by Command-V on the Mac should use the Mac's
+// pasteboard even when iPadOS hasn't allowed passive synchronization.
+func (s *Input) trackRemoteCopy(e inputEvent) {
+	if !e.down || s.clipboardRevision == nil || s.clipboard.modifiers&12 == 0 {
+		return
+	}
+	switch e.sym {
+	case 'c', 'C', 'x', 'X':
+		if s.RichClipboard() {
+			s.remoteCopyRevision, s.remoteCopy = s.clipboardRevision()
+		}
+	}
+}
+
+func (s *Input) pasteRemoteCopy(e inputEvent) bool {
+	if !s.remoteCopy || e.localPaste {
+		s.remoteCopy = false
+		return false
+	}
+	revision, ok := s.clipboardRevision()
+	s.remoteCopy = ok && revision == s.remoteCopyRevision
+	return s.remoteCopy
+}

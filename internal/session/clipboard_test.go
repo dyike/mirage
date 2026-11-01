@@ -340,3 +340,44 @@ func TestClipboardReadCompletesBeforePasteAndDoesNotBlockUI(t *testing.T) {
 		t.Fatal("paste remained blocked")
 	}
 }
+
+func TestMacCopyThenPasteUsesRemoteUntilLocalClipboardChanges(t *testing.T) {
+	remote := &clipboardRemote{enabled: true, testRemote: testRemote{events: make(chan inputEvent, 16)}}
+	s := &Input{c: remote}
+	s.cond = sync.NewCond(&s.mu)
+	revision := 7
+	s.clipboardRevision = func() (int, bool) { return revision, true }
+	reads := 0
+	s.clipboard.read = func() (clip.Content, error) {
+		reads++
+		return clip.Content{MIME: clip.Text, Data: []byte("local")}, nil
+	}
+	done := make(chan struct{})
+	go func() { defer close(done); s.run() }()
+	defer func() { s.Close(); <-done }()
+	chord := func(letter uint32) {
+		t.Helper()
+		keys := []rfb.Key{{Keysym: rfb.XKSuperL, Down: true}, {Keysym: letter, Down: true}, {Keysym: letter}, {Keysym: rfb.XKSuperL}}
+		s.Keys(keys)
+		for _, k := range keys {
+			select {
+			case got := <-remote.events:
+				if got.sym != k.Keysym || got.down != k.Down {
+					t.Fatalf("lost remote shortcut: %+v", got)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("shortcut timed out")
+			}
+		}
+	}
+	chord('c')
+	chord('v')
+	if reads != 0 {
+		t.Fatal("remote paste read local clipboard")
+	}
+	revision++
+	chord('v')
+	if reads != 1 {
+		t.Fatal("local copy was not offered")
+	}
+}

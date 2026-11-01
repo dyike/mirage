@@ -2,9 +2,11 @@ package session
 
 import (
 	"image"
+	"runtime"
 	"sync"
 
 	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/internal/systemclipboard"
 )
 
 // inputTarget is implemented by each remote desktop protocol. Coordinates
@@ -27,15 +29,19 @@ type Input struct {
 	q    []inputEvent
 	done bool
 
-	stopped          chan struct{}
-	clipboard        clipboardState // clipboard worker; modifiers belong to input worker
-	clipboardCond    *sync.Cond     // uses mu, like the input queue
-	clipboardQueue   []*clipboardEvent
-	onClipboardError func(error)
+	clipboardRevision  func() (int, bool)
+	remoteCopyRevision int
+	remoteCopy         bool
+	stopped            chan struct{}
+	clipboard          clipboardState // clipboard worker; modifiers belong to input worker
+	clipboardCond      *sync.Cond     // uses mu, like the input queue
+	clipboardQueue     []*clipboardEvent
+	onClipboardError   func(error)
 }
 
 type inputEvent struct {
 	clip           *clipboardEvent
+	localPaste     bool
 	isScroll       bool
 	deltaX, deltaY float32 // scroll, in pixels of the remote picture
 	isKey          bool
@@ -50,6 +56,9 @@ type inputEvent struct {
 
 func newInput(c inputTarget, clipboardError ...func(error)) *Input {
 	s := &Input{c: c}
+	if runtime.GOOS == "ios" {
+		s.clipboardRevision = systemclipboard.Revision
+	}
 	if len(clipboardError) > 0 {
 		s.onClipboardError = clipboardError[0]
 	}
@@ -161,7 +170,7 @@ func (s *Input) run() {
 				s.c.CutText(e.text)
 				continue
 			case e.isKey:
-				if s.isPaste(e) {
+				if s.isPaste(e) && !s.pasteRemoteCopy(e) {
 					result := make(chan error, 1)
 					s.queueClipboard(&clipboardEvent{paste: result})
 					var err error
@@ -186,6 +195,7 @@ func (s *Input) run() {
 						break
 					}
 					keys[n] = rfb.Key{Keysym: batch[i].sym, Down: batch[i].down}
+					s.trackRemoteCopy(batch[i])
 					s.trackClipboardModifier(batch[i])
 					n++
 					i++
@@ -217,3 +227,11 @@ func clipboardReadEvent(e inputEvent) bool {
 }
 
 func (s *Input) SmoothScroll() bool { return s.c.SmoothScroll() }
+
+// PasteLocal explicitly offers the device clipboard even after a remote copy.
+func (s *Input) PasteLocal() {
+	s.Key(rfb.XKSuperL, true)
+	s.push(inputEvent{isKey: true, sym: 'v', down: true, localPaste: true})
+	s.Key('v', false)
+	s.Key(rfb.XKSuperL, false)
+}

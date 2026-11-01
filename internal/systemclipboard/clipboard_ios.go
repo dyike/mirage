@@ -139,6 +139,16 @@ func ReadForSync() (clip.Content, error) {
 	return content, err
 }
 
+// Revision identifies local clipboard changes without reading their contents.
+func Revision() (int, bool) {
+	var revision int
+	err := withIOSClipboard(func(_ *iosClipboard, board objc.ID) error {
+		revision = objc.Send[int](board, objc.RegisterName("changeCount"))
+		return nil
+	})
+	return revision, err == nil
+}
+
 func Write(content clip.Content) error {
 	content, err := content.Normalize()
 	if err != nil {

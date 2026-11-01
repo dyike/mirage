@@ -204,7 +204,12 @@ func (s *sessionView) keyBar(cx *el.Context) el.Element {
 		trailing = append(trailing, s.extensionButton(cx, "k-paste", "Paste clipboard", "", false, func() {
 			s.screen.resetTextInput()
 			s.screen.releaseLatched()
-			s.screen.shortcut(rfb.XKSuperL, 'v')
+			if input, ok := s.screen.input.(interface{ PasteLocal() }); ok {
+				s.screen.dismissSelection()
+				input.PasteLocal()
+			} else {
+				s.screen.shortcut(rfb.XKSuperL, 'v')
+			}
 		}))
 	}
 	trailing = append(trailing, numbers, fn, pin,

@@ -1,0 +1,146 @@
+//go:build ios && !nometal
+
+package app
+
+import (
+	"fmt"
+	"os"
+	"runtime/cgo"
+
+	"github.com/ebitengine/purego/objc"
+)
+
+type iosSurfaceSize struct{ W, H float64 }
+
+var iosSurfaceRestorer objc.ID
+var iosSurfaceTrace = os.Getenv("MIRAGE_SURFACE_TRACE") == "1"
+
+// Keel 0.4.0 resizes its Metal drawable only during context.Refresh. UIKit can
+// restore the view's full bounds while the keyboard is dismissed as a session
+// closes. Keep the native surface in agreement even if no sync frame follows.
+func init() {
+	view := objc.GetClass("GioView")
+	if view == 0 || !view.AddMethod(iosInputSel("layoutSubviews"), objc.NewIMP(func(self objc.ID, cmd objc.SEL) {
+		self.SendSuper(cmd)
+		iosSyncSurface(self)
+		// drawableSize describes the next drawable, not the image Core
+		// Animation is currently displaying. Repaint after layout even when
+		// the backend already resized it: its last presented frame may still
+		// have the keyboard's shorter dimensions.
+		iosInvalidateSurface(self)
+	}), "v@:") {
+		panic("mirage: incompatible Keel iOS surface layout")
+	}
+	iosInstallSurfaceRestorer()
+}
+
+func iosInstallSurfaceRestorer() {
+	keyboardHidden := false // UIKit main thread only.
+	queue := func(self objc.ID) {
+		selector := iosInputSel("restoreSurfaces")
+		objc.ID(objc.GetClass("NSObject")).Send(iosInputSel("cancelPreviousPerformRequestsWithTarget:selector:object:"), self, selector, objc.ID(0))
+		// Finish the keyboard notification/animation transaction first.
+		self.Send(iosInputSel("performSelector:withObject:afterDelay:"), selector, objc.ID(0), float64(0))
+	}
+	class, err := objc.RegisterClass("MirageSurfaceRestorer", objc.GetClass("NSObject"), nil, nil, []objc.MethodDef{
+		{Cmd: iosInputSel("keyboardDidHide:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) {
+			keyboardHidden = true
+			queue(self)
+		}},
+		{Cmd: iosInputSel("sceneDidActivate:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) { queue(self) }},
+		{Cmd: iosInputSel("restoreSurfaces"), Fn: func(_ objc.ID, _ objc.SEL) {
+			resetKeyboard := keyboardHidden
+			keyboardHidden = false
+			application := objc.ID(objc.GetClass("UIApplication")).Send(iosInputSel("sharedApplication"))
+			scenes := application.Send(iosInputSel("connectedScenes")).Send(iosInputSel("allObjects"))
+			for i, n := uintptr(0), uintptr(scenes.Send(iosInputSel("count"))); i < n; i++ {
+				scene := scenes.Send(iosInputSel("objectAtIndex:"), i)
+				if scene.Send(iosInputSel("activationState")) != 0 || scene.Send(iosInputSel("respondsToSelector:"), iosInputSel("windows")) == 0 {
+					continue
+				}
+				windows := scene.Send(iosInputSel("windows"))
+				for j, count := uintptr(0), uintptr(windows.Send(iosInputSel("count"))); j < count; j++ {
+					controller := windows.Send(iosInputSel("objectAtIndex:"), j).Send(iosInputSel("rootViewController"))
+					if controller.Send(iosInputSel("isKindOfClass:"), objc.GetClass("GioViewController")) == 0 {
+						continue
+					}
+					if resetKeyboard {
+						// Keel's own handler clears its cached keyboard height.
+						// The final did-hide event wins over intermediate frame events.
+						controller.Send(iosInputSel("keyboardWillHide:"), objc.ID(0))
+					}
+					root := controller.Send(iosInputSel("view"))
+					root.Send(iosInputSel("setNeedsLayout"))
+					root.Send(iosInputSel("layoutIfNeeded"))
+					iosRestoreSurfaceViews(root)
+				}
+			}
+		}},
+	})
+	if err != nil {
+		panic(err)
+	}
+	iosSurfaceRestorer = objc.ID(class).Send(iosInputSel("new"))
+	center := objc.ID(objc.GetClass("NSNotificationCenter")).Send(iosInputSel("defaultCenter"))
+	for _, notice := range []struct{ name, selector string }{
+		{"UIKeyboardDidHideNotification", "keyboardDidHide:"},
+		{"UISceneDidActivateNotification", "sceneDidActivate:"},
+	} {
+		center.Send(iosInputSel("addObserver:selector:name:object:"), iosSurfaceRestorer, iosInputSel(notice.selector), iosInputString(notice.name), objc.ID(0))
+	}
+}
+
+func iosRestoreSurfaceViews(view objc.ID) {
+	if view.Send(iosInputSel("isKindOfClass:"), objc.GetClass("GioView")) != 0 {
+		iosSyncSurface(view)
+		iosInvalidateSurface(view)
+		if iosSurfaceTrace {
+			bounds := objc.Send[iosInputRect](view, iosInputSel("bounds"))
+			layer := view.Send(iosInputSel("layer"))
+			drawable := objc.Send[iosSurfaceSize](layer, iosInputSel("drawableSize"))
+			fmt.Printf("MIRAGE_SURFACE_TRACE restored bounds=%gx%g scale=%g drawable=%gx%g\n", bounds.W, bounds.H, objc.Send[float64](view, iosInputSel("contentScaleFactor")), drawable.W, drawable.H)
+		}
+		return
+	}
+	children := view.Send(iosInputSel("subviews"))
+	for i, n := uintptr(0), uintptr(children.Send(iosInputSel("count"))); i < n; i++ {
+		iosRestoreSurfaceViews(children.Send(iosInputSel("objectAtIndex:"), i))
+	}
+}
+
+func iosSyncSurface(view objc.ID) bool {
+	layer := view.Send(iosInputSel("layer"))
+	if byte(layer.Send(iosInputSel("isKindOfClass:"), objc.GetClass("CAMetalLayer"))) == 0 {
+		return false
+	}
+	bounds := objc.Send[iosInputRect](view, iosInputSel("bounds"))
+	scale := objc.Send[float64](view, iosInputSel("contentScaleFactor"))
+	pixels := iosSurfacePixels(bounds.W, bounds.H, scale)
+	if pixels.X == 0 || pixels.Y == 0 {
+		return false
+	}
+	current := objc.Send[iosSurfaceSize](layer, iosInputSel("drawableSize"))
+	want := iosSurfaceSize{W: float64(pixels.X), H: float64(pixels.Y)}
+	if current == want && objc.Send[float64](layer, iosInputSel("contentsScale")) == scale {
+		return false
+	}
+	transaction := objc.ID(objc.GetClass("CATransaction"))
+	transaction.Send(iosInputSel("begin"))
+	transaction.Send(iosInputSel("setDisableActions:"), true)
+	layer.Send(iosInputSel("setContentsScale:"), scale)
+	layer.Send(iosInputSel("setDrawableSize:"), want)
+	transaction.Send(iosInputSel("commit"))
+	return true
+}
+
+func iosInvalidateSurface(view objc.ID) {
+	handle := uintptr(view.Send(iosInputSel("handle")))
+	if handle == 0 {
+		return
+	}
+	// The GioView can outlive its Go handle during teardown.
+	defer func() { _ = recover() }()
+	if window, ok := cgo.Handle(handle).Value().(interface{ Invalidate() }); ok {
+		window.Invalidate()
+	}
+}

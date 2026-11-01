@@ -20,6 +20,10 @@ var iosInputViews sync.Map // native UITextView -> *iosInputView; UIKit thread o
 type iosInputView struct {
 	owner, editor objc.ID
 	resetting     bool
+	keyboardShown bool
+	wantsKeyboard bool
+	restoring     bool
+	presentation  keyboardPresentation
 }
 
 type iosInputRect struct{ X, Y, W, H float64 }
@@ -69,8 +73,8 @@ func iosInputState(editor objc.ID) *iosInputView {
 	return nil
 }
 
-// Returns true when an already-active remote responder needs no reset or
-// becomeFirstResponder call. Configuration fields retain their original reset.
+// Returns true when an already-active remote responder needs no composition
+// reset. First responder status alone does not mean the keyboard is visible.
 func (v *iosInputView) preserveOnShow(alreadyFirstResponder bool) bool {
 	capture := iosRemoteKeyboard.Load()
 	hardwareFocus := capture != nil && capture.isActive()
@@ -79,6 +83,52 @@ func (v *iosInputView) preserveOnShow(alreadyFirstResponder bool) bool {
 	}
 	v.reset()
 	return false
+}
+
+func (v *iosInputView) cancelKeyboardRecovery() {
+	v.presentation.cancel()
+	v.restoring = false
+	objc.ID(objc.GetClass("NSObject")).Send(iosInputSel("cancelPreviousPerformRequestsWithTarget:selector:object:"),
+		v.editor, iosInputSel("mirageRetryKeyboard"), objc.ID(0))
+	objc.ID(objc.GetClass("NSObject")).Send(iosInputSel("cancelPreviousPerformRequestsWithTarget:selector:object:"),
+		v.editor, iosInputSel("mirageRestoreKeyboard"), objc.ID(0))
+}
+
+func (v *iosInputView) scheduleKeyboardRecovery() {
+	if !v.wantsKeyboard || !remoteSoftwareKeyboard.active.Load() || !v.presentation.request(v.keyboardShown) {
+		return
+	}
+	v.editor.Send(iosInputSel("performSelector:withObject:afterDelay:"), iosInputSel("mirageRetryKeyboard"), objc.ID(0), float64(.35))
+}
+
+func (v *iosInputView) retryKeyboard() {
+	ready := v.keyboardWindowReady()
+	focused := byte(v.editor.Send(iosInputSel("isFirstResponder"))) != 0
+	composing := v.editor.Send(iosInputSel("markedTextRange")) != 0
+	action, again := v.presentation.retry(v.wantsKeyboard && remoteSoftwareKeyboard.active.Load(), v.keyboardShown, ready, focused, composing)
+	switch action {
+	case keyboardRecoveryFocus:
+		v.editor.Send(iosInputSel("becomeFirstResponder"))
+	case keyboardRecoveryReload:
+		v.editor.Send(iosInputSel("reloadInputViews"))
+	case keyboardRecoveryRestart:
+		// A responder may remain active after iPadOS dismissed its input
+		// view. Recreate that session only when no Pinyin is being composed.
+		v.editor.Send(iosInputSel("resignFirstResponder"))
+		// UIKit must finish the dismissal transaction before reopening.
+		// Resigning and becoming in the same call can leave the input hidden.
+		v.restoring = true
+		v.editor.Send(iosInputSel("performSelector:withObject:afterDelay:"), iosInputSel("mirageRestoreKeyboard"), objc.ID(0), float64(.05))
+	}
+	if again && v.presentation.pending {
+		v.editor.Send(iosInputSel("performSelector:withObject:afterDelay:"), iosInputSel("mirageRetryKeyboard"), objc.ID(0), float64(.35))
+	}
+}
+
+func (v *iosInputView) keyboardWindowReady() bool {
+	window := v.editor.Send(iosInputSel("window"))
+	application := objc.ID(objc.GetClass("UIApplication")).Send(iosInputSel("sharedApplication"))
+	return window != 0 && byte(window.Send(iosInputSel("isKeyWindow"))) != 0 && application.Send(iosInputSel("applicationState")) == 0
 }
 
 // UIResponder's public textInputMode override selects the initial keyboard;
@@ -152,8 +202,44 @@ func init() {
 			return 0
 		}},
 		{Cmd: iosInputSel("dealloc"), Fn: func(self objc.ID, cmd objc.SEL) {
+			objc.ID(objc.GetClass("NSNotificationCenter")).Send(iosInputSel("defaultCenter")).Send(iosInputSel("removeObserver:"), self)
 			iosInputViews.Delete(self)
 			self.SendSuper(cmd)
+		}},
+		{Cmd: iosInputSel("mirageRetryKeyboard"), Fn: func(self objc.ID, _ objc.SEL) {
+			if v := iosInputState(self); v != nil {
+				v.retryKeyboard()
+			}
+		}},
+		{Cmd: iosInputSel("mirageRestoreKeyboard"), Fn: func(self objc.ID, _ objc.SEL) {
+			if v := iosInputState(self); v != nil && v.restoring {
+				v.restoring = false
+				if v.wantsKeyboard && remoteSoftwareKeyboard.active.Load() && !v.keyboardShown && v.keyboardWindowReady() {
+					self.Send(iosInputSel("becomeFirstResponder"))
+				}
+			}
+		}},
+		{Cmd: iosInputSel("mirageKeyboardShown:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) {
+			if v := iosInputState(self); v != nil && byte(self.Send(iosInputSel("isFirstResponder"))) != 0 {
+				v.keyboardShown = true
+				v.cancelKeyboardRecovery()
+			}
+		}},
+		{Cmd: iosInputSel("mirageKeyboardHidden:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) {
+			if v := iosInputState(self); v != nil {
+				v.keyboardShown = false
+			}
+		}},
+		{Cmd: iosInputSel("mirageKeyboardSuspended:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) {
+			if v := iosInputState(self); v != nil {
+				v.keyboardShown = false
+				v.cancelKeyboardRecovery()
+			}
+		}},
+		{Cmd: iosInputSel("mirageKeyboardWindowReady:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) {
+			if v := iosInputState(self); v != nil {
+				v.scheduleKeyboardRecovery()
+			}
 		}},
 	}
 	for _, name := range []string{"onUpArrow", "onDownArrow", "onLeftArrow", "onRightArrow"} {
@@ -184,6 +270,16 @@ func init() {
 			editor := objc.ID(class).Send(iosInputSel("new"))
 			v = &iosInputView{owner: owner, editor: editor}
 			iosInputViews.Store(editor, v)
+			center := objc.ID(objc.GetClass("NSNotificationCenter")).Send(iosInputSel("defaultCenter"))
+			for _, notice := range []struct{ name, selector string }{
+				{"UIKeyboardDidShowNotification", "mirageKeyboardShown:"},
+				{"UIKeyboardDidHideNotification", "mirageKeyboardHidden:"},
+				{"UIWindowDidBecomeKeyNotification", "mirageKeyboardWindowReady:"},
+				{"UIApplicationDidBecomeActiveNotification", "mirageKeyboardWindowReady:"},
+				{"UIApplicationWillResignActiveNotification", "mirageKeyboardSuspended:"},
+			} {
+				center.Send(iosInputSel("addObserver:selector:name:object:"), editor, iosInputSel(notice.selector), iosInputString(notice.name), objc.ID(0))
+			}
 			editor.Send(iosInputSel("setFrame:"), iosInputRect{W: 1, H: 1})
 			editor.Send(iosInputSel("setClipsToBounds:"), true)
 			clear := objc.ID(objc.GetClass("UIColor")).Send(iosInputSel("clearColor"))
@@ -204,29 +300,31 @@ func init() {
 		// Focus may have moved to another Gio field while UIKit's responder
 		// stayed the same. Clear configuration-field composition, but not
 		// Pinyin being composed while the remote keyboard regains focus.
-		if v.preserveOnShow(byte(v.editor.Send(iosInputSel("isFirstResponder"))) != 0) {
-			return true
-		}
-		return byte(v.editor.Send(iosInputSel("becomeFirstResponder"))) != 0
+		v.preserveOnShow(byte(v.editor.Send(iosInputSel("isFirstResponder"))) != 0)
+		v.wantsKeyboard = true
+		ok := byte(v.editor.Send(iosInputSel("becomeFirstResponder"))) != 0
+		v.scheduleKeyboardRecovery()
+		return ok
 	})
 	hide := objc.NewIMP(func(owner objc.ID, _ objc.SEL) bool {
 		v := lookup(owner)
 		if v == nil {
 			return true
 		}
+		v.wantsKeyboard = false
+		v.keyboardShown = false
+		v.cancelKeyboardRecovery()
 		v.resetting = true
 		ok := byte(v.editor.Send(iosInputSel("resignFirstResponder"))) != 0
 		v.reset()
 		return ok
 	})
-	focused := objc.NewIMP(func(owner objc.ID, _ objc.SEL) bool {
-		v := lookup(owner)
-		return v != nil && byte(v.editor.Send(iosInputSel("isFirstResponder"))) != 0
-	})
+	// Keep UIView's real isFirstResponder implementation: native focus belongs
+	// to the editor, and must not also be reported as belonging to its parent.
 	for _, method := range []struct {
 		name string
 		imp  objc.IMP
-	}{{"becomeFirstResponder", show}, {"resignFirstResponder", hide}, {"isFirstResponder", focused}} {
+	}{{"becomeFirstResponder", show}, {"resignFirstResponder", hide}} {
 		if !addMethod(gio, iosInputSel(method.name), method.imp, "B@:") {
 			panic("mirage: incompatible Keel iOS responder: " + method.name)
 		}

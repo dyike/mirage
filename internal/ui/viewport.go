@@ -17,6 +17,14 @@ const (
 func (s *screen) setDisplayMode(mode displayMode) {
 	s.cancelTouch()
 	s.viewMode, s.zoom, s.pan = mode, 1, f32.Point{}
+	if mode == displayPixels {
+		height := s.viewSize.Y
+		if s.keyboardView.Y > height {
+			height = s.keyboardView.Y
+		}
+		s.pan.Y = max(0, float32(s.uiH-height)/2)
+		s.keyboardOffset = 0
+	}
 	s.transform(s.viewSize)
 }
 
@@ -92,7 +100,7 @@ func (s *screen) transform(size image.Point) {
 				}
 			}
 		}
-		s.keyboardOffset = max(minimum, min(0, s.keyboardOffset))
+		s.keyboardOffset = max(minimum, min(s.keyboardScrollTop(s.origin.Y), s.keyboardOffset))
 		s.origin.Y += s.keyboardOffset
 	}
 	s.keyboardVisible, s.keyboardLastInset = size, s.keyboardInset

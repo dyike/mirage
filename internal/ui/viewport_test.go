@@ -19,7 +19,7 @@ func TestViewportModesAndPointerCoordinates(t *testing.T) {
 		t.Fatalf("fill: %v %v", s.scale, s.origin)
 	}
 	s.setDisplayMode(displayPixels)
-	if s.scale != 1 || s.origin != f32.Pt(-500, -125) {
+	if s.scale != 1 || s.origin != f32.Pt(-500, 0) {
 		t.Fatalf("pixels: %v %v", s.scale, s.origin)
 	}
 	s.pan = f32.Pt(10000, -10000)

@@ -64,6 +64,10 @@ func TestKeyDockPreservesTwoFingerGestures(t *testing.T) {
 func TestKeyboardScrollbarDragIsLocalAndBounded(t *testing.T) {
 	s := keyboardViewportScreen()
 	gtx := core.C{Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}}
+	if track, _, _ := s.keyboardScrollGeometry(gtx); !track.Empty() {
+		t.Fatal("Fit mode exposed a local scrollbar")
+	}
+	s.setDisplayMode(displayFill)
 	track, thumb, _ := s.keyboardScrollGeometry(gtx)
 	if track.Empty() || !thumb.In(track) {
 		t.Fatalf("missing keyboard scrollbar: track=%v thumb=%v", track, thumb)
@@ -102,5 +106,21 @@ func TestKeyboardScrollbarCancelDoesNotStealNextTouch(t *testing.T) {
 	s.handleKeyboardScroll(gtx, pointer.Event{Kind: pointer.Cancel})
 	if s.keyboardScroll.active || s.handleKeyboardScroll(gtx, pointer.Event{Kind: pointer.Press, PointerID: 2, Position: f32.Pt(100, 100)}) {
 		t.Fatal("cancelled scrollbar swallowed a desktop touch")
+	}
+}
+
+func TestActualSizeScrollbarReachesRemoteMenuBar(t *testing.T) {
+	s := keyboardViewportScreen()
+	s.setDisplayMode(displayPixels)
+	s.pan.Y = 0
+	s.transform(s.viewSize)
+	gtx := core.C{Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}}
+	track, _, _ := s.keyboardScrollGeometry(gtx)
+	if track.Empty() {
+		t.Fatal("actual-size scrollbar missing")
+	}
+	s.handleKeyboardScroll(gtx, pointer.Event{Kind: pointer.Press, PointerID: 1, Position: f32.Pt(float32(track.Min.X+1), float32(track.Min.Y))})
+	if s.origin.Y != 0 {
+		t.Fatalf("top of Mac desktop clipped at %v", s.origin.Y)
 	}
 }

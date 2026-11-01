@@ -17,15 +17,25 @@ type keyboardScrollDrag struct {
 	lastY  float32
 }
 
+// A centered actual-size desktop can start above the visible viewport.
+func (s *screen) keyboardScrollTop(baseY float32) float32 {
+	if s.viewMode == displayPixels {
+		return max(0, -baseY)
+	}
+	return 0
+}
+
 // The scrollbar is local UI, not part of the remote desktop. Its 44 dp hit
 // area offers one-finger panning without changing trackpad/click semantics.
 func (s *screen) keyboardScrollGeometry(gtx core.C) (track, thumb image.Rectangle, minimum float32) {
-	if !s.keyboardViewportActive() || s.scale <= 0 {
+	if s.viewMode == displayFit || !s.keyboardViewportActive() || s.scale <= 0 {
 		return
 	}
 	bottom := max(1, s.viewSize.Y-s.keyboardInset)
 	baseY := s.origin.Y - s.keyboardOffset
 	minimum = min(0, float32(bottom)-(baseY+float32(s.uiH)*s.scale))
+	top := s.keyboardScrollTop(baseY)
+	minimum -= top // signed travel from the top to the bottom
 	if minimum >= 0 {
 		return
 	}
@@ -35,7 +45,7 @@ func (s *screen) keyboardScrollGeometry(gtx core.C) (track, thumb image.Rectangl
 		return
 	}
 	height := min(track.Dy()-gtx.Dp(16), max(gtx.Dp(32), int(float32(track.Dy())*float32(bottom)/(float32(bottom)-minimum))))
-	y := track.Min.Y + int(s.keyboardOffset/minimum*float32(track.Dy()-height))
+	y := track.Min.Y + int((s.keyboardOffset-top)/minimum*float32(track.Dy()-height))
 	x := track.Min.X + track.Dx()/2
 	thumb = image.Rect(x-gtx.Dp(3), y, x+gtx.Dp(3), y+height)
 	return
@@ -88,7 +98,7 @@ func (s *screen) handleKeyboardScroll(gtx core.C, ev pointer.Event) bool {
 		gtx.Execute(key.FocusCmd{Tag: s})
 		gtx.Execute(pointer.GrabCmd{Tag: s, ID: ev.PointerID})
 		if ev.Position.Y < float32(thumb.Min.Y) || ev.Position.Y > float32(thumb.Max.Y) {
-			s.keyboardOffset = (ev.Position.Y - float32(track.Min.Y+thumb.Dy()/2)) / float32(track.Dy()-thumb.Dy()) * minimum
+			s.keyboardOffset = s.keyboardScrollTop(s.origin.Y-s.keyboardOffset) + (ev.Position.Y-float32(track.Min.Y+thumb.Dy()/2))/float32(track.Dy()-thumb.Dy())*minimum
 			s.transform(s.viewSize)
 		}
 	case pointer.Scroll:

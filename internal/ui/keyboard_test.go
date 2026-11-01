@@ -297,7 +297,8 @@ func TestIPadKeyboardSwipeThroughLayoutKeepsFocusAndScale(t *testing.T) {
 			if s.keyboardOffset != before+100 || s.scale != 0.5 || len(input.q) != 0 {
 				t.Fatalf("layout swallowed or redirected local swipe: offset=%v scale=%v input=%+v", s.keyboardOffset, s.scale, input.q)
 			}
-			// The one-finger scrollbar also retains the keyboard's focus.
+			// Fill mode also supports the one-finger scrollbar.
+			s.setDisplayMode(displayFill)
 			send(pointer.Press, 3, 1002, 220, 2*time.Second)
 			send(pointer.Drag, 3, 1002, 60, 2*time.Second+20*time.Millisecond)
 			send(pointer.Release, 3, 1002, 60, 2*time.Second+30*time.Millisecond)

@@ -72,7 +72,7 @@ func (l *library) sessionSidebar(cx *el.Context) *el.DivEl {
 	bottom := float32(0)
 	if active.terminalView != nil {
 		bottom = keyRowHeight
-		if (active.showNumbers || active.showSymbols || active.terminalView.moreKeys) && active.sshEnded == "" {
+		if (active.showNumbers || active.showSymbols || active.showFn || active.showMore) && active.sshEnded == "" {
 			bottom += keyRowHeight
 		}
 	}
@@ -156,12 +156,10 @@ func (l *library) sessionSidebar(cx *el.Context) *el.DivEl {
 	if target := l.sessionTarget; target != nil {
 		panel.Child(el.Div().Name("Switch connection confirmation").MaxH(el.Dp(min(240, max(80, height-top-160)))).ScrollY().P(10).Rounded(8).Bg(colChromeKey).Gap(8).Child(
 			el.Text("Connect to "+target.Title()+"?").TextSize(13).Medium(),
-			el.Text("This ends the current connection and any open SSH tabs.").TextSize(12).TextColor(colChromeDim),
+			el.Text("The current connection stays open in the background.").TextSize(12).TextColor(colChromeDim),
 			active.desktopAction(cx, "session-switch-confirm", "Switch connection", "", false, func() {
 				l.sessionTarget = nil
-				l.a.closeSSHTabs()
-				l.a.disconnect()
-				l.a.connect(*target)
+				l.a.openOrSelectSession(*target)
 			}),
 			active.desktopAction(cx, "session-switch-cancel", "Keep current connection", "", false, func() { l.sessionTarget = nil }),
 		))

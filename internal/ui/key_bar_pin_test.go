@@ -13,6 +13,8 @@ func TestPinnedKeyBarWorksWithoutOpeningSystemKeyboard(t *testing.T) {
 	s, h := retentionHarness(t, 1)
 	tapToolbarControl(t, h, "Numbers")
 	tapToolbarControl(t, h, "Function keys")
+	openDockMore(t, h)
+	revealDockKey(t, h, "Keep key bar open")
 	tapToolbarControl(t, h, "Keep key bar open")
 	if !store.OpenAt(s.a.store.Directory()).Preferences().KeyBarPinned {
 		t.Fatal("pin preference did not survive reopening the store")
@@ -24,22 +26,22 @@ func TestPinnedKeyBarWorksWithoutOpeningSystemKeyboard(t *testing.T) {
 		h.size = size
 		h.frame()
 		dock := h.control(t, "Keyboard extensions", semantic.Unknown)
-		for _, label := range []string{"Keep key bar open", "Keyboard", "Numbers", "Function keys"} {
-			if button := h.control(t, label, semantic.Button); !button.In(dock) || button.Dx() < 36 || button.Dy() != 36 {
+		for _, label := range []string{"Keyboard", "Keyboard extensions toggle"} {
+			if button := h.control(t, label, semantic.Button); !button.In(dock) || button.Dx() < 24 || button.Dy() != 36 {
 				t.Fatalf("%s is unreachable in %v: %v in %v", label, size, button, dock)
 			}
 		}
 		if s.screen.keyboard || s.a.softwareKeyboardActive || h.router.TextInputState() == input.TextInputOpen {
 			t.Fatal("pinned key bar reopened the system keyboard")
 		}
-		if !s.showNumbers || !s.showFn {
+		if !s.showMore {
 			t.Fatal("hiding the system keyboard or resizing collapsed the chosen rows")
 		}
 	}
 	h.size = image.Pt(1194, 834)
 	h.frame()
 	s.screen.input.(*recordedInput).q = nil
-	tapToolbarControl(t, h, "esc")
+	tapToolbarControl(t, h, "Escape")
 	if q := s.screen.input.(*recordedInput).q; len(q) != 2 || !q[0].down || q[1].down {
 		t.Fatalf("pinned key did not reach the remote exactly once: %+v", q)
 	}
@@ -50,6 +52,8 @@ func TestPinnedKeyBarWorksWithoutOpeningSystemKeyboard(t *testing.T) {
 	assertRemoteKeyboardOpen(t, s, h)
 	tapToolbarControl(t, h, "Hide keyboard")
 	h.control(t, "Keyboard extensions", semantic.Unknown)
+	openDockMore(t, h)
+	revealDockKey(t, h, "Keep key bar open")
 	tapToolbarControl(t, h, "Keep key bar open")
 	if hasSessionControl(h, "Keyboard extensions") || !hasSessionControl(h, "Keyboard") || store.OpenAt(s.a.store.Directory()).Preferences().KeyBarPinned {
 		t.Fatal("unpin did not collapse the dock and clear its saved preference")
@@ -58,6 +62,8 @@ func TestPinnedKeyBarWorksWithoutOpeningSystemKeyboard(t *testing.T) {
 
 func TestReconnectKeepsPinnedKeyBarAndClosedSystemKeyboard(t *testing.T) {
 	previous, h := retentionHarness(t, 1)
+	openDockMore(t, h)
+	revealDockKey(t, h, "Keep key bar open")
 	tapToolbarControl(t, h, "Keep key bar open")
 	tapToolbarControl(t, h, "Hide keyboard")
 	s, next := toolbarHarness(t, 1)

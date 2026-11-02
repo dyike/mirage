@@ -90,7 +90,7 @@ func TestSSHTerminalRendering(t *testing.T) {
 	h := &appHarness{root: el.Root(a)}
 	h.frame()
 	h.control(t, "Disconnect", semantic.Button)
-	h.click(t, "More keys", semantic.Button)
+	openDockMore(t, h)
 	h.control(t, "Paste", semantic.Button)
 	img := snapshotHarness(t, h)
 	if dir := os.Getenv("MIRAGE_TEST_SCREENSHOTS"); dir != "" {
@@ -124,7 +124,7 @@ func TestSSHCompactDisconnectRemainsVisible(t *testing.T) {
 			t.Fatalf("Disconnect clipped at %v: %v", size, bounds)
 		}
 		var baseline int
-		for i, label := range []string{"Escape", "Tab", "Control", "Numbers", "Symbols", "More keys"} {
+		for i, label := range []string{"Escape", "Tab", "Control", "Shift", "Input source", "Keyboard extensions toggle"} {
 			keyBounds := h.control(t, label, semantic.Button)
 			if !keyBounds.In(image.Rectangle{Max: size}) {
 				t.Fatalf("%s clipped at %v: %v", label, size, keyBounds)
@@ -156,5 +156,60 @@ func TestSSHCompactDisconnectRemainsVisible(t *testing.T) {
 		for _, node := range h.router.AppendSemantics(nil) {
 			check(node)
 		}
+	}
+}
+
+func TestSSHPersistentSessionConfiguration(t *testing.T) {
+	a := testApp(t)
+	a.openEditor(connection.Profile{Proto: connection.ProtocolSSH, Host: "server.test", User: "tester"})
+	h := &appHarness{root: el.Root(a), size: image.Pt(1024, 1024)}
+	h.frame()
+	h.click(t, "Persistent session", semantic.Button)
+	if !a.editor.c.SSHKeepSession || a.editor.c.SSHSession == "" {
+		t.Fatal("persistent session not initialized")
+	}
+	h.click(t, "New independent session", semantic.Button)
+	name := a.editor.c.SSHSession
+	a.editor.save(false)
+	if a.editor != nil {
+		t.Fatal(a.editor.err)
+	}
+	saved := a.store.List()[0]
+	if !saved.SSHKeepSession || !saved.SSHNewSession || saved.SSHSession != name {
+		t.Fatal("session identity not saved")
+	}
+	a.openEditor(saved)
+	h.frame()
+	h.click(t, "Standard SSH", semantic.Button)
+	a.editor.save(false)
+	saved = a.store.List()[0]
+	if saved.SSHKeepSession || saved.SSHSession != name {
+		t.Fatal("disabling persistence discarded identity")
+	}
+	a.openEditor(saved)
+	a.editor.c.SSHKeepSession = true
+	a.editor.c.SSHSession = "unsafe; command"
+	a.editor.save(false)
+	if a.editor == nil || a.editor.err == "" {
+		t.Fatal("invalid name saved")
+	}
+}
+
+func TestSSHNewTabPolicyAndReconnectIdentity(t *testing.T) {
+	profile := connection.Profile{Proto: connection.ProtocolSSH, SSHKeepSession: true, SSHSession: "work"}
+	if got := sshConnectionForNewTab(profile); got.SSHSession != "work" {
+		t.Fatal("resume changed session")
+	}
+	profile.SSHNewSession = true
+	first, second := sshConnectionForNewTab(profile), sshConnectionForNewTab(profile)
+	if first.SSHSession == second.SSHSession || first.SSHSession == "work" || first.SSHNewSession {
+		t.Fatal("new tab identity not independent")
+	}
+	if got := sshConnectionForNewTab(first); got.SSHSession != first.SSHSession {
+		t.Fatal("reconnect changed identity")
+	}
+	profile.SSHKeepSession = false
+	if got := sshConnectionForNewTab(profile); got.SSHSession != profile.SSHSession {
+		t.Fatal("ordinary SSH changed identity")
 	}
 }

@@ -1,0 +1,142 @@
+package ui
+
+import (
+	"image"
+	"image/png"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/dyike/keel/gio/f32"
+	"github.com/dyike/keel/gio/io/input"
+	"github.com/dyike/keel/gio/io/pointer"
+	"github.com/dyike/keel/gio/io/semantic"
+	"github.com/dyike/keel/ui/el"
+	"github.com/dyike/mirage/internal/connection"
+)
+
+func TestMobileSessionChrome(t *testing.T) {
+	for _, proto := range []string{connection.ProtocolSSH, connection.ProtocolVNC} {
+		t.Run(proto, func(t *testing.T) {
+			a := testApp(t)
+			var s *sessionView
+			if proto == connection.ProtocolSSH {
+				s, _, _ = sshTabModel(t, a, "Build server", "build.example.com")
+			} else {
+				s = &sessionView{a: a, conn: connection.Profile{Name: "Build server", Host: "build.example.com", Proto: proto}, screen: touchScreen(), hideBar: true, barEdge: toolbarRight}
+				s.screen.keyBarPinned = true
+				a.sess = s
+			}
+			h := &appHarness{root: el.Root(a), size: image.Pt(390, 844)}
+			h.frame()
+			if proto == connection.ProtocolSSH {
+				nav := h.control(t, "Session navigation", semantic.Unknown)
+				if nav.Min.Y != 0 || nav.Dy() != 44 {
+					t.Fatalf("unexpected navigation: %v", nav)
+				}
+			} else if hasSessionControl(h, "Session navigation") {
+				t.Fatal("remote desktop gained a header")
+			}
+			left := h.control(t, "Switch sessions", semantic.Button)
+			right := h.control(t, "Disconnect", semantic.Button)
+			if left.Min.X != 4 || right.Max.X != 386 || left.Min.Y != right.Min.Y {
+				t.Fatalf("corners: %v %v", left, right)
+			}
+			if proto == connection.ProtocolVNC {
+				handle := h.control(t, "Show toolbar", semantic.Button)
+				if handle.Min.X != 346 || handle.Min.Y != 72 {
+					t.Fatalf("default handle position: %v", handle)
+				}
+				tapToolbarControl(t, h, "Show toolbar")
+				h.control(t, "Input mode", semantic.Button)
+				tapToolbarControl(t, h, "Hide toolbar")
+			}
+			if dir := os.Getenv("MIRAGE_TEST_SCREENSHOTS"); dir != "" {
+				f, err := os.Create(filepath.Join(dir, "mobile-"+proto+".png"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer f.Close()
+				if err = png.Encode(f, snapshotHarness(t, h)); err != nil {
+					t.Fatal(err)
+				}
+				for _, page := range []string{"Numbers", "Symbols", "Function keys"} {
+					tapToolbarControl(t, h, page)
+					out, e := os.Create(filepath.Join(dir, "mobile-"+proto+"-"+page+".png"))
+					if e != nil {
+						t.Fatal(e)
+					}
+					e = png.Encode(out, snapshotHarness(t, h))
+					out.Close()
+					if e != nil {
+						t.Fatal(e)
+					}
+				}
+			}
+		})
+	}
+}
+
+// Follow the same two-step navigation a user uses for less frequent keys.
+func openDockMore(t *testing.T, h *appHarness) {
+	t.Helper()
+	if hasSessionControl(h, "Enter") {
+		return
+	}
+	tapToolbarControl(t, h, "More keys")
+}
+func prepareDockCategory(t *testing.T, h *appHarness, name string) bool {
+	switch name {
+	case "Numbers", "Symbols", "Function keys", "More keys":
+	default:
+		return false
+	}
+	if hasSessionControl(h, name) {
+		return false
+	}
+	if !hasSessionControl(h, "Keyboard category") {
+		h.click(t, "Keyboard extensions toggle", semantic.Button)
+		if name == "Numbers" {
+			return true
+		}
+	}
+	h.click(t, "Keyboard category", semantic.Button)
+	return false
+}
+func revealDockKey(t *testing.T, h *appHarness, name string) {
+	t.Helper()
+	switch name {
+	case "Input source", "⌘", "Control", "Shift", "Alt":
+		return
+	}
+	row := h.control(t, "Additional keys", semantic.Unknown)
+	viewport := h.size
+	if viewport == (image.Point{}) {
+		viewport = image.Pt(1194, 834)
+	}
+	for attempt := 0; attempt < 12; attempt++ {
+		var bounds image.Rectangle
+		var visit func(input.SemanticNode)
+		visit = func(n input.SemanticNode) {
+			if n.Desc.Label == name && n.Desc.Class == semantic.Button {
+				bounds = n.Desc.Bounds
+			}
+			for _, c := range n.Children {
+				visit(c)
+			}
+		}
+		for _, n := range h.router.AppendSemantics(nil) {
+			visit(n)
+		}
+		if !bounds.Empty() && bounds.In(row) && bounds.In(image.Rectangle{Max: viewport}) {
+			return
+		}
+		dx := float32(140)
+		if !bounds.Empty() && bounds.Min.X < row.Min.X {
+			dx = -140
+		}
+		h.router.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: f32.Pt(float32(row.Min.X)+70*max(1, h.metric.PxPerDp), float32(row.Min.Y)+20*max(1, h.metric.PxPerDp)), Scroll: f32.Pt(dx, 0)})
+		h.frame()
+	}
+	t.Fatalf("cannot reveal %s in dock", name)
+}

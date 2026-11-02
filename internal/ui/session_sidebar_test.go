@@ -49,7 +49,7 @@ func TestDesktopConnectionSidebarKeepsSessionAndCanvas(t *testing.T) {
 	h.frame()
 	tapToolbarControl(t, h, "Session connection: Work PC")
 	tapToolbarControl(t, h, "Switch connection")
-	if s.a.sess != nil || s.a.prompt == nil || s.a.prompt.c.ID != other.ID {
+	if s.a.sess != s || s.a.prompt == nil || s.a.prompt.c.ID != other.ID {
 		t.Fatal("confirmed switch did not start authentication for the selected connection")
 	}
 }

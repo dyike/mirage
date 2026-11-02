@@ -203,6 +203,10 @@ func TestMacModifierIconsKeepKeyMappingAndFocus(t *testing.T) {
 		t.Run(test.label, func(t *testing.T) {
 			screen, h := keyboardHarness(t)
 			screen.textEvents = true
+			if test.label == "Option" {
+				openDockMore(t, h)
+				revealDockKey(t, h, test.label)
+			}
 			bounds := h.control(t, test.label, semantic.Button)
 			if bounds.Size() != image.Pt(36, 36) {
 				t.Fatalf("modifier touch target became too small: %v", bounds)

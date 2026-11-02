@@ -1,7 +1,6 @@
 package ui
 
 import (
-	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/dyike/keel/gio/f32"
 	"github.com/dyike/keel/gio/io/key"
@@ -10,7 +9,6 @@ import (
 	"github.com/dyike/keel/gio/op/paint"
 	"github.com/dyike/keel/ui/core"
 	"image"
-	"unicode"
 )
 
 // Like keel-rex, only preedit text belongs to the local editor. A committed
@@ -46,13 +44,16 @@ func (t *terminalView) flushIME() {
 	}
 	t.ime.flush(func(text string) bool {
 		var ok bool
-		if chars := []rune(text); t.ctrl && len(chars) == 1 {
-			ok = t.terminal.Key(uv.KeyPressEvent{Code: unicode.ToLower(chars[0]), Mod: uv.ModCtrl})
+		if chars := []rune(text); t.dockModifiers() != 0 && len(chars) == 1 {
+			ok = t.terminal.Key(terminalDockEvent(chars[0], t.dockModifiers()))
 			if ok {
-				t.ctrl = false
+				t.ctrl, t.auxiliaryMods = false, 0
 			}
 		} else {
 			ok = t.terminal.Text(text, false)
+		}
+		if ok {
+			t.ctrl, t.auxiliaryMods = false, 0
 		}
 		t.send(ok)
 		return ok

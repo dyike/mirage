@@ -76,7 +76,17 @@ func TestSSHSoftwareKeyboardExtensions(t *testing.T) {
 	if got := model.keys[len(model.keys)-1]; got.Code != '7' || got.Text != "7" {
 		t.Fatalf("number key: %+v", got)
 	}
+	h.click(t, "Function keys", semantic.Button)
 	h.click(t, "More keys", semantic.Button)
+	for _, k := range []struct {
+		label string
+		code  rune
+	}{{"Enter", uv.KeyEnter}, {"Backspace", uv.KeyBackspace}} {
+		h.click(t, k.label, semantic.Button)
+		if got := model.keys[len(model.keys)-1]; got.Code != k.code {
+			t.Fatalf("%s: %+v", k.label, got)
+		}
+	}
 	h.click(t, "Function keys", semantic.Button)
 	if h.control(t, "F1", semantic.Button).Max.Y > h.control(t, "Escape", semantic.Button).Min.Y {
 		t.Fatal("function keys replaced common keys")

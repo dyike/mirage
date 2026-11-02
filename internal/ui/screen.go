@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dyike/keel/gio/f32"
@@ -39,6 +40,10 @@ import (
 // same lock while it uploads changed areas during a frame, so it never reads
 // a rectangle half written. commit then only queues a frame.
 type screen struct {
+	renderSuspended             atomic.Bool
+	pendingCursorImage          *image.RGBA
+	pendingCursorHot            image.Point
+	cursorPending, cursorPosted bool
 	// fbLock is session.Callbacks.FramebufferLock: held by the decoder while it
 	// writes pixels and marks them changed, by Gio while it uploads tiles,
 	// and by drain while it cuts tiles from the framebuffer.
@@ -187,8 +192,10 @@ func (s *screen) videoFrame(f video.Frame) {
 	s.ready = false
 	s.frames++
 	s.sourceTime = f.Timing
-	post := !s.vidPosted
-	s.vidPosted = true
+	post := !s.vidPosted && !s.renderSuspended.Load()
+	if post {
+		s.vidPosted = true
+	}
 	s.mu.Unlock()
 	video.ReleaseBuffer(old) // superseded before any draw could sample it
 	if post {
@@ -201,6 +208,11 @@ func (s *screen) videoFrame(f video.Frame) {
 // if RFB pictures come back.
 func (s *screen) showVideo() {
 	s.mu.Lock()
+	if s.renderSuspended.Load() {
+		s.vidPosted = false
+		s.mu.Unlock()
+		return
+	}
 	s.vidPosted = false
 	if !s.lastVideo {
 		s.mu.Unlock()
@@ -269,7 +281,7 @@ func (s *screen) commit(fb *frame.Framebuffer, _ []image.Rectangle) {
 	}
 	s.frames++
 	s.sourceTime = fb.Timing
-	if !s.posted {
+	if !s.posted && !s.renderSuspended.Load() {
 		s.posted = true
 		core.Update(s.drain)
 	}
@@ -297,6 +309,12 @@ func tileRect(idx, cols int, bounds image.Rectangle) image.Rectangle {
 // need nothing here: Gio uploads them while drawing. drain only cuts new
 // tiles from the framebuffer after a resize or a media stream.
 func (s *screen) drain() {
+	if s.renderSuspended.Load() {
+		s.mu.Lock()
+		s.posted = false
+		s.mu.Unlock()
+		return
+	}
 	if !s.fbLock.TryLock() {
 		s.mu.Lock()
 		s.ready = false
@@ -910,4 +928,48 @@ func (s *screen) close() {
 		}
 		video.ReleaseBuffer(pending)
 	})
+}
+
+// UI-thread only. Hidden sessions retain their latest state without scheduling
+// frames or rebuilding textures. Resume consumes that state once.
+func (s *screen) setRendering(active bool) {
+	wasSuspended := s.renderSuspended.Swap(!active)
+	if !active || !wasSuspended {
+		return
+	}
+	s.drainCursor()
+	s.mu.Lock()
+	video := s.lastVideo
+	s.mu.Unlock()
+	if video {
+		s.showVideo()
+	} else {
+		s.drain()
+	}
+}
+
+func (s *screen) receiveCursor(img *image.RGBA, hot image.Point) {
+	s.mu.Lock()
+	s.pendingCursorImage, s.pendingCursorHot, s.cursorPending = img, hot, true
+	post := !s.cursorPosted && !s.renderSuspended.Load()
+	if post {
+		s.cursorPosted = true
+	}
+	s.mu.Unlock()
+	if post {
+		core.Update(s.drainCursor)
+	}
+}
+func (s *screen) drainCursor() {
+	s.mu.Lock()
+	s.cursorPosted = false
+	if s.renderSuspended.Load() || !s.cursorPending {
+		s.mu.Unlock()
+		return
+	}
+	img, hot := s.pendingCursorImage, s.pendingCursorHot
+	s.cursorPending = false
+	s.pendingCursorImage = nil
+	s.mu.Unlock()
+	s.setCursor(img, hot)
 }

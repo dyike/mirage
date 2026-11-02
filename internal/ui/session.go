@@ -21,16 +21,19 @@ import (
 // session is one open connection: the remote screen, full bleed, with a
 // floating toolbar, its panels and the special-key bar.
 type sessionView struct {
-	sshTabID     uint64
-	sshEnded     string
-	sshIdentity  *rdpCertificatePrompt
-	a            *App
-	conn         connection.Profile
-	client       *session.Client
-	terminal     *session.Terminal
-	terminalView *terminalView
-	screen       *screen
-	cancel       func()
+	sshTitle, sshDirectory string
+	sshMetadataAt          time.Time
+	sshMetadataBusy        bool
+	sshTabID               uint64
+	sshEnded               string
+	sshIdentity            *rdpCertificatePrompt
+	a                      *App
+	conn                   connection.Profile
+	client                 *session.Client
+	terminal               *session.Terminal
+	terminalView           *terminalView
+	screen                 *screen
+	cancel                 func()
 
 	connecting bool
 	name       string
@@ -75,6 +78,8 @@ type sessionView struct {
 	showFn           bool
 	showNumbers      bool
 	showSymbols      bool
+	showMore         bool
+	dockCategories   bool
 	password         string
 	next             *connection.Profile
 	notice           string
@@ -204,7 +209,12 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 	// the usable area whenever the dock is open, as well as in tight windows.
 	pinnedPanel := s.screen.keyboard || s.toolbarSpace(cx).X < 480 || s.toolbarSpace(cx).Y < 300
 	if pinnedPanel && s.panel != "" {
-		root.Child(el.Div().ID("session-panel-anchor").Absolute().Left(12).Top(12).Size(el.Dp(0)))
+		root.Child(el.Div().ID("session-panel-anchor").Absolute().Left(12).Top(func() float32 {
+			if s.hasRemoteNavigation() {
+				return 12
+			}
+			return 12
+		}()).Size(el.Dp(0)))
 	}
 	showPanel := func(id string, content el.Element) {
 		anchor, side, align, gap := "tb-"+id, placement, el.Center, float32(10)
@@ -243,6 +253,7 @@ func (s *sessionView) toolbar(cx *el.Context, box toolbarBox) el.Element {
 	bar := el.Div().ID("session-toolbar").Name("Session toolbar").W(el.Dp(box.size.X)).H(el.Dp(box.size.Y)).P(3).Rounded(12).Bg(colChrome).Border(1, theme.RGB(0x2E3034)).Shadow(theme.ElevationLg)
 	grip := s.toolbarHandle(cx, box)
 	actions := []el.Element{
+		s.tool(cx, "tb-sessions", "Switch sessions", "sidebar", false, func() { s.a.sessionPicker = true }),
 		s.informationButton(cx),
 		s.helpButton(cx),
 		s.tool(cx, "tb-input", "Input mode", modeIcon, s.panel == "input", func() { s.toggle("input") }),
@@ -250,6 +261,9 @@ func (s *sessionView) toolbar(cx *el.Context, box toolbarBox) el.Element {
 		s.tool(cx, "tb-zoom", "Zoom", "zoom", s.panel == "zoom", func() { s.toggle("zoom") }),
 		s.tool(cx, "tb-refresh", "Refresh screen", "refresh", false, s.refresh),
 		s.tool(cx, "tb-close", "Disconnect", "disconnect", false, s.a.disconnect),
+	}
+	if s.hasRemoteNavigation() {
+		actions = actions[1 : len(actions)-1]
 	}
 	if box.scroll {
 		return bar.Row().Child(grip, el.Div().Grow().ScrollX().Child(el.Div().Row().Child(actions...)))

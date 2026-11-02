@@ -263,3 +263,47 @@ func TestVideoReleasesTiles(t *testing.T) {
 		t.Fatalf("after RFB update: video %v tiles %d", s.video, len(s.tiles))
 	}
 }
+
+func TestHiddenScreenCoalescesFramesUntilVisible(t *testing.T) {
+	s := newScreen()
+	s.setRendering(false)
+	var latest *frame.Framebuffer
+	for i := 1; i <= 20; i++ {
+		latest = testFramebuffer(i*10, 20)
+		s.commit(latest, nil)
+	}
+	s.receiveCursor(image.NewRGBA(image.Rect(0, 0, 2, 2)), image.Pt(1, 1))
+	if s.posted || s.cursorPosted || len(s.tiles) != 0 || s.uiW != 0 {
+		t.Fatal("hidden screen scheduled rendering")
+	}
+	// Even a frame callback already queued before switching cannot rebuild tiles.
+	s.drain()
+	if len(s.tiles) != 0 {
+		t.Fatal("stale callback rendered hidden screen")
+	}
+	s.setRendering(true)
+	if s.uiW != 200 || s.uiH != 20 || !s.ready || s.cursorPending {
+		t.Fatal("resume did not consume latest state")
+	}
+	if !bytes.Equal(tilePixel(s, 0, image.Point{}), latest.Pix[:4]) {
+		t.Fatal("resume displayed stale pixels")
+	}
+}
+func TestHiddenVideoKeepsOnlyLatestFrame(t *testing.T) {
+	s := newScreen()
+	s.setRendering(false)
+	for i := 1; i <= 20; i++ {
+		s.videoFrame(video.Frame{W: i * 10, H: 20})
+	}
+	if s.vidPosted || s.video || s.pendingVideo.W != 200 {
+		t.Fatal("hidden video scheduled rendering or lost newest frame")
+	}
+	s.showVideo()
+	if s.video {
+		t.Fatal("queued video callback rendered hidden screen")
+	}
+	s.setRendering(true)
+	if !s.video || s.uiW != 200 {
+		t.Fatal("video did not resume from latest frame")
+	}
+}

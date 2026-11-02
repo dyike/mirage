@@ -62,6 +62,9 @@ func TestToolPanelsShareCompactGeometry(t *testing.T) {
 
 func tapToolbarControl(t *testing.T, h *appHarness, name string) {
 	t.Helper()
+	if prepareDockCategory(t, h, name) {
+		return
+	}
 	bounds := h.control(t, name, semantic.Button)
 	at := f32.Pt(float32(bounds.Min.X+bounds.Dx()/2), float32(bounds.Min.Y+bounds.Dy()/2))
 	h.router.Queue(
@@ -105,7 +108,7 @@ func TestSessionInformationMovesAndCollapsesWithToolbar(t *testing.T) {
 			}
 			button := h.control(t, "Show connection information", semantic.Button)
 			bar := h.control(t, "Session toolbar", semantic.Unknown)
-			if !button.In(bar) || button.Size() != image.Pt(36, 36).Mul(density) || bar.Dx() != 296*density || bar.Dy() != 44*density {
+			if !button.In(bar) || button.Size() != image.Pt(36, 36).Mul(density) || bar.Dx() != toolbarLength*density || bar.Dy() != 44*density {
 				t.Fatalf("information is outside the compact toolbar: button=%v bar=%v", button, bar)
 			}
 			tapToolbarControl(t, h, "Show connection information")

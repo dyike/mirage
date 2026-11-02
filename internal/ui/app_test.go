@@ -78,6 +78,9 @@ func (harness *appHarness) control(t *testing.T, name string, class semantic.Cla
 
 func (harness *appHarness) click(t *testing.T, name string, class semantic.ClassOp) {
 	t.Helper()
+	if prepareDockCategory(t, harness, name) {
+		return
+	}
 	bounds := harness.control(t, name, class)
 	position := f32.Pt(float32(bounds.Min.X+bounds.Dx()/2), float32(bounds.Min.Y+bounds.Dy()/2))
 	harness.router.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: position}, pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: position}, pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: position})

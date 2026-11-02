@@ -14,6 +14,7 @@ import (
 	"github.com/dyike/keel/gio/io/semantic"
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/mirage/internal/connection"
+	sshclient "github.com/dyike/mirage/internal/ssh"
 )
 
 func sshTabModel(t *testing.T, a *App, name, host string) (*sessionView, *terminalModel, *int) {
@@ -94,6 +95,10 @@ func TestSSHNewTabChooserRetainsCurrentSession(t *testing.T) {
 	h.frame()
 	h.click(t, "New SSH tab", semantic.Button)
 	h.click(t, "Open SSH host: Two", semantic.Button)
+	if a.prompt != nil || a.sshNewTabHost == nil {
+		t.Fatal("host selection skipped session mode")
+	}
+	h.click(t, "Ordinary SSH tab", semantic.Button)
 	if a.sess != one || *c != 0 || a.prompt == nil || a.prompt.c.ID != profile.ID {
 		t.Fatal("new host chooser replaced current host before authentication")
 	}
@@ -187,6 +192,7 @@ func TestSSHTabScreenshot(t *testing.T) {
 	_, _, _ = sshTabModel(t, a, "Production", "prod.example.com")
 	_, _, _ = sshTabModel(t, a, "Database", "db.example.com")
 	m1.engine.Write([]byte("tester@build:~$ hostname\r\nbuild.example.com\r\n\r\nIndependent SSH session\r\n"))
+	one.sshTitle, one.sshDirectory = "Codex · Mirage", "/home/developer/projects/mirage"
 	a.activateSSHTab(one)
 	prefs := a.store.Preferences()
 	prefs.SidebarCollapsed = true
@@ -201,5 +207,87 @@ func TestSSHTabScreenshot(t *testing.T) {
 	defer f.Close()
 	if e = png.Encode(f, img); e != nil {
 		t.Fatal(e)
+	}
+}
+
+func TestSSHNewTabInteractiveModes(t *testing.T) {
+	for _, mode := range []string{"Ordinary SSH tab", "New persistent tab", "Resume: saved-work", "Resume: active-work"} {
+		t.Run(mode, func(t *testing.T) {
+			a := testApp(t)
+			active, _, cancelled := sshTabModel(t, a, "Host", "host.test")
+			active.conn.SSHKeepSession, active.conn.SSHSession = true, "active-work"
+			profile, err := a.store.Put(connection.Profile{Name: "Host", Host: "host.test", User: "tester", Proto: connection.ProtocolSSH, SSHKeepSession: true, SSHNewSession: true, SSHSession: "saved-work"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			h := &appHarness{root: el.Root(a), size: image.Pt(390, 844)}
+			h.frame()
+			h.click(t, "New SSH tab", semantic.Button)
+			h.click(t, "Open SSH host: Host", semantic.Button)
+			h.click(t, "Back to SSH hosts", semantic.Button)
+			if a.sshNewTabHost != nil || !a.sshNewTab {
+				t.Fatal("back closed chooser")
+			}
+			h.click(t, "Open SSH host: Host", semantic.Button)
+			h.click(t, mode, semantic.Button)
+			if a.prompt == nil || a.sshNewTab || a.sess != active || *cancelled != 0 {
+				t.Fatal("mode selection disrupted active tab")
+			}
+			got := a.prompt.c
+			switch mode {
+			case "Ordinary SSH tab":
+				if got.SSHKeepSession || got.SSHNewSession {
+					t.Fatal("ordinary inherited persistence")
+				}
+			case "New persistent tab":
+				if !got.SSHKeepSession || !got.SSHNewSession {
+					t.Fatal("new mode lost")
+				}
+			case "Resume: saved-work":
+				if !got.SSHKeepSession || got.SSHNewSession || got.SSHSession != "saved-work" {
+					t.Fatal("saved identity lost")
+				}
+			case "Resume: active-work":
+				if !got.SSHKeepSession || got.SSHNewSession || got.SSHSession != "active-work" {
+					t.Fatal("active identity lost")
+				}
+			}
+			saved, _ := a.store.Get(profile.ID)
+			if saved != profile {
+				t.Fatal("per-tab choice changed saved defaults")
+			}
+		})
+	}
+}
+
+func TestSSHSessionDetailsCards(t *testing.T) {
+	a := testApp(t)
+	profile := connection.Profile{Name: "Studio", Host: "studio.local", User: "developer", Proto: connection.ProtocolSSH, SSHSession: "mirage-work"}
+	a.sshNewTab = true
+	a.sshNewTabHost = &profile
+	a.sshSessionBrowser.items = []sshclient.SessionInfo{
+		{Name: "mirage-work", Command: "codex", Directory: "/home/developer/mirage", Title: "Fix SSH reconnect", Attached: true},
+		{Name: "mirage-docs", Command: "zsh", Directory: "/home/developer/docs", Title: "studio.local"},
+	}
+	h := &appHarness{root: el.Root(a), size: image.Pt(390, 844)}
+	h.frame()
+	h.control(t, "Resume: mirage-work", semantic.Button)
+	h.control(t, "Resume: mirage-docs", semantic.Button)
+	if got := sshSessionSubject(a.sshSessionBrowser.items[1]); got != "zsh · docs" {
+		t.Fatalf("shell title hides project: %s", got)
+	}
+	if dir := os.Getenv("MIRAGE_TEST_SCREENSHOTS"); dir != "" {
+		f, err := os.Create(filepath.Join(dir, "ssh-session-details.png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(f, snapshotHarness(t, h)); err != nil {
+			t.Fatal(err)
+		}
+		f.Close()
+	}
+	h.click(t, "Resume: mirage-work", semantic.Button)
+	if a.prompt == nil || a.prompt.c.SSHSession != "mirage-work" {
+		t.Fatal("card opened wrong session")
 	}
 }

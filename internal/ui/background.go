@@ -28,6 +28,11 @@ func (a *App) updateKeepAlive() {
 			active = true
 		}
 	}
+	for _, s := range a.sessions {
+		if s.conn.Proto != connection.ProtocolSSH {
+			active = true
+		}
+	}
 	a.setKeepAlive(active)
 }
 
@@ -44,6 +49,7 @@ func (a *App) pollBackground(cx *el.Context) {
 func (a *App) backgroundChanged(background, expired bool) bool {
 	wasBackground := a.inBackground
 	a.inBackground = background
+	a.updateSessionRendering()
 	if background && !wasBackground && a.sess != nil {
 		// A second app switch cancels the previous return's health probe.
 		a.sess.resumeGeneration++
@@ -78,6 +84,7 @@ func (a *App) parkSession(s *sessionView) {
 	}
 	a.cancelReconnect()
 	s.next = nil
+	a.forgetSession(s)
 	a.sess, a.parked = nil, s
 	a.status = "Connection paused while the app was in the background."
 	if s.connecting {

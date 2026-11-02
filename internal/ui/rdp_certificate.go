@@ -27,18 +27,11 @@ func (a *App) confirmServerIdentity(s *sessionView, ctx context.Context, fingerp
 			p.resolve(false)
 			return
 		}
-		if s.conn.Proto == connection.ProtocolSSH {
-			if s.sshIdentity != nil {
-				s.sshIdentity.resolve(false)
-			}
-			s.sshIdentity = p
-			if a.sess == s {
-				a.certificate = p
-			}
-		} else {
-			if a.certificate != nil {
-				a.certificate.resolve(false)
-			}
+		if s.sshIdentity != nil {
+			s.sshIdentity.resolve(false)
+		}
+		s.sshIdentity = p
+		if a.sess == s {
 			a.certificate = p
 		}
 	})
@@ -141,5 +134,5 @@ func (a *App) identitySessionAlive(s *sessionView) bool {
 	if s.conn.Proto == connection.ProtocolSSH {
 		return a.hasSSHTab(s) && s.sshEnded == ""
 	}
-	return a.sess == s
+	return a.hasSession(s)
 }

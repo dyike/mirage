@@ -81,7 +81,10 @@ func (e *editor) Render(cx *el.Context) el.Element {
 		}
 	}
 	if e.c.Proto == connection.ProtocolSSH {
-		login = append(login, e.sshAuthentication())
+		login = append(login, e.sshAuthentication(), e.sshSessionMode())
+		if e.c.SSHKeepSession {
+			login = append(login, field("Session name", "Same name reconnects to the same terminal", &e.c.SSHSession, false), el.Text("Requires tmux on the SSH host. Disconnecting keeps programs running; exit inside the terminal ends the shell. Use different names for independent sessions.").TextSize(12).TextColor(colMuted).Px(16).Pb(12))
+		}
 		switch e.c.SSHAuthMethod() {
 		case connection.SSHAuthPrivateKey:
 			login = append(login, field("Private key file", "Absolute path to a private key", &e.c.SSHKeyFile, false))
@@ -284,6 +287,7 @@ func (e *editor) save(connect bool) {
 	e.c.SSHKeyFile = strings.TrimSpace(e.c.SSHKeyFile)
 	if e.c.Proto == connection.ProtocolSSH {
 		e.c.SSHAuth = e.c.SSHAuthMethod()
+		e.c.SSHSession = strings.TrimSpace(e.c.SSHSession)
 		if err := e.validateSSHAuthentication(); err != nil {
 			e.err = err.Error()
 			return

@@ -36,8 +36,8 @@ type terminalSession interface {
 }
 
 type terminalView struct {
-	moreKeys                          bool
 	pastePending                      bool
+	auxiliaryMods                     uv.KeyMod
 	focusRequested                    bool
 	keyboard, hideKeyboard, ctrl      bool
 	session                           *sessionView
@@ -248,12 +248,10 @@ func (t *terminalView) Layout(gtx core.C) core.D {
 			if k, ok := terminalKey(ev); ok && t.session.sshEnded == "" {
 				t.scroll = 0
 				t.selected = false
-				if t.ctrl {
-					k.Mod |= uv.ModCtrl
-				}
+				k.Mod |= t.dockModifiers()
 				ok := t.terminal.Key(k)
 				if ok {
-					t.ctrl = false
+					t.ctrl, t.auxiliaryMods = false, 0
 				}
 				t.send(ok)
 			}
@@ -270,7 +268,7 @@ func (t *terminalView) Layout(gtx core.C) core.D {
 	}
 	if t.hideKeyboard {
 		t.hideKeyboard = false
-		t.keyboard, t.ctrl = false, false
+		t.keyboard, t.ctrl, t.auxiliaryMods = false, false, 0
 		gtx.Execute(key.SoftKeyboardCmd{Show: false})
 	}
 	if t.paste {

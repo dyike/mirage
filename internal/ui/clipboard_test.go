@@ -51,11 +51,13 @@ func TestClipboardPasteControlFitsMobileAndSendsCommandV(t *testing.T) {
 	a.sess = &sessionView{a: a, conn: connection.Profile{Proto: connection.ProtocolMac}, screen: s, rateAt: time.Now()}
 	h := &appHarness{root: el.Root(a), size: image.Pt(390, 400)}
 	h.frame()
-	bounds := h.control(t, "Paste clipboard", semantic.Button)
+	openDockMore(t, h)
+	revealDockKey(t, h, "Paste")
+	bounds := h.control(t, "Paste", semantic.Button)
 	if !bounds.In(image.Rectangle{Max: h.size}) {
-		t.Fatal("paste is outside the mobile viewport")
+		t.Fatalf("paste is outside mobile viewport: %v size=%v", bounds, h.size)
 	}
-	h.click(t, "Paste clipboard", semantic.Button)
+	h.click(t, "Paste", semantic.Button)
 	want := []inputEvent{{isKey: true, sym: rfb.XKSuperL, down: true}, {isKey: true, sym: 'v', down: true}, {isKey: true, sym: 'v'}, {isKey: true, sym: rfb.XKSuperL}}
 	if !reflect.DeepEqual(input.q, want) {
 		t.Fatalf("paste shortcut = %+v", input.q)

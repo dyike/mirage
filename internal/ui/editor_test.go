@@ -18,7 +18,11 @@ import (
 
 func snapshotHarness(t *testing.T, harness *appHarness) *image.RGBA {
 	t.Helper()
-	window, err := headless.NewWindow(1194, 834)
+	size := harness.size
+	if size == (image.Point{}) {
+		size = image.Pt(1194, 834)
+	}
+	window, err := headless.NewWindow(size.X, size.Y)
 	if err != nil {
 		t.Skipf("offscreen rendering unavailable: %v", err)
 	}
@@ -26,7 +30,7 @@ func snapshotHarness(t *testing.T, harness *appHarness) *image.RGBA {
 	if err := window.Frame(&harness.ops); err != nil {
 		t.Fatal(err)
 	}
-	pixels := image.NewRGBA(image.Rect(0, 0, 1194, 834))
+	pixels := image.NewRGBA(image.Rectangle{Max: size})
 	if err := window.Screenshot(pixels); err != nil {
 		t.Fatal(err)
 	}

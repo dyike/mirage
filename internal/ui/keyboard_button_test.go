@@ -20,7 +20,7 @@ func TestKeyboardButtonStaysOutsideToolbarAcrossViewportChanges(t *testing.T) {
 					s.hideBar = hidden
 					h.frame()
 					button := h.control(t, "Keyboard", semantic.Button)
-					want := image.Rect(size.X-49, size.Y-44, size.X-5, size.Y)
+					want := image.Rect(size.X-44, size.Y-44, size.X, size.Y)
 					want.Min, want.Max = want.Min.Mul(density), want.Max.Mul(density)
 					if button != want {
 						t.Fatalf("hidden=%v: keyboard button moved: got=%v want=%v", hidden, button, want)
@@ -113,7 +113,7 @@ func TestExpandedKeyboardDockKeepsSingleHideControlVisible(t *testing.T) {
 					hide := h.control(t, "Hide keyboard", semantic.Button)
 					row := image.Rect(0, size.Y-44, size.X, size.Y)
 					row.Min, row.Max = row.Min.Mul(density), row.Max.Mul(density)
-					if !hide.In(row) || hide.Size() != image.Pt(36, 36).Mul(density) || hide.Max.X < (size.X-12)*density {
+					if !hide.In(row) || hide.Dy() != 36*density || hide.Dx() < 24*density || hide.Max.X < (size.X-12)*density {
 						t.Fatalf("collapse button scrolled off the right edge: hide=%v row=%v", hide, row)
 					}
 					tapToolbarControl(t, h, "Hide keyboard")

@@ -3,12 +3,13 @@ package ui
 import (
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/mirage/internal/connection"
 )
 
-const sshTabHeight = 32
+const sshTabHeight = 40
 const sshTabWidth = 134
 
 // Membership, rather than foreground focus, owns an SSH connection's lifetime.
@@ -22,6 +23,7 @@ func (a *App) sshTabList() []*sessionView {
 	return a.sshTabs
 }
 func (a *App) addSSHTab(s *sessionView) {
+	a.trackSession(s)
 	if a.sess != nil && a.sess.conn.Proto == connection.ProtocolSSH && !slices.Contains(a.sshTabs, a.sess) {
 		a.sshTabs = append(a.sshTabs, a.sess)
 	}
@@ -42,7 +44,7 @@ func (a *App) activateSSHTab(s *sessionView) {
 			s.terminalView.keyboard = old.terminalView.keyboard
 		}
 	}
-	a.sess = s
+	a.selectSession(s)
 	a.sshRevealTab = true
 	if s.terminalView != nil {
 		s.terminalView.focusRequested = true
@@ -59,6 +61,8 @@ func (a *App) closeSSHTab(s *sessionView) {
 	if !a.hasSSHTab(s) {
 		return
 	}
+	a.forgetSession(s)
+	defer a.selectRemainingSession()
 	tabs := a.sshTabList()
 	index := slices.Index(tabs, s)
 	if index < 0 {
@@ -110,13 +114,22 @@ func (s *sessionView) reconnectSSH() {
 	a.dial(profile, password)
 }
 func (a *App) sshTabBar(cx *el.Context) el.Element {
+	if s := a.sess; s != nil && s.terminal != nil && s.conn.SSHKeepSession {
+		if s.sshMetadataAt.IsZero() {
+			s.refreshSSHMetadata()
+		}
+		cx.Poll(&s.sshMetadataAt, 10*time.Second, func() bool { s.refreshSSHMetadata(); return false })
+	}
 	if a.sshRevealTab {
 		cx.ScrollToX("ssh-tab-scroll", float32(max(0, slices.Index(a.sshTabList(), a.sess)))*(sshTabWidth+4))
 		a.sshRevealTab = false
 	}
-	row := el.Div().Row().Gap(4).NoShrink()
+	row := el.Div().Row().Items(el.Center).Gap(4).NoShrink()
 	for i, s := range a.sshTabList() {
 		label := fmt.Sprintf("%d · %s", i+1, s.conn.Title())
+		if s.conn.SSHKeepSession {
+			label += " · " + s.conn.SSHSession
+		}
 		if s.connecting {
 			label += " · Connecting"
 		}
@@ -131,17 +144,25 @@ func (a *App) sshTabBar(cx *el.Context) el.Element {
 			tab.Bg(colChromeHi)
 		}
 		id := fmt.Sprint("ssh-tab-", s.sshTabID)
-		tab.Child(control().ID(id).Name("SSH tab: "+label).Selected(a.sess == s).W(el.Dp(110)).H(el.Dp(26)).Px(8).Center().OnClick(func() { a.activateSSHTab(s) }).Child(el.Text(label).TextSize(12).MaxLines(1)),
-			control().ID(id+"-close").Name("Close SSH tab: "+label).W(el.Dp(24)).H(el.Dp(26)).Center().OnClick(func() { a.closeSSHTab(s) }).Child(el.Text("×").TextSize(16)))
+		title, directory := s.terminalTabDetails()
+		face := el.Div().Child(el.Text(title).TextSize(12).Medium().MaxLines(1))
+		if directory != "" {
+			face.Child(el.Text(compactTerminalDirectory(directory)).TextSize(10).TextColor(colChromeDim).MaxLines(1))
+		}
+		tab.Child(control().ID(id).Name("SSH tab: "+label).Selected(a.sess == s).W(el.Dp(110)).H(el.Dp(34)).Px(8).Center().OnClick(func() { a.activateSSHTab(s) }).Child(face),
+			control().ID(id+"-close").Name("Close SSH tab: "+label).W(el.Dp(24)).H(el.Dp(34)).Center().OnClick(func() { a.closeSSHTab(s) }).Child(el.Text("×").TextSize(16)))
 		row.Child(tab)
 	}
-	row.Child(control().ID("ssh-new-tab").Name("New SSH tab").Size(el.Dp(26)).NoShrink().Center().Rounded(6).Bg(colChromeKey).OnClick(func() { a.sshNewTab = true }).Child(el.Text("+").TextSize(18)))
+	row.Child(control().ID("ssh-new-tab").Name("New SSH tab").Size(el.Dp(26)).NoShrink().Center().Rounded(6).Bg(colChromeKey).OnClick(func() { a.sshNewTabHost = nil; a.sshNewTab = true }).Child(el.Text("+").TextSize(18)))
 	return el.Div().Name("SSH tabs").Row().NoShrink().H(el.Dp(sshTabHeight)).P(3).Bg(colChrome).TextColor(colOnChrome).Child(
 		el.Div().ID("ssh-tab-scroll").W(el.Dp(0)).Grow().ScrollX().Child(row),
 	)
 }
 func (a *App) sshNewTabDialog(cx *el.Context) el.Element {
 	w, h := cx.ViewportSize()
+	if a.sshNewTabHost != nil {
+		return a.sshNewTabModeDialog(cx)
+	}
 	list := el.Div().ScrollY().MaxH(el.Dp(max(80, h-230))).Gap(8)
 	count := 0
 	for _, c := range a.store.List() {
@@ -149,7 +170,7 @@ func (a *App) sshNewTabDialog(cx *el.Context) el.Element {
 			continue
 		}
 		count++
-		list.Child(control().Name("Open SSH host: "+c.Title()).NoShrink().Rounded(8).P(12).Bg(colGround).OnClick(func() { a.sshNewTab = false; a.connect(c) }).Child(el.Text(c.Title()).TextSize(15).Medium(), el.Text(c.User+" @ "+c.Host).TextSize(12).TextColor(colMuted)))
+		list.Child(control().Name("Open SSH host: "+c.Title()).NoShrink().Rounded(8).P(12).Bg(colGround).OnClick(func() { host := c; a.sshNewTabHost = &host; a.loadSSHSessionDetails() }).Child(el.Text(c.Title()).TextSize(15).Medium(), el.Text(c.User+" @ "+c.Host).TextSize(12).TextColor(colMuted)))
 	}
 	if count == 0 {
 		list.Child(el.Text("Add an SSH connection to open a terminal tab.").TextSize(14))
@@ -164,4 +185,61 @@ func (s *sessionView) sshFailureView() el.Element {
 	return el.Div().Grow().Bg(colChrome).TextColor(colOnChrome).Center().P(24).Gap(16).Child(el.Text(s.conn.Title()).TextSize(20).Bold(), el.Text(s.sshEnded).TextSize(14),
 		control().Name("Reconnect SSH tab").P(12).Bg(colChromeKey).Rounded(8).OnClick(s.reconnectSSH).Child(el.Text("Reconnect").TextSize(14)),
 		control().Name("Close SSH tab").P(12).Bg(colChromeKey).Rounded(8).OnClick(func() { s.a.closeSSHTab(s) }).Child(el.Text("Close tab").TextSize(14)))
+}
+
+// A sessionView owns the resolved identity. Reconnect passes its profile back
+// through dial, so clear the creation policy only on this runtime copy.
+func sshConnectionForNewTab(c connection.Profile) connection.Profile {
+	if c.Proto == connection.ProtocolSSH && c.SSHKeepSession && c.SSHNewSession {
+		c.SSHSession = "mirage-" + connection.NewID()
+		c.SSHNewSession = false
+	}
+	return c
+}
+
+func (a *App) openChosenSSHTab(c connection.Profile, mode, name string) {
+	c.SSHKeepSession = mode != "plain"
+	c.SSHNewSession = mode == "new"
+	if mode == "resume" {
+		c.SSHSession = name
+	}
+	a.sshNewTab, a.sshNewTabHost = false, nil
+	a.connect(c)
+}
+
+func (a *App) sshNewTabModeDialog(cx *el.Context) el.Element {
+	c := *a.sshNewTabHost
+	w, h := cx.ViewportSize()
+	action := func(label, title, detail string, fn func()) el.Element {
+		return control().Name(label).NoShrink().P(12).Gap(6).Rounded(10).Bg(colGround).Border(1, colLine).OnClick(fn).Child(el.Text(title).TextSize(14).Medium(), el.Text(detail).TextSize(11).TextColor(colMuted))
+	}
+	content := el.Div().Gap(12).Child(el.Div().Grid(2).Gap(8).Child(
+		action("Ordinary SSH tab", "Temporary terminal", "A fresh SSH shell", func() { a.openChosenSSHTab(c, "plain", "") }),
+		action("New persistent tab", "＋ Persistent terminal", "Keep work after disconnecting", func() { a.openChosenSSHTab(c, "new", "") }),
+	))
+	names := []string{}
+	if c.SSHSession != "" {
+		names = append(names, c.SSHSession)
+	}
+	for _, tab := range a.sshTabList() {
+		if tab.conn.Host == c.Host && tab.conn.User == c.User && tab.conn.Tunnel == c.Tunnel && tab.conn.SSHKeepSession && !slices.Contains(names, tab.conn.SSHSession) {
+			names = append(names, tab.conn.SSHSession)
+		}
+	}
+	for _, info := range a.sshSessionBrowser.items {
+		if !slices.Contains(names, info.Name) {
+			names = append(names, info.Name)
+		}
+	}
+	content.Child(a.sshSessionCards(cx, c, names))
+
+	return el.Div().Name("New SSH tab mode dialog").W(el.Dp(min(480, w-32))).MaxH(el.Dp(h-32)).P(20).Gap(12).Rounded(14).Bg(colSurface).TextColor(colInk).Child(
+		el.Text("Open terminal").TextSize(20).Bold(), el.Text(c.Title()+" · "+c.User+" @ "+c.Host).TextSize(12).TextColor(colMuted),
+		el.Div().ScrollY().MaxH(el.Dp(max(80, h-240))).Child(content),
+		el.Div().Row().Gap(12).Child(
+			control().Name("Back to SSH hosts").P(10).OnClick(func() { a.sshNewTabHost = nil }).Child(el.Text("Back").TextSize(14)),
+			el.Div().Grow(),
+			control().Name("Cancel new SSH tab").P(10).OnClick(func() { a.sshNewTab = false; a.sshNewTabHost = nil }).Child(el.Text("Cancel").TextSize(14)),
+		),
+	)
 }

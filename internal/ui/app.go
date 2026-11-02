@@ -28,10 +28,14 @@ var black = color.NRGBA{A: 255}
 
 // app routes between the library and a session, and owns the dialogs.
 type App struct {
+	sessions               []*sessionView
+	sessionPicker          bool
 	sshRevealTab           bool
 	sshTabs                []*sessionView
 	sshTabSequence         uint64
 	sshNewTab              bool
+	sshNewTabHost          *connection.Profile
+	sshSessionBrowser      sshSessionBrowser
 	desktop                bool // native desktop chrome; independent of window width
 	titleNavigation        bool // navigation toggles are hosted by the window title bar
 	store                  *store.Store
@@ -48,6 +52,7 @@ type App struct {
 	deleting               *connection.Profile
 	vault                  credentials.Vault
 	keyboardCapture        func(bool)
+	switchInputSource      func(func(error))
 	appearance             func(bool)
 	systemBars             func(color.NRGBA)
 	softwareKeyboard       func(bool)
@@ -84,7 +89,8 @@ type Options struct {
 	Appearance      func(dark bool)
 	SystemBars      func(background color.NRGBA)
 	// SoftwareKeyboard scopes native composition retention to a remote session.
-	SoftwareKeyboard func(keepOpen bool)
+	SoftwareKeyboard  func(keepOpen bool)
+	SwitchInputSource func(done func(error))
 	// Haptic taps the Taptic Engine when a touch selection starts; nil
 	// where there is none.
 	Haptic func()
@@ -99,7 +105,7 @@ type Options struct {
 }
 
 func New(options Options, storage *store.Store, vault credentials.Vault) *App {
-	a := &App{store: storage, vault: vault, keyboardCapture: options.KeyboardCapture, appearance: options.Appearance, systemBars: options.SystemBars, softwareKeyboard: options.SoftwareKeyboard, haptic: options.Haptic, scanQR: options.ScanQR}
+	a := &App{store: storage, vault: vault, keyboardCapture: options.KeyboardCapture, switchInputSource: options.SwitchInputSource, appearance: options.Appearance, systemBars: options.SystemBars, softwareKeyboard: options.SoftwareKeyboard, haptic: options.Haptic, scanQR: options.ScanQR}
 	a.desktop = runtime.GOOS != "ios" && runtime.GOOS != "android"
 	a.keepAlive, a.backgroundState = options.KeepAlive, options.BackgroundState
 	a.lib = &library{a: a}
@@ -140,8 +146,10 @@ func (a *App) Close() {
 		a.scanCancel()
 	}
 	a.cancelReconnect()
-	a.closeSSHTabs()
-	a.disconnect()
+	for _, s := range a.allSessions() {
+		a.sess = s
+		a.disconnect()
+	}
 	a.tunnels.Close()
 	if a.keyboardCapture != nil {
 		a.keyboardCapture(false)
@@ -202,7 +210,7 @@ func (a *App) redial(previous *sessionView, profile connection.Profile) {
 func (s *sessionView) restoreControls(previous *sessionView) {
 	s.desktopKeys = previous.desktopKeys
 	s.screen.setKeyboard(previous.screen.keyboard)
-	s.showNumbers, s.showSymbols, s.showFn = previous.showNumbers, previous.showSymbols, previous.showFn
+	s.showNumbers, s.showSymbols, s.showFn, s.showMore = previous.showNumbers, previous.showSymbols, previous.showFn, previous.showMore
 	s.screen.keyBarPinned = previous.screen.keyBarPinned
 	s.hideBar, s.showInfo = previous.hideBar, previous.showInfo
 	s.barEdge, s.barPosition, s.barPlaced = previous.barEdge, previous.barPosition, previous.barPlaced
@@ -254,6 +262,7 @@ func (a *App) Render(cx *el.Context) el.Element {
 			extent := a.lib.sessionSidebarExtent(cx, width)
 			root = el.Div().Grow().Child(a.sess.sshHeader(cx), el.Div().Grow().Pl(extent).Child(root))
 		}
+
 		if a.desktop || a.sess.terminal != nil {
 			width, _ := cx.ViewportSize()
 			if extent := a.lib.sessionSidebarExtent(cx, width); extent > 0 {
@@ -264,7 +273,14 @@ func (a *App) Render(cx *el.Context) el.Element {
 		}
 	} else {
 		root = a.lib.Render(cx)
+		if len(a.allSessions()) > 0 {
+			root = el.Div().Grow().Child(el.Div().Row().H(el.Dp(40)).Child(a.sessionPickerButton()), root)
+		}
 	}
+	if a.sess != nil {
+		root = el.Div().Grow().Child(root, a.sess.sessionCorners(cx))
+	}
+
 	if a.titleNavigation && runtime.GOOS == "darwin" {
 		width, _ := cx.ViewportSize()
 		if sidebar, line := macSidebarChrome(cx, a, width); sidebar > 0 {
@@ -274,8 +290,11 @@ func (a *App) Render(cx *el.Context) el.Element {
 				el.Div().Name("Sidebar divider").Absolute().Left(sidebar-1).Top(0).Bottom(0).W(el.Dp(1)).Bg(line))
 		}
 	}
+	if a.sessionPicker {
+		cx.Overlay("session-picker", el.Modal(a.sessionPickerDialog(cx)).KeepOnOutsidePress().OnDismiss(func() { a.sessionPicker = false }))
+	}
 	if a.sshNewTab {
-		cx.Overlay("ssh-new-tab", el.Modal(a.sshNewTabDialog(cx)).OnDismiss(func() { a.sshNewTab = false }))
+		cx.Overlay("ssh-new-tab", el.Modal(a.sshNewTabDialog(cx)).KeepOnOutsidePress().OnDismiss(func() { a.sshNewTab = false; a.sshNewTabHost = nil }))
 	}
 	if a.editor != nil {
 		cx.Overlay("editor", el.Modal(a.editor.Render(cx)).KeepOnOutsidePress().OnDismiss(a.closeEditor))
@@ -323,9 +342,8 @@ func (a *App) connect(c connection.Profile) {
 
 // dial opens a session for c.
 func (a *App) dial(c connection.Profile, password string) {
-	if a.sess != nil && (c.Proto != connection.ProtocolSSH || a.sess.conn.Proto != connection.ProtocolSSH) {
-		return
-	}
+
+	c = sshConnectionForNewTab(c)
 	a.cancelReconnect() // a new connection supersedes a pending redial
 	a.parked = nil
 	a.status = ""
@@ -339,10 +357,14 @@ func (a *App) dial(c connection.Profile, password string) {
 		s.hideBar, s.sidebarCollapsed = true, true
 	}
 	s.screen.keyBarPinned = a.store.Preferences().KeyBarPinned
+	if !a.desktop && c.Proto != connection.ProtocolSSH {
+		s.screen.keyBarPinned = true
+	}
+	a.trackSession(s)
 	if c.Proto == connection.ProtocolSSH {
 		a.addSSHTab(s)
 	} else {
-		a.sess = s
+		a.selectSession(s)
 	}
 	s.ended = make(chan struct{})
 	a.updateKeepAlive()
@@ -369,6 +391,9 @@ func (a *App) dial(c connection.Profile, password string) {
 		OnSnapshot:      scr.captureFinal,
 		OnVideoFrame:    scr.videoFrame,
 		OnMediaDiagnostics: func(d rfb.MediaDiagnostics) {
+			if scr.renderSuspended.Load() {
+				return
+			}
 			core.Update(func() {
 				if a.sess == s {
 					if d.Fallback != "" && s.media.Fallback == "" {
@@ -389,7 +414,7 @@ func (a *App) dial(c connection.Profile, password string) {
 			})
 		},
 		OnCursor: func(img *image.RGBA, hot image.Point) {
-			core.Update(func() { scr.setCursor(img, hot) })
+			scr.receiveCursor(img, hot)
 		},
 		OnCutText: func(text string) {
 			if c.Clip {
@@ -428,7 +453,7 @@ func (a *App) dial(c connection.Profile, password string) {
 			return
 		}
 		core.Update(func() {
-			if a.sess != s { // cancelled meanwhile
+			if !a.hasSession(s) { // closed meanwhile
 				cl.Close()
 				return
 			}
@@ -446,7 +471,9 @@ func (a *App) dial(c connection.Profile, password string) {
 			a.store.SaveThumbnail(c.ID, thumb)
 		}
 		core.Update(func() {
+			a.forgetSession(s)
 			if a.sess != s {
+				a.updateKeepAlive()
 				return
 			}
 			defer a.updateKeepAlive()
@@ -477,6 +504,7 @@ func (a *App) fail(s *sessionView, err error) {
 		a.finishSSHTab(s, "Couldn't connect: "+err.Error())
 		return
 	}
+	a.forgetSession(s)
 	if a.sess != s {
 		return
 	}
@@ -519,6 +547,11 @@ func (a *App) disconnect() {
 		a.closeSSHTab(s)
 		return
 	}
+	a.forgetSession(s)
+	if s.sshIdentity != nil {
+		s.sshIdentity.resolve(false)
+	}
+	defer a.selectRemainingSession()
 	s.next = nil
 	if s.screen.keyboardCapture != nil {
 		s.screen.keyboardCapture(false)

@@ -18,7 +18,7 @@ type toolbarEdge uint8
 
 const (
 	toolbarThickness = sessionControlSize + 8
-	toolbarLength    = 8*sessionControlSize + 8
+	toolbarLength    = 9*sessionControlSize + 8
 )
 
 const (
@@ -57,12 +57,17 @@ func (s *sessionView) updateChromeLayout(cx *el.Context) {
 func (s *sessionView) toolbarGeometry(cx *el.Context) toolbarBox {
 	width, _ := cx.ViewportSize()
 	available := s.toolbarSpace(cx)
-	// The toggle and seven actions share the keyboard's compact sizing.
-	columns := 8
-	size := f32.Pt(toolbarLength, toolbarThickness)
-	if (s.barEdge == toolbarLeft || s.barEdge == toolbarRight) && available.Y >= toolbarLength {
+	// The toggle and eight actions share the keyboard's compact sizing.
+	columns := 9
+	length := float32(toolbarLength)
+	if s.hasRemoteNavigation() {
+		columns = 7
+		length -= 2 * sessionControlSize
+	}
+	size := f32.Pt(length, toolbarThickness)
+	if (s.barEdge == toolbarLeft || s.barEdge == toolbarRight) && available.Y >= length {
 		columns = 1
-		size = f32.Pt(toolbarThickness, toolbarLength)
+		size = f32.Pt(toolbarThickness, length)
 	}
 	collapsed := s.hideBar || s.autoHideBar
 	scroll := size.X > available.X
@@ -74,7 +79,7 @@ func (s *sessionView) toolbarGeometry(cx *el.Context) toolbarBox {
 	}
 	anchor := s.barPosition
 	if !s.barPlaced {
-		anchor = f32.Pt(width/2, 12)
+		anchor = f32.Pt(width/2, 72)
 	}
 	box := s.clampToolbar(cx, toolbarBox{at: f32.Pt(anchor.X-size.X/2, anchor.Y), size: size, columns: columns, collapsed: collapsed, scroll: scroll})
 	if !s.barDrag.active {
@@ -82,7 +87,7 @@ func (s *sessionView) toolbarGeometry(cx *el.Context) toolbarBox {
 		case toolbarLeft:
 			box.at.X = 12
 		case toolbarRight:
-			box.at.X = max(12, width-size.X-12)
+			box.at.X = max(12, width-size.X)
 		case toolbarTop:
 			box.at.Y = 12
 		case toolbarBottom:
@@ -104,7 +109,7 @@ func (s *sessionView) keyboardButton(cx *el.Context) el.Element {
 	}).Child(el.Div().Name("Keyboard button face").Size(el.Dp(36)).Rounded(10).Center().
 		Bg(colChrome).Border(1, theme.RGB(0x2E3034)).Shadow(theme.ElevationSm).
 		Child(icon(cx, "keyboard", 20, colOnChrome)))
-	return el.Div().Absolute().Right(5).Bottom(0).Child(button)
+	return el.Div().Absolute().Right(0).Bottom(0).Child(button)
 }
 
 func (s *sessionView) toolbarSpace(cx *el.Context) f32.Point {
@@ -120,8 +125,12 @@ func (s *sessionView) toolbarSpace(cx *el.Context) f32.Point {
 func (s *sessionView) clampToolbar(cx *el.Context, box toolbarBox) toolbarBox {
 	space := s.toolbarSpace(cx)
 	width, height := space.X+24, space.Y+24
-	box.at.X = max(12, min(max(12, width-box.size.X-12), box.at.X))
+	box.at.X = max(0, min(max(0, width-box.size.X), box.at.X))
 	box.at.Y = max(12, min(max(12, height-box.size.Y-12), box.at.Y))
+	// Keep the session orb clear of a toolbar docked at the right edge.
+	if box.at.X+box.size.X > width-48 || box.at.X < 48 {
+		box.at.Y = max(48, box.at.Y)
+	}
 	return box
 }
 

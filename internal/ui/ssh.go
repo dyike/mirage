@@ -22,7 +22,7 @@ func (a *App) dialSSH(s *sessionView, ctx context.Context) {
 				return a.confirmServerIdentity(s, ctx, fingerprint)
 			},
 			Changed: func() {
-				if posted.CompareAndSwap(false, true) {
+				if !s.screen.renderSuspended.Load() && posted.CompareAndSwap(false, true) {
 					core.Update(func() { posted.Store(false) })
 				}
 			},
@@ -54,6 +54,14 @@ func (a *App) dialSSH(s *sessionView, ctx context.Context) {
 			s.connecting = false
 			s.name = s.conn.Title()
 			s.started = time.Now()
+			// Keep the last successful identity available across app restarts,
+			// while retaining the user's saved new-tab policy.
+			if saved, ok := a.store.Get(s.conn.ID); ok && s.conn.SSHKeepSession && saved.Host == s.conn.Host && saved.User == s.conn.User && saved.Tunnel == s.conn.Tunnel && saved.SSHSession != s.conn.SSHSession {
+				saved.SSHSession = s.conn.SSHSession
+				if _, err := a.store.Put(saved); err != nil {
+					s.notice = "Could not save session name: " + err.Error()
+				}
+			}
 			a.store.Touch(s.conn.ID)
 		})
 		err = terminal.Wait()
@@ -100,17 +108,5 @@ func (s *sessionView) trustedFingerprint() string {
 }
 
 func (s *sessionView) sshHeader(cx *el.Context) el.Element {
-	bar := el.Div().Name("SSH toolbar").Row().NoShrink().H(el.Dp(44)).Px(8).Gap(6).Items(el.Center).Bg(colChrome).TextColor(colOnChrome)
-	if s.a.desktop && !s.a.titleNavigation {
-		bar.Child(s.a.lib.sessionSidebarToggle(cx))
-	}
-	width, _ := cx.ViewportSize()
-	extent := s.a.lib.sessionSidebarExtent(cx, width)
-	if extent > 50 {
-		bar.Child(el.Div().W(el.Dp(extent - 50)).NoShrink())
-	}
-	bar.Child(el.Div().W(el.Dp(0)).Grow().Child(s.a.sshTabBar(cx)))
-	// Keep disconnect reachable even when the other actions need to scroll.
-	bar.Child(control().ID("ssh-disconnect").Name("Disconnect").NoShrink().Size(el.Dp(40)).Rounded(8).Center().CursorPointer().OnClick(s.a.disconnect).Child(icon(cx, "disconnect", 20, colOnChrome)))
-	return bar
+	return s.sessionHeader(cx, s.a.sshTabBar(cx))
 }

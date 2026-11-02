@@ -31,6 +31,11 @@ func (e *editor) kerberosConfiguration(cx *el.Context) el.Element {
 	)
 }
 func (e *editor) validateSSHAuthentication() error {
+	if e.c.SSHKeepSession {
+		if err := sshclient.ValidateSessionName(e.c.SSHSession); err != nil {
+			return err
+		}
+	}
 	switch e.c.SSHAuthMethod() {
 	case connection.SSHAuthPassword:
 		return nil
@@ -46,4 +51,34 @@ func (e *editor) validateSSHAuthentication() error {
 	default:
 		return errors.New("Choose an SSH authentication method.")
 	}
+}
+
+func (e *editor) sshSessionMode() el.Element {
+	choices := el.Div().Grid(2).Gap(4).P(12)
+	for _, mode := range []struct {
+		label string
+		keep  bool
+	}{{"Standard SSH", false}, {"Persistent session", true}} {
+		choices.Child(choiceControl(e.c.SSHKeepSession == mode.keep, false).Name(mode.label).H(el.Dp(40)).Rounded(7).Center().CursorPointer().OnClick(func() {
+			e.c.SSHKeepSession = mode.keep
+			if mode.keep && e.c.SSHSession == "" {
+				e.c.SSHSession = "mirage-" + connection.NewID()[:8]
+			}
+		}).Child(el.Text(mode.label).TextSize(13)))
+	}
+	section := el.Div().Child(el.Text("Session").TextSize(13).TextColor(colMuted).Px(16).Pt(12), choices)
+	if e.c.SSHKeepSession {
+		behavior := el.Div().Grid(2).Gap(4).P(12)
+		for _, option := range []struct {
+			label string
+			fresh bool
+		}{{"Resume same session", false}, {"New independent session", true}} {
+			behavior.Child(choiceControl(e.c.SSHNewSession == option.fresh, false).Name(option.label).H(el.Dp(44)).Rounded(7).Center().CursorPointer().OnClick(func() { e.c.SSHNewSession = option.fresh }).Child(el.Text(option.label).TextSize(12)))
+		}
+		section.Child(el.Text("When opening from saved connections").TextSize(12).TextColor(colMuted).Px(16), behavior)
+		if e.c.SSHNewSession {
+			section.Child(el.Text("Each new tab gets its own persistent session. Reconnect keeps that tab's session. The most recent session name is saved below; choose Resume same session to return to it later.").TextSize(12).TextColor(colMuted).Px(16).Pb(8))
+		}
+	}
+	return section
 }

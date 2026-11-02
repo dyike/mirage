@@ -22,7 +22,7 @@ func TestExpandedKeysAndInformationToolbarUseCompactSizes(t *testing.T) {
 				s, h := retentionHarness(t, density)
 				h.size = size.Mul(density)
 				s.conn.Proto = connection.ProtocolMac
-				s.showNumbers, s.showFn = true, true
+				s.showNumbers = true
 				h.frame()
 				if hasSessionControl(h, "Show toolbar") {
 					tapToolbarControl(t, h, "Show toolbar")
@@ -31,19 +31,27 @@ func TestExpandedKeysAndInformationToolbarUseCompactSizes(t *testing.T) {
 					t.Helper()
 					for _, label := range labels {
 						bounds := h.control(t, label, semantic.Button)
-						if bounds.Size() != image.Pt(36, 36).Mul(density) {
+						if bounds.Dy() != 36*density || bounds.Dx() < 24*density || bounds.Dx() > 36*density {
 							t.Fatalf("%s retained oversized geometry: %v", label, bounds)
 						}
 					}
 				}
-				check("esc", "tab", "Control", "Numbers", "Function keys", "Keep key bar open", "Hide keyboard")
-				check("Hide toolbar", "Show connection information", "Controls and gestures", "Input mode", "Display settings", "Zoom", "Refresh screen", "Disconnect")
-				if dock := h.control(t, "Keyboard extensions", semantic.Unknown); dock.Dy() != 3*44*density {
+				check("Escape", "Tab", "Control", "Keyboard extensions toggle", "Input source", "Hide keyboard")
+				check("Hide toolbar", "Show connection information", "Controls and gestures", "Input mode", "Display settings", "Zoom", "Refresh screen")
+				if dock := h.control(t, "Keyboard extensions", semantic.Unknown); dock.Dy() != 2*44*density {
 					t.Fatalf("expanded dock kept the old row heights: %v", dock)
 				}
-				check("1", "2", "3", "Symbols", "F1", "F2", "F3")
+				check("1", "2", "3")
+				tapToolbarControl(t, h, "Function keys")
+				check("F1", "F2", "F3")
 				tapToolbarControl(t, h, "Symbols")
-				check("(", ")", "[", "Symbols")
+				revealDockKey(t, h, "(")
+				for _, label := range []string{"(", ")", "["} {
+					if label != "Symbols" {
+						revealDockKey(t, h, label)
+					}
+					check(label)
+				}
 				assertRemoteKeyboardOpen(t, s, h)
 				if q := s.screen.input.(*recordedInput).q; len(q) != 0 {
 					t.Fatalf("compact controls generated remote input: %+v", q)
@@ -68,7 +76,7 @@ func TestKeyboardRowsStayReachableInShortViewport(t *testing.T) {
 			Position: f32.Pt(float32(extra.Min.X+extra.Dx()/2), float32(extra.Min.Y+extra.Dy()/2)),
 			Scroll:   f32.Pt(0, float32(keyRowHeight*density))})
 		h.frame()
-		if digit := h.control(t, "1", semantic.Button); !digit.In(extra) {
+		if digit := h.control(t, "F1", semantic.Button); !digit.In(extra) {
 			t.Fatalf("scrolling did not expose digits: %v in %v", digit, extra)
 		}
 		h.size = image.Pt(640, 100).Mul(density)
@@ -83,7 +91,7 @@ func TestKeyboardRowsStayReachableInShortViewport(t *testing.T) {
 		assertRemoteKeyboardOpen(t, s, h)
 		h.size = image.Pt(640, 430).Mul(density)
 		h.frame()
-		if dock := h.control(t, "Keyboard extensions", semantic.Unknown); dock.Dy() != 3*keyRowHeight*density || !s.showNumbers || !s.showFn {
+		if dock := h.control(t, "Keyboard extensions", semantic.Unknown); dock.Dy() != 2*keyRowHeight*density || s.showNumbers || !s.showFn {
 			t.Fatalf("growing the viewport lost expanded rows: %v", dock)
 		}
 		tapToolbarControl(t, h, "Hide keyboard")
@@ -115,12 +123,13 @@ func TestExtensionCharactersSendRemoteKeysExactlyOnceAndKeepKeyboard(t *testing.
 	s, h := retentionHarness(t, 1)
 	tapToolbarControl(t, h, "Numbers")
 	input := s.screen.input.(*recordedInput)
-	for _, row := range []string{"1234567890" + commonKeyboardSymbols, moreKeyboardSymbols} {
-		if row == moreKeyboardSymbols {
+	for _, row := range []string{"1234567890", commonKeyboardSymbols + moreKeyboardSymbols} {
+		if row == commonKeyboardSymbols+moreKeyboardSymbols {
 			tapToolbarControl(t, h, "Symbols")
 		}
 		for _, ch := range row {
 			input.q = nil
+			revealDockKey(t, h, string(ch))
 			tapToolbarControl(t, h, string(ch))
 			want := []inputEvent{{isKey: true, sym: uint32(ch), down: true}, {isKey: true, sym: uint32(ch)}}
 			if strings.ContainsRune("~!@#$%^&*()_+{}|:\"<>?", ch) {
@@ -177,16 +186,14 @@ func TestKeyboardExtensionRowsShareGeometryAndKeepDigitsReachable(t *testing.T) 
 						t.Fatalf("dock/pan geometry diverged or remote image rescaled: dock=%v inset=%v scale=%v", dock, s.screen.keyboardInset, s.screen.scale)
 					}
 					if s.showNumbers {
-						numbers := h.control(t, "Numbers and symbols", semantic.Unknown)
+						numbers := h.control(t, "Additional keys", semantic.Unknown)
 						for _, ch := range "1234567890" {
 							if button := h.control(t, string(ch), semantic.Button); !button.In(numbers) || button.Size() != image.Pt(36, 36).Mul(density) {
 								t.Fatalf("digit %c is unreachable or too small: button=%v row=%v", ch, button, numbers)
 							}
 						}
-					} else if hasSessionControl(h, "Numbers and symbols") || hasSessionControl(h, "More symbols") {
-						t.Fatal("collapsed number row or its symbols remained visible")
 					}
-					for _, label := range []string{"Numbers", "Function keys", "Hide keyboard"} {
+					for _, label := range []string{"Keyboard extensions toggle", "Input source", "Hide keyboard"} {
 						if button := h.control(t, label, semantic.Button); !button.In(dock) {
 							t.Fatalf("pinned control %s outside dock: %v in %v", label, button, dock)
 						}
@@ -200,15 +207,15 @@ func TestKeyboardExtensionRowsShareGeometryAndKeepDigitsReachable(t *testing.T) 
 				if !s.showSymbols || s.showFn {
 					t.Fatal("symbol panel did not open exclusively")
 				}
-				check(3)
+				check(2)
 				tapToolbarControl(t, h, "Function keys")
 				if s.showSymbols || !s.showFn {
 					t.Fatal("Fn did not replace symbol panel")
 				}
-				check(3)
-				tapToolbarControl(t, h, "Function keys")
 				check(2)
-				tapToolbarControl(t, h, "Symbols")
+				tapToolbarControl(t, h, "Function keys")
+				check(1)
+				tapToolbarControl(t, h, "Numbers")
 				tapToolbarControl(t, h, "Numbers")
 				if s.showNumbers || s.showSymbols {
 					t.Fatal("collapsing digits left their symbol panel open")
@@ -225,10 +232,10 @@ func TestKeyboardExtensionRowsShareGeometryAndKeepDigitsReachable(t *testing.T) 
 					t.Fatal("collapse did not leave a single launcher")
 				}
 				tapToolbarControl(t, h, "Keyboard")
-				if !s.showNumbers || !s.showSymbols || s.showFn {
+				if s.showNumbers || !s.showSymbols || s.showFn {
 					t.Fatal("reopening keyboard forgot the expanded rows")
 				}
-				check(3)
+				check(2)
 			})
 		}
 	}

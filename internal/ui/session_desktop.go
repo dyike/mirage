@@ -14,7 +14,7 @@ import (
 func (s *sessionView) desktopSession(cx *el.Context) el.Element {
 	width, height := cx.ViewportSize()
 	root := el.Div().Grow().Bg(black).TextColor(colOnChrome)
-	header := el.Div().Name("Desktop toolbar").Row().H(el.Dp(44)).NoShrink().Px(8).Gap(6).Bg(colChrome)
+	header := el.Div().Name("Desktop toolbar").Row().H(el.Dp(44)).NoShrink().Px(8).Pl(52).Pr(52).Gap(6).Bg(colChrome)
 	if !s.a.titleNavigation {
 		header.Child(s.a.lib.sessionSidebarToggle(cx))
 		label := "Collapse menu"
@@ -41,8 +41,7 @@ func (s *sessionView) desktopSession(cx *el.Context) el.Element {
 		)
 		header.Child(el.Div().Grow().ScrollX().Child(actions))
 	}
-	// Disconnect remains reachable when the menu is collapsed or narrow.
-	header.Child(s.tool(cx, "tb-close", "Disconnect", "disconnect", false, s.a.disconnect))
+
 	if !s.a.titleNavigation {
 		root.Child(header)
 	}

@@ -133,7 +133,7 @@ func frame(nodes []input.SemanticNode, size image.Point) {
 // Native controls notify on every edit and on the keyboard's submit action.
 // Ignore callbacks from a control belonging to an already closed form.
 func edited(token int, text string, submit bool) {
-	core.Update(func() {
+	postNativeUpdate(func() {
 		fields.Lock()
 		var target binding
 		for _, b := range fields.bindings {
@@ -161,7 +161,7 @@ func Focused(id string) bool {
 }
 
 func focusChanged(token int, focused bool) {
-	core.Update(func() {
+	postNativeUpdate(func() {
 		fields.Lock()
 		defer fields.Unlock()
 		if focused {

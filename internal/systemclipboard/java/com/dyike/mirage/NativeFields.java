@@ -43,6 +43,18 @@ public final class NativeFields {
                 try {
                     FrameLayout content = activity.findViewById(android.R.id.content);
                     FrameLayout layer = (FrameLayout) content.getChildAt(0);
+                    // Observe touches delivered to Gio without consuming them. Native
+                    // fields receive their own touches and can switch focus normally.
+                    layer.getChildAt(0).setOnTouchListener(new View.OnTouchListener() {
+                        public boolean onTouch(View target, MotionEvent event) {
+                            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                                for (Field field : fields.values()) {
+                                    if (field.hasFocus()) field.dismiss();
+                                }
+                            }
+                            return false;
+                        }
+                    });
                     JSONArray list = new JSONArray(new String(data, StandardCharsets.UTF_8));
                     Set<Integer> keep = new HashSet<>();
                     for (int i = 0; i < list.length(); i++) {
@@ -125,11 +137,21 @@ public final class NativeFields {
             });
             setOnEditorActionListener(new TextView.OnEditorActionListener() {
                 public boolean onEditorAction(TextView v, int id, KeyEvent e) {
-                    if (id == EditorInfo.IME_ACTION_DONE)
+                    if (id == EditorInfo.IME_ACTION_DONE) {
                         send(true);
+                        dismiss();
+                        return true;
+                    }
                     return false;
                 }
             });
+        }
+        void dismiss() {
+            ((InputMethodManager) getContext().getSystemService(Context.INPUT_METHOD_SERVICE))
+                .hideSoftInputFromWindow(getWindowToken(), 0);
+            clearFocus();
+            if (getParent() instanceof ViewGroup)
+                ((ViewGroup) getParent()).getChildAt(0).requestFocus();
         }
         void style(boolean active) {
             setBackgroundColor(active ? background : Color.TRANSPARENT);

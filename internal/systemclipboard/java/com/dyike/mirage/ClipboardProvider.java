@@ -28,7 +28,7 @@ import java.util.Comparator;
  * specific image URI carried by ClipData; no storage permission is needed. */
 public final class ClipboardProvider extends ContentProvider {
     private static final int LIMIT = 32 * 1024 * 1024;
-    private static volatile Activity foregroundActivity;
+    static volatile Activity foregroundActivity;
 
     private static boolean focused() {
         Activity activity = foregroundActivity;
@@ -119,7 +119,7 @@ public final class ClipboardProvider extends ContentProvider {
         ((Application) getContext().getApplicationContext()).registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
             @Override public void onActivityResumed(Activity activity) { foregroundActivity = activity; }
             @Override public void onActivityPaused(Activity activity) { if (foregroundActivity == activity) foregroundActivity = null; }
-            @Override public void onActivityDestroyed(Activity activity) { if (foregroundActivity == activity) foregroundActivity = null; }
+            @Override public void onActivityDestroyed(Activity activity) { NativeFields.destroyed(activity); if (foregroundActivity == activity) foregroundActivity = null; }
             @Override public void onActivityCreated(Activity activity, Bundle state) {}
             @Override public void onActivityStarted(Activity activity) {}
             @Override public void onActivityStopped(Activity activity) {}

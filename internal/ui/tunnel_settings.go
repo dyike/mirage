@@ -2,6 +2,7 @@ package ui
 
 import (
 	"errors"
+	"github.com/dyike/mirage/internal/nativefield"
 	"strings"
 
 	"github.com/dyike/keel/ui/core"
@@ -130,12 +131,12 @@ func (ti *tunnelImport) Render(cx *el.Context) el.Element {
 			TextSize(13).TextColor(colMuted).LineHeight(1.4),
 		el.Div().Gap(6).Child(
 			el.Text("Name").TextSize(13).Medium().TextColor(colMuted),
-			field(el.Input().ID("wg-name").Name("Name").Placeholder("Optional, e.g. Home")).H(el.Dp(44)).Bind(&ti.name),
+			ti.a.localField(cx, "wg-name", &ti.name, field(el.Input()).H(el.Dp(44)), nativefield.Style{Label: "Name", Hint: "Optional, e.g. Home", Size: 16, Padding: 12}, nil),
 		),
 		el.Div().Gap(6).Child(
 			el.Text("Configuration").TextSize(13).Medium().TextColor(colMuted),
-			field(el.TextArea().ID("wg-text").Name("Configuration").Placeholder("[Interface]\nPrivateKey = …\nAddress = …\n\n[Peer]\nPublicKey = …\nEndpoint = …\nAllowedIPs = …")).
-				AutoGrow(6, 14).Py(10).Mono().TextSize(12).Bind(&ti.text),
+			ti.a.localField(cx, "wg-text", &ti.text, field(el.TextArea()).
+				AutoGrow(6, 14).Py(10).Mono().TextSize(12), nativefield.Style{Label: "Configuration", Hint: "[Interface]\nPrivateKey = …\nAddress = …\n\n[Peer]\nPublicKey = …\nEndpoint = …\nAllowedIPs = …", Multiline: true, Mono: true, Size: 12, Padding: 12}, nil),
 		),
 	)
 	if ti.err != "" {

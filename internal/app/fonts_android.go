@@ -58,6 +58,15 @@ func init() {
 	if len(faces) == 0 {
 		log.Print("mirage: Android system monospace unavailable; using fallback")
 	}
+	// Include Keel's Android CJK families in the tab-aware collection.
+	for _, path := range []string{"/system/fonts/NotoSansCJK-Regular.ttc", "/system/fonts/NotoSansSC-Regular.otf"} {
+		if data, err := os.ReadFile(path); err == nil {
+			if cjk, err := opentype.ParseCollectionShared(data); err == nil {
+				faces = append(faces, cjk...)
+				break
+			}
+		}
+	}
 	faces = append(faces, androidTerminalFallbackFaces("/system/fonts")...)
-	theme.Material.Shaper = theme.NewShaper(faces...)
+	theme.Material.Shaper = mobileShaper(faces)
 }

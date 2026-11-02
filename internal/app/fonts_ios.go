@@ -5,6 +5,7 @@ package app
 import (
 	"embed"
 	"fmt"
+	"github.com/dyike/keel/gio/font/opentype"
 
 	"github.com/dyike/keel/ui/theme"
 )
@@ -20,7 +21,9 @@ func init() {
 	if err != nil {
 		panic(err)
 	}
-	if err := theme.LoadFonts(data); err != nil {
+	faces, err := opentype.ParseCollectionShared(data)
+	if err != nil {
 		panic(fmt.Errorf("mirage: load bundled iOS Chinese font: %w", err))
 	}
+	theme.Material.Shaper = mobileShaper(faces)
 }

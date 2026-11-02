@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"github.com/dyike/mirage/internal/nativefield"
 	"strings"
 
 	"github.com/dyike/keel/ui/el"
@@ -41,7 +42,7 @@ func inputSwitchLabel(proto, value string) string {
 }
 
 // Both entry points share presets, validation and custom chord editing.
-func inputSwitchPicker(prefix, proto, value string, edit *inputSwitchEditor, dark, disabled bool, change func(string)) el.Element {
+func inputSwitchPicker(a *App, cx *el.Context, prefix, proto, value string, edit *inputSwitchEditor, dark, disabled bool, change func(string)) el.Element {
 	height, textSize, muted, background := float32(44), float32(14), colMuted, colSurface
 	if dark {
 		height, textSize, muted, background = sessionControlSize, 12, colChromeDim, colChromeKey
@@ -77,9 +78,8 @@ func inputSwitchPicker(prefix, proto, value string, edit *inputSwitchEditor, dar
 			edit.open = !edit.open
 		}))
 	if edit.open {
-		edit.field = el.Input().ID(prefix+"custom-text").Name("Custom input source shortcut").Bind(&edit.text).
-			Placeholder("e.g. Ctrl+Alt+Space").Bg(background).Border(0, background).Rounded(7).P(8).TextSize(textSize).
-			Disabled(disabled)
+		edit.field = a.localField(cx, prefix+"custom-text", &edit.text, el.Input().Bg(background).Border(0, background).Rounded(7).P(8).TextSize(textSize).
+			Disabled(disabled), nativefield.Style{Label: "Custom input source shortcut", Hint: "e.g. Ctrl+Alt+Space", Dark: dark, Disabled: disabled, Size: int(textSize), Padding: 8}, nil)
 		root.Child(edit.field)
 		root.Child(button("apply", "Apply shortcut", false, func() {
 			key, err := connection.ParseInputSwitchShortcut(edit.text)

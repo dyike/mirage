@@ -1,0 +1,48 @@
+package app
+
+import (
+	"github.com/dyike/keel/gio/font"
+	"github.com/dyike/keel/gio/font/opentype"
+	"github.com/dyike/keel/gio/text"
+	gotext "github.com/dyike/keel/typesetting/font"
+	"golang.org/x/image/font/gofont/gobold"
+	"golang.org/x/image/font/gofont/goitalic"
+	"golang.org/x/image/font/gofont/gomono"
+	"golang.org/x/image/font/gofont/gomonobold"
+	"golang.org/x/image/font/gofont/goregular"
+)
+
+// The shaper keeps a horizontal tab in its surrounding font run. Map it
+// to whitespace in that face so caret, copy and IME offsets still count
+// one original tab. A separate symbol fallback is never selected here.
+type fieldCmap struct {
+	gotext.Cmap
+	blank gotext.GID
+}
+
+func (c fieldCmap) Lookup(r rune) (gotext.GID, bool) {
+	if r == '\t' {
+		return c.blank, true
+	}
+	return c.Cmap.Lookup(r)
+}
+
+func mobileShaper(faces []font.FontFace) *text.Shaper {
+	for _, data := range [][]byte{goregular.TTF, gobold.TTF, goitalic.TTF, gomono.TTF, gomonobold.TTF} {
+		added, err := opentype.ParseCollectionShared(data)
+		if err != nil {
+			panic(err)
+		}
+		faces = append(faces, added...)
+	}
+	for _, f := range faces {
+		face := f.Face.Face()
+		for _, blank := range []rune{'\u2003', '\u3000', ' '} {
+			if gid, ok := face.NominalGlyph(blank); ok {
+				face.Font.Cmap = fieldCmap{face.Font.Cmap, gid}
+				break
+			}
+		}
+	}
+	return text.NewShaper(text.WithCollection(faces))
+}

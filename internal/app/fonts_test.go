@@ -1,6 +1,10 @@
 package app
 
 import (
+	"github.com/dyike/keel/gio/font"
+
+	"github.com/dyike/keel/gio/text"
+	"golang.org/x/image/math/fixed"
 	"os"
 	"testing"
 
@@ -58,6 +62,29 @@ func TestAndroidSystemSymbolAndEmojiGlyphs(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("no drawable fallback for %c (U+%04X)", r, r)
+		}
+	}
+}
+
+func TestMobileTabIsBlank(t *testing.T) {
+	data, err := os.ReadFile("fonts/NotoSansCJKsc-Regular.otf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	faces, err := opentype.ParseCollectionShared(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sh := mobileShaper(faces)
+	for _, family := range []font.Typeface{"Go", "Go Mono", "Noto Sans CJK SC"} {
+		for _, value := range []string{"a\tb", "中\t文", "\t", "\t\tx", "x\t"} {
+			sh.LayoutString(text.Parameters{Font: font.Font{Typeface: family}, PxPerEm: fixed.I(16), MaxWidth: 1000}, value)
+			for _, r := range value {
+				g, ok := sh.NextGlyph()
+				if r == '\t' && (!ok || g.Runes != 1 || g.Advance <= 0 || !g.Bounds.Empty()) {
+					t.Errorf("%s %q tab: %+v", family, value, g)
+				}
+			}
 		}
 	}
 }

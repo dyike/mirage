@@ -4,6 +4,7 @@ import (
 	"errors"
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/mirage/internal/connection"
+	"github.com/dyike/mirage/internal/nativefield"
 	sshclient "github.com/dyike/mirage/internal/ssh"
 	"strings"
 )
@@ -22,10 +23,10 @@ func (e *editor) sshAuthentication() el.Element {
 	}
 	return el.Div().Child(el.Text("Authentication").TextSize(13).TextColor(colMuted).Px(16).Pt(12), choices)
 }
-func (e *editor) kerberosConfiguration() el.Element {
+func (e *editor) kerberosConfiguration(cx *el.Context) el.Element {
 	return el.Div().P(16).Gap(8).Child(
 		el.Text("krb5.conf").TextSize(13).Medium(),
-		el.TextArea().ID("ed-krb5-config").Name("krb5.conf").Placeholder("Paste the contents of your krb5.conf, including [libdefaults] and [realms] with kdc entries.").AutoGrow(5, 10).Mono().TextSize(12).P(10).Bg(colGround).Rounded(8).Bind(&e.c.KerberosConfig),
+		e.a.localField(cx, "ed-krb5-config", &e.c.KerberosConfig, el.TextArea().AutoGrow(5, 10).Mono().TextSize(12).P(10).Bg(colGround).Rounded(8), nativefield.Style{Label: "krb5.conf", Hint: "Paste the contents of your krb5.conf, including [libdefaults] and [realms] with kdc entries.", Multiline: true, Mono: true, Size: 12, Padding: 10}, nil),
 		el.Text("Obtain a ticket using your principal and password, then authenticate to SSH with Kerberos. Tickets stay in memory for this login. SSH username may differ from the principal.").TextSize(12).TextColor(colMuted),
 	)
 }

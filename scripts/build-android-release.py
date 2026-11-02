@@ -133,7 +133,7 @@ def prepare_clipboard(sdk, target):
             classes = Path(directory) / "classes"
             classes.mkdir()
             run(["javac", "-source", "8", "-target", "8", "-bootclasspath",
-                 sdk / f"platforms/android-{target}/android.jar", "-d", classes, source])
+                 sdk / f"platforms/android-{target}/android.jar", "-d", classes, source, *([source.with_name("NativeFields.java")] if folder == "systemclipboard" else [])])
             jar = Path(directory) / jar_name
             run(["jar", "cf", jar, "-C", classes, "."])
             shutil.copyfile(jar, destination)

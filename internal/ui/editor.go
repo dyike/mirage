@@ -10,6 +10,7 @@ import (
 	"github.com/dyike/keel/ui/theme"
 
 	"github.com/dyike/mirage/internal/connection"
+	"github.com/dyike/mirage/internal/nativefield"
 )
 
 // editor adds or edits a connection in a modal sheet. Remembered passwords
@@ -55,7 +56,7 @@ func (e *editor) Render(cx *el.Context) el.Element {
 	body := el.Div().ID("editor-body").Name("Connection form").H(el.Dp(0)).Grow().ScrollY().P(24).Pt(20).Gap(22)
 	var fields []editorField
 	field := func(label, hint string, value *string, password bool) el.Element {
-		row := e.field(label, hint, value, password)
+		row := e.field(cx, label, hint, value, password)
 		fields = append(fields, editorField{id: "ed-" + label, row: row})
 		return row
 	}
@@ -86,7 +87,7 @@ func (e *editor) Render(cx *el.Context) el.Element {
 			login = append(login, field("Private key file", "Absolute path to a private key", &e.c.SSHKeyFile, false))
 			passwordHint = "Private key passphrase (if encrypted)"
 		case connection.SSHAuthKerberos:
-			configRow := e.kerberosConfiguration()
+			configRow := e.kerberosConfiguration(cx)
 			fields = append(fields, editorField{id: "ed-krb5-config", row: configRow})
 			login = append(login, field("Principal", "user@EXAMPLE.COM", &e.c.KerberosPrincipal, false), field("Service host", "Optional; defaults to SSH hostname", &e.c.KerberosHost, false), configRow)
 			passwordHint = "Kerberos password to obtain a ticket"
@@ -117,7 +118,7 @@ func (e *editor) Render(cx *el.Context) el.Element {
 		body.Child(e.group("Network", picker))
 	}
 	if e.c.Proto != connection.ProtocolSSH {
-		body.Child(e.group("Keyboard", e.inputSwitch()))
+		body.Child(e.group("Keyboard", e.inputSwitch(cx)))
 	}
 	if e.inputSwitchEdit.field != nil {
 		fields = append(fields, editorField{id: "ed-input-switch-custom-text", row: e.inputSwitchEdit.field})
@@ -159,7 +160,7 @@ func (e *editor) revealFocusedField(cx *el.Context, gtx core.C, body el.Element,
 	}
 	focused := ""
 	for _, field := range fields {
-		if !cx.Focused(field.id) {
+		if !cx.Focused(field.id) && !nativefield.Focused(field.id) {
 			continue
 		}
 		focused = field.id
@@ -234,8 +235,8 @@ func (e *editor) row(label string, value el.Element) el.Element {
 	return el.Div().Row().MinH(el.Dp(50)).Px(16).Child(el.Text(label).TextSize(16).Grow(), value)
 }
 
-func (e *editor) field(label, hint string, v *string, password bool) el.Element {
-	in := el.Input().ID("ed-"+label).Name(label).Placeholder(hint).Bind(v).Grow().Border(0, colSurface).Bg(colSurface)
+func (e *editor) field(cx *el.Context, label, hint string, v *string, password bool) el.Element {
+	in := el.Input().Grow().Border(0, colSurface).Bg(colSurface)
 	if password {
 		in.Password().Mono().TextSize(16)
 	}
@@ -243,7 +244,7 @@ func (e *editor) field(label, hint string, v *string, password bool) el.Element 
 		in.Mono()
 	}
 	return el.Div().Row().MinH(el.Dp(50)).Px(16).ID("ed-row-"+label).FocusOnPress("ed-"+label).Child(
-		el.Text(label).TextSize(16).W(el.Dp(92)).NoShrink(), in)
+		el.Text(label).TextSize(16).W(el.Dp(92)).NoShrink(), e.a.localField(cx, "ed-"+label, v, in, nativefield.Style{Label: label, Hint: hint, Password: password, Mono: password || label == "Host", Size: 16, Padding: 10}, nil))
 }
 
 func (e *editor) quality() el.Element {
@@ -260,9 +261,9 @@ func (e *editor) quality() el.Element {
 	return e.row("Quality", seg)
 }
 
-func (e *editor) inputSwitch() el.Element {
+func (e *editor) inputSwitch(cx *el.Context) el.Element {
 	return el.Div().P(16).Gap(8).Child(
-		inputSwitchPicker("ed-input-switch-", e.c.Proto, e.c.InputSwitchKey(), &e.inputSwitchEdit, false, false, func(value string) { e.c.InputSwitch = value }),
+		inputSwitchPicker(e.a, cx, "ed-input-switch-", e.c.Proto, e.c.InputSwitchKey(), &e.inputSwitchEdit, false, false, func(value string) { e.c.InputSwitch = value }),
 		el.Text("Saved for this computer. Tap 中/英 in the keyboard to switch.").TextSize(12).TextColor(colMuted).LineHeight(1.4),
 	)
 }
@@ -415,10 +416,10 @@ func (p *prompt) Render(cx *el.Context) el.Element {
 		el.Text(who).TextSize(13).Mono().TextColor(colMuted),
 		el.Div().Gap(8).Child(
 			el.Text(passwordLabel).TextSize(13).Medium().TextColor(colMuted),
-			el.Input().ID("pw").Name(passwordLabel).Placeholder(passwordHint).Password().Mono().TextSize(16).
+			p.a.localField(cx, "pw", &p.password, el.Input().Password().Mono().TextSize(16).
 				H(el.Dp(44)).Px(14).Rounded(10).Bg(colGround).Border(1, colLine).
 				FocusStyle(func(style *el.Style) { style.BorderColor(colLine) }).
-				Bind(&p.password).OnSubmit(func(password string) { p.password = password; go1() }),
+				OnSubmit(func(password string) { p.password = password; go1() }), nativefield.Style{Label: passwordLabel, Hint: passwordHint, Password: true, Mono: true, Size: 16, Padding: 14}, go1),
 		),
 	)
 	if p.remember != nil {

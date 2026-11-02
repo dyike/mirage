@@ -333,3 +333,48 @@ func TestTerminalCancellationDuringHandshake(t *testing.T) {
 		t.Fatal("cancellation leaked socket")
 	}
 }
+
+func TestTerminalSoftwareAndHardwareReturnMatch(t *testing.T) {
+	f := newSSHFixture(t, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	term, err := DialTerminal(ctx, connection.Profile{Host: f.address, User: "tester", SSHHostKey: f.fingerprint}, "secret", TerminalOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	for _, input := range []string{"ios\n", "ime\r", "combined\r\n", "中文\nnext\n"} {
+		if !term.Text(input, false) {
+			t.Fatal("text rejected")
+		}
+	}
+	if !term.Key(uv.KeyPressEvent{Code: uv.KeyEnter}) || !term.Text("!", false) {
+		t.Fatal("key rejected")
+	}
+	got := ""
+	eventually(t, func() bool {
+		select {
+		case s := <-f.input:
+			got += s
+		default:
+		}
+		return strings.Contains(got, "!")
+	})
+	if want := "ios\rime\rcombined\r中文\rnext\r\r!"; got != want {
+		t.Fatalf("return bytes: got %q want %q", got, want)
+	}
+	term.Write([]byte("\x1b[?2004h"))
+	term.Text("paste\nsecond", true)
+	got = ""
+	eventually(t, func() bool {
+		select {
+		case s := <-f.input:
+			got += s
+		default:
+		}
+		return strings.Contains(got, "\x1b[201~")
+	})
+	if got != "\x1b[200~paste\nsecond\x1b[201~" {
+		t.Fatalf("paste changed: %q", got)
+	}
+}

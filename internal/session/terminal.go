@@ -168,10 +168,32 @@ func (t *Terminal) Text(text string, paste bool) bool {
 		if paste {
 			t.Emulator.Paste(text)
 		} else {
-			t.Emulator.SendText(text)
+			sendTerminalText(t.Emulator, text)
 		}
 	})
 }
+
+// Software keyboards may commit a newline as text instead of a key event.
+// Use the emulator's Enter encoding on every platform; paste is kept separate.
+func sendTerminalText(em *vt.Emulator, text string) {
+	for len(text) > 0 {
+		i := strings.IndexAny(text, "\r\n")
+		if i < 0 {
+			em.SendText(text)
+			return
+		}
+		if i > 0 {
+			em.SendText(text[:i])
+		}
+		n := 1
+		if text[i] == '\r' && i+1 < len(text) && text[i+1] == '\n' {
+			n = 2
+		}
+		em.SendKey(uv.KeyPressEvent{Code: uv.KeyEnter})
+		text = text[i+n:]
+	}
+}
+
 func (t *Terminal) Resize(w, h int) bool {
 	return t.enqueue(func() {
 		t.Mu.Lock()

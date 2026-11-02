@@ -72,13 +72,20 @@ def check_elf(data):
         raise RuntimeError("Native library has no LOAD segments")
 
 
+SESSION_PERMISSIONS = {
+    "android.permission.FOREGROUND_SERVICE",
+    "android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE",
+    "android.permission.CHANGE_NETWORK_STATE",
+    "android.permission.WAKE_LOCK",
+}
+
+
 def configure_manifest(manifest, version):
     ET.register_namespace("android", ANDROID[1:-1])
     tree = ET.parse(manifest)
     tree.getroot().set(ANDROID + "versionName", version)
     application = tree.getroot().find("application")
-    for name in ("FOREGROUND_SERVICE", "FOREGROUND_SERVICE_CONNECTED_DEVICE", "CHANGE_NETWORK_STATE", "WAKE_LOCK"):
-        permission = "android.permission." + name
+    for permission in sorted(SESSION_PERMISSIONS):
         if not any(p.get(ANDROID + "name") == permission for p in tree.getroot().findall("uses-permission")):
             ET.SubElement(tree.getroot(), "uses-permission", {ANDROID + "name": permission})
     service_name = "com.dyike.mirage.SessionService"
@@ -215,7 +222,7 @@ def main():
             run([aapt, "link", "--proto-format", "--manifest", manifest, "-I",
                  sdk / f"platforms/android-{target}/android.jar", "-o", linked, work / "resources.zip"])
             permissions = sorted(p.get(ANDROID + "name") for p in tree.getroot().findall("uses-permission"))
-            allowed = {"android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE", "android.permission.VIBRATE"}
+            allowed = SESSION_PERMISSIONS | {"android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE", "android.permission.VIBRATE"}
             if set(permissions) - allowed:
                 raise RuntimeError(f"Review unexpected permissions before release: {permissions}")
             module_zip = tmp / "base.zip"

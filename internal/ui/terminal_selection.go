@@ -43,23 +43,7 @@ func (t *terminalView) handleTerminalPointer(gtx core.C, e pointer.Event, cw, ch
 		t.caretEpoch = gtx.Now
 	}
 	if e.Source == pointer.Touch {
-		switch e.Kind {
-		case pointer.Press:
-			t.touchScrolling, t.touchScrollY = true, e.Position.Y
-			t.scrollRemainder = 0
-			gtx.Execute(pointer.GrabCmd{Tag: t, ID: e.PointerID})
-		case pointer.Drag:
-			if t.touchScrolling {
-				delta := t.touchScrollY - e.Position.Y
-				t.touchScrollY = e.Position.Y
-				wheel := e
-				wheel.Source, wheel.Kind = pointer.Mouse, pointer.Scroll
-				wheel.Scroll.Y = delta
-				t.handleTerminalPointer(gtx, wheel, cw, ch)
-			}
-		case pointer.Release, pointer.Cancel:
-			t.touchScrolling = false
-		}
+		t.handleTerminalTouch(gtx, e, cw, ch)
 		return
 	}
 	if t.session.sshEnded == "" && t.frame.Mouse && !e.Modifiers.Contain(key.ModShift) && !t.selecting {

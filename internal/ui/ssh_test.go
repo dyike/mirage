@@ -10,8 +10,10 @@ import (
 
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/vt"
+	"github.com/dyike/keel/gio/f32"
 	"github.com/dyike/keel/gio/io/input"
 	"github.com/dyike/keel/gio/io/key"
+	"github.com/dyike/keel/gio/io/pointer"
 	"github.com/dyike/keel/gio/io/semantic"
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/mirage/internal/connection"
@@ -122,7 +124,7 @@ func TestSSHCompactDisconnectRemainsVisible(t *testing.T) {
 			t.Fatalf("Disconnect clipped at %v: %v", size, bounds)
 		}
 		var baseline int
-		for i, label := range []string{"Escape", "Tab", "Control", "Left arrow", "Down arrow", "Up arrow", "Right arrow", "More keys"} {
+		for i, label := range []string{"Escape", "Tab", "Control", "Numbers", "Symbols", "More keys"} {
 			keyBounds := h.control(t, label, semantic.Button)
 			if !keyBounds.In(image.Rectangle{Max: size}) {
 				t.Fatalf("%s clipped at %v: %v", label, size, keyBounds)
@@ -131,6 +133,14 @@ func TestSSHCompactDisconnectRemainsVisible(t *testing.T) {
 				baseline = keyBounds.Min.Y
 			} else if keyBounds.Min.Y != baseline {
 				t.Fatalf("%s is not in common key row", label)
+			}
+		}
+		h.router.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: f32.Pt(20, float32(baseline+10)), Scroll: f32.Pt(1000, 0)})
+		h.frame()
+		for _, label := range []string{"Up arrow", "Right arrow"} {
+			b := h.control(t, label, semantic.Button)
+			if !b.In(image.Rectangle{Max: size}) || b.Min.Y != baseline {
+				t.Fatalf("%s inaccessible after horizontal scroll: %v", label, b)
 			}
 		}
 		var check func(input.SemanticNode)

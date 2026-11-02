@@ -9,6 +9,7 @@ import (
 	"unicode"
 
 	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/dyike/keel/gio/f32"
 	"github.com/dyike/keel/gio/font"
 	"github.com/dyike/keel/gio/io/clipboard"
 	"github.com/dyike/keel/gio/io/event"
@@ -50,6 +51,12 @@ type terminalView struct {
 	rowPaints                         []terminalRowPaint
 	focused                           bool
 	touchScrollY                      float32
+	touchOrigin                       f32.Point
+	selectionMenu                     f32.Point
+	touchDeadline                     time.Time
+	touchPending                      bool
+	touchHandle                       int
+	touchID                           pointer.ID
 	touchScrolling                    bool
 	scrollRemainder                   float32
 	anchor, caret                     int
@@ -287,7 +294,22 @@ func (t *terminalView) Layout(gtx core.C) core.D {
 		t.selected = false
 		t.selecting = false
 	}
+	t.updateTouchSelection(gtx, cw, ch)
 	t.paintTerminalRows(gtx, cw, ch)
+	t.paintSelectionHandles(gtx, cw, ch)
+	if t.selected {
+		lo, hi := min(t.anchor, t.caret), max(t.anchor, t.caret)
+		scale := gtx.Metric.PxPerDp
+		if scale <= 0 {
+			scale = 1
+		}
+		x := float32((lo%cols)*cw)/scale - 100
+		y := float32((lo/cols)*ch)/scale - 48
+		if y < 0 {
+			y = float32((hi/cols+1)*ch)/scale + 12
+		}
+		t.selectionMenu = f32.Pt(max(0, min(x, float32(size.X)/scale-208)), max(0, min(y, float32(size.Y)/scale-40)))
+	}
 	if t.scroll == 0 && t.frame.CursorVisible && !t.ime.composing {
 		p := t.frame.Cursor
 		if t.caretEpoch.IsZero() || p != t.caretPosition {
@@ -311,6 +333,9 @@ func (t *terminalView) Layout(gtx core.C) core.D {
 			}
 			value := terminalSelectionText(t.frame.Cells, cols, lo, hi)
 			gtx.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(strings.NewReader(value))})
+		}
+		if t.copySelected {
+			t.selected, t.selecting = false, false
 		}
 		t.copyScreen, t.copySelected = false, false
 	}

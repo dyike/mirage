@@ -60,21 +60,47 @@ func TestSSHSoftwareKeyboardExtensions(t *testing.T) {
 	if !term.keyboard || !h.router.Source().Focused(term) {
 		t.Fatal("auxiliary keys lost keyboard focus")
 	}
-	h.click(t, "More keys", semantic.Button)
+	dockRows := term.rows
+	h.click(t, "Numbers", semantic.Button)
+	seven := h.control(t, "7", semantic.Button)
+	escape := h.control(t, "Escape", semantic.Button)
+	if seven.Max.Y > escape.Min.Y || term.rows >= dockRows {
+		t.Fatal("numbers did not expand above common keys")
+	}
+	h.click(t, "Numbers", semantic.Button)
+	if term.rows != dockRows {
+		t.Fatal("closing numbers did not restore terminal height")
+	}
 	h.click(t, "Numbers", semantic.Button)
 	h.click(t, "7", semantic.Button)
 	if got := model.keys[len(model.keys)-1]; got.Code != '7' || got.Text != "7" {
 		t.Fatalf("number key: %+v", got)
 	}
+	h.click(t, "More keys", semantic.Button)
 	h.click(t, "Function keys", semantic.Button)
+	if h.control(t, "F1", semantic.Button).Max.Y > h.control(t, "Escape", semantic.Button).Min.Y {
+		t.Fatal("function keys replaced common keys")
+	}
 	h.click(t, "F1", semantic.Button)
 	h.click(t, "F12", semantic.Button)
 	if got := model.keys[len(model.keys)-2:]; got[0].Code != uv.KeyF1 || got[1].Code != uv.KeyF12 {
 		t.Fatalf("function keys: %+v", got)
 	}
 	h.click(t, "Symbols", semantic.Button)
-	if s.showFn || !s.showSymbols || !s.showNumbers {
+	if term.rows >= dockRows {
+		t.Fatal("symbols did not reserve an upper row")
+	}
+	for _, label := range []string{"/", "{"} {
+		if h.control(t, label, semantic.Button).Max.Y > h.control(t, "Escape", semantic.Button).Min.Y {
+			t.Fatal("symbols replaced common keys")
+		}
+	}
+	if s.showFn || !s.showSymbols || s.showNumbers {
 		t.Fatal("extension row toggles incorrect")
+	}
+	h.click(t, "/", semantic.Button)
+	if got := model.keys[len(model.keys)-1]; got.Code != '/' || got.Text != "/" {
+		t.Fatalf("slash key: %+v", got)
 	}
 	h.click(t, "{", semantic.Button)
 	if got := model.keys[len(model.keys)-1]; got.Code != '{' || got.Text != "{" {

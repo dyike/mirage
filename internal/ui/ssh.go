@@ -77,7 +77,11 @@ func (s *sessionView) sshSession(cx *el.Context) el.Element {
 	button := func(id, label, ic string, fn func()) el.Element {
 		return sessionAction(cx, id, label, ic, false, 40, 14, 18, fn)
 	}
-	root := el.Div().Grow().Bg(s.terminalView.palette().background).Child(el.Div().Grow().P(8).Child(el.Widget(s.terminalView).Grow()))
+	terminal := el.Div().Grow().P(8).Child(el.Widget(s.terminalView).Grow())
+	if s.terminalView.selected {
+		terminal.Child(s.sshSelectionBar(cx))
+	}
+	root := el.Div().Grow().Bg(s.terminalView.palette().background).Child(terminal)
 	if s.sshEnded != "" {
 		root.Child(el.Div().Row().P(10).Gap(12).Bg(colChrome).TextColor(colOnChrome).Child(el.Text(s.sshEnded).TextSize(13).Grow(), button("ssh-reconnect", "Reconnect", "refresh", s.reconnectSSH)))
 	}

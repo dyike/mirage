@@ -19,6 +19,7 @@ var iosInputViews sync.Map // native UITextView -> *iosInputView; UIKit thread o
 
 type iosInputView struct {
 	owner, editor   objc.ID
+	language        string
 	resetting       bool
 	keyboardShown   bool
 	keyboardOpening bool
@@ -135,7 +136,8 @@ func (v *iosInputView) keyboardWindowReady() bool {
 // UIResponder's public textInputMode override selects the initial keyboard;
 // UIKit still lets the user switch languages while this responder is active.
 // Keep UIKeyboardTypeDefault so Chinese composition is never ASCII-restricted.
-func preferredEnglishInputMode() objc.ID {
+func preferredEnglishInputMode() objc.ID { return preferredInputMode("en") }
+func preferredInputMode(prefix string) objc.ID {
 	modes := objc.ID(objc.GetClass("UITextInputMode")).Send(iosInputSel("activeInputModes"))
 	for i, count := uintptr(0), uintptr(modes.Send(iosInputSel("count"))); i < count; i++ {
 		mode := modes.Send(iosInputSel("objectAtIndex:"), i)
@@ -144,7 +146,7 @@ func preferredEnglishInputMode() objc.ID {
 			continue
 		}
 		name := objc.Send[string](language, iosInputSel("UTF8String"))
-		if name == "en" || strings.HasPrefix(name, "en-") {
+		if name == prefix || strings.HasPrefix(name, prefix+"-") {
 			return mode
 		}
 	}
@@ -169,7 +171,11 @@ func init() {
 		}},
 		{Cmd: iosInputSel("textInputMode"), Fn: func(self objc.ID, cmd objc.SEL) objc.ID {
 			if remoteSoftwareKeyboard.active.Load() {
-				if mode := preferredEnglishInputMode(); mode != 0 {
+				language := "en"
+				if v := iosInputState(self); v != nil && v.language != "" {
+					language = v.language
+				}
+				if mode := preferredInputMode(language); mode != 0 {
 					return mode
 				}
 			}

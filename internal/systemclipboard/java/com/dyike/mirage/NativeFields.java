@@ -41,6 +41,10 @@ public final class NativeFields {
                 if (activity != ClipboardProvider.foregroundActivity)
                     return;
                 try {
+                    if ("input-method-picker".equals(new String(data, StandardCharsets.UTF_8))) {
+                        ((InputMethodManager) activity.getSystemService(Context.INPUT_METHOD_SERVICE)).showInputMethodPicker();
+                        return;
+                    }
                     FrameLayout content = activity.findViewById(android.R.id.content);
                     FrameLayout layer = (FrameLayout) content.getChildAt(0);
                     // Observe touches delivered to Gio without consuming them. Native

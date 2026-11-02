@@ -48,6 +48,14 @@ func init() {
 		mode := editor.Send(iosInputSel("textInputMode"))
 		check(mode == english, "remote keyboard did not prefer installed English input mode")
 	}
+	if chinese := preferredInputMode("zh"); chinese != 0 {
+		v.language = "zh"
+		check(editor.Send(iosInputSel("textInputMode")) == chinese, "explicit Chinese input source was ignored")
+		v.language = "en"
+		if english := preferredEnglishInputMode(); english != 0 {
+			check(editor.Send(iosInputSel("textInputMode")) == english, "switching back to English failed")
+		}
+	}
 	check(editor.Send(iosInputSel("keyboardType")) == 0, "keyboard type blocks switching to Chinese")
 	for range 5 {
 		check(v.preserveOnShow(true), "remote focus refresh reset composition")

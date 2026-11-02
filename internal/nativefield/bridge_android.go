@@ -66,3 +66,6 @@ func fieldEdit(token C.int, data unsafe.Pointer, length C.int, submit C.int) {
 
 //export platformFocus
 func platformFocus(token, active C.int) { focusChanged(int(token), active != 0) }
+
+// ShowInputMethodPicker uses the existing Java bridge, without adding JNI calls.
+func ShowInputMethodPicker() { present([]byte("input-method-picker")) }

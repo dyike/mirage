@@ -100,3 +100,16 @@ func TestStoreThumbnailAndRecentOrder(t *testing.T) {
 		t.Fatal("delete left a thumbnail behind")
 	}
 }
+
+func TestStoreRestoresSSHSessionIdentity(t *testing.T) {
+	dir := t.TempDir()
+	s := OpenAt(dir)
+	p, err := s.Put(connection.Profile{Proto: connection.ProtocolSSH, Host: "server", User: "tester", SSHKeepSession: true, SSHNewSession: true, SSHSession: "mirage-work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, ok := OpenAt(dir).Get(p.ID)
+	if !ok || !restored.SSHKeepSession || !restored.SSHNewSession || restored.SSHSession != p.SSHSession {
+		t.Fatal("persistent session lost on application restart")
+	}
+}

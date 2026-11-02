@@ -56,6 +56,9 @@ const TunnelDirect = "direct"
 // Profile is one saved remote computer. Passwords are not stored.
 type Profile struct {
 	ID                string `json:"id"`
+	SSHNewSession     bool   `json:"ssh_new_session,omitempty"`
+	SSHKeepSession    bool   `json:"ssh_keep_session,omitempty"`
+	SSHSession        string `json:"ssh_session,omitempty"`
 	SSHHostKey        string `json:"ssh_host_key,omitempty"`
 	SSHKeyFile        string `json:"ssh_key_file,omitempty"`
 	SSHAuth           string `json:"ssh_auth,omitempty"`

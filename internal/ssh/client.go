@@ -17,6 +17,7 @@ type Dialer interface {
 	DialContext(context.Context, string, string) (net.Conn, error)
 }
 type Config struct {
+	PersistentSession                                           string
 	User, Password                                              string
 	AuthMethod, KerberosPrincipal, KerberosConfig, KerberosHost string
 	PrivateKey                                                  []byte
@@ -48,6 +49,11 @@ func Address(host string) (string, error) {
 }
 
 func Dial(ctx context.Context, host string, cfg Config) (*Client, error) {
+	if cfg.PersistentSession != "" {
+		if err := ValidateSessionName(cfg.PersistentSession); err != nil {
+			return nil, err
+		}
+	}
 	addr, err := Address(host)
 	if err != nil {
 		return nil, err
@@ -136,6 +142,22 @@ func Dial(ctx context.Context, host string, cfg Config) (*Client, error) {
 		return nil, err
 	}
 	client := cryptossh.NewClient(cc, channels, requests)
+	if cfg.PersistentSession != "" {
+		check, e := client.NewSession()
+		if e != nil {
+			client.Close()
+			return nil, e
+		}
+		e = check.Run(tmuxCommand("command -v tmux >/dev/null 2>&1"))
+		check.Close()
+		if e != nil {
+			client.Close()
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			return nil, fmt.Errorf("Persistent session requires tmux on the SSH host. Install tmux or choose Standard SSH: %w", e)
+		}
+	}
 	shell, err := client.NewSession()
 	if err != nil {
 		client.Close()
@@ -148,7 +170,11 @@ func Dial(ctx context.Context, host string, cfg Config) (*Client, error) {
 	}
 	shell.Stdout, shell.Stderr = cfg.Output, cfg.Output
 	if err = shell.RequestPty("xterm-256color", max(1, cfg.Rows), max(1, cfg.Columns), cryptossh.TerminalModes{cryptossh.ECHO: 1, cryptossh.TTY_OP_ISPEED: 38400, cryptossh.TTY_OP_OSPEED: 38400}); err == nil {
-		err = shell.Shell()
+		if cfg.PersistentSession == "" {
+			err = shell.Shell()
+		} else {
+			err = shell.Start(persistentSessionCommand(cfg.PersistentSession))
+		}
 	}
 	if err != nil {
 		client.Close()

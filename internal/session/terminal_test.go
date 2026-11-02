@@ -378,3 +378,33 @@ func TestTerminalSoftwareAndHardwareReturnMatch(t *testing.T) {
 		t.Fatalf("paste changed: %q", got)
 	}
 }
+
+func TestTerminalPersistenceDoesNotFallBackToShell(t *testing.T) {
+	f := newSSHFixture(t, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	term, err := DialTerminal(ctx, connection.Profile{Host: f.address, User: "tester", SSHHostKey: f.fingerprint, SSHKeepSession: true, SSHSession: "work"}, "secret", TerminalOptions{})
+	if term != nil {
+		term.Close()
+		t.Fatal("opened a shell without persistence")
+	}
+	if err == nil || !strings.Contains(err.Error(), "requires tmux") {
+		t.Fatalf("missing actionable error: %v", err)
+	}
+}
+
+func TestTerminalReportsTitleAndDirectory(t *testing.T) {
+	f := newSSHFixture(t, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	term, err := DialTerminal(ctx, connection.Profile{Host: f.address, User: "tester", SSHHostKey: f.fingerprint}, "secret", TerminalOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	term.Write([]byte("\x1b]2;Editing Mirage\x07\x1b]7;file://host/home/me/mirage\x07"))
+	title, dir := term.Details()
+	if title != "Editing Mirage" || dir != "file://host/home/me/mirage" {
+		t.Fatalf("metadata: %q %q", title, dir)
+	}
+}

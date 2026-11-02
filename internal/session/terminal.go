@@ -19,15 +19,16 @@ import (
 
 // Terminal owns the emulator and serializes input without blocking UI frames.
 type Terminal struct {
-	Mu         sync.Mutex
-	Emulator   *vt.Emulator // protected by Mu, including snapshots
-	client     *sshclient.Client
-	commands   chan func()
-	done       chan struct{}
-	once       sync.Once
-	readerDone chan struct{}
-	changed    func()
-	mouseModes map[ansi.Mode]bool
+	title, directory string
+	Mu               sync.Mutex
+	Emulator         *vt.Emulator // protected by Mu, including snapshots
+	client           *sshclient.Client
+	commands         chan func()
+	done             chan struct{}
+	once             sync.Once
+	readerDone       chan struct{}
+	changed          func()
+	mouseModes       map[ansi.Mode]bool
 }
 
 type TerminalOptions struct {
@@ -37,9 +38,17 @@ type TerminalOptions struct {
 }
 
 func DialTerminal(ctx context.Context, p connection.Profile, password string, opts TerminalOptions) (*Terminal, error) {
+	persistentSession := ""
+	if p.SSHKeepSession {
+		persistentSession = p.SSHSession
+		if err := sshclient.ValidateSessionName(persistentSession); err != nil {
+			return nil, err
+		}
+	}
 	t := &Terminal{Emulator: vt.NewEmulator(80, 24), commands: make(chan func(), 128), done: make(chan struct{}), changed: opts.Changed}
 	t.mouseModes = make(map[ansi.Mode]bool)
 	t.Emulator.SetCallbacks(vt.Callbacks{
+		Title: func(v string) { t.title = v }, WorkingDirectory: func(v string) { t.directory = v },
 		EnableMode: func(mode ansi.Mode) {
 			if terminalMouseMode(mode) {
 				t.mouseModes[mode] = true
@@ -104,7 +113,7 @@ func DialTerminal(ctx context.Context, p connection.Profile, password string, op
 			}
 		}
 	}()
-	t.client, err = sshclient.Dial(ctx, p.Host, sshclient.Config{User: p.User, Password: password, AuthMethod: p.SSHAuthMethod(), KerberosPrincipal: p.KerberosPrincipal, KerberosConfig: p.KerberosConfig, KerberosHost: p.KerberosHost, PrivateKey: privateKey, HostKey: p.SSHHostKey, ConfirmHostKey: opts.ConfirmHostKey, Dialer: opts.Dialer, Output: t, Columns: 80, Rows: 24})
+	t.client, err = sshclient.Dial(ctx, p.Host, sshclient.Config{PersistentSession: persistentSession, User: p.User, Password: password, AuthMethod: p.SSHAuthMethod(), KerberosPrincipal: p.KerberosPrincipal, KerberosConfig: p.KerberosConfig, KerberosHost: p.KerberosHost, PrivateKey: privateKey, HostKey: p.SSHHostKey, ConfirmHostKey: opts.ConfirmHostKey, Dialer: opts.Dialer, Output: t, Columns: 80, Rows: 24})
 	if err != nil {
 		t.closeEmulator()
 		return nil, err
@@ -216,4 +225,17 @@ func (t *Terminal) closeEmulator() {
 	t.Mu.Lock()
 	t.Emulator.Close()
 	t.Mu.Unlock()
+}
+
+func (t *Terminal) PersistentSessions(ctx context.Context) ([]sshclient.SessionInfo, error) {
+	if t.client == nil {
+		return nil, fmt.Errorf("SSH connection is not ready")
+	}
+	return t.client.PersistentSessions(ctx)
+}
+
+func (t *Terminal) Details() (string, string) {
+	t.Mu.Lock()
+	defer t.Mu.Unlock()
+	return t.title, t.directory
 }

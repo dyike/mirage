@@ -11,7 +11,7 @@ import (
 	"image"
 )
 
-// Android mixes a Latin mono face with a CJK fallback. They must share one
+// Mobile terminals mix a Latin mono face with a CJK fallback. They must share one
 // baseline, not each align the top of its own font box with the cell top.
 func terminalGridMetrics(gtx core.C, size int, face font.Typeface) (cw, ch, baseline int) {
 	gtx.Constraints.Min = image.Point{}

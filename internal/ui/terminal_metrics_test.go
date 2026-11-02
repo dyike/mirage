@@ -56,13 +56,17 @@ func useAndroidTerminalShaper(t *testing.T) {
 	t.Cleanup(func() { theme.Material.Shaper = old })
 }
 
-func TestAndroidMixedTerminalMetrics(t *testing.T) {
+func TestAndroidMixedTerminalMetrics(t *testing.T) { testMixedTerminalMetrics(t, "android") }
+func TestIOSMixedTerminalMetrics(t *testing.T)     { testMixedTerminalMetrics(t, "ios") }
+
+func testMixedTerminalMetrics(t *testing.T, platform string) {
+	t.Helper()
 	useAndroidTerminalShaper(t)
 	for _, scale := range []float32{1, 1.5, 2, 3} {
 		for _, size := range []int{12, 16, 20, 28} {
 			h := &appHarness{size: image.Pt(1000, 800), metric: unit.Metric{PxPerDp: scale, PxPerSp: scale}}
 			h.root = core.Func(func(g core.C) core.D {
-				cw, ch, baseline := terminalGridMetrics(g, size, terminalTypeface("android"))
+				cw, ch, baseline := terminalGridMetrics(g, size, terminalTypeface(platform))
 				for _, weight := range []font.Weight{font.Normal, font.Bold} {
 					for _, style := range []font.Style{font.Regular, font.Italic} {
 						for _, sample := range []struct {
@@ -70,7 +74,7 @@ func TestAndroidMixedTerminalMetrics(t *testing.T) {
 							columns int
 						}{{"M", 1}, {"g", 1}, {"中", 2}, {"国", 2}, {"e\u0301", 1}} {
 							label := terminalLabel(sample.text, size)
-							label.Font = font.Font{Typeface: terminalTypeface("android"), Weight: weight, Style: style}
+							label.Font = font.Font{Typeface: terminalTypeface(platform), Weight: weight, Style: style}
 							local := g
 							local.Constraints.Min = image.Point{}
 							local.Constraints.Max = image.Pt(10000, 10000)

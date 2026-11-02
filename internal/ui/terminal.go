@@ -156,8 +156,8 @@ func (t *terminalView) Layout(gtx core.C) core.D {
 	recording.Stop()
 	cw, ch := max(1, dim.Size.X), max(gtx.Sp(unit.Sp(float32(t.fontSize())*1.4)), dim.Size.Y)
 	t.cellBaseline = 0
-	if runtime.GOOS == "android" {
-		cw, ch, t.cellBaseline = terminalGridMetrics(gtx, t.fontSize(), terminalTypeface("android"))
+	if runtime.GOOS == "android" || runtime.GOOS == "ios" {
+		cw, ch, t.cellBaseline = terminalGridMetrics(gtx, t.fontSize(), terminalTypeface(runtime.GOOS))
 	}
 	cols, rows := max(1, size.X/cw), max(1, size.Y/ch)
 	if cols != t.columns || rows != t.rows {

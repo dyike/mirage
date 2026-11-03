@@ -1,0 +1,61 @@
+--- a/ui/theme/fonts_android.go
++++ b/ui/theme/fonts_android.go
+@@ -1,8 +1,6 @@
+ package theme
+ 
+ import (
+-	"os"
+-
+ 	"github.com/dyike/keel/gio/font"
+ 	"github.com/dyike/keel/gio/font/opentype"
+ )
+@@ -15,11 +13,11 @@
+ 		"/system/fonts/NotoSansCJK-Regular.ttc",
+ 		"/system/fonts/NotoSansSC-Regular.otf",
+ 	} {
+-		data, err := os.ReadFile(path)
++		data, err := mapFile(path)
+ 		if err != nil {
+ 			continue
+ 		}
+-		faces, err := opentype.ParseCollection(data)
++		faces, err := opentype.ParseCollectionShared(data)
+ 		if err == nil {
+ 			return faces
+ 		}
+--- a/ui/theme/gofonts.go
++++ b/ui/theme/gofonts.go
+@@ -25,3 +25,10 @@
+ 	faces = append(faces, parsed...)
+ 	return faces[:len(faces):len(faces)]
+ })
++
++// DefaultFontFaces returns a copy of the default face list. The immutable font
++// tables are shared; callers can create independent shapers without reloading
++// platform collections. Do not modify the underlying Font returned by Face().
++func DefaultFontFaces() []font.FontFace {
++	return append([]font.FontFace(nil), fallbackFaces()...)
++}
+--- /dev/null
++++ b/ui/theme/defaultfaces_test.go
+@@ -0,0 +1,20 @@
++package theme
++
++import "testing"
++
++func TestDefaultFontFacesShareTablesAndOwnList(t *testing.T) {
++	a, b := DefaultFontFaces(), DefaultFontFaces()
++	if len(a) == 0 || len(a) != len(b) {
++		t.Fatal("missing default faces")
++	}
++	for i := range a {
++		if a[i].Face.Face().Font != b[i].Face.Face().Font {
++			t.Fatalf("face %d reloaded", i)
++		}
++	}
++	original := b[0].Font
++	a[0].Font.Typeface = "changed"
++	if b[0].Font != original || DefaultFontFaces()[0].Font != original {
++		t.Fatal("shared mutable face list")
++	}
++}

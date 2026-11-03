@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/dyike/keel/gio/font"
-	"github.com/dyike/keel/gio/font/opentype"
 	"github.com/dyike/keel/ui/theme"
 )
 
@@ -41,11 +40,7 @@ func init() {
 			continue
 		}
 		seen[path] = true
-		data, err := os.ReadFile(path)
-		if err != nil {
-			continue
-		}
-		parsed, err := opentype.ParseCollection(data)
+		parsed, err := loadSystemFont(path)
 		if err != nil {
 			continue
 		}
@@ -58,15 +53,9 @@ func init() {
 	if len(faces) == 0 {
 		log.Print("mirage: Android system monospace unavailable; using fallback")
 	}
-	// Include Keel's Android CJK families in the tab-aware collection.
-	for _, path := range []string{"/system/fonts/NotoSansCJK-Regular.ttc", "/system/fonts/NotoSansSC-Regular.otf"} {
-		if data, err := os.ReadFile(path); err == nil {
-			if cjk, err := opentype.ParseCollectionShared(data); err == nil {
-				faces = append(faces, cjk...)
-				break
-			}
-		}
-	}
+	// Reuse Keel's CJK and Go font tables instead of parsing the entire TTC
+	// a second time for terminal tab handling.
 	faces = append(faces, androidTerminalFallbackFaces("/system/fonts")...)
-	theme.Material.Shaper = mobileShaper(faces)
+	faces = append(faces, theme.DefaultFontFaces()...)
+	theme.Material.Shaper = tabAwareShaper(faces)
 }

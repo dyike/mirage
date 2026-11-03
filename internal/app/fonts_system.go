@@ -1,12 +1,10 @@
 package app
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/dyike/keel/gio/font"
-	"github.com/dyike/keel/gio/font/opentype"
 )
 
 // Android's font discovery is unavailable to the Go shaper. Register system
@@ -16,11 +14,7 @@ func androidTerminalFallbackFaces(directory string) []font.FontFace {
 	for _, pattern := range []string{"NotoSansSymbols*.ttf", "NotoColorEmoji*.ttf"} {
 		paths, _ := filepath.Glob(filepath.Join(directory, pattern))
 		for _, path := range paths {
-			data, err := os.ReadFile(path)
-			if err != nil {
-				continue
-			}
-			parsed, err := opentype.ParseCollection(data)
+			parsed, err := loadSystemFont(path)
 			if err != nil {
 				continue
 			}

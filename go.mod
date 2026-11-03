@@ -7,7 +7,8 @@ require (
 	github.com/charmbracelet/ultraviolet v0.0.0-20260303162955-0b88c25f3fff
 	github.com/charmbracelet/x/ansi v0.11.7
 	github.com/charmbracelet/x/vt v0.1.0
-	github.com/dyike/keel v0.4.0
+	github.com/creack/pty v1.1.24
+	github.com/dyike/keel v0.4.1
 	github.com/ebitengine/oto/v3 v3.5.1
 	github.com/ebitengine/purego v0.11.1
 	github.com/jcmturner/gokrb5/v8 v8.4.4

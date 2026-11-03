@@ -88,3 +88,24 @@ func TestMobileTabIsBlank(t *testing.T) {
 		}
 	}
 }
+
+func TestTabShaperDoesNotMutateSharedFont(t *testing.T) {
+	data, err := os.ReadFile("fonts/NotoSansCJKsc-Regular.otf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	faces, err := opentype.ParseCollectionShared(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := faces[0].Face.Face().Font
+	glyph, found := original.Cmap.Lookup('\t')
+	_ = tabAwareShaper(faces)
+	if after, ok := original.Cmap.Lookup('\t'); after != glyph || ok != found {
+		t.Fatal("tab-aware shaper mutated shared font")
+	}
+	a, b := (fieldFace{faces[0].Face}).Face(), (fieldFace{faces[0].Face}).Face()
+	if a == b || a.Font == b.Font || a.Font == original {
+		t.Fatal("shapers share mutable font state")
+	}
+}

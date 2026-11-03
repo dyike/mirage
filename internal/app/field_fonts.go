@@ -35,14 +35,29 @@ func mobileShaper(faces []font.FontFace) *text.Shaper {
 		}
 		faces = append(faces, added...)
 	}
-	for _, f := range faces {
-		face := f.Face.Face()
-		for _, blank := range []rune{'\u2003', '\u3000', ' '} {
-			if gid, ok := face.NominalGlyph(blank); ok {
-				face.Font.Cmap = fieldCmap{face.Font.Cmap, gid}
-				break
-			}
+	return tabAwareShaper(faces)
+}
+
+type fieldFace struct{ source font.Face }
+
+func (f fieldFace) Face() *gotext.Face {
+	face := f.source.Face()
+	// Share immutable glyph tables, but keep our tab mapping local to this
+	// shaper. Default theme faces may be used by independent windows.
+	copyFont := *face.Font
+	for _, blank := range []rune{'\u2003', '\u3000', ' '} {
+		if gid, ok := face.NominalGlyph(blank); ok {
+			copyFont.Cmap = fieldCmap{face.Font.Cmap, gid}
+			break
 		}
 	}
-	return text.NewShaper(text.WithCollection(faces))
+	return gotext.NewFace(&copyFont)
+}
+
+func tabAwareShaper(faces []font.FontFace) *text.Shaper {
+	wrapped := append([]font.FontFace(nil), faces...)
+	for i := range wrapped {
+		wrapped[i].Face = fieldFace{wrapped[i].Face}
+	}
+	return text.NewShaper(text.WithCollection(wrapped))
 }

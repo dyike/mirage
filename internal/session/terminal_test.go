@@ -388,7 +388,7 @@ func TestTerminalPersistenceDoesNotFallBackToShell(t *testing.T) {
 		term.Close()
 		t.Fatal("opened a shell without persistence")
 	}
-	if err == nil || !strings.Contains(err.Error(), "requires tmux") {
+	if err == nil || !strings.Contains(err.Error(), "Mac/Linux") {
 		t.Fatalf("missing actionable error: %v", err)
 	}
 }

@@ -8,3 +8,5 @@ __pycache__/
 internal/systemclipboard/clipboard_android.jar
 internal/mobilebackground/background_android.jar
 internal/terminalemoji/emoji_android.jar
+internal/ssh/agentassets/*.gz
+internal/ssh/agentassets/*.stamp

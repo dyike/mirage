@@ -83,7 +83,7 @@ func (e *editor) Render(cx *el.Context) el.Element {
 	if e.c.Proto == connection.ProtocolSSH {
 		login = append(login, e.sshAuthentication(), e.sshSessionMode())
 		if e.c.SSHKeepSession {
-			login = append(login, field("Session name", "Same name reconnects to the same terminal", &e.c.SSHSession, false), el.Text("Requires tmux on the SSH host. Disconnecting keeps programs running; exit inside the terminal ends the shell. Use different names for independent sessions.").TextSize(12).TextColor(colMuted).Px(16).Pb(12))
+			login = append(login, field("Session name", "Same name reconnects to the same terminal", &e.c.SSHSession, false), el.Text("Installs a small Mirage helper in ~/.mirage on Mac/Linux; no tmux or root required. Disconnecting keeps programs running for up to 24 hours. End the remote session to stop its programs.").TextSize(12).TextColor(colMuted).Px(16).Pb(12))
 		}
 		switch e.c.SSHAuthMethod() {
 		case connection.SSHAuthPrivateKey:

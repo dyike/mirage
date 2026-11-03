@@ -18,6 +18,8 @@ type sshSessionBrowser struct {
 	loading    bool
 	err        string
 	generation uint64
+	pendingEnd string
+	ending     bool
 }
 
 func (a *App) loadSSHSessionDetails() {
@@ -119,6 +121,19 @@ func (a *App) sshSessionCards(cx *el.Context, c connection.Profile, names []stri
 		}
 		card.Child(el.Div().Row().Items(el.Center).Gap(8).Child(el.Text(meta).TextSize(10).TextColor(colMuted).MaxLines(1).Grow(), el.Text("Resume ›").TextSize(12).TextColor(colAccent)))
 		section.Child(card)
+		if known {
+			section.Child(control().Name("End remote session: " + name).P(8).OnClick(func() { a.sshSessionBrowser.pendingEnd = name }).Child(el.Text("End remote session…").TextSize(12).TextColor(colMuted)))
+		}
+		if a.sshSessionBrowser.pendingEnd == name {
+			section.Child(el.Div().Name("End remote session confirmation").P(12).Gap(8).Rounded(10).Bg(colGround).Child(
+				el.Text("End this remote session?").TextSize(14).Bold(),
+				el.Text("This stops the shell and programs running in it. Disconnect or close the tab instead to keep them running.").TextSize(12).TextColor(colMuted),
+				el.Div().Row().Gap(12).Disabled(a.sshSessionBrowser.ending).Child(
+					control().Name("Cancel end remote session").P(10).OnClick(func() { a.sshSessionBrowser.pendingEnd = "" }).Child(el.Text("Cancel")),
+					control().Name("Confirm end remote session").P(10).Rounded(8).Bg(colAccent).TextColor(colSurface).OnClick(func() { a.endRemoteSSHSession(c, name) }).Child(el.Text("End session")),
+				),
+			))
+		}
 	}
 	if len(names) == 0 {
 		section.Child(el.Div().P(16).Rounded(12).Bg(colGround).Gap(6).Child(el.Text("No sessions yet").TextSize(14).Medium(), el.Text("Create a persistent terminal to return to your work later.").TextSize(12).TextColor(colMuted)))
@@ -177,4 +192,45 @@ func compactTerminalDirectory(dir string) string {
 		return "…/" + strings.Join(parts[len(parts)-2:], "/")
 	}
 	return dir
+}
+
+func (a *App) endRemoteSSHSession(c connection.Profile, name string) {
+	if a.sshSessionBrowser.ending {
+		return
+	}
+	for _, tab := range a.sshTabList() {
+		if tab.conn.Host != c.Host || tab.conn.User != c.User || tab.conn.Tunnel != c.Tunnel || tab.terminal == nil || tab.sshEnded != "" {
+			continue
+		}
+		a.sshSessionBrowser.ending = true
+		terminal := tab.terminal
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			defer cancel()
+			err := terminal.EndPersistentSession(ctx, name)
+			core.Update(func() {
+				a.sshSessionBrowser.ending = false
+				if err != nil {
+					a.sshSessionBrowser.err = err.Error()
+					return
+				}
+				a.sshSessionBrowser.pendingEnd = ""
+				for _, s := range a.sshTabList() {
+					if s.conn.Host == c.Host && s.conn.User == c.User && s.conn.Tunnel == c.Tunnel && s.conn.SSHSession == name && s.conn.SSHKeepSession {
+						s.sshEnded = "Remote session ended."
+					}
+				}
+				if saved, ok := a.store.Get(c.ID); ok && saved.Host == c.Host && saved.User == c.User && saved.SSHSession == name {
+					saved.SSHSession = ""
+					_, _ = a.store.Put(saved)
+				}
+				if host := a.sshNewTabHost; host != nil && host.Host == c.Host && host.User == c.User && host.Tunnel == c.Tunnel && host.SSHSession == name {
+					host.SSHSession = ""
+				}
+				a.loadSSHSessionDetails()
+			})
+		}()
+		return
+	}
+	a.sshSessionBrowser.err = "Connect to this host before ending a remote session."
 }

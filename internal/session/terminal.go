@@ -14,6 +14,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/vt"
 	"github.com/dyike/mirage/internal/connection"
+	"github.com/dyike/mirage/internal/sessionwire"
 	sshclient "github.com/dyike/mirage/internal/ssh"
 )
 
@@ -113,7 +114,7 @@ func DialTerminal(ctx context.Context, p connection.Profile, password string, op
 			}
 		}
 	}()
-	t.client, err = sshclient.Dial(ctx, p.Host, sshclient.Config{PersistentSession: persistentSession, User: p.User, Password: password, AuthMethod: p.SSHAuthMethod(), KerberosPrincipal: p.KerberosPrincipal, KerberosConfig: p.KerberosConfig, KerberosHost: p.KerberosHost, PrivateKey: privateKey, HostKey: p.SSHHostKey, ConfirmHostKey: opts.ConfirmHostKey, Dialer: opts.Dialer, Output: t, Columns: 80, Rows: 24})
+	t.client, err = sshclient.Dial(ctx, p.Host, sshclient.Config{PersistentSession: persistentSession, Snapshot: t.applySnapshot, User: p.User, Password: password, AuthMethod: p.SSHAuthMethod(), KerberosPrincipal: p.KerberosPrincipal, KerberosConfig: p.KerberosConfig, KerberosHost: p.KerberosHost, PrivateKey: privateKey, HostKey: p.SSHHostKey, ConfirmHostKey: opts.ConfirmHostKey, Dialer: opts.Dialer, Output: t, Columns: 80, Rows: 24})
 	if err != nil {
 		t.closeEmulator()
 		return nil, err
@@ -238,4 +239,24 @@ func (t *Terminal) Details() (string, string) {
 	t.Mu.Lock()
 	defer t.Mu.Unlock()
 	return t.title, t.directory
+}
+
+func (t *Terminal) applySnapshot(m sessionwire.Message) error {
+	t.Mu.Lock()
+	t.mouseModes = make(map[ansi.Mode]bool)
+	t.Emulator.Resize(m.Columns, m.Rows)
+	_, err := t.Emulator.Write(m.Data)
+	t.title, t.directory = m.Title, m.Directory
+	t.Mu.Unlock()
+	if t.changed != nil {
+		t.changed()
+	}
+	return err
+}
+
+func (t *Terminal) EndPersistentSession(ctx context.Context, name string) error {
+	if t.client == nil {
+		return fmt.Errorf("SSH connection is not ready")
+	}
+	return t.client.EndPersistentSession(ctx, name)
 }

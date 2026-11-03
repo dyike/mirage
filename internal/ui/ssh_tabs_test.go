@@ -286,6 +286,15 @@ func TestSSHSessionDetailsCards(t *testing.T) {
 		}
 		f.Close()
 	}
+	h.click(t, "End remote session: mirage-work", semantic.Button)
+	h.control(t, "End remote session confirmation", semantic.Unknown)
+	if a.sshSessionBrowser.ending {
+		t.Fatal("end action ran without confirmation")
+	}
+	h.click(t, "Cancel end remote session", semantic.Button)
+	if a.sshSessionBrowser.pendingEnd != "" {
+		t.Fatal("end confirmation did not cancel")
+	}
 	h.click(t, "Resume: mirage-work", semantic.Button)
 	if a.prompt == nil || a.prompt.c.SSHSession != "mirage-work" {
 		t.Fatal("card opened wrong session")

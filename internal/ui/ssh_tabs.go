@@ -215,14 +215,14 @@ func (a *App) sshNewTabModeDialog(cx *el.Context) el.Element {
 	}
 	content := el.Div().Gap(12).Child(el.Div().Grid(2).Gap(8).Child(
 		action("Ordinary SSH tab", "Temporary terminal", "A fresh SSH shell", func() { a.openChosenSSHTab(c, "plain", "") }),
-		action("New persistent tab", "＋ Persistent terminal", "Keep work after disconnecting", func() { a.openChosenSSHTab(c, "new", "") }),
+		action("New persistent tab", "＋ Persistent terminal", "Mac/Linux · no tmux required", func() { a.openChosenSSHTab(c, "new", "") }),
 	))
 	names := []string{}
 	if c.SSHSession != "" {
 		names = append(names, c.SSHSession)
 	}
 	for _, tab := range a.sshTabList() {
-		if tab.conn.Host == c.Host && tab.conn.User == c.User && tab.conn.Tunnel == c.Tunnel && tab.conn.SSHKeepSession && !slices.Contains(names, tab.conn.SSHSession) {
+		if tab.conn.Host == c.Host && tab.conn.User == c.User && tab.conn.Tunnel == c.Tunnel && tab.conn.SSHKeepSession && tab.sshEnded == "" && !slices.Contains(names, tab.conn.SSHSession) {
 			names = append(names, tab.conn.SSHSession)
 		}
 	}
@@ -231,7 +231,7 @@ func (a *App) sshNewTabModeDialog(cx *el.Context) el.Element {
 			names = append(names, info.Name)
 		}
 	}
-	content.Child(a.sshSessionCards(cx, c, names))
+	content.Child(el.Text("Persistent terminals install a small helper in ~/.mirage over SSH. Detached sessions expire after 24 hours. Existing tmux sessions are separate and unchanged.").TextSize(12).TextColor(colMuted), a.sshSessionCards(cx, c, names))
 
 	return el.Div().Name("New SSH tab mode dialog").W(el.Dp(min(480, w-32))).MaxH(el.Dp(h-32)).P(20).Gap(12).Rounded(14).Bg(colSurface).TextColor(colInk).Child(
 		el.Text("Open terminal").TextSize(20).Bold(), el.Text(c.Title()+" · "+c.User+" @ "+c.Host).TextSize(12).TextColor(colMuted),

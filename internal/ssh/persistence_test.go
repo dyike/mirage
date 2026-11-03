@@ -17,11 +17,3 @@ func TestPersistentSessionNameValidation(t *testing.T) {
 		}
 	}
 }
-
-func TestParseRemoteSessionInfo(t *testing.T) {
-	input := "work\tcodex\t/home/me/mirage\tFix SSH reconnect\t1\t1\t1\nwork\tzsh\t/home/me\thidden\t1\t0\t1\nother\tbash\t/tmp\thostname\t0\t1\t1\ninvalid\tline"
-	items := parseSessionInfo(input)
-	if len(items) != 2 || items[0].Title != "Fix SSH reconnect" || items[0].Directory != "/home/me/mirage" || items[1].Attached {
-		t.Fatalf("bad metadata: %+v", items)
-	}
-}

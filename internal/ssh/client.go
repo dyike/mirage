@@ -5,9 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/dyike/mirage/internal/sessionwire"
 	"io"
 	"net"
 	"strings"
+	"sync"
 	"time"
 
 	cryptossh "golang.org/x/crypto/ssh"
@@ -18,6 +20,7 @@ type Dialer interface {
 }
 type Config struct {
 	PersistentSession                                           string
+	Snapshot                                                    func(sessionwire.Message) error
 	User, Password                                              string
 	AuthMethod, KerberosPrincipal, KerberosConfig, KerberosHost string
 	PrivateKey                                                  []byte
@@ -29,9 +32,12 @@ type Config struct {
 }
 
 type Client struct {
-	client *cryptossh.Client
-	shell  *cryptossh.Session
-	Input  io.WriteCloser
+	client               *cryptossh.Client
+	agentMu              sync.Mutex
+	agentPath, agentName string
+	agentDone            chan error
+	shell                *cryptossh.Session
+	Input                io.WriteCloser
 }
 
 func Address(host string) (string, error) {
@@ -143,21 +149,15 @@ func Dial(ctx context.Context, host string, cfg Config) (*Client, error) {
 	}
 	client := cryptossh.NewClient(cc, channels, requests)
 	if cfg.PersistentSession != "" {
-		check, e := client.NewSession()
-		if e != nil {
+		persistent, err := openAgent(ctx, client, cfg)
+		if err != nil {
 			client.Close()
-			return nil, e
+			return nil, err
 		}
-		e = check.Run(tmuxCommand("command -v tmux >/dev/null 2>&1"))
-		check.Close()
-		if e != nil {
-			client.Close()
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			return nil, fmt.Errorf("Persistent session requires tmux on the SSH host. Install tmux or choose Standard SSH: %w", e)
-		}
+		success = true
+		return persistent, nil
 	}
+
 	shell, err := client.NewSession()
 	if err != nil {
 		client.Close()
@@ -170,11 +170,7 @@ func Dial(ctx context.Context, host string, cfg Config) (*Client, error) {
 	}
 	shell.Stdout, shell.Stderr = cfg.Output, cfg.Output
 	if err = shell.RequestPty("xterm-256color", max(1, cfg.Rows), max(1, cfg.Columns), cryptossh.TerminalModes{cryptossh.ECHO: 1, cryptossh.TTY_OP_ISPEED: 38400, cryptossh.TTY_OP_OSPEED: 38400}); err == nil {
-		if cfg.PersistentSession == "" {
-			err = shell.Shell()
-		} else {
-			err = shell.Start(persistentSessionCommand(cfg.PersistentSession))
-		}
+		err = shell.Shell()
 	}
 	if err != nil {
 		client.Close()
@@ -187,8 +183,16 @@ func Dial(ctx context.Context, host string, cfg Config) (*Client, error) {
 	success = true
 	return &Client{client: client, shell: shell, Input: input}, nil
 }
-func (c *Client) Wait() error  { return c.shell.Wait() }
-func (c *Client) Close() error { return c.client.Close() }
+func (c *Client) Wait() error {
+	if c.agentDone != nil {
+		return <-c.agentDone
+	}
+	return c.shell.Wait()
+}
+func (c *Client) Close() error { c.agentMu.Lock(); defer c.agentMu.Unlock(); return c.client.Close() }
 func (c *Client) Resize(columns, rows int) error {
+	if input, ok := c.Input.(*agentInput); ok {
+		return input.send(sessionwire.Message{Type: "resize", Columns: max(1, min(sessionwire.MaxColumns, columns)), Rows: max(1, min(sessionwire.MaxRows, rows))})
+	}
 	return c.shell.WindowChange(max(1, rows), max(1, columns))
 }

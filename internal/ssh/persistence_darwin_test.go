@@ -6,7 +6,9 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/json"
 	"fmt"
+	"github.com/dyike/mirage/internal/sessionwire"
 	"io"
 	"net"
 	"os"
@@ -37,21 +39,26 @@ func (b *lockedOutput) contains(s string) bool {
 	return strings.Contains(b.text.String(), s)
 }
 
-// Exercise real tmux processes through the production SSH transport, with an
-// isolated socket. Disconnecting the SSH client kills only the attached client.
+// Exercise the bundled helper through the production SSH upload and transport.
+// The fixture executes commands as this user in an isolated HOME; no tmux.
 func TestPersistentSSHReconnectPreservesShell(t *testing.T) {
-	tmux, err := exec.LookPath("tmux")
+	dir, err := os.MkdirTemp("/tmp", "mirage-ssh-agent-")
 	if err != nil {
-		t.Skip("tmux unavailable")
-	}
-	dir := t.TempDir()
-	socket := fmt.Sprintf("mirage-test-%d-%d", os.Getpid(), time.Now().UnixNano())
-	wrapper := "#!/bin/sh\nexec '" + tmux + "' -L '" + socket + "' -f /dev/null \"$@\"\n"
-	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(wrapper), 0700); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { exec.Command(tmux, "-L", socket, "kill-server").Run() })
-	env := append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "TERM=xterm-256color", "SHELL=/bin/sh")
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	env := append(os.Environ(), "HOME="+dir, "TERM=xterm-256color", "SHELL=/bin/sh")
+	t.Cleanup(func() {
+		helpers, _ := filepath.Glob(filepath.Join(dir, ".mirage/bin/session-*"))
+		for _, helper := range helpers {
+			for _, name := range []string{"first", "other"} {
+				cmd := exec.Command(helper, "kill", name)
+				cmd.Env = env
+				_ = cmd.Run()
+			}
+		}
+	})
+
 	_, key, _ := ed25519.GenerateKey(rand.Reader)
 	signer, _ := cryptossh.NewSignerFromKey(key)
 	cfg := &cryptossh.ServerConfig{NoClientAuth: true}
@@ -165,37 +172,56 @@ func TestPersistentSSHReconnectPreservesShell(t *testing.T) {
 		}
 		t.Fatal("timed out waiting for persistent shell")
 	}
-	panePID := func(name string) string {
-		b, err := exec.Command(tmux, "-L", socket, "list-panes", "-t", name, "-F", "#{pane_pid}").Output()
+	panePID := func(c *Client, name string) string {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		output, err := execCaptured(ctx, c.client, posix(c.agentPath+" list"), nil)
 		if err != nil {
 			return ""
 		}
-		return strings.TrimSpace(string(b))
+		var items []sessionwire.Message
+		if json.Unmarshal(output, &items) != nil {
+			return ""
+		}
+		for _, item := range items {
+			if item.Name == name {
+				return fmt.Sprint(item.PID)
+			}
+		}
+		return ""
 	}
 	first, out := dial("first")
-	wait(func() bool { return panePID("first") != "" })
+	wait(func() bool { return panePID(first, "first") != "" })
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	infos, err := first.PersistentSessions(ctx)
 	cancel()
 	if err != nil || len(infos) != 1 || infos[0].Name != "first" || infos[0].Command == "" || infos[0].Directory == "" || !infos[0].Attached {
 		t.Fatalf("live session metadata: %+v, %v", infos, err)
 	}
-	pid := panePID("first")
+	pid := panePID(first, "first")
 	io.WriteString(first.Input, "export MIRAGE_RESTORE_TOKEN=retained_value\rprintf 'ready:%s\\n' \"$MIRAGE_RESTORE_TOKEN\"\r")
 	wait(func() bool { return out.contains("ready:retained_value") })
 	first.Close()
 	second, out2 := dial("first")
 	io.WriteString(second.Input, "printf 'restored:%s\\n' \"$MIRAGE_RESTORE_TOKEN\"\r")
 	wait(func() bool { return out2.contains("restored:retained_value") })
-	if panePID("first") != pid {
+	if panePID(second, "first") != pid {
 		t.Fatal("reconnect created a new shell")
 	}
 	other, out3 := dial("other")
 	io.WriteString(other.Input, "printf 'isolated:%s:end\\n' \"$MIRAGE_RESTORE_TOKEN\"\r")
 	wait(func() bool { return out3.contains("isolated::end") })
-	if panePID("other") == pid {
+	if panePID(other, "other") == pid {
 		t.Fatal("named sessions share a shell")
 	}
+	ctx, cancel = context.WithTimeout(context.Background(), 3*time.Second)
+	if err := second.EndPersistentSession(ctx, "first"); err != nil {
+		t.Fatal(err)
+	}
+	if err := other.EndPersistentSession(ctx, "other"); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
 	second.Close()
 	other.Close()
 	ln.Close()

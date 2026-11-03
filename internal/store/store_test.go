@@ -14,7 +14,7 @@ import (
 func TestStorePersistsConnectionsAndPreferences(t *testing.T) {
 	directory := t.TempDir()
 	store := OpenAt(directory)
-	if got := store.Preferences(); got != (Preferences{View: "grid", Quality: connection.QualityAuto, Clipboard: true}) {
+	if got := store.Preferences(); !reflect.DeepEqual(got, Preferences{View: "grid", Quality: connection.QualityAuto, Clipboard: true}) {
 		t.Fatalf("unexpected defaults: %+v", got)
 	}
 	profile, err := store.Put(connection.Profile{Name: "Studio", Host: "studio.local:5900", User: "tester", Proto: connection.ProtocolMac, Quality: connection.QualityClear, VideoPreset: connection.VideoHigh, Clip: true, Favorite: true})
@@ -34,7 +34,7 @@ func TestStorePersistsConnectionsAndPreferences(t *testing.T) {
 	if !ok || saved.Name != profile.Name || saved.VideoPreset != profile.VideoPreset || saved.LastUsed.IsZero() {
 		t.Fatalf("connection did not survive reload: %+v", saved)
 	}
-	if reloaded.Directory() != directory || reloaded.Preferences() != preferences {
+	if reloaded.Directory() != directory || !reflect.DeepEqual(reloaded.Preferences(), preferences) {
 		t.Fatal("preferences or storage directory changed")
 	}
 	listed := reloaded.List()
@@ -70,7 +70,7 @@ func TestStoreFailedWritesKeepPreviousState(t *testing.T) {
 	if got, ok := store.Get(profile.ID); !ok || got != profile {
 		t.Fatal("failed write changed connection state")
 	}
-	if store.Preferences() != preferences {
+	if !reflect.DeepEqual(store.Preferences(), preferences) {
 		t.Fatal("failed write changed preferences")
 	}
 }
@@ -111,5 +111,56 @@ func TestStoreRestoresSSHSessionIdentity(t *testing.T) {
 	restored, ok := OpenAt(dir).Get(p.ID)
 	if !ok || !restored.SSHKeepSession || !restored.SSHNewSession || restored.SSHSession != p.SSHSession {
 		t.Fatal("persistent session lost on application restart")
+	}
+}
+
+func TestKeyboardLayoutPreferenceOwnershipAndReload(t *testing.T) {
+	dir := t.TempDir()
+	s := OpenAt(dir)
+	p := s.Preferences()
+	p.KeyboardCustom = true
+	p.KeyboardKeys = []string{"ctrl", "input-source", "left"}
+	if err := s.SetPreferences(p); err != nil {
+		t.Fatal(err)
+	}
+	p.KeyboardKeys[0] = "escape"
+	copy := s.Preferences()
+	copy.KeyboardKeys[1] = "tab"
+	want := []string{"ctrl", "input-source", "left"}
+	if !reflect.DeepEqual(s.Preferences().KeyboardKeys, want) {
+		t.Fatal("unsaved editing mutated store")
+	}
+	loaded := OpenAt(dir).Preferences()
+	if !loaded.KeyboardCustom || !reflect.DeepEqual(loaded.KeyboardKeys, want) {
+		t.Fatalf("layout not persisted: %+v", loaded)
+	}
+	p.KeyboardKeys = nil
+	if err := s.SetPreferences(p); err != nil {
+		t.Fatal(err)
+	}
+	if loaded = OpenAt(dir).Preferences(); !loaded.KeyboardCustom || len(loaded.KeyboardKeys) != 0 {
+		t.Fatal("empty custom layout reverted to defaults")
+	}
+}
+
+func TestKeyboardLayersOwnershipAndReload(t *testing.T) {
+	s := OpenAt(t.TempDir())
+	p := s.Preferences()
+	p.KeyboardLayers = map[string][]string{"extra": {"char-31", "numbers", "ctrl"}, "numbers": {}}
+	if err := s.SetPreferences(p); err != nil {
+		t.Fatal(err)
+	}
+	p.KeyboardLayers["extra"][0] = "escape"
+	delete(p.KeyboardLayers, "numbers")
+	draft := s.Preferences()
+	draft.KeyboardLayers["extra"][1] = "tab"
+	delete(draft.KeyboardLayers, "numbers")
+	for _, saved := range []Preferences{s.Preferences(), OpenAt(s.Directory()).Preferences()} {
+		if !reflect.DeepEqual(saved.KeyboardLayers["extra"], []string{"char-31", "numbers", "ctrl"}) {
+			t.Fatal("layer changes leaked or failed to persist")
+		}
+		if empty, ok := saved.KeyboardLayers["numbers"]; !ok || len(empty) != 0 {
+			t.Fatal("explicit empty layer lost")
+		}
 	}
 }

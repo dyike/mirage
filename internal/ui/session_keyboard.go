@@ -12,7 +12,9 @@ const (
 	moreKeyboardSymbols   = "()[]{}<>\"'`!@#$%^&*?"
 )
 
-func (s *sessionView) keyBarVisible() bool { return s.screen.keyBarPinned || s.screen.keyboard }
+func (s *sessionView) keyBarVisible() bool {
+	return !s.keyboardCollapsed && (s.screen.keyBarPinned || s.screen.keyboard)
+}
 
 func (s *sessionView) setKeyBarPinned(pinned bool) {
 	prefs := s.a.store.Preferences()
@@ -27,10 +29,14 @@ func (s *sessionView) setKeyBarPinned(pinned bool) {
 // Keep screen panning, information cards and draggable chrome in agreement
 // with the actual dock, including either optional row.
 func (s *sessionView) keyBarHeight() float32 {
-	if s.showNumbers || s.showSymbols || s.showFn || s.showMore {
-		return 2 * keyRowHeight
+	rows := 1
+	if s.showExtra {
+		rows++
 	}
-	return keyRowHeight
+	if s.showNumbers || s.showSymbols || s.showFn || s.showMore {
+		rows++
+	}
+	return float32(rows) * keyRowHeight
 }
 
 // Leave room for the remote desktop after the native IME resizes the window.
@@ -57,3 +63,27 @@ func keyboardExtensionButton(cx *el.Context, id, label, caption, ic string, sele
 }
 
 func (s *sessionView) keyBar(cx *el.Context) el.Element { return s.keyboardDock(cx) }
+
+// The resting mobile row floats over the canvas. Editing and expanded pages
+// reserve space so the current input remains above the controls.
+func (s *sessionView) restingKeyboardRow() bool {
+	if s.a.desktop || s.showExtra || s.showNumbers || s.showSymbols || s.showFn || s.showMore {
+		return false
+	}
+	if s.terminalView != nil {
+		return !s.terminalView.keyboard
+	}
+	return !s.screen.keyboard
+}
+
+func (s *sessionView) collapseKeyboardDock() {
+	s.keyboardCollapsed = true
+	s.showExtra, s.showNumbers, s.showSymbols, s.showFn, s.showMore = false, false, false, false, false
+	if t := s.terminalView; t != nil {
+		t.ctrl, t.auxiliaryMods = false, 0
+		t.hideKeyboard = true
+	} else {
+		s.screen.releaseLatched()
+		s.screen.setKeyboard(false)
+	}
+}

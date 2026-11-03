@@ -68,6 +68,7 @@ func TestSSHSoftwareKeyboardExtensions(t *testing.T) {
 		t.Fatal("numbers did not expand above common keys")
 	}
 	h.click(t, "Numbers", semantic.Button)
+	h.click(t, "Keyboard extensions toggle", semantic.Button)
 	if term.rows != dockRows {
 		t.Fatal("closing numbers did not restore terminal height")
 	}

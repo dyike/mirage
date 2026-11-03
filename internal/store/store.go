@@ -30,14 +30,18 @@ type Store struct {
 }
 
 type Preferences struct {
-	TerminalFontSize int    `json:"terminal_font_size,omitempty"`
-	TerminalTheme    string `json:"terminal_theme,omitempty"`
-	View             string `json:"view"`
-	Quality          string `json:"quality"`
-	VideoPreset      string `json:"video_preset,omitempty"`
-	Clipboard        bool   `json:"clipboard"`
-	SidebarCollapsed bool   `json:"sidebar_collapsed,omitempty"`
-	KeyBarPinned     bool   `json:"key_bar_pinned,omitempty"`
+	KeyboardLayers        map[string][]string `json:"keyboard_layers,omitempty"`
+	KeyboardLayoutVersion int                 `json:"keyboard_layout_version,omitempty"`
+	KeyboardCustom        bool                `json:"keyboard_custom,omitempty"`
+	KeyboardKeys          []string            `json:"keyboard_keys,omitempty"`
+	TerminalFontSize      int                 `json:"terminal_font_size,omitempty"`
+	TerminalTheme         string              `json:"terminal_theme,omitempty"`
+	View                  string              `json:"view"`
+	Quality               string              `json:"quality"`
+	VideoPreset           string              `json:"video_preset,omitempty"`
+	Clipboard             bool                `json:"clipboard"`
+	SidebarCollapsed      bool                `json:"sidebar_collapsed,omitempty"`
+	KeyBarPinned          bool                `json:"key_bar_pinned,omitempty"`
 	// DefaultTunnel is the WireGuard configuration connections use unless
 	// they choose otherwise; empty for none.
 	DefaultTunnel string `json:"default_tunnel,omitempty"`
@@ -70,7 +74,10 @@ func (s *Store) Directory() string { return s.dir }
 func (s *Store) Preferences() Preferences {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.prefs
+	prefs := s.prefs
+	prefs.KeyboardKeys = slices.Clone(prefs.KeyboardKeys)
+	prefs.KeyboardLayers = cloneKeyboardLayers(prefs.KeyboardLayers)
+	return prefs
 }
 
 func (s *Store) SetPreferences(prefs Preferences) error {
@@ -90,6 +97,8 @@ func (s *Store) SetPreferences(prefs Preferences) error {
 	if err := os.Rename(path+".tmp", path); err != nil {
 		return err
 	}
+	prefs.KeyboardKeys = slices.Clone(prefs.KeyboardKeys)
+	prefs.KeyboardLayers = cloneKeyboardLayers(prefs.KeyboardLayers)
 	s.prefs = prefs
 	return nil
 }
@@ -212,4 +221,15 @@ func (s *Store) SaveThumbnail(id string, src image.Image) {
 	s.mu.Lock()
 	s.thumb[id] = dst
 	s.mu.Unlock()
+}
+
+func cloneKeyboardLayers(layers map[string][]string) map[string][]string {
+	if layers == nil {
+		return nil
+	}
+	out := make(map[string][]string, len(layers))
+	for id, keys := range layers {
+		out[id] = slices.Clone(keys)
+	}
+	return out
 }

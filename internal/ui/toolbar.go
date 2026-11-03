@@ -105,7 +105,12 @@ func (s *sessionView) keyboardButton(cx *el.Context) el.Element {
 		CursorPointer().OnClick(func() {
 		s.panel = ""
 		s.introDismissed = true
-		s.screen.setKeyboard(true)
+		s.keyboardCollapsed = false
+		if t := s.terminalView; t != nil {
+			t.showKeyboard = true
+		} else {
+			s.screen.setKeyboard(true)
+		}
 	}).Child(el.Div().Name("Keyboard button face").Size(el.Dp(36)).Rounded(10).Center().
 		Bg(colChrome).Border(1, theme.RGB(0x2E3034)).Shadow(theme.ElevationSm).
 		Child(icon(cx, "keyboard", 20, colOnChrome)))

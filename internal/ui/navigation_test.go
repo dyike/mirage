@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"image"
+	"reflect"
 	"testing"
 	"time"
 
@@ -61,7 +62,7 @@ func TestEdgeBackNavigatesLocalPagesWithoutSaving(t *testing.T) {
 				t.Fatal("privacy swipe did not return to the existing settings page")
 			}
 			swipe()
-			if a.settings != nil || a.store.Preferences() != before {
+			if a.settings != nil || !reflect.DeepEqual(a.store.Preferences(), before) {
 				t.Fatal("settings swipe did not cancel unsaved preferences")
 			}
 			a.openEditor(connection.Profile{})

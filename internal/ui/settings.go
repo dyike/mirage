@@ -3,17 +3,24 @@ package ui
 import (
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/keel/ui/kit"
+	"reflect"
+	"slices"
 
 	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/internal/store"
 )
 
 type settings struct {
-	a       *App
-	prefs   store.Preferences
-	clip    *kit.SwitchView
-	err     string
-	privacy bool
+	a                *App
+	prefs            store.Preferences
+	clip             *kit.SwitchView
+	err              string
+	privacy          bool
+	keyboard         bool
+	keyboardLayer    string
+	keyboardDrag     int
+	keyboardDragging bool
+	keyboardTarget   int
 }
 
 func (a *App) openSettings() {
@@ -48,6 +55,9 @@ func (settings *settings) header(cx *el.Context, name, title string) el.Element 
 }
 
 func (settings *settings) Render(cx *el.Context) el.Element {
+	if settings.keyboard {
+		return settings.keyboardPage(cx)
+	}
 	if settings.privacy {
 		return settings.privacyPage(cx)
 	}
@@ -60,6 +70,10 @@ func (settings *settings) Render(cx *el.Context) el.Element {
 	defaults = append(defaults, form.row("Share clipboard", settings.clip.Render(cx)))
 	body := el.Div().ID("settings-content").Name("Settings content").H(el.Dp(0)).Grow().ScrollY().Px(24).Pb(16).Gap(22).Child(
 		settings.terminalAppearance(),
+		form.group("Keyboard", control().Name("Keyboard Layout").Row().Items(el.Center).MinH(el.Dp(54)).Px(16).Gap(12).
+			OnClick(func() { settings.keyboard = true }).Child(
+			el.Text("Keyboard Layout").TextSize(16).Grow(), icon(cx, "hide-toolbar-right", 16, colMuted),
+		)),
 		form.group("New Connection Defaults", defaults...),
 		settings.wireguard(cx),
 		el.Div().Gap(8).Child(el.Text("Supported Connections").TextSize(13).TextColor(colMuted), el.Text("Mac Screen Sharing · VNC · Windows Remote Desktop · SSH").TextSize(15)),
@@ -76,14 +90,7 @@ func (settings *settings) Render(cx *el.Context) el.Element {
 		body,
 		el.Div().Name("Settings actions").NoShrink().Px(24).Pt(12).Pb(24).Row().Justify(el.End).Gap(10).Child(
 			kit.Button("Cancel", settings.a.closeSettings).Variant(kit.ButtonSecondary).Appearance(quietButtonAppearance).Render(cx),
-			kit.Button("Save", func() {
-				settings.prefs.Clipboard = settings.clip.Value()
-				if err := settings.a.store.SetPreferences(settings.prefs); err != nil {
-					settings.err = "Couldn't save your settings: " + err.Error()
-					return
-				}
-				settings.a.closeSettings()
-			}).Appearance(quietButtonAppearance).Render(cx),
+			kit.Button("Save", settings.save).Appearance(quietButtonAppearance).Render(cx),
 		),
 	)
 }
@@ -120,4 +127,26 @@ func (a *App) deleteDialog(cx *el.Context) el.Element {
 			}).Appearance(quietButtonAppearance).Render(cx),
 		),
 	)
+}
+
+func (s *settings) save() {
+	before := s.a.store.Preferences()
+	changedLayout := !slices.Equal(keyboardLayout(before), keyboardLayout(s.prefs)) || !reflect.DeepEqual(before.KeyboardLayers, s.prefs.KeyboardLayers)
+	s.prefs.Clipboard = s.clip.Value()
+	if err := s.a.store.SetPreferences(s.prefs); err != nil {
+		s.err = "Couldn't save your settings: " + err.Error()
+		return
+	}
+	if changedLayout {
+		for _, session := range s.a.allSessions() {
+			if session.terminalView != nil {
+				session.terminalView.ctrl = false
+				session.terminalView.auxiliaryMods = 0
+			}
+			if session.screen != nil {
+				session.screen.releaseLatched()
+			}
+		}
+	}
+	s.a.closeSettings()
 }

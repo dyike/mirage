@@ -5,6 +5,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/dyike/keel/gio/f32"
@@ -80,7 +81,7 @@ func TestMobileSessionChrome(t *testing.T) {
 // Follow the same two-step navigation a user uses for less frequent keys.
 func openDockMore(t *testing.T, h *appHarness) {
 	t.Helper()
-	if hasSessionControl(h, "Enter") {
+	if hasSessionControl(h, "Home") {
 		return
 	}
 	tapToolbarControl(t, h, "More keys")
@@ -94,13 +95,10 @@ func prepareDockCategory(t *testing.T, h *appHarness, name string) bool {
 	if hasSessionControl(h, name) {
 		return false
 	}
-	if !hasSessionControl(h, "Keyboard category") {
+	if !hasSessionControl(h, "Keyboard layer extra") {
 		h.click(t, "Keyboard extensions toggle", semantic.Button)
-		if name == "Numbers" {
-			return true
-		}
 	}
-	h.click(t, "Keyboard category", semantic.Button)
+
 	return false
 }
 func revealDockKey(t *testing.T, h *appHarness, name string) {
@@ -109,24 +107,42 @@ func revealDockKey(t *testing.T, h *appHarness, name string) {
 	case "Input source", "⌘", "Control", "Shift", "Alt":
 		return
 	}
-	row := h.control(t, "Additional keys", semantic.Unknown)
+	layer := "more"
+	if name == "Paste" || name == "Enter" || name == "Backspace" {
+		layer = "extra"
+	}
+	if strings.HasPrefix(name, "F") {
+		layer = "fn"
+	}
+	if len([]rune(name)) == 1 {
+		ch := []rune(name)[0]
+		if ch >= '0' && ch <= '9' {
+			layer = "numbers"
+		} else {
+			layer = "symbols"
+		}
+	}
+	row := h.control(t, "Keyboard layer "+layer, semantic.Unknown)
 	viewport := h.size
 	if viewport == (image.Point{}) {
 		viewport = image.Pt(1194, 834)
 	}
 	for attempt := 0; attempt < 12; attempt++ {
 		var bounds image.Rectangle
-		var visit func(input.SemanticNode)
-		visit = func(n input.SemanticNode) {
+		var visit func(input.SemanticNode, image.Rectangle)
+		visit = func(n input.SemanticNode, parent image.Rectangle) {
+			if strings.HasPrefix(n.Desc.Label, "Keyboard layer ") {
+				parent = n.Desc.Bounds
+			}
 			if n.Desc.Label == name && n.Desc.Class == semantic.Button {
 				bounds = n.Desc.Bounds
 			}
 			for _, c := range n.Children {
-				visit(c)
+				visit(c, parent)
 			}
 		}
 		for _, n := range h.router.AppendSemantics(nil) {
-			visit(n)
+			visit(n, image.Rectangle{})
 		}
 		if !bounds.Empty() && bounds.In(row) && bounds.In(image.Rectangle{Max: viewport}) {
 			return

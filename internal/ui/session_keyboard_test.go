@@ -76,7 +76,7 @@ func TestKeyboardRowsStayReachableInShortViewport(t *testing.T) {
 			Position: f32.Pt(float32(extra.Min.X+extra.Dx()/2), float32(extra.Min.Y+extra.Dy()/2)),
 			Scroll:   f32.Pt(0, float32(keyRowHeight*density))})
 		h.frame()
-		if digit := h.control(t, "F1", semantic.Button); !digit.In(extra) {
+		if digit := h.control(t, "Numbers", semantic.Button); !digit.In(extra) {
 			t.Fatalf("scrolling did not expose digits: %v in %v", digit, extra)
 		}
 		h.size = image.Pt(640, 100).Mul(density)
@@ -91,7 +91,7 @@ func TestKeyboardRowsStayReachableInShortViewport(t *testing.T) {
 		assertRemoteKeyboardOpen(t, s, h)
 		h.size = image.Pt(640, 430).Mul(density)
 		h.frame()
-		if dock := h.control(t, "Keyboard extensions", semantic.Unknown); dock.Dy() != 2*keyRowHeight*density || s.showNumbers || !s.showFn {
+		if dock := h.control(t, "Keyboard extensions", semantic.Unknown); dock.Dy() != 3*keyRowHeight*density || s.showNumbers || !s.showFn {
 			t.Fatalf("growing the viewport lost expanded rows: %v", dock)
 		}
 		tapToolbarControl(t, h, "Hide keyboard")
@@ -186,7 +186,7 @@ func TestKeyboardExtensionRowsShareGeometryAndKeepDigitsReachable(t *testing.T) 
 						t.Fatalf("dock/pan geometry diverged or remote image rescaled: dock=%v inset=%v scale=%v", dock, s.screen.keyboardInset, s.screen.scale)
 					}
 					if s.showNumbers {
-						numbers := h.control(t, "Additional keys", semantic.Unknown)
+						numbers := h.control(t, "Keyboard layer numbers", semantic.Unknown)
 						for _, ch := range "1234567890" {
 							if button := h.control(t, string(ch), semantic.Button); !button.In(numbers) || button.Size() != image.Pt(36, 36).Mul(density) {
 								t.Fatalf("digit %c is unreachable or too small: button=%v row=%v", ch, button, numbers)
@@ -202,25 +202,25 @@ func TestKeyboardExtensionRowsShareGeometryAndKeepDigitsReachable(t *testing.T) 
 				}
 				check(1)
 				tapToolbarControl(t, h, "Numbers")
-				check(2)
+				check(3)
 				tapToolbarControl(t, h, "Symbols")
 				if !s.showSymbols || s.showFn {
 					t.Fatal("symbol panel did not open exclusively")
 				}
-				check(2)
+				check(3)
 				tapToolbarControl(t, h, "Function keys")
 				if s.showSymbols || !s.showFn {
 					t.Fatal("Fn did not replace symbol panel")
 				}
-				check(2)
+				check(3)
 				tapToolbarControl(t, h, "Function keys")
-				check(1)
+				check(2)
 				tapToolbarControl(t, h, "Numbers")
 				tapToolbarControl(t, h, "Numbers")
 				if s.showNumbers || s.showSymbols {
 					t.Fatal("collapsing digits left their symbol panel open")
 				}
-				check(1)
+				check(2)
 				if q := s.screen.input.(*recordedInput).q; len(q) != 0 {
 					t.Fatalf("local row toggles sent remote input: %+v", q)
 				}
@@ -235,7 +235,7 @@ func TestKeyboardExtensionRowsShareGeometryAndKeepDigitsReachable(t *testing.T) 
 				if s.showNumbers || !s.showSymbols || s.showFn {
 					t.Fatal("reopening keyboard forgot the expanded rows")
 				}
-				check(2)
+				check(3)
 			})
 		}
 	}

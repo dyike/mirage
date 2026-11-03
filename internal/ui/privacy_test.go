@@ -19,6 +19,14 @@ func TestPrivacyPolicyReturnsToUnsavedSettings(t *testing.T) {
 		settings := a.settings
 		h := &appHarness{root: el.Root(a), size: size}
 		h.frame()
+		// The Keyboard group above the defaults pushes the quality choices below
+		// a short viewport, so reveal them before choosing one.
+		if size.Y < 600 {
+			content := h.control(t, "Settings content", semantic.Unknown)
+			h.router.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse,
+				Position: f32.Pt(float32(content.Min.X+content.Dx()/2), float32(content.Min.Y+content.Dy()/2)), Scroll: f32.Pt(0, 100)})
+			h.frame()
+		}
 		h.click(t, "Fast", semantic.Button)
 		scrollBottom := func(name string) {
 			bounds := h.control(t, name, semantic.Unknown)

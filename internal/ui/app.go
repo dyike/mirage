@@ -210,6 +210,8 @@ func (a *App) redial(previous *sessionView, profile connection.Profile) {
 func (s *sessionView) restoreControls(previous *sessionView) {
 	s.desktopKeys = previous.desktopKeys
 	s.screen.setKeyboard(previous.screen.keyboard)
+	s.keyboardCollapsed = previous.keyboardCollapsed
+	s.showExtra = previous.showExtra
 	s.showNumbers, s.showSymbols, s.showFn, s.showMore = previous.showNumbers, previous.showSymbols, previous.showFn, previous.showMore
 	s.screen.keyBarPinned = previous.screen.keyBarPinned
 	s.hideBar, s.showInfo = previous.hideBar, previous.showInfo

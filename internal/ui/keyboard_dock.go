@@ -1,12 +1,12 @@
 package ui
 
 import (
-	"fmt"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/internal/rfb"
+	"image/color"
 )
 
 // One layout and expansion state for SSH and remote desktops. Only input
@@ -60,6 +60,7 @@ func (s *sessionView) toggleDockPage(page string) {
 			s.showMore = true
 		}
 	}
+	s.showExtra = true
 	s.focusDock()
 }
 func (s *sessionView) sendDockKey(k dockKey) {
@@ -94,178 +95,183 @@ func (s *sessionView) dockLatched(k dockKey) bool {
 }
 func (s *sessionView) keyboardDock(cx *el.Context) el.Element {
 	width, _ := cx.ViewportSize()
-	compact := false
-	keyWidth := min(float32(36), max(float32(24), (width-30)/12))
-	button := func(name, face, glyph string, on bool, fn func()) el.Element {
-		if !compact && s.showNumbers && len([]rune(name)) == 1 {
-			w := min(float32(36), max(float32(24), (width-70)/10))
-			return control().Name(name).W(el.Dp(w)).H(el.Dp(36)).NoShrink().Rounded(7).Bg(colChromeKey).TextColor(colOnChrome).Center().OnClick(func() { s.focusDock(); fn() }).Child(el.Text(face).TextSize(12))
+	prefs := s.a.store.Preferences()
+	renderRow := func(layer string) el.Element {
+		layout := keyboardLayer(prefs, layer)
+		keyWidth := float32(36)
+		if layer == "main" && !prefs.KeyboardCustom {
+			keyWidth = min(float32(36), max(float32(24), (width-32)/float32(len(defaultKeyboardKeys))))
 		}
-		if !compact {
-			return keyboardExtensionButton(cx, "dock-"+name, name, face, glyph, on, func() { s.focusDock(); fn() })
+		if layer == "numbers" && len(layout) == 10 {
+			digits := true
+			for _, id := range layout {
+				item, _ := keyboardItemByID(id)
+				digits = digits && item.character >= '0' && item.character <= '9'
+			}
+			if digits {
+				keyWidth = min(float32(36), max(float32(24), (width-26)/10))
+			}
 		}
-		bg, fg := colChromeKey, colOnChrome
-		if on {
-			bg, fg = colOnChrome, colChrome
+		button := func(name, face, glyph string, on bool, fn func()) el.Element {
+			bg, fg := colChromeKey, colOnChrome
+			if on {
+				bg, fg = colOnChrome, colChrome
+			}
+			var content el.Element = el.Text(face).TextSize(11).Medium()
+			if glyph != "" {
+				content = icon(cx, glyph, 16, fg)
+			}
+			if name == "Keyboard" || name == "Hide keyboard" {
+				content = el.Div().Name("Keyboard button face").W(el.Dp(keyWidth)).H(el.Dp(36)).Center().Child(content)
+			}
+			return control().ID("dock-" + layer + "-" + name).Name(name).W(el.Dp(keyWidth)).H(el.Dp(36)).NoShrink().Rounded(6).Bg(bg).TextColor(fg).Center().Selected(on).OnClick(func() { s.focusDock(); fn() }).Child(content)
 		}
-		var content el.Element = el.Text(face).TextSize(11).Medium()
-		if glyph != "" {
-			content = icon(cx, glyph, 16, fg)
-		}
-		if name == "Keyboard" || name == "Hide keyboard" {
-			content = el.Div().Name("Keyboard button face").W(el.Dp(keyWidth)).H(el.Dp(36)).Center().Child(content)
-		}
-		return control().ID("dock-" + name).Name(name).W(el.Dp(keyWidth)).H(el.Dp(36)).NoShrink().Rounded(6).Bg(bg).TextColor(fg).Center().Selected(on).OnClick(func() { s.focusDock(); fn() }).Child(content)
-	}
-	keyButton := func(k dockKey) el.Element {
-		glyph := ""
-		switch k.remote {
-		case rfb.XKReturn:
-			glyph = "key-enter"
-		case rfb.XKBackSpace:
-			glyph = "key-backspace"
-		case rfb.XKShiftL:
-			glyph = "key-shift"
-		case rfb.XKSuperL:
-			glyph = "key-command"
-		}
-		if s.terminalView == nil && s.conn.Proto == connection.ProtocolMac {
+		keyButton := func(k dockKey) el.Element {
+			glyph := ""
 			switch k.remote {
-			case rfb.XKAltL:
-				k.name, k.face, glyph = "Option", "⌥", "key-option"
+			case rfb.XKReturn:
+				glyph = "key-enter"
+			case rfb.XKBackSpace:
+				glyph = "key-backspace"
+			case rfb.XKShiftL:
+				glyph = "key-shift"
 			case rfb.XKSuperL:
-				k.name, k.face = "⌘", "⌘"
-			case rfb.XKControlL:
-				glyph = "key-control"
+				glyph = "key-command"
+			}
+			if s.terminalView == nil && s.conn.Proto == connection.ProtocolMac {
+				switch k.remote {
+				case rfb.XKAltL:
+					k.name, k.face, glyph = "Option", "Alt", "key-option"
+				case rfb.XKSuperL:
+					k.name, k.face = "⌘", "Cmd"
+				case rfb.XKControlL:
+					glyph = "key-control"
+				}
+			}
+			return button(k.name, k.face, glyph, s.dockLatched(k), func() { s.sendDockKey(k) })
+		}
+		keys := el.Div().Row().Items(el.Center).Gap(2)
+		split := len(layout)
+		if layer == "main" {
+			for split > 0 && (layout[split-1] == "extensions" || layout[split-1] == "keyboard" || layout[split-1] == "collapse") {
+				split--
 			}
 		}
-		return button(k.name, k.face, glyph, s.dockLatched(k), func() { s.sendDockKey(k) })
-	}
-	row := func() *el.DivEl { return el.Div().Row().Items(el.Center).Gap(2) }
-	extra := row()
-	switch {
-	case s.showNumbers || s.showSymbols:
-		chars := "1234567890"
-		if s.showSymbols {
-			chars = commonKeyboardSymbols + moreKeyboardSymbols
-		}
-		for _, ch := range chars {
-			extra.Child(button(string(ch), string(ch), "", false, func() {
-				if t := s.terminalView; t != nil {
-					t.sendAuxiliaryKey(ch)
+		var trailing []el.Element
+		for index, id := range layout {
+			item, _ := keyboardItemByID(id)
+			var rendered el.Element
+			switch {
+			case item.character != 0:
+				face := item.label
+				if item.character == ' ' {
+					face = "Space"
+				}
+				rendered = button(item.label, face, "", false, func() {
+					if t := s.terminalView; t != nil {
+						t.sendAuxiliaryKey(item.character)
+					} else {
+						s.screen.resetTextInput()
+						s.screen.typeText(string(item.character))
+					}
+				})
+			case item.action == "primary":
+				modifier := dockKey{"Alt", "Alt", 0, rfb.XKAltL, true}
+				if s.conn.Proto == connection.ProtocolMac {
+					modifier = dockKey{"⌘", "Cmd", 0, rfb.XKSuperL, true}
+				}
+				rendered = keyButton(modifier)
+			case item.action == "input":
+				rendered = button("Input source", "中/英", "", false, s.switchDockInput)
+			case item.action == "paste":
+				rendered = button("Paste", "Paste", "", false, s.pasteDock)
+			case item.action == "pin":
+				if s.terminalView == nil {
+					rendered = button("Keep key bar open", "", "pin", s.screen.keyBarPinned, func() { s.setKeyBarPinned(!s.screen.keyBarPinned) })
+				}
+			case item.action == "extensions":
+				rendered = button("Keyboard extensions toggle", "", "more", s.showExtra, func() {
+					s.showExtra = !s.showExtra
+					if !s.showExtra {
+						s.showNumbers, s.showSymbols, s.showFn, s.showMore = false, false, false, false
+					}
+				})
+			case item.action == "collapse":
+				rendered = button("Collapse key bar", "", "hide-toolbar-bottom", false, s.collapseKeyboardDock)
+			case item.action == "keyboard":
+				if !s.a.desktop {
+					open := s.screen.keyboard
+					if s.terminalView != nil {
+						open = s.terminalView.keyboard
+					}
+					name, glyph := "Keyboard", "keyboard"
+					if open {
+						name, glyph = "Hide keyboard", "hidekbd"
+					}
+					rendered = button(name, "", glyph, open, func() {
+						if t := s.terminalView; t != nil {
+							if open {
+								t.hideKeyboard = true
+							} else {
+								t.showKeyboard = true
+							}
+						} else {
+							s.screen.setKeyboard(!open)
+						}
+					})
+				}
+			case item.action != "":
+				name := map[string]string{"numbers": "Numbers", "symbols": "Symbols", "fn": "Function keys", "more": "More keys"}[item.action]
+				on := map[string]bool{"numbers": s.showNumbers, "symbols": s.showSymbols, "fn": s.showFn, "more": s.showMore}[item.action]
+				face := item.label
+				if item.action == "more" {
+					face = "Nav"
+				}
+				rendered = button(name, face, "", on, func() { s.toggleDockPage(item.action) })
+			default:
+				rendered = keyButton(item.key)
+			}
+			if rendered != nil {
+				if index >= split {
+					trailing = append(trailing, rendered)
 				} else {
-					s.screen.resetTextInput()
-					s.screen.typeText(string(ch))
+					keys.Child(rendered)
 				}
-			}))
+			}
 		}
-	case s.showFn:
-
-		for i := range 12 {
-			extra.Child(keyButton(dockKey{fmt.Sprintf("F%d", i+1), fmt.Sprintf("F%d", i+1), uv.KeyF1 + rune(i), rfb.XKF1 + uint32(i), false}))
+		name := "Common keys"
+		if layer != "main" {
+			name = "Keyboard layer " + layer
 		}
-	case s.showMore:
-		for _, k := range dockNavigation {
-			extra.Child(keyButton(k))
+		row := sessionDockRow(name, keys, trailing...)
+		if layer == "main" && s.restingKeyboardRow() {
+			row.Bg(color.NRGBA{})
 		}
-		alternate := dockKey{"Super", "Cmd", 0, rfb.XKSuperL, true}
-		if s.conn.Proto == connection.ProtocolMac {
-			alternate = dockKey{"Alt", "Alt", 0, rfb.XKAltL, true}
-		}
-		extra.Child(keyButton(alternate))
-		if s.terminalView == nil {
-			extra.Child(button("Keep key bar open", "", "pin", s.screen.keyBarPinned, func() { s.setKeyBarPinned(!s.screen.keyBarPinned) }))
-		}
-		if s.terminalView != nil || (s.screen.clipboard && s.screen.richClipboard()) {
-			extra.Child(button("Paste", "Paste", "", false, func() {
-				if t := s.terminalView; t != nil {
-					t.paste = true
-					return
-				}
-				s.screen.resetTextInput()
-				s.screen.releaseLatched()
-				if input, ok := s.screen.input.(interface{ PasteLocal() }); ok {
-					s.screen.dismissSelection()
-					input.PasteLocal()
-				} else {
-					s.screen.shortcut(rfb.XKSuperL, 'v')
-				}
-			}))
-		}
+		return row
 	}
-
 	column := el.Div().Name("Keyboard extensions").NoShrink()
-	expanded := s.keyBarHeight() > keyRowHeight
-	if s.dockCategories && expanded {
-		menu := sessionPanelSurface("Keyboard categories").P(6).Gap(4).W(el.Dp(180))
-		for _, p := range []struct{ name, face, id string }{{"Numbers", "123", "numbers"}, {"Symbols", "#+=", "symbols"}, {"Function keys", "Fn", "fn"}, {"More keys", "Navigation", "more"}} {
-			menu.Child(control().Focusable(false).Name(p.name).H(el.Dp(40)).Px(10).Rounded(6).OnClick(func() {
-				s.toggleDockPage(p.id)
-				s.dockCategories = false
-			}).Child(el.Text(p.face).TextSize(13)))
+	if extraHeight := s.keyboardDockHeight(cx) - keyRowHeight; extraHeight > 0 {
+		extra := el.Div()
+		active := ""
+		switch {
+		case s.showNumbers:
+			active = "numbers"
+		case s.showSymbols:
+			active = "symbols"
+		case s.showFn:
+			active = "fn"
+		case s.showMore:
+			active = "more"
 		}
-		cx.Overlay("dock-categories", el.Anchored("dock-category", menu).Placement(el.Top, el.Start).Offset(4).OnDismiss(func() { s.dockCategories = false }))
+		if active != "" {
+			extra.Child(renderRow(active))
+		}
+		if s.showExtra {
+			extra.Child(renderRow("extra"))
+		}
+		column.Child(el.Div().Name("Additional keyboard rows").H(el.Dp(extraHeight)).NoShrink().ScrollY().Child(extra))
 	}
-	if s.keyboardDockHeight(cx) > keyRowHeight {
-		title := "123"
-		if s.showSymbols {
-			title = "#+="
-		}
-		if s.showFn {
-			title = "Fn"
-		}
-		if s.showMore {
-			title = "Nav"
-		}
-		category := control().Focusable(false).ID("dock-category").Name("Keyboard category").W(el.Dp(42)).H(el.Dp(36)).Rounded(7).Bg(colChromeKey).Center().OnClick(func() { s.focusDock(); s.dockCategories = !s.dockCategories }).Child(el.Text(title + " ▾").TextSize(11).TextColor(colOnChrome))
-		column.Child(el.Div().Name("Additional keyboard rows").H(el.Dp(keyRowHeight)).NoShrink().Child(
-			el.Div().Name("Additional keys").Row().H(el.Dp(keyRowHeight)).Px(4).Gap(4).Items(el.Center).Bg(colChrome).Child(category, el.Div().W(el.Dp(0)).Grow().ScrollX().Child(extra))))
-	}
-	compact = true
-	keys := row()
-	for _, k := range dockCommon[:3] {
-		keys.Child(keyButton(k))
-	}
-	keys.Child(keyButton(dockKey{"Shift", "Shift", 0, rfb.XKShiftL, true}))
-	modifier := dockKey{"Alt", "Alt", 0, rfb.XKAltL, true}
-	if s.conn.Proto == connection.ProtocolMac {
-		modifier = dockKey{"⌘", "Cmd", 0, rfb.XKSuperL, true}
-	}
-	keys.Child(keyButton(modifier))
-	keys.Child(button("Input source", "中/英", "", false, s.switchDockInput))
-	for _, k := range dockCommon[3:] {
-		keys.Child(keyButton(k))
-	}
-	main := sessionDockRow("Common keys", keys, button("Keyboard extensions toggle", "", "more", expanded, func() {
-		if expanded {
-			s.showNumbers, s.showSymbols, s.showFn, s.showMore = false, false, false, false
-			s.dockCategories = false
-		} else {
-			s.toggleDockPage("numbers")
-		}
-	}))
-	if !s.a.desktop {
-		open := s.screen.keyboard
-		if s.terminalView != nil {
-			open = s.terminalView.keyboard
-		}
-		name, glyph := "Keyboard", "keyboard"
-		if open {
-			name, glyph = "Hide keyboard", "hidekbd"
-		}
-		main.Child(button(name, "", glyph, open, func() {
-			if t := s.terminalView; t != nil {
-				if open {
-					t.hideKeyboard = true
-				} else {
-					t.showKeyboard = true
-				}
-			} else {
-				s.screen.setKeyboard(!open)
-			}
-		}))
-	}
-	return column.Child(main)
+	return column.Child(renderRow("main"))
 }
 
 func dockModifier(sym uint32) uv.KeyMod {
@@ -302,4 +308,23 @@ func (s *sessionView) switchDockInput() {
 			core.Update(func() { s.notice = err.Error() })
 		}
 	})
+}
+
+func (s *sessionView) pasteDock() {
+	if t := s.terminalView; t != nil {
+		t.paste = true
+		return
+	}
+	if !s.screen.clipboard || !s.screen.richClipboard() {
+		s.notice = "Enable clipboard sharing to paste."
+		return
+	}
+	s.screen.resetTextInput()
+	s.screen.releaseLatched()
+	if input, ok := s.screen.input.(interface{ PasteLocal() }); ok {
+		s.screen.dismissSelection()
+		input.PasteLocal()
+	} else {
+		s.screen.shortcut(rfb.XKSuperL, 'v')
+	}
 }

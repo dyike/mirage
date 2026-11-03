@@ -26,6 +26,10 @@ func iosApplication() objc.ID {
 }
 
 // These functions run on UIKit's main thread through notifications/selectors.
+func iosKeepScreenOn(foreground bool) {
+	iosApplication().Send(iosSel("setIdleTimerDisabled:"), foreground && iosActive.Load())
+}
+
 func iosEndLease() {
 	objc.ID(objc.GetClass("NSObject")).Send(iosSel("cancelPreviousPerformRequestsWithTarget:selector:object:"), iosObserver, iosSel("expireSessionLease"), objc.ID(0))
 	if iosTask != ^uintptr(0) {
@@ -72,19 +76,29 @@ func loadIOSKeeper() {
 				}
 				registered = true
 			}
-			iosBackground.Store(objc.Send[uintptr](iosApplication(), iosSel("applicationState")) == 2)
+			state := objc.Send[uintptr](iosApplication(), iosSel("applicationState"))
+			iosBackground.Store(state == 2)
+			iosKeepScreenOn(state == 0) // UIApplicationStateActive
 			if iosActive.Load() && iosBackground.Load() {
 				iosBeginLease()
 			} else {
 				iosEndLease()
 			}
 		}},
-		{Cmd: iosSel("prepareSessionBackground:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) { iosBeginLease() }},
-		{Cmd: iosSel("sessionEnteredBackground:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) { iosBackground.Store(true); iosBeginLease() }},
+		{Cmd: iosSel("prepareSessionBackground:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) {
+			iosKeepScreenOn(false)
+			iosBeginLease()
+		}},
+		{Cmd: iosSel("sessionEnteredBackground:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) {
+			iosKeepScreenOn(false)
+			iosBackground.Store(true)
+			iosBeginLease()
+		}},
 		{Cmd: iosSel("sessionEnteredForeground:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) {
 			iosBackground.Store(false)
 			iosEndLease()
 			iosExpired.Store(false)
+			iosKeepScreenOn(objc.Send[uintptr](iosApplication(), iosSel("applicationState")) == 0)
 		}},
 		{Cmd: iosSel("expireSessionLease"), Fn: func(_ objc.ID, _ objc.SEL) { iosExpireLease() }},
 	})

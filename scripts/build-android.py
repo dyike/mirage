@@ -47,6 +47,7 @@ def main():
     parser.add_argument("--out", type=Path)
     parser.add_argument("--main", default=None, help="override the Go entry point for device diagnostics")
     parser.add_argument("--debug", action="store_true", help="allow adb run-as for a device diagnostic APK")
+    parser.add_argument("--profile", action="store_true", help="enable diagnostic pprof on device loopback port 6060")
     parser.add_argument("--appid", help="override package ID for isolated device diagnostics")
     parser.add_argument("--name", help="override the diagnostic app name")
     parser.add_argument("--install", action="store_true", help="install and verify the freshly built APK (restarts the app)")
@@ -74,18 +75,23 @@ def main():
                      "-alias", "androiddebugkey", "-dname", "CN=Android Debug,O=Android,C=US", "-keyalg", "RSA",
                      "-keysize", "2048", "-validity", "10000", "-storetype", "JKS", "-noprompt"])
     version = release.run(["go", "list", "-m", "-f", "{{.Version}}", "github.com/dyike/keel"]).strip()
+    packager = "github.com/dyike/keel/cmd/gogio" + (f"@{version}" if version else "")
     env = os.environ.copy()
     env["ANDROID_HOME"] = str(sdk)
+    profile_flags = ["-tags", "pprof"] if args.profile else []
+    ldflags = f"-X github.com/dyike/keel/gio/app.ID={appid}"
+    if args.profile:
+        ldflags += " -X github.com/dyike/mirage/internal/app.profileAddress=127.0.0.1:6060"
     work = None
     with tempfile.TemporaryDirectory(prefix="mirage-apk-") as directory:
         temporary = Path(directory)
         try:
             print(f"Building {name}…", flush=True)
-            output = release.run(["go", "run", f"github.com/dyike/keel/cmd/gogio@{version}",
+            output = release.run(["go", "run", packager,
                 "-target", "android", "-arch", args.arch, "-minsdk", str(cfg["android"]["minimum_sdk"]),
                 "-targetsdk", str(target), "-appid", appid, "-name", name,
                 "-version", f"{cfg['version']}.{cfg['build']}", "-icon", cfg.get("icons", {}).get("android", cfg["icon"]),
-                "-signkey", key, "-signpass", "android", "-ldflags", f"-X github.com/dyike/keel/gio/app.ID={appid}",
+                "-signkey", key, "-signpass", "android", *profile_flags, "-ldflags", ldflags,
                 "-work", "-o", temporary / "intermediate.apk", args.main or cfg["main"]], env=env)
             match = re.search(r"^WORKDIR=(.+)$", output, re.M)
             if not match:

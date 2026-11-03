@@ -30,6 +30,18 @@ class ManifestTests(unittest.TestCase):
             for permission in ("FOREGROUND_SERVICE", "FOREGROUND_SERVICE_CONNECTED_DEVICE", "CHANGE_NETWORK_STATE", "WAKE_LOCK"):
                 self.assertIn("android.permission." + permission, permissions)
 
+    def test_session_lifecycle_is_initialized_before_activity_launch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = Path(directory) / "AndroidManifest.xml"
+            manifest.write_text('<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.dyike.mirage.preview"><application/></manifest>')
+            release.configure_manifest(manifest, "1.0")
+            release.configure_manifest(manifest, "1.0")
+            providers = ET.parse(manifest).getroot().find("application").findall("provider")
+            initializers = [p for p in providers if p.get(release.ANDROID + "name") == "com.dyike.mirage.SessionService$Initializer"]
+            self.assertEqual(len(initializers), 1)
+            self.assertEqual(initializers[0].get(release.ANDROID + "authorities"), "com.dyike.mirage.preview.session-init")
+            self.assertEqual(initializers[0].get(release.ANDROID + "exported"), "false")
+
     def test_clipboard_provider_is_private_and_uses_current_package_authority(self):
         for package in ["com.dyike.mirage", "com.dyike.mirage.preview"]:
             with self.subTest(package=package), tempfile.TemporaryDirectory() as directory:
@@ -38,8 +50,9 @@ class ManifestTests(unittest.TestCase):
                 release.configure_manifest(manifest, "1.2.3")
                 release.configure_manifest(manifest, "1.2.3")
                 application = ET.parse(manifest).getroot().find("application")
-                self.assertEqual(len(application.findall("provider")), 1)
-                provider = application.find("provider")
+                providers = [p for p in application.findall("provider") if p.get(release.ANDROID + "name") == "com.dyike.mirage.ClipboardProvider"]
+                self.assertEqual(len(providers), 1)
+                provider = providers[0]
                 self.assertEqual(provider.get(release.ANDROID + "name"), "com.dyike.mirage.ClipboardProvider")
                 self.assertEqual(provider.get(release.ANDROID + "authorities"), package + ".clipboard")
                 self.assertEqual(provider.get(release.ANDROID + "exported"), "false")

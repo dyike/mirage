@@ -8,6 +8,14 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
+import android.content.ContentProvider;
+import android.content.ContentValues;
+import android.database.Cursor;
+import android.net.Uri;
+import android.view.WindowManager;
+import java.util.Collections;
+import java.util.Set;
+import java.util.WeakHashMap;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
@@ -27,6 +35,7 @@ public final class SessionService extends Service {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static volatile boolean active, background, expired;
     private static boolean registered;
+    private static final Set<Activity> resumed = Collections.newSetFromMap(new WeakHashMap<Activity, Boolean>());
     private static int started;
     private static long backgroundAt;
     private static Context application;
@@ -41,7 +50,9 @@ public final class SessionService extends Service {
         }
     };
 
-    public static void setActive(Context context, final boolean value) {
+    // Registered by a private provider before the first Activity starts. Waiting
+    // until the first connection would miss the already-resumed Activity.
+    private static void initialize(Context context) {
         application = context.getApplicationContext();
         if (!registered) {
             ((Application) application).registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
@@ -59,20 +70,41 @@ public final class SessionService extends Service {
                     scheduleExpiry();
                 }
                 @Override public void onActivityResumed(Activity a) {
+                    resumed.add(a);
+                    updateScreen(a, active);
                     background = false;
                     MAIN.removeCallbacks(EXPIRY);
                     releaseWake();
                 }
                 @Override public void onActivityCreated(Activity a, Bundle b) {}
-                @Override public void onActivityPaused(Activity a) {}
+                @Override public void onActivityPaused(Activity a) {
+                    resumed.remove(a);
+                    updateScreen(a, false);
+                }
                 @Override public void onActivitySaveInstanceState(Activity a, Bundle b) {}
-                @Override public void onActivityDestroyed(Activity a) {}
+                @Override public void onActivityDestroyed(Activity a) {
+                    resumed.remove(a);
+                }
             });
-            // Registration can happen after the current Activity's onStart.
-            started = context instanceof Activity ? 1 : 0;
             registered = true;
         }
+    }
+
+    private static void updateScreen(Activity activity, boolean keepOn) {
+        if (keepOn) activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
+    public static void setActive(final Context context, final boolean value) {
+        MAIN.post(new Runnable() {
+            @Override public void run() { updateActive(context, value); }
+        });
+    }
+
+    private static void updateActive(Context context, boolean value) {
+        initialize(context);
         active = value;
+        for (Activity activity : resumed) updateScreen(activity, value);
         if (value) {
             expired = false;
             Intent service = new Intent(application, SessionService.class);
@@ -83,6 +115,16 @@ public final class SessionService extends Service {
             releaseWake();
             application.stopService(new Intent(application, SessionService.class));
         }
+    }
+
+    /** Lifecycle initialization only: not an externally accessible data provider. */
+    public static final class Initializer extends ContentProvider {
+        @Override public boolean onCreate() { initialize(getContext()); return true; }
+        @Override public Cursor query(Uri uri, String[] projection, String selection, String[] args, String order) { return null; }
+        @Override public String getType(Uri uri) { return null; }
+        @Override public Uri insert(Uri uri, ContentValues values) { throw new UnsupportedOperationException(); }
+        @Override public int delete(Uri uri, String selection, String[] args) { throw new UnsupportedOperationException(); }
+        @Override public int update(Uri uri, ContentValues values, String selection, String[] args) { throw new UnsupportedOperationException(); }
     }
 
     /** A short selection tick, respecting the user's touch-feedback setting. */

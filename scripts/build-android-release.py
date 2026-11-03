@@ -114,6 +114,13 @@ def configure_manifest(manifest, version):
         provider.set(ANDROID + "authorities", package + ".clipboard")
         provider.set(ANDROID + "exported", "false")
         provider.set(ANDROID + "grantUriPermissions", "true")
+        init_name = "com.dyike.mirage.SessionService$Initializer"
+        initializer = next((p for p in application.findall("provider") if p.get(ANDROID + "name") == init_name), None)
+        if initializer is None:
+            initializer = ET.SubElement(application, "provider")
+        initializer.set(ANDROID + "name", init_name)
+        initializer.set(ANDROID + "authorities", package + ".session-init")
+        initializer.set(ANDROID + "exported", "false")
     # Gio updates its metrics in onConfigurationChanged. Recreating its
     # Activity on a display-density change instead leaves the new view
     # waiting for a Go window and the whole app black (including chrome).
@@ -129,6 +136,7 @@ def configure_manifest(manifest, version):
 
 def prepare_clipboard(sdk, target):
     """Keel discovers JARs beside imported Go packages. Build ours from source."""
+    run(["python3", ROOT / "scripts/build-session-agent.py"])
     for folder, source_name, jar_name in (
         ("systemclipboard", "ClipboardProvider", "clipboard_android.jar"),
         ("mobilebackground", "SessionService", "background_android.jar"),

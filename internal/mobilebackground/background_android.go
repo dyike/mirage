@@ -137,3 +137,19 @@ func State() (background, expired bool) {
 	})
 	return
 }
+
+// SelectionHaptic plays a short native tick. Missing runtime support is optional.
+func SelectionHaptic() {
+	_ = withService(func(env, class, context uintptr) error {
+		method := staticMethod(env, class, "selectionHaptic", "(Landroid/content/Context;)V")
+		if method == 0 {
+			return errors.New("Android haptic entry point unavailable")
+		}
+		var call func(uintptr, uintptr, uintptr, *uint64)
+		table := *(*uintptr)(unsafe.Pointer(env))
+		purego.RegisterFunc(&call, *(*uintptr)(unsafe.Add(unsafe.Pointer(table), 143*unsafe.Sizeof(uintptr(0)))))
+		args := [1]uint64{uint64(context)}
+		call(env, class, method, &args[0])
+		return nil
+	})
+}

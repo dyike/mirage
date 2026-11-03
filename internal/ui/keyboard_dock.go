@@ -7,6 +7,7 @@ import (
 	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/internal/rfb"
 	"image/color"
+	"slices"
 )
 
 // One layout and expansion state for SSH and remote desktops. Only input
@@ -98,6 +99,15 @@ func (s *sessionView) keyboardDock(cx *el.Context) el.Element {
 	prefs := s.a.store.Preferences()
 	renderRow := func(layer string) el.Element {
 		layout := keyboardLayer(prefs, layer)
+		// Keep collapse reachable even when a custom layout omits or moves it.
+		if layer == "main" {
+			layout = slices.DeleteFunc(layout, func(id string) bool { return id == "collapse" })
+			at := len(layout)
+			if at > 0 && layout[at-1] == "keyboard" {
+				at--
+			}
+			layout = slices.Insert(layout, at, "collapse")
+		}
 		keyWidth := float32(36)
 		if layer == "main" && !prefs.KeyboardCustom {
 			keyWidth = min(float32(36), max(float32(24), (width-32)/float32(len(defaultKeyboardKeys))))

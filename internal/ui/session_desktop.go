@@ -16,7 +16,7 @@ func (s *sessionView) desktopSession(cx *el.Context) el.Element {
 	root := el.Div().Grow().Bg(black).TextColor(colOnChrome)
 	header := el.Div().Name("Desktop toolbar").Row().H(el.Dp(44)).NoShrink().Px(8).Pl(52).Pr(52).Gap(6).Bg(colChrome)
 	if !s.a.titleNavigation {
-		header.Child(s.a.lib.sessionSidebarToggle(cx))
+		header.Pl(8).Child(s.desktopNavigation(cx))
 		label := "Collapse menu"
 		if s.hideBar {
 			label = "Expand menu"

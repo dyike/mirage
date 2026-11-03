@@ -17,6 +17,9 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.provider.Settings;
 
 /** Holds a user-started remote connection for at most two background minutes. */
 public final class SessionService extends Service {
@@ -80,6 +83,25 @@ public final class SessionService extends Service {
             releaseWake();
             application.stopService(new Intent(application, SessionService.class));
         }
+    }
+
+    /** A short selection tick, respecting the user's touch-feedback setting. */
+    public static void selectionHaptic(final Context context) {
+        MAIN.post(new Runnable() {
+            @Override public void run() {
+                if (Settings.System.getInt(context.getContentResolver(),
+                        Settings.System.HAPTIC_FEEDBACK_ENABLED, 1) == 0) return;
+                Vibrator vibrator = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
+                if (vibrator == null || !vibrator.hasVibrator()) return;
+                if (Build.VERSION.SDK_INT >= 29) {
+                    vibrator.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK));
+                } else if (Build.VERSION.SDK_INT >= 26) {
+                    vibrator.vibrate(VibrationEffect.createOneShot(10, VibrationEffect.DEFAULT_AMPLITUDE));
+                } else {
+                    vibrator.vibrate(10);
+                }
+            }
+        });
     }
 
     public static int state() { return (background ? 1 : 0) | (expired ? 2 : 0); }

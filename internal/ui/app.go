@@ -30,6 +30,7 @@ var black = color.NRGBA{A: 255}
 type App struct {
 	sessions               []*sessionView
 	sessionPicker          bool
+	sessionWheel           sessionWheelState
 	sshRevealTab           bool
 	sshTabs                []*sessionView
 	sshTabSequence         uint64

@@ -156,3 +156,57 @@ func revealDockKey(t *testing.T, h *appHarness, name string) {
 	}
 	t.Fatalf("cannot reveal %s in dock", name)
 }
+
+func TestDesktopSessionSwitchBesideSidebar(t *testing.T) {
+	for _, titlebar := range []bool{false, true} {
+		s, h := toolbarHarness(t, 1)
+		s.a.desktop = true
+		s.sidebarCollapsed = true
+		if titlebar {
+			h.root = s.a.WindowContent()
+			if !s.a.titleNavigation {
+				continue
+			}
+		}
+		h.frame()
+		label := "Hide connections"
+		if s.a.lib.sidebarCollapsed() {
+			label = "Show connections"
+		}
+		sidebar := h.control(t, label, semantic.Button)
+		switcher := h.control(t, "Switch sessions", semantic.Button)
+		if switcher.Min.X < sidebar.Max.X || switcher.Min.X-sidebar.Max.X > 8 || switcher.Min.Y != sidebar.Min.Y {
+			t.Fatalf("session switch is not beside sidebar: %v %v", sidebar, switcher)
+		}
+		h.click(t, "Switch sessions", semantic.Button)
+		if !s.a.sessionPicker {
+			t.Fatal("session switch did not open picker")
+		}
+	}
+}
+
+func TestCustomKeyboardAlwaysHasReachableCollapse(t *testing.T) {
+	for _, layout := range [][]string{{"escape"}, {"collapse", "escape", "tab", "ctrl", "left", "right", "up", "down"}} {
+		s, h := toolbarHarness(t, 1)
+		prefs := s.a.store.Preferences()
+		prefs.KeyboardCustom, prefs.KeyboardLayoutVersion, prefs.KeyboardKeys = true, 1, layout
+		if err := s.a.store.SetPreferences(prefs); err != nil {
+			t.Fatal(err)
+		}
+		s.screen.keyBarPinned = true
+		h.size = image.Pt(320, 640)
+		h.frame()
+		collapse := h.control(t, "Collapse key bar", semantic.Button)
+		if !collapse.In(image.Rectangle{Max: h.size}) {
+			t.Fatalf("collapse is clipped: %v", collapse)
+		}
+		h.click(t, "Collapse key bar", semantic.Button)
+		if hasSessionControl(h, "Common keys") {
+			t.Fatal("custom keyboard did not collapse")
+		}
+		h.click(t, "Keyboard", semantic.Button)
+		if !hasSessionControl(h, "Common keys") {
+			t.Fatal("custom keyboard did not reopen")
+		}
+	}
+}

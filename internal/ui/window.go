@@ -52,7 +52,7 @@ func (v *windowNavigation) Render(cx *el.Context) el.Element {
 		row.Child(el.Div().Name("Mirage brand").Px(8).Center().Child(el.Text("Mirage").Bold().TextColor(ink)))
 	}
 	button := func(name, symbol string, on bool, click func()) el.Element {
-		b := control().ID("window-sidebar-toggle").Name(name).Selected(on).Size(el.Dp(32)).NoShrink().Rounded(6).Center().CursorPointer().
+		b := control().ID("window-navigation-" + symbol).Name(name).Selected(on).Size(el.Dp(32)).NoShrink().Rounded(6).Center().CursorPointer().
 			OnClick(click).OnDoubleClick(func() {}).Hover(func(style *el.Style) { style.Bg(hover) }).
 			Child(icon(cx, symbol, 18, ink))
 		if on {
@@ -65,7 +65,8 @@ func (v *windowNavigation) Render(cx *el.Context) el.Element {
 		if a.lib.sidebarCollapsed() {
 			label = "Show connections"
 		}
-		row.Child(button(label, "sidebar", !a.lib.sidebarCollapsed(), a.lib.toggleSessionSidebar))
+		row.Child(button(label, "sidebar", !a.lib.sidebarCollapsed(), a.lib.toggleSessionSidebar),
+			button("Switch sessions", "sessions", a.sessionPicker, a.openSessionPicker))
 	} else if width, _ := cx.ViewportSize(); width >= 700 {
 		label := "Hide sidebar"
 		if a.lib.sidebarCollapsed() {

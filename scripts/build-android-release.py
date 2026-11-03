@@ -77,6 +77,7 @@ SESSION_PERMISSIONS = {
     "android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE",
     "android.permission.CHANGE_NETWORK_STATE",
     "android.permission.WAKE_LOCK",
+    "android.permission.VIBRATE",
 }
 
 

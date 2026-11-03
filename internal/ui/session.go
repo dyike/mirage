@@ -137,7 +137,7 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 	root := el.Div().Grow().Bg(color.NRGBA{A: 255}).TextColor(colOnChrome)
 	if s.connecting {
 		if s.a.desktop && !s.a.titleNavigation {
-			root.Child(el.Div().Absolute().Top(4).Left(8).Child(s.a.lib.sessionSidebarToggle(cx)))
+			root.Child(el.Div().Absolute().Top(4).Left(8).Child(s.desktopNavigation(cx)))
 		}
 		label := "Connecting to " + s.conn.Title() + "…"
 		if s.reconnect > 0 {
@@ -254,7 +254,7 @@ func (s *sessionView) toolbar(cx *el.Context, box toolbarBox) el.Element {
 	bar := el.Div().ID("session-toolbar").Name("Session toolbar").W(el.Dp(box.size.X)).H(el.Dp(box.size.Y)).P(3).Rounded(12).Bg(colChrome).Border(1, theme.RGB(0x2E3034)).Shadow(theme.ElevationLg)
 	grip := s.toolbarHandle(cx, box)
 	actions := []el.Element{
-		s.tool(cx, "tb-sessions", "Switch sessions", "sidebar", false, func() { s.a.sessionPicker = true }),
+		s.tool(cx, "tb-sessions", "Switch sessions", "sessions", false, s.a.openSessionPicker),
 		s.informationButton(cx),
 		s.helpButton(cx),
 		s.tool(cx, "tb-input", "Input mode", modeIcon, s.panel == "input", func() { s.toggle("input") }),

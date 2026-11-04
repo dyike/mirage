@@ -271,7 +271,9 @@ def profile_is_valid(
     expiration = profile.get("ExpirationDate")
     if not isinstance(expiration, dt.datetime):
         return False
-    now = dt.datetime.now(expiration.tzinfo) if expiration.tzinfo else dt.datetime.utcnow()
+    if expiration.tzinfo is None:
+        expiration = expiration.replace(tzinfo=dt.timezone.utc)
+    now = dt.datetime.now(dt.timezone.utc)
     if expiration <= now:
         return False
     if device_udid not in profile.get("ProvisionedDevices", []):
@@ -336,6 +338,8 @@ def keel_command(root: Path) -> list[str]:
 
 
 def build(root: Path, output: Path, identity: dict[str, str], profile: Path) -> None:
+    # Persistent SSH needs the remote helpers embedded before compiling the client.
+    run([sys.executable, str(root / "scripts/build-session-agent.py")], cwd=root)
     command = keel_command(root) + [
         "build",
         "-target",

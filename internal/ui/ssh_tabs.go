@@ -3,9 +3,12 @@ package ui
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dyike/keel/ui/el"
+	"github.com/dyike/keel/ui/kit"
 	"github.com/dyike/mirage/internal/connection"
 )
 
@@ -145,15 +148,21 @@ func (a *App) sshTabBar(cx *el.Context) el.Element {
 		}
 		id := fmt.Sprint("ssh-tab-", s.sshTabID)
 		title, directory := s.terminalTabDetails()
-		face := el.Div().Child(el.Text(title).TextSize(12).Medium().MaxLines(1))
+		caption, busy := terminalTabActivity(title)
+		heading := el.Div().Row().Items(el.Center).Gap(4)
+		if busy {
+			heading.Child(kit.Spinner().Size(12).Label("").Color(colOnChrome).Render(cx))
+		}
+		heading.Child(el.Text(caption).TextSize(12).Medium().MaxLines(1))
+		face := el.Div().Child(heading)
 		if directory != "" {
 			face.Child(el.Text(compactTerminalDirectory(directory)).TextSize(10).TextColor(colChromeDim).MaxLines(1))
 		}
 		tab.Child(control().ID(id).Name("SSH tab: "+label).Selected(a.sess == s).W(el.Dp(110)).H(el.Dp(34)).Px(8).Center().OnClick(func() { a.activateSSHTab(s) }).Child(face),
-			control().ID(id+"-close").Name("Close SSH tab: "+label).W(el.Dp(24)).H(el.Dp(34)).Center().OnClick(func() { a.closeSSHTab(s) }).Child(el.Text("×").TextSize(16)))
+			control().ID(id+"-close").Name("Close SSH tab: "+label).W(el.Dp(24)).H(el.Dp(34)).Center().OnClick(func() { a.closeSSHTab(s) }).Child(icon(cx, "close", 14, colOnChrome)))
 		row.Child(tab)
 	}
-	row.Child(control().ID("ssh-new-tab").Name("New SSH tab").Size(el.Dp(26)).NoShrink().Center().Rounded(6).Bg(colChromeKey).OnClick(func() { a.sshNewTabHost = nil; a.sshNewTab = true }).Child(el.Text("+").TextSize(18)))
+	row.Child(control().ID("ssh-new-tab").Name("New SSH tab").Size(el.Dp(26)).NoShrink().Center().Rounded(6).Bg(colChromeKey).OnClick(func() { a.sshNewTabHost = nil; a.sshNewTab = true }).Child(icon(cx, "plus", 16, colOnChrome)))
 	return el.Div().Name("SSH tabs").Row().NoShrink().H(el.Dp(sshTabHeight)).P(3).Bg(colChrome).TextColor(colOnChrome).Child(
 		el.Div().ID("ssh-tab-scroll").W(el.Dp(0)).Grow().ScrollX().Child(row),
 	)
@@ -215,7 +224,7 @@ func (a *App) sshNewTabModeDialog(cx *el.Context) el.Element {
 	}
 	content := el.Div().Gap(12).Child(el.Div().Grid(2).Gap(8).Child(
 		action("Ordinary SSH tab", "Temporary terminal", "A fresh SSH shell", func() { a.openChosenSSHTab(c, "plain", "") }),
-		action("New persistent tab", "＋ Persistent terminal", "Mac/Linux · no tmux required", func() { a.openChosenSSHTab(c, "new", "") }),
+		action("New persistent tab", "Persistent terminal", "Mac/Linux · no tmux required", func() { a.openChosenSSHTab(c, "new", "") }),
 	))
 	names := []string{}
 	if c.SSHSession != "" {
@@ -242,4 +251,14 @@ func (a *App) sshNewTabModeDialog(cx *el.Context) el.Element {
 			control().Name("Cancel new SSH tab").P(10).OnClick(func() { a.sshNewTab = false; a.sshNewTabHost = nil }).Child(el.Text("Cancel").TextSize(14)),
 		),
 	)
+}
+
+// CLI title animations use glyphs unavailable in some mobile UI fonts.
+// Recognize only a leading animation frame; leave the actual title intact.
+func terminalTabActivity(title string) (string, bool) {
+	r, n := utf8.DecodeRuneInString(title)
+	if strings.ContainsRune("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏◐◓◑◒", r) {
+		return strings.TrimLeft(title[n:], " \ufe0f"), true
+	}
+	return title, false
 }

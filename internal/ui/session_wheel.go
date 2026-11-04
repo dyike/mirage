@@ -131,7 +131,7 @@ func (a *App) sessionPickerDialog(cx *el.Context) el.Element {
 			}
 			wheel.Child(row)
 		}
-		wheel.Child(el.Div().Name("Session pointer").Absolute().Left(8).Top(sessionWheelRow).W(el.Dp(12)).H(el.Dp(sessionWheelRow)).Center().Child(el.Text("▸").TextSize(19).TextColor(theme.RGB(0x9DBFFF))))
+		wheel.Child(el.Div().Name("Session pointer").Absolute().Left(8).Top(sessionWheelRow).W(el.Dp(12)).H(el.Dp(sessionWheelRow)).Center().Child(icon(cx, "session-pointer", 12, theme.RGB(0x9DBFFF))))
 		body.Child(wheel)
 	} else {
 		body.Child(el.Text("No open sessions").TextSize(14).TextColor(colChromeDim).Py(20))

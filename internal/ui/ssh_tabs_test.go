@@ -300,3 +300,16 @@ func TestSSHSessionDetailsCards(t *testing.T) {
 		t.Fatal("card opened wrong session")
 	}
 }
+
+func TestTerminalTabActivity(t *testing.T) {
+	for _, prefix := range "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏◐◓◑◒" {
+		if title, busy := terminalTabActivity(string(prefix) + " Codex · 项目"); !busy || title != "Codex · 项目" {
+			t.Fatalf("spinner %c: %q %v", prefix, title, busy)
+		}
+	}
+	for _, original := range []string{"Codex · 项目", "", "work ⠋", "my-server"} {
+		if title, busy := terminalTabActivity(original); busy || title != original {
+			t.Fatal("ordinary title changed")
+		}
+	}
+}

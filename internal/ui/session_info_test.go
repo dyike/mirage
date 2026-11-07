@@ -55,6 +55,18 @@ func TestVideoDecoderNameFallsBackToBackendWhenUnavailable(t *testing.T) {
 	}
 }
 
+func TestInfoReportsObservedZeroCopy(t *testing.T) {
+	var details connectionDetails
+	details.setVideoDecoder(video.DecoderStatus{HardwareKnown: true, Hardware: true, ZeroCopy: true})
+	if details.hardwareDecode != "Yes · zero-copy" {
+		t.Fatal("zero-copy status is hidden", details)
+	}
+	details.setVideoDecoder(video.DecoderStatus{HardwareKnown: true, Hardware: true})
+	if details.hardwareDecode != "Yes" {
+		t.Fatal("CPU readback was labelled zero-copy", details)
+	}
+}
+
 func TestRDPBitmapInformationReportsItsObservedSoftwarePath(t *testing.T) {
 	for _, encoding := range []string{"Raw", "Planar", "Interleaved RLE"} {
 		s := &sessionView{conn: connection.Profile{Proto: connection.ProtocolRDP}, screen: newScreen()}

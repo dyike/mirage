@@ -156,6 +156,9 @@ func (d *connectionDetails) setVideoDecoder(status video.DecoderStatus) {
 		d.hardwareDecode = "No"
 		if status.Hardware {
 			d.hardwareDecode = "Yes"
+			if status.ZeroCopy {
+				d.hardwareDecode = "Yes · zero-copy"
+			}
 		}
 	}
 }

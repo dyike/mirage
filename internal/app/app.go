@@ -84,7 +84,7 @@ func Run() {
 	window.Open(window.Options{
 		// Desktop navigation shares the titlebar. macOS keeps AppKit's
 		// standard traffic lights above the custom chrome.
-		Frameless:           runtime.GOOS == "windows" || runtime.GOOS == "darwin",
+		Frameless:           runtime.GOOS != "ios" && runtime.GOOS != "android",
 		NativeTrafficLights: runtime.GOOS == "darwin",
 		TrafficLightLayout:  &window.TrafficLightLayout{Height: 38, Left: 14, Spacing: 20},
 		Title:               "Mirage",

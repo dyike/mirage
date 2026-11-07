@@ -356,7 +356,7 @@ func (a *App) dial(c connection.Profile, password string) {
 	scr.clipboard = c.Clip
 	scr.haptic = a.haptic
 	s := &sessionView{a: a, conn: c, password: password, screen: scr, cancel: cancel, connecting: true, started: time.Now(), rateAt: time.Now(), hideBar: !a.desktop, barEdge: toolbarRight, showInfo: os.Getenv("MIRAGE_DIAGNOSTICS") == "1"}
-	if a.desktop && (runtime.GOOS == "windows" || runtime.GOOS == "darwin") {
+	if a.desktop {
 		s.hideBar, s.sidebarCollapsed = true, true
 	}
 	s.screen.keyBarPinned = a.store.Preferences().KeyBarPinned
@@ -521,7 +521,7 @@ func (a *App) fail(s *sessionView, err error) {
 	switch {
 	case errors.As(err, &ae):
 		a.status = "Couldn't sign in: " + ae.Error()
-		a.prompt = &prompt{a: a, c: s.conn, err: "Couldn't sign in. Check your password and try again."}
+		a.prompt = &prompt{a: a, c: s.conn, err: "Couldn't sign in. Check your username and password and try again."}
 	case errors.Is(err, context.Canceled):
 	case errors.Is(err, context.DeadlineExceeded):
 		a.status = "Connection timed out: " + s.conn.Host

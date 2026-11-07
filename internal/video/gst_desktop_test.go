@@ -29,38 +29,52 @@ func TestGStreamerHardwareDecode(t *testing.T) {
 	if os.Getenv(flag) != "1" {
 		t.Skip("enable the platform GPU test on a configured GStreamer host")
 	}
-	arrived := make(chan struct{}, 1)
-	d, err := NewDecoder(H264, func(f Frame) {
-		if f.W != 320 || f.H != 242 {
-			t.Errorf("unexpected output: %dx%d", f.W, f.H)
-			return
-		}
-		i := f.Stride*(f.H/2) + (f.W/2)*4
-		if f.Pix[i+2] < 200 || f.Pix[i] > 40 || f.Pix[i+1] > 40 {
-			t.Error("hardware decoder did not produce red")
-		}
-		select {
-		case arrived <- struct{}{}:
-		default:
-		}
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer d.Close()
-	stream, err := os.ReadFile(filepath.Join("testdata", "red.h264"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := d.Decode(SplitAnnexB(stream)); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-arrived:
-	case <-time.After(5 * time.Second):
-		t.Fatalf("no Linux GPU output: %+v", d.Status())
-	}
-	if status := d.Status(); !status.HardwareKnown || !status.Hardware || status.Error != "" {
-		t.Fatal(status)
+	for _, tc := range []struct {
+		name, file    string
+		codec         Codec
+		width, height int
+	}{
+		{"H264", "red.h264", H264, 320, 242},
+		{"HEVC", "red.hevc", HEVC, 320, 242},
+		{"HEVC4K", "red_4k.hevc", HEVC, 3840, 2160},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			arrived := make(chan struct{}, 1)
+			d, err := NewDecoder(tc.codec, func(f Frame) {
+				if f.W != tc.width || f.H != tc.height {
+					t.Errorf("unexpected output: %dx%d", f.W, f.H)
+					return
+				}
+				i := f.Stride*(f.H/2) + (f.W/2)*4
+				if f.Pix[i+2] < 200 || f.Pix[i] > 40 || f.Pix[i+1] > 40 {
+					t.Error("hardware decoder did not produce red")
+				}
+				select {
+				case arrived <- struct{}{}:
+				default:
+				}
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer d.Close()
+			stream, err := os.ReadFile(filepath.Join("testdata", tc.file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := d.Decode(SplitAnnexB(stream)); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-arrived:
+			case <-time.After(5 * time.Second):
+				t.Fatalf("no GPU output: %+v", d.Status())
+			}
+			if status := d.Status(); !status.HardwareKnown || !status.Hardware || status.Error != "" {
+				t.Fatal(status)
+			} else {
+				t.Logf("%+v", status)
+			}
+		})
 	}
 }

@@ -1,0 +1,1597 @@
+diff --git a/vendor/github.com/dyike/keel/gio/app/ime.go b/vendor/github.com/dyike/keel/gio/app/ime.go
+--- a/vendor/github.com/dyike/keel/gio/app/ime.go
++++ b/vendor/github.com/dyike/keel/gio/app/ime.go
+@@ -225,6 +225,37 @@
+ 	beforeState := e.EditorState()
+ 	update := s.pending
+ 	s.pending = textInputUpdate{}
++	if update.deleteBefore == 0 && update.deleteAfter == 0 {
++		// A preedit update replaces the previous composition directly. Clearing
++		// it first sends an empty-text edit to application bindings and makes
++		// the editor reshape/filter the same input twice for every IME key.
++		if !update.commitSet && !update.preeditSet && beforeState.compose.Start == -1 {
++			return false
++		}
++		rng := imeRange(beforeState)
++		text := update.commit + update.preedit
++		if !update.commitSet {
++			text = update.preedit
++		}
++		if !update.preeditSet {
++			text = update.commit
++		}
++		e.EditorReplace(rng, text)
++		pos := rng.Start + utf8.RuneCountInString(text)
++		selection := key.Range{Start: pos, End: pos}
++		compose := key.Range{Start: -1, End: -1}
++		if update.preeditSet {
++			compose = key.Range{Start: pos - utf8.RuneCountInString(update.preedit), End: pos}
++			start, ok1 := byteOffsetToRune(update.preedit, update.preeditSelection.Start)
++			end, ok2 := byteOffsetToRune(update.preedit, update.preeditSelection.End)
++			if ok1 && ok2 {
++				selection = key.Range{Start: compose.Start + start, End: compose.Start + end}
++			}
++		}
++		e.SetComposingRegion(compose)
++		e.SetEditorSelection(selection)
++		return e.EditorState() != beforeState
++	}
+ 	if state := e.EditorState(); state.compose.Start != -1 {
+ 		compose := normRange(state.compose)
+ 		e.EditorReplace(compose, "")
+diff --git a/vendor/github.com/dyike/keel/gio/app/ime_batch_test.go b/vendor/github.com/dyike/keel/gio/app/ime_batch_test.go
+new file mode 100644
+--- /dev/null
++++ b/vendor/github.com/dyike/keel/gio/app/ime_batch_test.go
+@@ -0,0 +1,103 @@
++// SPDX-License-Identifier: Unlicense OR MIT
++
++package app
++
++import (
++	"testing"
++	"unicode/utf8"
++
++	"github.com/dyike/keel/gio/io/event"
++	"github.com/dyike/keel/gio/io/input"
++	"github.com/dyike/keel/gio/io/key"
++)
++
++type imeBatchDriver struct {
++	driver
++	edits int
++	last  key.EditEvent
++}
++
++func (d *imeBatchDriver) ProcessEvent(e event.Event) {
++	if edit, ok := e.(key.EditEvent); ok {
++		d.edits++
++		d.last = edit
++	}
++}
++
++func imeBatchCallbacks() (*callbacks, *imeBatchDriver) {
++	d := new(imeBatchDriver)
++	w := &Window{driver: d}
++	w.imeState = editorState{
++		EditorState: input.EditorState{
++			Snippet: key.Snippet{Range: key.Range{Start: 0, End: 5}, Text: "A🙂niZ"},
++		},
++		compose: key.Range{Start: 2, End: 4},
++	}
++	w.imeState.Selection.Range = key.Range{Start: 4, End: 4}
++	return &callbacks{w: w}, d
++}
++
++func TestIMEBatchPreeditReplacesOnce(t *testing.T) {
++	for _, tc := range []struct {
++		name               string
++		update             textInputUpdate
++		text               string
++		compose, selection key.Range
++	}{
++		{"preedit", textInputUpdate{preeditSet: true, preedit: "你好", preeditSelection: key.Range{Start: 6, End: 6}}, "A🙂你好Z", key.Range{Start: 2, End: 4}, key.Range{Start: 4, End: 4}},
++		{"commit", textInputUpdate{commitSet: true, commit: "你好"}, "A🙂你好Z", key.Range{Start: -1, End: -1}, key.Range{Start: 4, End: 4}},
++		{"commit-and-preedit", textInputUpdate{commitSet: true, commit: "你好", preeditSet: true, preedit: "shi", preeditSelection: key.Range{Start: 3, End: 3}}, "A🙂你好shiZ", key.Range{Start: 4, End: 7}, key.Range{Start: 7, End: 7}},
++		{"cancel", textInputUpdate{}, "A🙂Z", key.Range{Start: -1, End: -1}, key.Range{Start: 2, End: 2}},
++		{"cursor-in-preedit", textInputUpdate{preeditSet: true, preedit: "你好", preeditSelection: key.Range{Start: 3, End: 3}}, "A🙂你好Z", key.Range{Start: 2, End: 4}, key.Range{Start: 3, End: 3}},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			c, d := imeBatchCallbacks()
++			s := textInputState{pending: tc.update}
++			s.apply(c)
++			got := c.EditorState()
++			if got.Snippet.Text != tc.text || got.compose != tc.compose || got.Selection.Range != tc.selection {
++				t.Fatalf("wrong IME state: %+v", got)
++			}
++			if d.edits != 1 || d.last.Range != (key.Range{Start: 2, End: 4}) {
++				t.Fatalf("intermediate clear escaped to input bindings: edits=%d last=%+v", d.edits, d.last)
++			}
++		})
++	}
++}
++
++func TestIMEBatchSerialAndSurrounding(t *testing.T) {
++	c, _ := imeBatchCallbacks()
++	s := textInputState{serial: 42, pending: textInputUpdate{preeditSet: true, preedit: "你好", preeditSelection: key.Range{Start: 6, End: 6}}}
++	if s.applyDone(c, 41) || !s.stale || !s.dirty {
++		t.Fatal("stale serial must apply the edit without sending protocol state")
++	}
++	if c.EditorState().Snippet.Text != "A🙂你好Z" {
++		t.Fatal("stale done dropped text")
++	}
++	s.pending = textInputUpdate{preeditSet: true, preedit: "你好吗", preeditSelection: key.Range{Start: 9, End: 9}}
++	if !s.applyDone(c, 42) || s.stale {
++		t.Fatal("matching serial did not release deferred state")
++	}
++	snapshot, status := textInputSurrounding(c.EditorState())
++	if status != surroundingReady || snapshot.text != "A🙂Z" || snapshot.cursor != len("A🙂") {
++		t.Fatalf("preedit leaked into surrounding text: %+v", snapshot)
++	}
++}
++
++func BenchmarkIMEBatchPreedit(b *testing.B) {
++	c, d := imeBatchCallbacks()
++	s := textInputState{}
++	b.ReportAllocs()
++	for i := 0; i < b.N; i++ {
++		text := "nihao"
++		if i%2 != 0 {
++			text = "nihaoshijie"
++		}
++		s.pending = textInputUpdate{preeditSet: true, preedit: text, preeditSelection: key.Range{Start: len(text), End: len(text)}}
++		s.apply(c)
++		if c.EditorState().compose.End != 2+utf8.RuneCountInString(text) {
++			b.Fatal("bad composition")
++		}
++	}
++	b.ReportMetric(float64(d.edits)/float64(b.N), "edits/key")
++}
+diff --git a/vendor/github.com/dyike/keel/gio/app/internal/ibus/ibus.go b/vendor/github.com/dyike/keel/gio/app/internal/ibus/ibus.go
+--- a/vendor/github.com/dyike/keel/gio/app/internal/ibus/ibus.go
++++ b/vendor/github.com/dyike/keel/gio/app/internal/ibus/ibus.go
+@@ -10,6 +10,7 @@
+ 	"path/filepath"
+ 	"strconv"
+ 	"strings"
++	"sync/atomic"
+ 
+ 	"github.com/dyike/keel/gio/internal/debug"
+ 	"github.com/dyike/keel/gio/io/key"
+@@ -24,10 +25,13 @@
+ const inputContextIface = "org.freedesktop.IBus.InputContext"
+ 
+ type IBus struct {
+-	inputContextObject   dbus.BusObject
+-	ibusConn             *dbus.Conn
+-	h                    EventHandler
+-	visible, compositing bool
++	inputContextObject dbus.BusObject
++	ibusConn           *dbus.Conn
++	h                  EventHandler
++	visible            bool
++	compositing        atomic.Bool
++	cursor             image.Rectangle
++	cursorSet          bool
+ }
+ 
+ var imeLogger = log.New(log.Writer(), "[ime] ", log.Default().Flags())
+@@ -247,7 +251,7 @@
+ 
+ 	ibus := (*IBus)(h)
+ 
+-	if h.ibusConn == nil || !h.compositing {
++	if !h.compositing.Load() {
+ 		return
+ 	}
+ 
+@@ -284,7 +288,11 @@
+ 	if ibus == nil || ibus.ibusConn == nil {
+ 		return
+ 	}
+-	ibus.inputContextObject.Call(inputContextIface+".SetCursorLocation", 0, int(pos.Min.X), int(pos.Min.Y), pos.Dx(), pos.Dy())
++	if ibus.cursorSet && ibus.cursor == pos {
++		return
++	}
++	ibus.cursor, ibus.cursorSet = pos, true
++	ibus.inputContextObject.Call(inputContextIface+".SetCursorLocation", dbus.FlagNoReplyExpected, int(pos.Min.X), int(pos.Min.Y), pos.Dx(), pos.Dy())
+ }
+ 
+ // Stop closes the connection to IBus
+@@ -293,6 +301,7 @@
+ 		return
+ 	}
+ 
++	ibus.compositing.Store(false)
+ 	ibus.ibusConn.Close()
+ 	ibus.ibusConn = nil
+ }
+@@ -303,11 +312,11 @@
+ 		return false
+ 	}
+ 
++	// Preedit signals may precede the method reply on the same connection.
++	// Enable delivery before sending the key; otherwise the first update is lost.
++	ibus.compositing.Store(true)
+ 	var out bool
+ 	ibus.inputContextObject.Call(inputContextIface+".ProcessKeyEvent", 0, sym, keycode, state).Store(&out)
+-	if out {
+-		ibus.compositing = true
+-	}
+ 	return out
+ }
+ 
+@@ -317,9 +326,10 @@
+ 		return
+ 	}
+ 	if focused {
+-		ibus.inputContextObject.Call(inputContextIface+".FocusIn", 0)
++		ibus.inputContextObject.Call(inputContextIface+".FocusIn", dbus.FlagNoReplyExpected)
+ 	} else {
+-		ibus.inputContextObject.Call(inputContextIface+".FocusOut", 0)
++		ibus.compositing.Store(false)
++		ibus.inputContextObject.Call(inputContextIface+".FocusOut", dbus.FlagNoReplyExpected)
+ 	}
+ }
+ 
+@@ -328,6 +338,6 @@
+ 	if ibus == nil || ibus.ibusConn == nil {
+ 		return
+ 	}
+-	ibus.compositing = false
+-	ibus.inputContextObject.Call(inputContextIface+".Reset", 0)
+-}
++	ibus.compositing.Store(false)
++	ibus.inputContextObject.Call(inputContextIface+".Reset", dbus.FlagNoReplyExpected)
++}
+diff --git a/vendor/github.com/dyike/keel/gio/app/internal/ibus/latency_test.go b/vendor/github.com/dyike/keel/gio/app/internal/ibus/latency_test.go
+new file mode 100644
+--- /dev/null
++++ b/vendor/github.com/dyike/keel/gio/app/internal/ibus/latency_test.go
+@@ -0,0 +1,53 @@
++//go:build !js
++
++package ibus
++
++import (
++	"github.com/dyike/keel/gio/io/key"
++	"github.com/godbus/dbus/v5"
++	"image"
++	"testing"
++)
++
++type latencyObject struct {
++	dbus.BusObject
++	call func(string, dbus.Flags, ...any) *dbus.Call
++}
++
++func (o latencyObject) Call(method string, flags dbus.Flags, args ...any) *dbus.Call {
++	return o.call(method, flags, args...)
++}
++
++type earlyPreeditHandler struct{ text string }
++
++func (h *earlyPreeditHandler) Event(text string, _ key.Range, _, _ bool) { h.text = text }
++
++func TestPreeditBeforeProcessKeyReply(t *testing.T) {
++	h := new(earlyPreeditHandler)
++	ibus := &IBus{h: h, ibusConn: new(dbus.Conn)}
++	ibus.inputContextObject = latencyObject{call: func(_ string, _ dbus.Flags, _ ...any) *dbus.Call {
++		(*messageHandler)(ibus).DeliverSignal(inputContextIface, "UpdatePreeditText", &dbus.Signal{Body: []any{dbus.MakeVariant([]any{"IBusText", map[string]dbus.Variant{}, "ni"}), uint32(2), true}})
++		return &dbus.Call{Body: []any{true}}
++	}}
++	if !ibus.ProcessKey('n', 42, 0) || h.text != "ni" {
++		t.Fatal("first preedit was dropped before the key reply")
++	}
++}
++
++func TestCursorUpdatesDoNotWaitOrRepeat(t *testing.T) {
++	calls := 0
++	ibus := &IBus{ibusConn: new(dbus.Conn)}
++	ibus.inputContextObject = latencyObject{call: func(_ string, flags dbus.Flags, _ ...any) *dbus.Call {
++		calls++
++		if flags&dbus.FlagNoReplyExpected == 0 {
++			t.Fatal("cursor update waits for a DBus reply on the UI thread")
++		}
++		return new(dbus.Call)
++	}}
++	ibus.SetCursorLocation(image.Rect(10, 20, 11, 40))
++	ibus.SetCursorLocation(image.Rect(10, 20, 11, 40))
++	ibus.SetCursorLocation(image.Rect(11, 20, 12, 40))
++	if calls != 2 {
++		t.Fatalf("repeated cursor position sent %d requests", calls)
++	}
++}
+diff --git a/vendor/github.com/dyike/keel/gio/app/os_wayland.go b/vendor/github.com/dyike/keel/gio/app/os_wayland.go
+--- a/vendor/github.com/dyike/keel/gio/app/os_wayland.go
++++ b/vendor/github.com/dyike/keel/gio/app/os_wayland.go
+@@ -185,10 +185,12 @@
+ 	serial uint32
+ 	scale  int
+ 	// size is the unscaled window size (unlike config.Size which is scaled).
+-	size         image.Point
+-	config       Config
+-	wsize        image.Point // window config size before going fullscreen or maximized
+-	inCompositor bool        // window is moving or being resized
++	size   image.Point
++	config Config
++	// Keep the requested mode separate from the compositor-confirmed config.
++	requestedDecorated bool
++	wsize              image.Point // window config size before going fullscreen or maximized
++	inCompositor       bool        // window is moving or being resized
+ 
+ 	clipReads chan transfer.DataEvent
+ 
+@@ -389,10 +391,6 @@
+ 	wlAddListener(w.wmSurf, lk_xdg_surface, unsafe.Pointer(w.surf))
+ 	wlAddListener(w.topLvl, lk_xdg_toplevel, unsafe.Pointer(w.surf))
+ 
+-	if d.decor != nil {
+-		w.decor = zxdgDecorationManagerV1GetToplevelDecoration(d.decor, w.topLvl)
+-		wlAddListener(w.decor, lk_zxdg_toplevel_decoration_v1, unsafe.Pointer(w.surf))
+-	}
+ 	w.updateOpaqueRegion()
+ 	return w, nil
+ }
+@@ -1020,7 +1018,23 @@
+ 	_, cfg := w.getConfig()
+ 	prev := w.config
+ 	cnf := w.config
++	cnf.Decorated = w.requestedDecorated
+ 	cnf.apply(cfg, options)
++	w.requestedDecorated = cnf.Decorated
++	// A frameless window must not negotiate server decorations: compositors
++	// may override a client-side preference. Without a decoration object,
++	// xdg-decoration leaves decoration ownership with the client.
++	if cnf.Decorated && w.disp.decor != nil && w.decor == nil {
++		w.decor = zxdgDecorationManagerV1GetToplevelDecoration(w.disp.decor, w.topLvl)
++		wlAddListener(w.decor, lk_zxdg_toplevel_decoration_v1, unsafe.Pointer(w.surf))
++		zxdgToplevelDecorationV1SetMode(w.decor, _ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE)
++	} else if !cnf.Decorated && w.decor != nil {
++		zxdgToplevelDecorationV1Destroy(w.decor)
++		w.decor = nil
++	}
++	if w.decor == nil {
++		w.config.Decorated = false
++	}
+ 	w.config.decoHeight = cnf.decoHeight
+ 
+ 	switch cnf.Mode {
+@@ -1711,7 +1725,10 @@
+ 			s.activateTextInput(s.imFocus)
+ 			return
+ 		}
+-		s.refreshTextInput(s.imFocus)
++		// Applying the edit invalidates the window. Send one coherent update
++		// after layout instead of committing the old caret here and committing
++		// again from EditorStateChanged a frame later.
++		s.imFocus.w.Invalidate()
+ 	}
+ }
+ 
+@@ -1974,7 +1991,6 @@
+ 	}
+ 	if s.imState.dirty {
+ 		s.imState.external = s.imState.external || textChanged
+-		s.refreshTextInput(w)
+ 		return
+ 	}
+ 	cancelled := shouldCancelComposition(old, new) && new.compose.Start != -1
+@@ -1983,31 +1999,16 @@
+ 	}
+ 	surroundingChanged := cancelled || selectionChanged || old.Snippet != new.Snippet
+ 	caretChanged := old.Selection.Caret != new.Selection.Caret || old.Selection.Transform != new.Selection.Transform
+-	needsCommit := false
+-	if surroundingChanged {
+-		snapshot, status := prepareSurroundingText(w.w)
+-		switch status {
+-		case surroundingReady:
+-			if !s.imState.sentValid {
+-				s.activateTextInput(w)
+-				return
+-			}
+-			s.sendSurroundingText(snapshot)
+-			if textChanged {
+-				zwpTextInputV3SetTextChangeCause(s.im, _ZWP_TEXT_INPUT_V3_CHANGE_CAUSE_OTHER)
+-			}
+-			needsCommit = true
+-		}
+-	}
+-	if caretChanged {
+-		s.sendCursorRectangle(w)
+-		needsCommit = true
+-	}
+-	if needsCommit {
+-		s.commitTextInput()
+-		s.imState.dirty = false
+-		s.imState.external = false
+-	}
++	s.imState.dirty = surroundingChanged || caretChanged
++	s.imState.external = s.imState.external || textChanged
++}
++
++func (w *window) FlushTextInput() {
++	s := w.disp.seat
++	if s == nil || s.im == nil || s.imFocus != w || !w.textInput || !s.imActive || s.imState.stale || !s.imState.dirty {
++		return
++	}
++	s.refreshTextInput(w)
+ }
+ 
+ func (w *window) NewContext() (context, error) {
+diff --git a/vendor/github.com/dyike/keel/gio/app/os_x11.go b/vendor/github.com/dyike/keel/gio/app/os_x11.go
+--- a/vendor/github.com/dyike/keel/gio/app/os_x11.go
++++ b/vendor/github.com/dyike/keel/gio/app/os_x11.go
+@@ -335,7 +335,8 @@
+ 		// _NET_WM_STATE_MAXIMIZED_HORZ
+ 		wmStateMaximizedHorz xAtom
+ 		// _NET_WM_STATE_MAXIMIZED_VERT
+-		wmStateMaximizedVert xAtom
++		wmStateMaximizedVert   xAtom
++		motifHints, moveResize xAtom
+ 	}
+ 	metric unit.Metric
+ 	notify struct {
+@@ -344,7 +345,10 @@
+ 
+ 	animating bool
+ 
+-	pointerBtns pointer.Buttons
++	pointerBtns        pointer.Buttons
++	decorationsSet     bool
++	titleClickTime     uintptr
++	titleClickPosition image.Point
+ 
+ 	clipboard struct {
+ 		content []byte
+@@ -354,8 +358,7 @@
+ 	closing   *ClosingEvent
+ 	delivered *ClosingEvent
+ 
+-	wakeups     chan struct{}
+-	dispatchFns chan func()
++	wakeups chan struct{}
+ 	// Keel patch: Run queues its functions for the event loop, which
+ 	// drains them in Event. started reports that the loop has begun;
+ 	// done is closed when the window is destroyed.
+@@ -417,8 +420,9 @@
+ 	prev := w.config
+ 	cnf := w.config
+ 	cnf.apply(w.metric, options)
+-	// Decorations are never disabled.
+-	cnf.Decorated = true
++	if !x11FramelessSupported {
++		cnf.Decorated = true
++	}
+ 
+ 	switch cnf.Mode {
+ 	case Fullscreen:
+@@ -484,7 +488,10 @@
+ 			xSetWMNormalHints(w.x, w.xw, &shints)
+ 		}
+ 	}
+-	if cnf.Decorated != prev.Decorated {
++	if !w.decorationsSet || cnf.Decorated != prev.Decorated {
++		hints := x11DecorationHints(cnf.Decorated)
++		xChangeProperty(w.x, w.xw, w.atoms.motifHints, w.atoms.motifHints, 32, xPropModeReplace, unsafe.Pointer(&hints[0]), int32(len(hints)))
++		w.decorationsSet = true
+ 		w.config.Decorated = cnf.Decorated
+ 	}
+ 	// Keel patch: see Perform.
+@@ -731,16 +738,6 @@
+ 	case <-w.wakeups:
+ 		w.w.Invalidate()
+ 	default:
+-	}
+-
+-dispatchFnsLoop:
+-	for {
+-		select {
+-		case fn := <-w.dispatchFns:
+-			fn()
+-		default:
+-			break dispatchFnsLoop
+-		}
+ 	}
+ 
+ 	xfd := xConnectionNumber(w.x)
+@@ -909,6 +906,15 @@
+ 			}
+ 		case xButtonPress, xButtonRelease:
+ 			bevt := (*xButtonEvent)(unsafe.Pointer(xev))
++			if bevt.Type == xButtonPress && bevt.Button == xButton1 && !w.config.Decorated && w.config.Mode != Fullscreen {
++				at := f32.Pt(float32(bevt.X), float32(bevt.Y))
++				action, _ := w.w.ActionAt(at)
++				edge := max(1, w.metric.Dp(4))
++				if direction, ok := x11MoveResizeDirection(w.config.Size, edge, image.Pt(int(bevt.X), int(bevt.Y)), action, w.config.Mode == Windowed); ok {
++					w.beginMoveResize(bevt, direction)
++					continue
++				}
++			}
+ 			ev := pointer.Event{
+ 				Kind:   pointer.Press,
+ 				Source: pointer.Mouse,
+@@ -1158,7 +1164,6 @@
+ 		xkb:          xkb,
+ 		xkbEventBase: xkbEventBase,
+ 		wakeups:      make(chan struct{}, 1),
+-		dispatchFns:  make(chan func(), 20),
+ 		done:         make(chan struct{}),
+ 		config:       Config{Size: cnf.Size},
+ 	}
+@@ -1195,6 +1200,8 @@
+ 	w.atoms.wmActiveWindow = w.atom("_NET_ACTIVE_WINDOW", false)
+ 	w.atoms.wmStateMaximizedHorz = w.atom("_NET_WM_STATE_MAXIMIZED_HORZ", false)
+ 	w.atoms.wmStateMaximizedVert = w.atom("_NET_WM_STATE_MAXIMIZED_VERT", false)
++	w.atoms.motifHints = w.atom("_MOTIF_WM_HINTS", false)
++	w.atoms.moveResize = w.atom("_NET_WM_MOVERESIZE", false)
+ 
+ 	// extensions
+ 	xSetWMProtocols(dpy, win, []xAtom{w.atoms.evDelWindow})
+@@ -1291,9 +1298,7 @@
+ 	// If we block in this function dbus will not be able to use its connection
+ 	// which means that as soon as we receive a keypress from the X server the
+ 	// dbus call to process it will also block, leading to a deadlock.
+-	select {
+-	case w.dispatchFns <- handlefn:
+-		w.invalidate()
+-	default:
+-	}
+-}
++	// Queue every update without waiting for the event-loop thread. A bounded
++	// channel with a default case silently lost commits during typing bursts.
++	w.runFuncs.add(handlefn, w.invalidate)
++}
+diff --git a/vendor/github.com/dyike/keel/gio/app/os_x11_gestures.go b/vendor/github.com/dyike/keel/gio/app/os_x11_gestures.go
+new file mode 100644
+--- /dev/null
++++ b/vendor/github.com/dyike/keel/gio/app/os_x11_gestures.go
+@@ -0,0 +1,78 @@
++// SPDX-License-Identifier: Unlicense OR MIT
++
++//go:build ((linux && !android) || freebsd || openbsd) && !nox11
++
++package app
++
++import (
++	"image"
++	"unsafe"
++
++	"github.com/dyike/keel/gio/io/system"
++)
++
++// XChangeProperty(format=32) consumes an array of native Xlib longs, including
++// on LP64. The decorations flag must be present even when its value is zero.
++func x11DecorationHints(decorated bool) [5]uintptr {
++	hints := [5]uintptr{2, 0, 0, 0, 0}
++	if decorated {
++		hints[2] = 1
++	}
++	return hints
++}
++
++func x11MoveResizeDirection(size image.Point, edge int, at image.Point, action system.Action, windowed bool) (int, bool) {
++	if at.X < 0 || at.Y < 0 || at.X >= size.X || at.Y >= size.Y {
++		return 0, false
++	}
++	if windowed {
++		left, right := at.X < edge, at.X >= size.X-edge
++		top, bottom := at.Y < edge, at.Y >= size.Y-edge
++		switch {
++		case top && left:
++			return 0, true
++		case top && right:
++			return 2, true
++		case bottom && right:
++			return 4, true
++		case bottom && left:
++			return 6, true
++		case top:
++			return 1, true
++		case right:
++			return 3, true
++		case bottom:
++			return 5, true
++		case left:
++			return 7, true
++		}
++	}
++	if action == system.ActionMove {
++		return 8, true
++	}
++	return 0, false
++}
++
++func (w *x11Window) beginMoveResize(button *xButtonEvent, direction int) {
++	rootPosition := image.Pt(int(button.XRoot), int(button.YRoot))
++	if direction == 8 {
++		delta := rootPosition.Sub(w.titleClickPosition)
++		if w.titleClickTime != 0 && button.Time-w.titleClickTime < 400 && delta.X*delta.X+delta.Y*delta.Y < 25 {
++			w.titleClickTime = 0
++			mode := Maximized
++			if w.config.Mode == Maximized {
++				mode = Windowed
++			}
++			w.Configure([]Option{mode.Option()})
++			return
++		}
++		w.titleClickTime, w.titleClickPosition = button.Time, rootPosition
++	}
++	x11UngrabPointer(w.x, button.Time)
++	xev := new(xEvent)
++	ev := (*xClientMessageEvent)(unsafe.Pointer(xev))
++	*ev = xClientMessageEvent{Type: xClientMessage, Display: w.x, Window: w.xw, MessageType: w.atoms.moveResize, Format: 32}
++	ev.Data = [5]int{int(button.XRoot), int(button.YRoot), direction, 1, 1}
++	xSendEvent(w.x, xDefaultRootWindow(w.x), xFalse, xSubstructureNotifyMask|xSubstructureRedirectMask, xev)
++	xFlush(w.x)
++}
+diff --git a/vendor/github.com/dyike/keel/gio/app/os_x11_gestures_bsd.go b/vendor/github.com/dyike/keel/gio/app/os_x11_gestures_bsd.go
+new file mode 100644
+--- /dev/null
++++ b/vendor/github.com/dyike/keel/gio/app/os_x11_gestures_bsd.go
+@@ -0,0 +1,11 @@
++// SPDX-License-Identifier: Unlicense OR MIT
++
++//go:build (freebsd || openbsd) && !nox11
++
++package app
++
++import "unsafe"
++
++const x11FramelessSupported = false
++
++func x11UngrabPointer(unsafe.Pointer, uintptr) {}
+diff --git a/vendor/github.com/dyike/keel/gio/app/os_x11_gestures_linux.go b/vendor/github.com/dyike/keel/gio/app/os_x11_gestures_linux.go
+new file mode 100644
+--- /dev/null
++++ b/vendor/github.com/dyike/keel/gio/app/os_x11_gestures_linux.go
+@@ -0,0 +1,30 @@
++// SPDX-License-Identifier: Unlicense OR MIT
++
++//go:build linux && !android && !nox11
++
++package app
++
++import (
++	"github.com/ebitengine/purego"
++	"sync"
++	"unsafe"
++)
++
++const x11FramelessSupported = true
++
++var x11Pointer struct {
++	sync.Once
++	ungrab uintptr
++}
++
++func x11UngrabPointer(display unsafe.Pointer, time uintptr) {
++	x11Pointer.Do(func() {
++		h, err := purego.Dlopen("libX11.so.6", purego.RTLD_NOW|purego.RTLD_LOCAL)
++		if err == nil {
++			x11Pointer.ungrab, _ = purego.Dlsym(h, "XUngrabPointer")
++		}
++	})
++	if x11Pointer.ungrab != 0 {
++		purego.SyscallN(x11Pointer.ungrab, uintptr(display), time)
++	}
++}
+diff --git a/vendor/github.com/dyike/keel/gio/app/os_x11_gestures_test.go b/vendor/github.com/dyike/keel/gio/app/os_x11_gestures_test.go
+new file mode 100644
+--- /dev/null
++++ b/vendor/github.com/dyike/keel/gio/app/os_x11_gestures_test.go
+@@ -0,0 +1,43 @@
++// SPDX-License-Identifier: Unlicense OR MIT
++
++//go:build ((linux && !android) || freebsd || openbsd) && !nox11
++
++package app
++
++import (
++	"github.com/dyike/keel/gio/io/system"
++	"image"
++	"testing"
++)
++
++func TestX11FramelessGestures(t *testing.T) {
++	if got := x11DecorationHints(false); got != [5]uintptr{2, 0, 0, 0, 0} {
++		t.Fatalf("frameless Motif hint: %v", got)
++	}
++	if got := x11DecorationHints(true); got[0] != 2 || got[2] != 1 {
++		t.Fatalf("decorated Motif hint: %v", got)
++	}
++	for _, tc := range []struct {
++		at        image.Point
++		direction int
++	}{
++		{image.Pt(1, 1), 0}, {image.Pt(50, 1), 1}, {image.Pt(99, 1), 2}, {image.Pt(99, 50), 3},
++		{image.Pt(99, 99), 4}, {image.Pt(50, 99), 5}, {image.Pt(1, 99), 6}, {image.Pt(1, 50), 7},
++	} {
++		got, ok := x11MoveResizeDirection(image.Pt(100, 100), 4, tc.at, 0, true)
++		if !ok || got != tc.direction {
++			t.Fatalf("resize at %v: %d %v", tc.at, got, ok)
++		}
++	}
++	for _, at := range []image.Point{{50, 20}, {50, 80}} {
++		if _, ok := x11MoveResizeDirection(image.Pt(100, 100), 4, at, 0, true); ok {
++			t.Fatal("button/content became a move handle")
++		}
++	}
++	if got, ok := x11MoveResizeDirection(image.Pt(100, 100), 4, image.Pt(50, 20), system.ActionMove, true); !ok || got != 8 {
++		t.Fatal("titlebar is not draggable")
++	}
++	if _, ok := x11MoveResizeDirection(image.Pt(100, 100), 4, image.Pt(1, 1), 0, false); ok {
++		t.Fatal("maximized window starts edge resize")
++	}
++}
+diff --git a/vendor/github.com/dyike/keel/gio/app/os_x11_ime_batch_test.go b/vendor/github.com/dyike/keel/gio/app/os_x11_ime_batch_test.go
+new file mode 100644
+--- /dev/null
++++ b/vendor/github.com/dyike/keel/gio/app/os_x11_ime_batch_test.go
+@@ -0,0 +1,33 @@
++//go:build linux && !android && !nox11
++
++package app
++
++import (
++	"github.com/dyike/keel/gio/io/key"
++	"golang.org/x/sys/unix"
++	"sync"
++	"testing"
++)
++
++func TestX11IMEBurstKeepsEveryUpdateAndCommit(t *testing.T) {
++	var pipe [2]int
++	if err := unix.Pipe2(pipe[:], unix.O_NONBLOCK|unix.O_CLOEXEC); err != nil {
++		t.Fatal(err)
++	}
++	defer unix.Close(pipe[0])
++	defer unix.Close(pipe[1])
++	c, recorded := imeBatchCallbacks()
++	w := &x11Window{w: c}
++	w.notify.read, w.notify.write = pipe[0], pipe[1]
++	var wg sync.WaitGroup
++	for range 100 {
++		wg.Add(1)
++		go func() { defer wg.Done(); (*ibusEventHandler)(w).Event("ni", key.Range{Start: 2, End: 2}, true, true) }()
++	}
++	wg.Wait()
++	(*ibusEventHandler)(w).Event("你好", key.Range{Start: -1, End: -1}, true, false)
++	w.runFuncs.drain()
++	if recorded.edits != 101 || c.EditorState().Snippet.Text != "A🙂你好Z" {
++		t.Fatalf("IME burst lost edits or its final commit: edits=%d state=%+v", recorded.edits, c.EditorState())
++	}
++}
+diff --git a/vendor/github.com/dyike/keel/gio/app/wayland_requests.go b/vendor/github.com/dyike/keel/gio/app/wayland_requests.go
+--- a/vendor/github.com/dyike/keel/gio/app/wayland_requests.go
++++ b/vendor/github.com/dyike/keel/gio/app/wayland_requests.go
+@@ -74,6 +74,7 @@
+ 	zxdgDecorationManagerDestroyOp = 0
+ 	zxdgDecorationManagerGetOp     = 1
+ 	zxdgToplevelDecorationDestroy  = 0
++	zxdgToplevelDecorationSetMode  = 1
+ 
+ 	zwpTextInputV3DestroyOp             = 0
+ 	zwpTextInputV3EnableOp              = 1
+@@ -383,6 +384,10 @@
+ 	return marshal(m, zxdgDecorationManagerGetOp, wlIface.zxdg_toplevel_decoration_v1, 0, 0, uintptr(toplevel))
+ }
+ 
++func zxdgToplevelDecorationV1SetMode(d unsafe.Pointer, mode uint32) {
++	marshal(d, zxdgToplevelDecorationSetMode, nil, 0, uintptr(mode))
++}
++
+ func zxdgToplevelDecorationV1Destroy(d unsafe.Pointer) {
+ 	marshal(d, zxdgToplevelDecorationDestroy, nil, wlMarshalFlagDestroy)
+ }
+diff --git a/vendor/github.com/dyike/keel/gio/app/window.go b/vendor/github.com/dyike/keel/gio/app/window.go
+--- a/vendor/github.com/dyike/keel/gio/app/window.go
++++ b/vendor/github.com/dyike/keel/gio/app/window.go
+@@ -375,6 +375,11 @@
+ 	if newState != oldState {
+ 		w.imeState = newState
+ 		w.driver.EditorStateChanged(oldState, newState)
++	}
++	if d, ok := w.driver.(interface{ FlushTextInput() }); ok {
++		// Wayland batches IME state after the editor has supplied its final
++		// selection and caret geometry, including an otherwise unchanged frame.
++		d.FlushTextInput()
+ 	}
+ 	if t, ok := q.WakeupTime(); ok {
+ 		w.setNextFrame(t)
+diff --git a/vendor/github.com/dyike/keel/gio/gpu/internal/opengl/opengl.go b/vendor/github.com/dyike/keel/gio/gpu/internal/opengl/opengl.go
+--- a/vendor/github.com/dyike/keel/gio/gpu/internal/opengl/opengl.go
++++ b/vendor/github.com/dyike/keel/gio/gpu/internal/opengl/opengl.go
+@@ -20,7 +20,8 @@
+ 
+ // Backend implements driver.Device.
+ type Backend struct {
+-	funcs *gl.Functions
++	funcs    *gl.Functions
++	surfaces surfaceState
+ 
+ 	clear      bool
+ 	glstate    glState
+@@ -86,6 +87,7 @@
+ 
+ type state struct {
+ 	pipeline *pipeline
++	program  *program
+ 	buffer   bufferBinding
+ }
+ 
+@@ -100,20 +102,23 @@
+ }
+ 
+ type texture struct {
+-	backend  *Backend
+-	obj      gl.Texture
+-	fbo      gl.Framebuffer
+-	hasFBO   bool
+-	triple   textureTriple
+-	width    int
+-	height   int
+-	mipmap   bool
+-	bindings driver.BufferBinding
+-	foreign  bool
++	backend        *Backend
++	obj            gl.Texture
++	fbo            gl.Framebuffer
++	hasFBO         bool
++	triple         textureTriple
++	width          int
++	height         int
++	mipmap         bool
++	bindings       driver.BufferBinding
++	foreign        bool
++	external       bool
++	surfaceRelease func()
+ }
+ 
+ type pipeline struct {
+ 	prog     *program
++	external *program
+ 	inputs   []shader.InputLocation
+ 	layout   driver.VertexLayout
+ 	blend    driver.BlendDesc
+@@ -221,10 +226,12 @@
+ 		// instead of at each frame.
+ 		b.glstate = b.queryState()
+ 	}
++	b.initSurfaces()
+ 	return b, nil
+ }
+ 
+ func (b *Backend) BeginFrame(target driver.RenderTarget, clear bool, viewport image.Point) driver.Texture {
++	b.collectSurfaces(false)
+ 	b.clear = clear
+ 	if b.sharedCtx {
+ 		b.glstate = b.queryState()
+@@ -780,6 +787,7 @@
+ }
+ 
+ func (b *Backend) Release() {
++	b.releaseSurfaces()
+ 	if b.sRGBFBO != nil {
+ 		b.sRGBFBO.Release()
+ 	}
+@@ -927,8 +935,14 @@
+ 			return nil, fmt.Errorf("opengl: data size mismatch for %q: got %d expected %d", inp.Name, got, exp)
+ 		}
+ 	}
++	ext, err := b.newExternalProgram(desc)
++	if err != nil {
++		p.Release()
++		return nil, err
++	}
+ 	return &pipeline{
+ 		prog:     p,
++		external: ext,
+ 		inputs:   vsrc.Inputs,
+ 		layout:   layout,
+ 		blend:    desc.BlendDesc,
+@@ -989,8 +1003,8 @@
+ 	if bf.typ&driver.BufferBindingUniforms == 0 {
+ 		panic("not a uniform buffer")
+ 	}
+-	b.state.pipeline.prog.vertUniforms.update(b.funcs, bf)
+-	b.state.pipeline.prog.fragUniforms.update(b.funcs, bf)
++	b.state.program.vertUniforms.update(b.funcs, bf)
++	b.state.program.fragUniforms.update(b.funcs, bf)
+ }
+ 
+ func (b *Backend) BindProgram(prog driver.Program) {
+@@ -1183,7 +1197,12 @@
+ func (b *Backend) BindPipeline(pl driver.Pipeline) {
+ 	p := pl.(*pipeline)
+ 	b.state.pipeline = p
+-	b.glstate.useProgram(b.funcs, p.prog.obj)
++	prog := p.prog
++	if b.externalTexture() && p.external != nil {
++		prog = p.external
++	}
++	b.state.program = prog
++	b.glstate.useProgram(b.funcs, prog.obj)
+ 	b.SetBlend(p.blend.IsEnabled())
+ 	b.BlendFunc(p.blend.SrcFactor, p.blend.DstFactor)
+ }
+@@ -1213,6 +1232,9 @@
+ func (f *texture) ImplementsRenderTarget() {}
+ 
+ func (p *pipeline) Release() {
++	if p.external != nil {
++		p.external.Release()
++	}
+ 	p.prog.Release()
+ 	*p = pipeline{}
+ }
+@@ -1233,10 +1255,18 @@
+ func (b *Backend) PrepareTexture(tex driver.Texture) {}
+ 
+ func (b *Backend) BindTexture(unit int, t driver.Texture) {
+-	b.glstate.bindTexture(b.funcs, unit, t.(*texture).obj)
++	tex := t.(*texture)
++	if b.bindSurfaceTexture(unit, tex) {
++		return
++	}
++	b.glstate.bindTexture(b.funcs, unit, tex.obj)
+ }
+ 
+ func (t *texture) Release() {
++	if t.surfaceRelease != nil {
++		t.backend.retireSurface(t)
++		return
++	}
+ 	if t.foreign {
+ 		panic("texture not created by NewTexture")
+ 	}
+diff --git a/vendor/github.com/dyike/keel/gio/gpu/internal/opengl/surface_linux.go b/vendor/github.com/dyike/keel/gio/gpu/internal/opengl/surface_linux.go
+new file mode 100644
+--- /dev/null
++++ b/vendor/github.com/dyike/keel/gio/gpu/internal/opengl/surface_linux.go
+@@ -0,0 +1,287 @@
++// SPDX-License-Identifier: Unlicense OR MIT
++
++//go:build linux && !android
++
++package opengl
++
++import (
++	"errors"
++	"fmt"
++	"runtime"
++	"strings"
++	"sync"
++	"unsafe"
++
++	"github.com/dyike/keel/gio/gpu/internal/driver"
++	"github.com/dyike/keel/gio/internal/gl"
++	"github.com/dyike/keel/gio/internal/surface"
++	"github.com/ebitengine/purego"
++)
++
++const externalTarget gl.Enum = 0x8D65
++
++type retiredSurface struct {
++	fence uintptr
++	free  func()
++}
++
++type surfaceState struct {
++	display  uintptr
++	enabled  bool
++	external bool
++	disable  func()
++	retired  []retiredSurface
++}
++
++var dmaEGL struct {
++	sync.Once
++	current, query, createImage, destroyImage, targetImage uintptr
++	queryString                                            func(uintptr, int32) unsafe.Pointer
++	createSync, waitSync, destroySync, flush               uintptr
++}
++
++func dmaCall(fn uintptr, args ...uintptr) uintptr {
++	r, _, _ := purego.SyscallN(fn, args...)
++	return r
++}
++
++func dmaString(p unsafe.Pointer) string {
++	if p == nil {
++		return ""
++	}
++	var b []byte
++	for i := 0; i < 1<<16; i++ {
++		c := *(*byte)(unsafe.Add(p, i))
++		if c == 0 {
++			break
++		}
++		b = append(b, c)
++	}
++	return string(b)
++}
++
++func loadDMAEGL() {
++	h, err := purego.Dlopen("libEGL.so.1", purego.RTLD_NOW|purego.RTLD_LOCAL)
++	if err != nil {
++		return
++	}
++	dmaEGL.current, _ = purego.Dlsym(h, "eglGetCurrentDisplay")
++	dmaEGL.query, _ = purego.Dlsym(h, "eglQueryString")
++	if dmaEGL.query != 0 {
++		purego.RegisterFunc(&dmaEGL.queryString, dmaEGL.query)
++	}
++	var proc func(string) uintptr
++	purego.RegisterLibFunc(&proc, h, "eglGetProcAddress")
++	dmaEGL.createImage = proc("eglCreateImageKHR")
++	dmaEGL.destroyImage = proc("eglDestroyImageKHR")
++	dmaEGL.targetImage = proc("glEGLImageTargetTexture2DOES")
++	dmaEGL.createSync = proc("eglCreateSyncKHR")
++	dmaEGL.waitSync = proc("eglClientWaitSyncKHR")
++	dmaEGL.destroySync = proc("eglDestroySyncKHR")
++	dmaEGL.flush = proc("glFlush")
++}
++
++func (b *Backend) initSurfaces() {
++	// Shared contexts need additional external-target state restoration.
++	if b.sharedCtx || !b.gles || !hasExtension(strings.Fields(b.funcs.GetString(gl.EXTENSIONS)), "GL_OES_EGL_image_external") {
++		return
++	}
++	dmaEGL.Do(loadDMAEGL)
++	for _, fn := range []uintptr{dmaEGL.current, dmaEGL.query, dmaEGL.createImage, dmaEGL.destroyImage, dmaEGL.targetImage, dmaEGL.createSync, dmaEGL.waitSync, dmaEGL.destroySync, dmaEGL.flush} {
++		if fn == 0 {
++			return
++		}
++	}
++	display := dmaCall(dmaEGL.current)
++	if display == 0 {
++		return
++	}
++	exts := strings.Fields(dmaString(dmaEGL.queryString(display, 0x3055)))
++	if !hasExtension(exts, "EGL_EXT_image_dma_buf_import") || !hasExtension(exts, "EGL_EXT_image_dma_buf_import_modifiers") || !hasExtension(exts, "EGL_KHR_fence_sync") {
++		return
++	}
++	b.surfaces = surfaceState{display: display, enabled: true, disable: surface.EnableDMABuf()}
++}
++
++func dmaAttributes(img surface.DMABuf) ([]int32, error) {
++	if img.Width <= 0 || img.Height <= 0 || len(img.Planes) < 1 || len(img.Planes) > 4 {
++		return nil, errors.New("opengl: invalid DMA-BUF")
++	}
++	attrs := []int32{0x3057, int32(img.Width), 0x3056, int32(img.Height), 0x3271, int32(img.FourCC)}
++	fd := [...]int32{0x3272, 0x3275, 0x3278, 0x3440}
++	lo := [...]int32{0x3443, 0x3445, 0x3447, 0x3449}
++	for i, p := range img.Planes {
++		attrs = append(attrs, fd[i], int32(p.FD), fd[i]+1, int32(p.Offset), fd[i]+2, int32(p.Pitch))
++		// DRM_FORMAT_MOD_INVALID means the producer supplied no modifier.
++		if p.Modifier != 0x00ffffffffffffff {
++			attrs = append(attrs, lo[i], int32(p.Modifier), lo[i]+1, int32(p.Modifier>>32))
++		}
++	}
++	if img.FourCC == 0x3231564e || img.FourCC == 0x30313050 { // NV12 / P010
++		space := int32(0x327F)
++		if img.ColorSpace == 709 {
++			space = 0x3280
++		} else if img.ColorSpace == 2020 {
++			space = 0x3281
++		}
++		rangeHint := int32(0x3283)
++		if img.FullRange {
++			rangeHint = 0x3282
++		}
++		attrs = append(attrs, 0x327B, space, 0x327C, rangeHint)
++	}
++	return append(attrs, 0x3038), nil
++}
++
++func (b *Backend) NewSurfaceTexture(handle uintptr, width, height int, minFilter, magFilter driver.TextureFilter) (driver.Texture, error) {
++	img, release, ok := surface.AcquireDMABuf(handle)
++	if !ok {
++		return nil, errors.New("opengl: expired DMA-BUF")
++	}
++	fail := func(err error) (driver.Texture, error) {
++		if img.OnError != nil {
++			img.OnError(err)
++		}
++		release()
++		return nil, err
++	}
++	if !b.surfaces.enabled || width != img.Width || height != img.Height {
++		return fail(errors.New("opengl: DMA-BUF import unavailable or size mismatch"))
++	}
++	attrs, err := dmaAttributes(img)
++	if err != nil {
++		return fail(err)
++	}
++	eglImage := dmaCall(dmaEGL.createImage, b.surfaces.display, 0, 0x3270, 0, uintptr(unsafe.Pointer(&attrs[0])))
++	runtime.KeepAlive(attrs)
++	if eglImage == 0 {
++		return fail(fmt.Errorf("opengl: EGL rejected DMA-BUF fourcc=%#x modifier=%#x", img.FourCC, img.Planes[0].Modifier))
++	}
++	t := &texture{backend: b, obj: b.funcs.CreateTexture(), width: width, height: height, external: true, bindings: driver.BufferBindingTexture}
++	// Binding goes through the same state transition used during drawing.
++	b.BindTexture(0, t)
++	min, _ := toTexFilter(minFilter)
++	mag, _ := toTexFilter(magFilter)
++	b.funcs.TexParameteri(externalTarget, gl.TEXTURE_MIN_FILTER, min)
++	b.funcs.TexParameteri(externalTarget, gl.TEXTURE_MAG_FILTER, mag)
++	b.funcs.TexParameteri(externalTarget, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
++	b.funcs.TexParameteri(externalTarget, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
++	dmaCall(dmaEGL.targetImage, uintptr(externalTarget), eglImage)
++	if err := glErr(b.funcs); err != nil {
++		b.funcs.DeleteTexture(t.obj)
++		dmaCall(dmaEGL.destroyImage, b.surfaces.display, eglImage)
++		return fail(err)
++	}
++	t.surfaceRelease = func() {
++		b.funcs.DeleteTexture(t.obj)
++		dmaCall(dmaEGL.destroyImage, b.surfaces.display, eglImage)
++		release()
++	}
++	return t, nil
++}
++
++func (b *Backend) externalTexture() bool { return b.surfaces.external }
++
++func (b *Backend) bindSurfaceTexture(unit int, tex *texture) bool {
++	if !b.surfaces.enabled {
++		return false
++	}
++	if unit == 0 {
++		changed := b.surfaces.external != tex.external
++		b.surfaces.external = tex.external
++		if changed && b.state.pipeline != nil {
++			b.BindPipeline(b.state.pipeline)
++		}
++	}
++	if tex.external {
++		b.glstate.bindTexture(b.funcs, unit, gl.Texture{})
++		b.funcs.BindTexture(externalTarget, tex.obj)
++		return true
++	}
++	return false
++}
++
++// The external sampler performs YUV conversion in the texture unit. Decode
++// sRGB before Gio's blending, clipping and opacity passes, just as an ordinary
++// sRGB image texture does. No intermediate RGBA image or upload is created.
++func (b *Backend) newExternalProgram(desc driver.PipelineDesc) (*program, error) {
++	if !b.surfaces.enabled {
++		return nil, nil
++	}
++	fsh := desc.FragmentShader.(*glshader)
++	src := b.glslFor(fsh.src)
++	const decl = "uniform mediump sampler2D tex;"
++	if !strings.Contains(src, decl) {
++		return nil, nil
++	}
++	src = strings.Replace(src, "#version 100", "#version 100\n#extension GL_OES_EGL_image_external : require", 1)
++	src = strings.Replace(src, decl, "uniform mediump samplerExternalOES tex;", 1)
++	src = strings.ReplaceAll(src, "texture2D(tex,", "keelSampleExternal(tex,")
++	const sample = `
++vec4 keelSampleExternal(samplerExternalOES image, vec2 at) {
++    vec4 c = texture2D(image, at);
++    vec3 s = clamp(c.rgb, 0.0, 1.0);
++    vec3 lo = s / 12.92;
++    vec3 hi = pow((s + 0.055) / 1.055, vec3(2.4));
++    c.rgb = mix(lo, hi, step(vec3(0.04045), s));
++    return c;
++}
++`
++	src = strings.Replace(src, "void main()", sample+"\nvoid main()", 1)
++	sh, err := gl.CreateShader(b.funcs, gl.FRAGMENT_SHADER, src)
++	if err != nil {
++		return nil, fmt.Errorf("opengl: DMA-BUF sampler: %w", err)
++	}
++	defer b.funcs.DeleteShader(sh)
++	alt := *fsh
++	alt.obj = sh
++	desc.FragmentShader = &alt
++	return b.newProgram(desc)
++}
++
++func (b *Backend) retireSurface(t *texture) {
++	free := t.surfaceRelease
++	t.surfaceRelease = nil
++	fence := dmaCall(dmaEGL.createSync, b.surfaces.display, 0x30F9, 0)
++	if fence == 0 {
++		// Correctness on resource exhaustion: don't return a live VA surface.
++		b.funcs.Finish()
++		free()
++		return
++	}
++	dmaCall(dmaEGL.flush)
++	b.surfaces.retired = append(b.surfaces.retired, retiredSurface{fence, free})
++	b.collectSurfaces(len(b.surfaces.retired) >= 8)
++}
++
++func (b *Backend) collectSurfaces(wait bool) {
++	for len(b.surfaces.retired) > 0 {
++		r := b.surfaces.retired[0]
++		timeout := uintptr(0)
++		if wait {
++			timeout = ^uintptr(0)
++		}
++		result := dmaCall(dmaEGL.waitSync, b.surfaces.display, r.fence, 0, timeout)
++		if result == 0x30F5 {
++			return
++		} // EGL_TIMEOUT_EXPIRED_KHR
++		if result != 0x30F6 {
++			b.funcs.Finish()
++		} // failed wait must not free in-flight data
++		dmaCall(dmaEGL.destroySync, b.surfaces.display, r.fence)
++		r.free()
++		b.surfaces.retired[0] = retiredSurface{}
++		b.surfaces.retired = b.surfaces.retired[1:]
++		wait = false
++	}
++}
++
++func (b *Backend) releaseSurfaces() {
++	for len(b.surfaces.retired) > 0 {
++		b.collectSurfaces(true)
++	}
++	if b.surfaces.disable != nil {
++		b.surfaces.disable()
++		b.surfaces.disable = nil
++	}
++}
+diff --git a/vendor/github.com/dyike/keel/gio/gpu/internal/opengl/surface_other.go b/vendor/github.com/dyike/keel/gio/gpu/internal/opengl/surface_other.go
+new file mode 100644
+--- /dev/null
++++ b/vendor/github.com/dyike/keel/gio/gpu/internal/opengl/surface_other.go
+@@ -0,0 +1,17 @@
++// SPDX-License-Identifier: Unlicense OR MIT
++
++//go:build !linux || android
++
++package opengl
++
++import "github.com/dyike/keel/gio/gpu/internal/driver"
++
++type surfaceState struct{}
++
++func (*Backend) initSurfaces()                                            {}
++func (*Backend) collectSurfaces(bool)                                     {}
++func (*Backend) releaseSurfaces()                                         {}
++func (*Backend) retireSurface(*texture)                                   {}
++func (*Backend) externalTexture() bool                                    { return false }
++func (*Backend) bindSurfaceTexture(int, *texture) bool                    { return false }
++func (*Backend) newExternalProgram(driver.PipelineDesc) (*program, error) { return nil, nil }
+diff --git a/vendor/github.com/dyike/keel/gio/internal/surface/dmabuf_linux.go b/vendor/github.com/dyike/keel/gio/internal/surface/dmabuf_linux.go
+new file mode 100644
+--- /dev/null
++++ b/vendor/github.com/dyike/keel/gio/internal/surface/dmabuf_linux.go
+@@ -0,0 +1,113 @@
++// SPDX-License-Identifier: Unlicense OR MIT
++
++//go:build linux && !android
++
++package surface
++
++import (
++	"errors"
++	"sync"
++	"sync/atomic"
++)
++
++// DMABuf describes a borrowed Linux image. Each plane includes its DRM
++// modifier; a tiled image must never be interpreted as linear memory.
++type DMABuf struct {
++	Width, Height int
++	FourCC        uint32
++	Planes        []DMABufPlane
++	// EGL YUV hints: 601/709/2020, and full/limited range, respectively.
++	ColorSpace uint32
++	FullRange  bool
++	OnError    func(error)
++}
++
++type DMABufPlane struct {
++	FD       int
++	Offset   uint32
++	Pitch    uint32
++	Modifier uint64
++}
++
++type dmaBuffer struct {
++	image   DMABuf
++	refs    int
++	release func()
++}
++
++var dmaBuffers = struct {
++	sync.Mutex
++	next uintptr
++	all  map[uintptr]*dmaBuffer
++}{all: make(map[uintptr]*dmaBuffer)}
++
++var dmaDevices atomic.Int32
++
++// RegisterDMABuf takes ownership of release, called after the owner and all
++// renderer references are gone. No pixels are mapped or copied.
++func RegisterDMABuf(image DMABuf, release func()) (uintptr, error) {
++	if image.Width <= 0 || image.Height <= 0 || image.Width > 16384 || image.Height > 16384 || int64(image.Width)*int64(image.Height) > 64*1024*1024 || len(image.Planes) < 1 || len(image.Planes) > 4 {
++		return 0, errors.New("surface: invalid DMA-BUF dimensions or plane count")
++	}
++	for _, p := range image.Planes {
++		if p.FD < 0 || p.Pitch == 0 || p.Pitch > 1<<30 || p.Offset > 1<<31-1 {
++			return 0, errors.New("surface: invalid DMA-BUF plane")
++		}
++	}
++	image.Planes = append([]DMABufPlane(nil), image.Planes...)
++	dmaBuffers.Lock()
++	dmaBuffers.next++
++	handle := dmaBuffers.next
++	dmaBuffers.all[handle] = &dmaBuffer{image: image, refs: 1, release: release}
++	dmaBuffers.Unlock()
++	return handle, nil
++}
++
++func RetainDMABuf(handle uintptr) bool {
++	dmaBuffers.Lock()
++	defer dmaBuffers.Unlock()
++	if b := dmaBuffers.all[handle]; b != nil {
++		b.refs++
++		return true
++	}
++	return false
++}
++
++func ReleaseDMABuf(handle uintptr) {
++	var release func()
++	dmaBuffers.Lock()
++	if b := dmaBuffers.all[handle]; b != nil {
++		b.refs--
++		if b.refs == 0 {
++			delete(dmaBuffers.all, handle)
++			release = b.release
++		}
++	}
++	dmaBuffers.Unlock()
++	if release != nil {
++		release()
++	}
++}
++
++// AcquireDMABuf keeps both the FDs and the decoder's buffer alive. The
++// renderer releases this reference only after its GPU fence completes.
++func AcquireDMABuf(handle uintptr) (DMABuf, func(), bool) {
++	dmaBuffers.Lock()
++	b := dmaBuffers.all[handle]
++	if b == nil {
++		dmaBuffers.Unlock()
++		return DMABuf{}, nil, false
++	}
++	b.refs++
++	img := b.image
++	dmaBuffers.Unlock()
++	return img, func() { ReleaseDMABuf(handle) }, true
++}
++
++func DMABufSupported() bool { return dmaDevices.Load() > 0 }
++
++// EnableDMABuf is called only by a renderer with the necessary extensions.
++func EnableDMABuf() func() {
++	dmaDevices.Add(1)
++	return func() { dmaDevices.Add(-1) }
++}
+diff --git a/vendor/github.com/dyike/keel/gio/internal/surface/dmabuf_linux_test.go b/vendor/github.com/dyike/keel/gio/internal/surface/dmabuf_linux_test.go
+new file mode 100644
+--- /dev/null
++++ b/vendor/github.com/dyike/keel/gio/internal/surface/dmabuf_linux_test.go
+@@ -0,0 +1,60 @@
++// SPDX-License-Identifier: Unlicense OR MIT
++
++//go:build linux && !android
++
++package surface
++
++import (
++	"sync"
++	"sync/atomic"
++	"testing"
++)
++
++func TestDMABufProducerAndGPUOwnership(t *testing.T) {
++	var frees atomic.Int32
++	h, err := RegisterDMABuf(DMABuf{Width: 64, Height: 48, FourCC: 0x3231564e, Planes: []DMABufPlane{{FD: 10, Pitch: 256, Modifier: 0x0200000018601b04}}}, func() {
++		frees.Add(1)
++		// Callbacks run outside the registry lock.
++		if RetainDMABuf(hypotheticalExpiredHandle()) {
++			t.Error("expired handle was retained")
++		}
++	})
++	if err != nil {
++		t.Fatal(err)
++	}
++	_, gpuDone, ok := AcquireDMABuf(h)
++	if !ok {
++		t.Fatal("cannot acquire live surface")
++	}
++	ReleaseDMABuf(h)
++	if frees.Load() != 0 {
++		t.Fatal("producer buffer was returned before the GPU completed")
++	}
++	var wg sync.WaitGroup
++	for range 16 {
++		wg.Add(1)
++		go func() {
++			defer wg.Done()
++			for range 100 {
++				if RetainDMABuf(h) {
++					ReleaseDMABuf(h)
++				}
++			}
++		}()
++	}
++	wg.Wait()
++	gpuDone()
++	if frees.Load() != 1 || RetainDMABuf(h) {
++		t.Fatal("final GPU release did not retire the buffer exactly once")
++	}
++}
++
++func hypotheticalExpiredHandle() uintptr { return ^uintptr(0) }
++
++func TestDMABufRejectsBadMetadataWithoutTakingOwnership(t *testing.T) {
++	for _, img := range []DMABuf{{}, {Width: 1, Height: 1}, {Width: 1, Height: 1, Planes: []DMABufPlane{{FD: -1, Pitch: 1}}}} {
++		if _, err := RegisterDMABuf(img, func() { t.Error("invalid image consumed producer ownership") }); err == nil {
++			t.Fatal("invalid image registered")
++		}
++	}
++}
+diff --git a/vendor/github.com/dyike/keel/gio/op/paint/dmabuf_linux.go b/vendor/github.com/dyike/keel/gio/op/paint/dmabuf_linux.go
+new file mode 100644
+--- /dev/null
++++ b/vendor/github.com/dyike/keel/gio/op/paint/dmabuf_linux.go
+@@ -0,0 +1,24 @@
++// SPDX-License-Identifier: Unlicense OR MIT
++
++//go:build linux && !android
++
++package paint
++
++import "github.com/dyike/keel/gio/internal/surface"
++
++// DMABuf and DMABufPlane describe a Linux GPU image and its DRM planes.
++type DMABuf = surface.DMABuf
++type DMABufPlane = surface.DMABufPlane
++
++// RegisterDMABuf returns a Surface.Set handle. release must keep the file
++// descriptors and their producer buffer valid until the last GPU consumer
++// completes. Ownership passes to the registry only on success.
++func RegisterDMABuf(image DMABuf, release func()) (uintptr, error) {
++	return surface.RegisterDMABuf(image, release)
++}
++
++func RetainDMABuf(handle uintptr) bool { return surface.RetainDMABuf(handle) }
++func ReleaseDMABuf(handle uintptr)     { surface.ReleaseDMABuf(handle) }
++
++// DMABufSupported reports whether a live renderer can import Linux GPU images.
++func DMABufSupported() bool { return surface.DMABufSupported() }
+diff --git a/vendor/github.com/dyike/keel/third_party/README.md b/vendor/github.com/dyike/keel/third_party/README.md
+new file mode 100644
+--- /dev/null
++++ b/vendor/github.com/dyike/keel/third_party/README.md
+@@ -0,0 +1,15 @@
++# Mirage's local Keel patches
++
++[简体中文](README.zh-CN.md)
++
++This vendor snapshot starts at Keel v0.4.1. Its Linux DMA-BUF/EGL import,
++external-texture sRGB sampling, GPU-fenced buffer lifetime, batched Wayland
++preedit, ordered IBus input, X11 frameless gestures and titlebar palette
++extensions are unpublished Mirage patches. No new cgo is introduced.
++
++Patch source, regeneration instructions, tests and evidence limits:
++`../../../../../third_party/README.md` in the Mirage checkout.
++
++Wayland frameless windows do not create an xdg-decoration object. A client-side
++mode preference can be overridden by the compositor, producing duplicate bars.
++Decorated windows still negotiate server decoration explicitly.
+diff --git a/vendor/github.com/dyike/keel/third_party/README.zh-CN.md b/vendor/github.com/dyike/keel/third_party/README.zh-CN.md
+new file mode 100644
+--- /dev/null
++++ b/vendor/github.com/dyike/keel/third_party/README.zh-CN.md
+@@ -0,0 +1,10 @@
++# Mirage 的 Keel 本地补丁
++
++[English](README.md)
++
++此 vendor 快照的基线是 Keel v0.4.1。Linux DMA-BUF/EGL 导入、外部纹理的 sRGB
++采样、GPU fence 生命周期、Wayland 组合文本批处理、IBus 有序输入、X11 无边框
++手势和标题栏配色扩展，均为 Mirage 尚未发布到 Keel 的补丁，未新增 cgo。
++
++补丁源码、重建方法、测试证据与限制见 Mirage 仓库根目录的
++`third_party/README.zh-CN.md`。
+diff --git a/vendor/github.com/dyike/keel/ui/kit/title_bar.go b/vendor/github.com/dyike/keel/ui/kit/title_bar.go
+--- a/vendor/github.com/dyike/keel/ui/kit/title_bar.go
++++ b/vendor/github.com/dyike/keel/ui/kit/title_bar.go
+@@ -29,6 +29,26 @@
+ 	title             string
+ 	leading, trailing []el.View
+ 	goos              string // runtime.GOOS; tests set others
++	colors            *titleBarColors
++}
++
++type titleBarColors struct{ background, foreground, border, hover color.NRGBA }
++
++// Colors lets application chrome follow the current page's palette while
++// preserving the standard titlebar controls and native move actions.
++func (v *TitleBarView) Colors(background, foreground, border, hover color.NRGBA) *TitleBarView {
++	if v.colors == nil {
++		v.colors = new(titleBarColors)
++	}
++	*v.colors = titleBarColors{background, foreground, border, hover}
++	return v
++}
++
++func (v *TitleBarView) palette() titleBarColors {
++	if v.colors != nil {
++		return *v.colors
++	}
++	return titleBarColors{theme.Subtle, theme.Text, theme.Border, theme.SubtleHover}
+ }
+ 
+ func TitleBar(title string) *TitleBarView { return &TitleBarView{title: title, goos: runtime.GOOS} }
+@@ -70,14 +90,15 @@
+ 	w := core.CurrentWindow()
+ 	controls := w != nil && w.Frameless()
+ 	mac := v.goos == "darwin"
+-	bar := el.Div().Role("banner").Name(v.title).Row().Items(el.Center).H(el.Dp(TitleBarHeight)).Bg(theme.Subtle).Px(theme.SpaceMd).Gap(theme.SpaceMd)
++	colors := v.palette()
++	bar := el.Div().Role("banner").Name(v.title).Row().Items(el.Center).H(el.Dp(TitleBarHeight)).Bg(colors.background).Px(theme.SpaceMd).Gap(theme.SpaceMd)
+ 	if controls && mac {
+ 		bar.Child(v.lights(cx, w))
+ 	}
+ 	for _, l := range v.leading {
+ 		bar.Child(renderOptional(cx, l))
+ 	}
+-	fg := theme.Text
++	fg := colors.foreground
+ 	if w != nil && !w.Focused() {
+ 		fg = theme.Muted
+ 	}
+@@ -97,7 +118,7 @@
+ 	if controls && !mac {
+ 		bar.Pr(0).Child(v.buttons(cx, w))
+ 	}
+-	return el.Div().Items(el.Stretch).Child(bar, el.Div().H(el.Dp(1)).Bg(theme.Border))
++	return el.Div().Items(el.Stretch).Child(bar, el.Div().H(el.Dp(1)).Bg(colors.border))
+ }
+ 
+ // lights draws the macOS window buttons. Their colors are the platform's,
+@@ -131,23 +152,24 @@
+ // buttons draws minimize, maximize / restore and close at the right edge.
+ func (v *TitleBarView) buttons(cx *el.Context, w core.WindowControls) el.Element {
+ 	text := locale.Current()
++	colors := v.palette()
+ 	btn := func(name string, icon el.Element, hover color.NRGBA, fn func()) el.Element {
+ 		return el.Div().Role("button").Name(name).W(el.Dp(46)).H(el.Dp(TitleBarHeight)).Center().
+ 			CursorPointer().Focusable(false).OnClick(fn).Hover(func(s *el.Style) { s.Bg(hover) }).Child(icon)
+ 	}
+-	line := func(wd, ht float32) el.Element { return el.Div().W(el.Dp(wd)).H(el.Dp(ht)).Bg(theme.Text) }
+-	square := el.Div().Size(el.Dp(10)).Border(1, theme.Text)
++	line := func(wd, ht float32) el.Element { return el.Div().W(el.Dp(wd)).H(el.Dp(ht)).Bg(colors.foreground) }
++	square := el.Div().Size(el.Dp(10)).Border(1, colors.foreground)
+ 	maxName := text.Maximize
+ 	if w.Maximized() {
+ 		maxName = text.Restore
+ 		square = el.Div().Size(el.Dp(10)).Child(
+-			el.Div().Absolute().Top(0).Left(2).Size(el.Dp(8)).Border(1, theme.Text),
+-			el.Div().Absolute().Top(2).Left(0).Size(el.Dp(8)).Border(1, theme.Text).Bg(theme.Subtle))
++			el.Div().Absolute().Top(0).Left(2).Size(el.Dp(8)).Border(1, colors.foreground),
++			el.Div().Absolute().Top(2).Left(0).Size(el.Dp(8)).Border(1, colors.foreground).Bg(colors.background))
+ 	}
+ 	return el.Div().Row().Child(
+-		btn(text.Minimize, line(10, 1), theme.SubtleHover, w.Minimize),
+-		btn(maxName, square, theme.SubtleHover, w.ToggleMaximize),
+-		btn(text.Close, Icon(IconClose).Size(14).Color(theme.Text).Render(cx), theme.Danger, w.Close),
++		btn(text.Minimize, line(10, 1), colors.hover, w.Minimize),
++		btn(maxName, square, colors.hover, w.ToggleMaximize),
++		btn(text.Close, Icon(IconClose).Size(14).Color(colors.foreground).Render(cx), theme.Danger, w.Close),
+ 	)
+ }
+ 

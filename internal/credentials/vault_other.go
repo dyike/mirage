@@ -1,4 +1,4 @@
-//go:build !darwin && !android && !windows
+//go:build !darwin && !android && !windows && !linux
 
 package credentials
 

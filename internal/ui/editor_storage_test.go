@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/dyike/keel/ui/el"
+
 	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/internal/store"
 )
@@ -97,5 +99,58 @@ func TestFailedSaveKeepsEditorAndPreviousRecords(t *testing.T) {
 	}
 	if _, ok := a.store.Get(profile.ID); !ok {
 		t.Fatal("failed delete removed the record")
+	}
+}
+
+func TestVNCUsernameCanBeEditedAndSaved(t *testing.T) {
+	a := testApp(t)
+	a.openEditor(connection.Profile{Proto: connection.ProtocolVNC, Host: "vnc.example"})
+	harness := &appHarness{root: el.Root(a)}
+	harness.frame()
+	harness.typeIn(t, "Username", "vnc-user")
+	a.editor.save(false)
+	profiles := a.store.List()
+	if len(profiles) != 1 || profiles[0].User != "vnc-user" {
+		t.Fatal("VNC username was not saved")
+	}
+	a.openEditor(profiles[0])
+	if a.editor.c.User != "vnc-user" {
+		t.Fatal("VNC username was not restored")
+	}
+	a.editor.c.User = ""
+	a.editor.save(false)
+	if a.editor != nil || a.store.List()[0].User != "" {
+		t.Fatal("password-only VNC must allow an empty username")
+	}
+}
+
+func TestVNCRetryCanCorrectUsername(t *testing.T) {
+	a := testApp(t)
+	c, err := a.store.Put(connection.Profile{Host: "vnc.test", Proto: connection.ProtocolVNC, User: "wrong", VNCFingerprint: "saved-pin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &prompt{a: a, c: c}
+	a.prompt = p
+	harness := &appHarness{root: el.Root(p)}
+	harness.frame()
+	harness.typeIn(t, "Username", "-corrected")
+	if p.c.User == "wrong" {
+		t.Fatal("retry cannot edit username")
+	}
+	if err := p.saveUsername(); err != nil {
+		t.Fatal(err)
+	}
+	saved, _ := a.store.Get(c.ID)
+	if saved.User != p.c.User || saved.VNCFingerprint != "saved-pin" {
+		t.Fatal("retry lost username or server identity")
+	}
+	saved.Host = "changed.test"
+	if _, err := a.store.Put(saved); err != nil {
+		t.Fatal(err)
+	}
+	p.c.User = "stale-user"
+	if err := p.saveUsername(); err == nil {
+		t.Fatal("stale retry overwrote changed connection")
 	}
 }

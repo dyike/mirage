@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"image"
 	"strings"
 
@@ -63,8 +64,11 @@ func (e *editor) Render(cx *el.Context) el.Element {
 	body.Child(e.protocols(), e.group("Computer", field("Name", "Optional, e.g. Studio Mac", &e.c.Name, false),
 		field("Host", e.hostHint(), &e.c.Host, false)))
 	login := []el.Element{}
-	if e.c.Proto != connection.ProtocolVNC {
+	{
 		hint := "Mac account name"
+		if e.c.Proto == connection.ProtocolVNC {
+			hint = "Optional; required for account authentication"
+		}
 		if e.c.Proto == connection.ProtocolSSH {
 			hint = "SSH username"
 		}
@@ -102,7 +106,7 @@ func (e *editor) Render(cx *el.Context) el.Element {
 	}
 	body.Child(e.group("Sign In", login...))
 	if e.c.Proto == connection.ProtocolVNC {
-		body.Child(el.Text("VNC passwords use only the first 8 characters. Sessions may be unencrypted. Use a trusted network or VPN.").
+		body.Child(el.Text("Classic VNC authentication uses only a password (first 8 characters). Username is used when the server supports account authentication. Sessions may be unencrypted; use a trusted network or VPN.").
 			TextSize(12).TextColor(colMuted).Px(4).LineHeight(1.5))
 	}
 	if e.c.Proto != connection.ProtocolSSH {
@@ -307,8 +311,13 @@ func (e *editor) save(connect bool) {
 		e.err = "Enter your Mac account name to use Screen Sharing."
 		return
 	}
-	if old, ok := e.a.store.Get(e.c.ID); ok && old.Host != e.c.Host {
-		e.c.SSHHostKey = ""
+	if old, ok := e.a.store.Get(e.c.ID); ok {
+		if old.Host != e.c.Host {
+			e.c.SSHHostKey = ""
+		}
+		if old.Host != e.c.Host || old.Proto != e.c.Proto {
+			e.c.VNCFingerprint = ""
+		}
 	}
 	remember := e.a.vault != nil && e.remember.Value()
 	if remember && e.password == "" && !e.c.Remember {
@@ -355,6 +364,28 @@ type prompt struct {
 	remember *kit.SwitchView
 }
 
+// saveUsername updates only the VNC account, preserving the current profile's
+// identity pin and options. A stale prompt cannot change another destination.
+func (p *prompt) saveUsername() error {
+	if p.c.Proto != connection.ProtocolVNC || p.c.ID == "" || p.a.store == nil {
+		return nil
+	}
+	saved, ok := p.a.store.Get(p.c.ID)
+	if !ok || saved.Host != p.c.Host || saved.Proto != p.c.Proto {
+		return fmt.Errorf("The saved connection changed. Cancel and connect again.")
+	}
+	if saved.User == p.c.User {
+		return nil
+	}
+	saved.User = p.c.User
+	updated, err := p.a.store.Put(saved)
+	if err != nil {
+		return err
+	}
+	p.c = updated
+	return nil
+}
+
 func (p *prompt) savePassword() error {
 	if p.a.vault == nil || p.c.ID == "" {
 		return nil
@@ -396,6 +427,10 @@ func (p *prompt) Render(cx *el.Context) el.Element {
 		if p.a.prompt != p {
 			return
 		}
+		if err := p.saveUsername(); err != nil {
+			p.err = err.Error()
+			return
+		}
 		if err := p.savePassword(); err != nil {
 			p.err = err.Error()
 			return
@@ -418,6 +453,18 @@ func (p *prompt) Render(cx *el.Context) el.Element {
 	form := el.Div().W(el.Dp(min(400, width-32))).MaxH(el.Dp(height-32)).ScrollY().P(24).Gap(18).Rounded(16).Bg(colSurface).TextColor(colInk).Shadow(theme.ElevationLg).Child(
 		el.Text("Connect to "+p.c.Title()).TextSize(18).Bold(),
 		el.Text(who).TextSize(13).Mono().TextColor(colMuted),
+	)
+	if p.c.Proto == connection.ProtocolVNC {
+		form.Child(el.Div().Gap(8).Child(
+			el.Text("Username").TextSize(13).Medium().TextColor(colMuted),
+			p.a.localField(cx, "pw-user", &p.c.User, el.Input().Mono().TextSize(16).
+				H(el.Dp(44)).Px(14).Rounded(10).Bg(colGround).Border(1, colLine).
+				FocusStyle(func(style *el.Style) { style.BorderColor(colLine) }),
+				nativefield.Style{Label: "Username", Hint: "VNC server account (optional)", Mono: true, Size: 16, Padding: 14}, nil),
+		))
+		form.Child(el.Text("Use the account configured on the VNC server. Your Linux login works only if the server uses system-account authentication.").TextSize(12).TextColor(colMuted))
+	}
+	form.Child(
 		el.Div().Gap(8).Child(
 			el.Text(passwordLabel).TextSize(13).Medium().TextColor(colMuted),
 			p.a.localField(cx, "pw", &p.password, el.Input().Password().Mono().TextSize(16).

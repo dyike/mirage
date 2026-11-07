@@ -110,6 +110,9 @@ func (s *sessionView) trustedFingerprint() string {
 	if s.conn.Proto == connection.ProtocolSSH {
 		return s.conn.SSHHostKey
 	}
+	if s.conn.Proto == connection.ProtocolVNC || s.conn.Proto == connection.ProtocolMac {
+		return s.conn.VNCFingerprint
+	}
 	return s.conn.RDPCert
 }
 

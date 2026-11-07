@@ -30,10 +30,13 @@ const (
 
 // Security types (RFC 6143 §7.2 and Apple Remote Desktop).
 const (
-	SecInvalid uint8 = 0
-	SecNone    uint8 = 1
-	SecVNC     uint8 = 2
-	SecARD     uint8 = 30 // Apple Remote Desktop: Diffie-Hellman + AES-128
+	SecInvalid  uint8 = 0
+	SecNone     uint8 = 1
+	SecVNC      uint8 = 2
+	SecRA2      uint8 = 5
+	SecVeNCrypt uint8 = 19
+	SecRA256    uint8 = 129
+	SecARD      uint8 = 30 // Apple Remote Desktop: Diffie-Hellman + AES-128
 )
 
 // Pointer button mask bits for PointerEvent.

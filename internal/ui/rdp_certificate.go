@@ -52,12 +52,14 @@ func (p *rdpCertificatePrompt) resolve(accept bool) {
 	if accept {
 		if p.a.store != nil && p.s.conn.ID != "" {
 			c, ok := p.a.store.Get(p.s.conn.ID)
-			if !ok || c.Host != p.s.conn.Host || c.Proto != p.s.conn.Proto || (c.RDPCert != p.s.conn.RDPCert && c.RDPCert != p.fingerprint || c.SSHHostKey != p.s.conn.SSHHostKey && c.SSHHostKey != p.fingerprint) {
+			if !ok || c.Host != p.s.conn.Host || c.Proto != p.s.conn.Proto || (c.RDPCert != p.s.conn.RDPCert && c.RDPCert != p.fingerprint || c.SSHHostKey != p.s.conn.SSHHostKey && c.SSHHostKey != p.fingerprint || c.VNCFingerprint != p.s.conn.VNCFingerprint && c.VNCFingerprint != p.fingerprint) {
 				p.err = "The saved connection changed. Cancel and connect again."
 				return
 			}
 			if p.s.conn.Proto == connection.ProtocolSSH {
 				c.SSHHostKey = p.fingerprint
+			} else if c.Proto == connection.ProtocolVNC || c.Proto == connection.ProtocolMac {
+				c.VNCFingerprint = p.fingerprint
 			} else {
 				c.RDPCert = p.fingerprint
 			}
@@ -68,6 +70,8 @@ func (p *rdpCertificatePrompt) resolve(accept bool) {
 		}
 		if p.s.conn.Proto == connection.ProtocolSSH {
 			p.s.conn.SSHHostKey = p.fingerprint
+		} else if p.s.conn.Proto == connection.ProtocolVNC || p.s.conn.Proto == connection.ProtocolMac {
+			p.s.conn.VNCFingerprint = p.fingerprint
 		} else {
 			p.s.conn.RDPCert = p.fingerprint
 		}
@@ -106,6 +110,13 @@ func (p *rdpCertificatePrompt) Render(cx *el.Context) el.Element {
 			title = "SSH host key changed"
 		}
 		detail = "Compare this SHA-256 host key fingerprint with your server before trusting it."
+	}
+	if p.s.conn.Proto == connection.ProtocolVNC || p.s.conn.Proto == connection.ProtocolMac {
+		title = "Trust VNC server identity?"
+		if p.s.trustedFingerprint() != "" {
+			title = "VNC server identity changed"
+		}
+		detail = "Compare this SHA-256 certificate or RSA key fingerprint with your server before trusting it."
 	}
 	form := el.Div().W(el.Dp(min(500, w-32))).MaxH(el.Dp(h-32)).ScrollY().P(24).Gap(16).Rounded(16).Bg(colSurface).TextColor(colInk).Child(
 		el.Text(title).TextSize(20).Bold(), el.Text(p.s.conn.Host).TextSize(15), el.Text(detail).TextSize(14),

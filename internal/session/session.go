@@ -117,9 +117,9 @@ func sessionConfig(profile connection.Profile, password string, callbacks Callba
 		OnMediaDiagnostics:    callbacks.OnMediaDiagnostics,
 		OnCursor:              callbacks.OnCursor,
 	}
-	if profile.Proto == connection.ProtocolMac {
-		config.Username = profile.User
-	}
+	config.Username = profile.User
+	config.ServerFingerprint = profile.VNCFingerprint
+	config.OnServerIdentity = callbacks.OnCertificate
 	if callbacks.Tunnel != nil {
 		config.Dialer = callbacks.Tunnel
 		// The tunnel's interface is not a local network, whatever the

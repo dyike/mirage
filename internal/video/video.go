@@ -29,9 +29,11 @@ func (c Codec) String() string {
 
 // Frame is one decoded picture in BGRA. Pix holds its rows when the decoder
 // gives CPU frames, and is only valid during the callback that receives it.
-// Buffer (a CVPixelBuffer) and Surface (its IOSurface) let a renderer draw
-// the picture without copying it; RetainBuffer keeps them valid after the
-// callback, until ReleaseBuffer.
+// Buffer and Surface let a renderer draw the picture without copying it.
+// They identify a CVPixelBuffer/IOSurface on Apple devices or a registered
+// DMA-BUF sample on Linux. RetainBuffer keeps them valid after the callback,
+// until ReleaseBuffer; a GPU consumer also retains the producer until its
+// work completes.
 type Frame struct {
 	W, H    int
 	Stride  int
@@ -61,6 +63,9 @@ type DecoderStatus struct {
 	Conversion       string  `json:",omitempty"`
 	OutputTimeMS     float64 `json:",omitempty"`
 	ConversionTimeMS float64 `json:",omitempty"` // Android YUV conversion; excludes readback and decode
+	ZeroCopy         bool    `json:",omitempty"`
+	NativeFrames     uint64  `json:",omitempty"`
+	ReadbackFrames   uint64  `json:",omitempty"`
 }
 
 // NALType returns the type of a NAL unit (without start code).

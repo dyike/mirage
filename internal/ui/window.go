@@ -29,7 +29,7 @@ func (a *App) WindowContent() core.Widget {
 		checkOnActivation: runtime.GOOS == "ios" || runtime.GOOS == "android",
 		onActivation:      a.activateSession,
 	}
-	if a.desktop && (runtime.GOOS == "windows" || runtime.GOOS == "darwin") {
+	if a.desktop {
 		a.titleNavigation = true
 		frame := &desktopWindowFrame{content: content}
 		frame.title = kit.TitleBar("").
@@ -49,7 +49,7 @@ func (v *windowNavigation) Render(cx *el.Context) el.Element {
 	row := el.Div().Row().Gap(4).Disabled(a.editor != nil || a.prompt != nil || a.settings != nil || a.deleting != nil || a.certificate != nil || a.tunnelImport != nil)
 	ink, hover := windowControlColors(a)
 	if runtime.GOOS != "darwin" {
-		row.Child(el.Div().Name("Mirage brand").Px(8).Center().Child(el.Text("Mirage").Bold().TextColor(ink)))
+		row.Child(el.Div().Name("Mirage brand").Px(8).Center().Child(el.Text("Mirage").TextSize(12).Medium().TextColor(ink)))
 	}
 	button := func(name, symbol string, on bool, click func()) el.Element {
 		b := control().ID("window-navigation-" + symbol).Name(name).Selected(on).Size(el.Dp(32)).NoShrink().Rounded(6).Center().CursorPointer().
@@ -174,13 +174,18 @@ func (f *desktopWindowFrame) Layout(gtx core.C) core.D {
 }
 
 func (f *desktopWindowFrame) Render(cx *el.Context) el.Element {
-	header := el.Div().NoShrink().H(el.Dp(39)).Child(f.title.Render(cx))
 	var app *App
 	if content, ok := f.content.(*appWindow); ok {
 		app = content.app
-		if runtime.GOOS == "darwin" {
-			header = f.macTitlebar(cx, app)
-		}
+	}
+	if app != nil && app.sess != nil {
+		f.title.Colors(colChrome, colOnChrome, colChromeKey, colChromeHi)
+	} else {
+		f.title.Colors(colGround, colInk, colLine, colField)
+	}
+	header := el.Div().NoShrink().H(el.Dp(39)).Child(f.title.Render(cx))
+	if app != nil && runtime.GOOS == "darwin" {
+		header = f.macTitlebar(cx, app)
 	}
 	if content, ok := f.content.(*appWindow); ok {
 		if s := content.app.sess; s != nil {
@@ -207,13 +212,10 @@ func (f *desktopWindowFrame) Render(cx *el.Context) el.Element {
 }
 
 func windowControlColors(a *App) (ink, hover color.NRGBA) {
-	if runtime.GOOS == "darwin" {
-		if a.sess != nil {
-			return colOnChrome, colChromeHi
-		}
-		return colInk, colField
+	if a.sess != nil {
+		return colOnChrome, colChromeHi
 	}
-	return theme.Text, theme.SubtleHover
+	return colInk, colField
 }
 
 func macSidebarChrome(cx *el.Context, a *App, width float32) (float32, color.NRGBA) {

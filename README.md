@@ -139,6 +139,34 @@ MIRAGE_TEST_DISCOVERY=1 go test ./internal/discovery -run '^TestLocalDiscoveryIn
 
 ### 常规检查
 
+Linux 的 Remember password 使用桌面 Secret Service 密钥环，通过 `secret-tool` 保存密码；Arch/Omarchy 需要 `libsecret` 和已启动的密钥环服务（如 GNOME Keyring），Debian/Ubuntu 的工具包名是 `libsecret-tools`。缺少工具或密钥环未解锁时，保存会显示错误，不会退回明文存储。
+
+VNC 连接支持填写可选用户名，所有平台共用认证实现。支持 RSA-AES-256（129）、RSA-AES（5）、VeNCrypt 0.2（19）的证书型 TLSNone/TLSVnc/TLSPlain、X509None/X509Vnc/X509Plain，以及原有 ARD 和传统 VNC 密码认证。优先选择 RSA-AES-256，第一次连接确认服务器 SHA-256 指纹并保存，指纹变化需重新确认；已保存指纹的连接不会自动降级到无服务器身份校验的认证。修改主机或协议会清除 VNC 指纹。
+
+VeNCrypt 要求 TLS 1.2+ 和服务器证书；匿名 DH、裸明文 Plain、SASL、RA2ne/RA2r 及其他厂商扩展尚不支持。RSA 密钥支持 2048–8192 位，RSA-AES 用户名和密码各最多 255 个 UTF-8 字节；传统 VNC challenge-response 只使用密码前 8 字节。
+
+认证测试覆盖 EAX 公开测试向量、篡改消息、加密流分块、VeNCrypt 六种子类型、指纹确认与保存。可运行 `MIRAGE_TEST_WAYVNC=1 go test ./internal/rfb -run TestWayVNCAuthentication -count=1`，启动只监听回环地址、脱离桌面的临时 WayVNC 实例，验证三种认证、错误密码、拒绝指纹及重连；不会使用用户的远程连接或账号。
+
+Linux 桌面与 Windows 共用应用标题栏、会话工具和侧栏布局。可以用 `go build -tags purego -o bin/mirage ./cmd/mirage` 构建，避免依赖 Vulkan 等图形开发头文件；`purego` 不会禁用 GPU 渲染或视频硬解，运行时仍需要图形驱动和对应媒体插件。
+
+连接 Mac 时选择 Mac 协议和 `Auto` 画质才会请求 HEVC/H.264 高性能视频。Linux 的视频解码使用 GStreamer，缺少硬解插件时会回退到 RFB；Vulkan 能正常显示界面不代表媒体解码依赖已经齐全。Arch/Omarchy 的 AMD 显卡可安装以下运行依赖（其他发行版包名不同）：
+
+```sh
+sudo pacman -S --needed gstreamer gst-plugins-base-libs gst-plugins-bad-libs gst-plugin-va libva-mesa-driver libva-utils
+vainfo --display drm
+gst-inspect-1.0 vah265dec
+MIRAGE_TEST_LINUX_VIDEO=1 go test ./internal/video -run '^TestGStreamerHardwareDecode$' -count=1 -v
+```
+
+硬解测试检查 H.264、HEVC 和 4K HEVC 的真实出图、颜色及硬解状态；已在 Radeon 8060S 上通过。Linux 的现代 VA-API 后端在 GStreamer 1.24+ 和支持 DMA-BUF 导入的 EGL/GLES 渲染器上，直接把 NV12/P010 解码表面交给外部纹理采样，连续显示不再经过 BGRA 读回、CPU 帧缓存和纹理上传。GPU fence 完成后才释放解码缓冲区；截图按需单独读回。连接信息显示 `vah265dec` 和 `Hardware decode: Yes · zero-copy`。不满足导入条件的设备保留原来的 CPU 像素输出；可通过 `MIRAGE_LINUX_ZERO_COPY=0` 显式禁用零拷贝。
+
+```sh
+MIRAGE_TEST_LINUX_VIDEO=1 go test -tags purego ./internal/video -run '^(TestGStreamerZeroCopy|TestDMABufImportFailure)' -count=1 -v
+go run -tags purego ./internal/video/testdata/windowcheck
+```
+
+第二条命令打开约四秒的独立测试窗口，不读取连接配置；连续显示 4K HEVC 并检查最大化、还原和关闭。Wayland 和 X11 已在本机各完成 179 帧实际绘制，未发生 CPU 读回。此结果不等同于真实 Mac 会话的端到端帧率测试。
+
 ```sh
 go run ./cmd/mirage
 go run ./cmd/mirage -host studio.local:5900 -user tester
@@ -177,7 +205,7 @@ CGO_ENABLED=0 go build ./internal/connection ./internal/session ./internal/store
 
 以上无 UI 构建已在 macOS 验证。现有媒体传输使用 Darwin 的 `syscall.SO_REUSEPORT`，Windows 和 Linux 交叉编译仍有兼容问题；此次整理不修改这部分协议行为。
 
-当前使用已发布的 Keel v0.4.0，不依赖相邻目录中的本地源码。更新依赖版本后运行 `go mod tidy`，并一并提交 `go.mod` 和 `go.sum`；打包使用 `keel build`。
+当前以 Keel v0.4.1 为依赖基线，通过 `vendor/` 携带 Linux DMA-BUF、输入法和 X11 无边框窗口补丁；这些扩展尚未发布到 Keel，不依赖相邻目录源码或修改 Go 模块缓存。普通 `go build` 自动使用 vendor，勿用 `-mod=mod` 绕过。更新依赖后用 `python3 scripts/vendor-dependencies.py` 重建并重放补丁，详情见 [依赖补丁说明](third_party/README.zh-CN.md)；打包使用 `keel build`。
 
 ### Windows 安装包与签名
 

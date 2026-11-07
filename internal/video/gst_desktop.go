@@ -8,7 +8,6 @@ package video
 import (
 	"errors"
 	"fmt"
-	"image"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -57,7 +56,7 @@ var gst struct {
 	getInt                   func(uintptr, string, *int32) bool
 	mapBuffer                func(uintptr, *gstMapInfo, uint32) bool
 	unmapBuffer              func(uintptr, *gstMapInfo)
-	videoMeta                func(uintptr) uintptr
+	videoMeta                func(uintptr) unsafe.Pointer
 	mapMeta                  func(uintptr, uint32, *gstMapInfo, **byte, *int32, uint32) bool
 	unmapMeta                func(uintptr, uint32, *gstMapInfo) bool
 }
@@ -142,9 +141,14 @@ type Decoder struct {
 	once                        sync.Once
 	mu                          sync.Mutex
 	status                      DecoderStatus
+	native                      bool
 }
 
 func NewDecoder(codec Codec, onFrame func(Frame)) (*Decoder, error) {
+	return newGStreamerDecoder(codec, onFrame, false)
+}
+
+func newGStreamerDecoder(codec Codec, onFrame func(Frame), native bool) (*Decoder, error) {
 	if codec != H264 && codec != HEVC {
 		return nil, ErrUnsupported
 	}
@@ -168,13 +172,19 @@ func NewDecoder(codec Codec, onFrame func(Frame)) (*Decoder, error) {
 		if candidate.prefix == "vtdec_hw" {
 			factory = "vtdec_hw"
 		}
+		if native && !nativeGStreamerFactory(factory) {
+			continue
+		}
 		available := gst.factory(factory)
 		if available == 0 {
 			continue
 		}
 		gst.objectUnref(available)
-		d := &Decoder{codec: codec, onFrame: onFrame, stop: make(chan struct{}), exited: make(chan struct{}), status: DecoderStatus{Codec: codec.String(), Backend: "GStreamer / " + candidate.backend, Name: factory}}
+		d := &Decoder{native: native, codec: codec, onFrame: onFrame, stop: make(chan struct{}), exited: make(chan struct{}), status: DecoderStatus{Codec: codec.String(), Backend: "GStreamer / " + candidate.backend, Name: factory}}
 		pipeline := "appsrc name=input is-live=true format=time do-timestamp=true block=false caps=\"video/x-" + name + ",stream-format=(string)byte-stream,alignment=(string)au\" ! " + parser + " ! " + factory + candidate.post + " ! videoconvert ! video/x-raw,format=BGRA ! appsink name=output sync=false max-buffers=2 drop=true"
+		if native {
+			pipeline = "appsrc name=input is-live=true format=time do-timestamp=true block=false caps=\"video/x-" + name + ",stream-format=(string)byte-stream,alignment=(string)au\" ! " + parser + " ! " + factory + " ! video/x-raw(memory:DMABuf),format=DMA_DRM ! appsink name=output emit-signals=true sync=false max-buffers=2 drop=true"
+		}
 		var detail *gstError
 		d.pipeline = gst.parse(pipeline, &detail)
 		if detail != nil {
@@ -192,6 +202,9 @@ func NewDecoder(codec Codec, onFrame func(Frame)) (*Decoder, error) {
 			last = errors.New("video: incomplete GStreamer pipeline")
 			d.release()
 			continue
+		}
+		if native {
+			configureNativeSink(d.sink)
 		}
 		if gst.state(d.pipeline, 4) == 0 {
 			last = d.busError()
@@ -306,6 +319,9 @@ func (d *Decoder) output() {
 }
 
 func (d *Decoder) picture(sample uintptr) error {
+	if d.native {
+		return d.nativePicture(sample)
+	}
 	buffer, caps := gst.sampleBuffer(sample), gst.sampleCaps(sample)
 	if buffer == 0 || caps == 0 {
 		return errors.New("video: missing Linux decoder output")
@@ -319,11 +335,11 @@ func (d *Decoder) picture(sample uintptr) error {
 	var pixels *byte
 	stride := width * 4
 	meta := gst.videoMeta(buffer)
-	if meta != 0 {
-		if !gst.mapMeta(meta, 0, &info, &pixels, &stride, 1) {
+	if meta != nil {
+		if !gst.mapMeta(uintptr(meta), 0, &info, &pixels, &stride, 1) {
 			return errors.New("video: could not map Linux video plane")
 		}
-		defer gst.unmapMeta(meta, 0, &info)
+		defer gst.unmapMeta(uintptr(meta), 0, &info)
 	} else {
 		if !gst.mapBuffer(buffer, &info, 1) {
 			return errors.New("video: could not map Linux video buffer")
@@ -342,6 +358,7 @@ func (d *Decoder) picture(sample uintptr) error {
 	d.mu.Lock()
 	d.status.HardwareKnown, d.status.Hardware = true, true
 	d.status.Conversion = "GStreamer BGRA readback"
+	d.status.ReadbackFrames++
 	d.mu.Unlock()
 	if d.onFrame != nil {
 		d.onFrame(Frame{W: int(width), H: int(height), Stride: int(stride), Pix: unsafe.Slice(pixels, int(length))})
@@ -359,8 +376,26 @@ func (d *Decoder) release() {
 func (d *Decoder) Close() {
 	d.once.Do(func() { close(d.stop); gst.state(d.pipeline, 1); <-d.exited; d.release() })
 }
-func (*Decoder) SetCPUFrames(bool)                  {}
-func RetainBuffer(uintptr)                          {}
-func ReleaseBuffer(uintptr)                         {}
-func Snapshot(uintptr) *image.RGBA                  { return nil }
-func CopyBGRA(uintptr, []byte, int, int, int) error { return ErrUnsupported }
+
+// SetCPUFrames is configured before Decode, as with the other platform decoders.
+func (d *Decoder) SetCPUFrames(cpu bool) {
+	if cpu || d.native || !nativeGStreamerAvailable() {
+		return
+	}
+	next, err := newGStreamerDecoder(d.codec, d.onFrame, true)
+	if err != nil {
+		return
+	} // Preserve the working CPU-output pipeline.
+	close(d.stop)
+	gst.state(d.pipeline, 1)
+	<-d.exited
+	d.release()
+	d.pipeline, d.source, d.sink, d.bus = next.pipeline, next.source, next.sink, next.bus
+	// next.output owns next; redirect its callback/status through d by stopping
+	// it before transferring ownership and starting the replacement reader.
+	close(next.stop)
+	<-next.exited
+	d.stop, d.exited = make(chan struct{}), make(chan struct{})
+	d.native, d.status = true, next.status
+	go d.output()
+}

@@ -90,3 +90,32 @@ func TestRDPCertificateDoesNotOverwriteEditedProfile(t *testing.T) {
 		t.Fatal("cancel ignored")
 	}
 }
+
+func TestVNCIdentityTrustUsesSeparatePin(t *testing.T) {
+	a := testApp(t)
+	c, err := a.store.Put(connection.Profile{Host: "vnc.test", Proto: connection.ProtocolVNC, VNCFingerprint: strings.Repeat("11", 32)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &sessionView{conn: c}
+	a.sess = s
+	p := &rdpCertificatePrompt{a: a, s: s, ctx: context.Background(), fingerprint: strings.Repeat("ab", 32), result: make(chan bool, 1)}
+	a.certificate = p
+	h := &appHarness{root: el.Root(p)}
+	h.frame()
+	h.click(t, "Trust certificate", semantic.Button)
+	if !<-p.result {
+		t.Fatal("VNC identity trust rejected")
+	}
+	saved, _ := a.store.Get(c.ID)
+	if saved.VNCFingerprint != p.fingerprint || s.trustedFingerprint() != p.fingerprint || saved.RDPCert != "" || saved.SSHHostKey != "" {
+		t.Fatal("VNC pin not isolated from other protocols")
+	}
+	a.openEditor(saved)
+	a.editor.c.Host = "different.test"
+	a.editor.save(false)
+	saved, _ = a.store.Get(c.ID)
+	if saved.VNCFingerprint != "" {
+		t.Fatal("host change preserved old VNC identity")
+	}
+}

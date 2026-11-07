@@ -31,8 +31,17 @@ var be = binary.BigEndian
 // thread, never two at once; they must return quickly and must not call
 // Run.
 type Config struct {
-	// Username selects ARD authentication on macOS. Empty means VNC
-	// password (or no) authentication.
+	// ServerName is used for TLS certificate verification (filled by Dial).
+	ServerName string
+	// ServerFingerprint pins the SHA-256 certificate or RSA public-key wire
+	// encoding. A mismatch requires explicit OnServerIdentity approval.
+	ServerFingerprint string
+	// OnServerIdentity runs synchronously during the handshake, before any
+	// credentials are sent. It must return when its context is canceled.
+	OnServerIdentity func(context.Context, string) bool
+
+	// Username is used by ARD, RSA-AES account auth and VeNCrypt Plain.
+	// Classic VNC challenge-response and password-only RSA-AES ignore it.
 	Username string
 	Password string
 	// Exclusive asks the server to disconnect other viewers.
@@ -156,6 +165,8 @@ var DefaultEncodings = []int32{
 
 // Client is one RFB connection. Input methods are safe for concurrent use.
 type Client struct {
+	authContext context.Context
+
 	conn net.Conn
 	r    *bufio.Reader
 	cfg  Config
@@ -253,6 +264,9 @@ func Dial(ctx context.Context, addr string, cfg Config) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	if cfg.ServerName == "" {
+		cfg.ServerName, _, _ = net.SplitHostPort(addr)
+	}
 	c, err := NewClient(ctx, conn, cfg)
 	if err != nil {
 		conn.Close()
@@ -266,7 +280,7 @@ func NewClient(ctx context.Context, conn net.Conn, cfg Config) (*Client, error) 
 	if cfg.Encodings == nil {
 		cfg.Encodings = DefaultEncodings
 	}
-	c := &Client{conn: conn, cfg: cfg}
+	c := &Client{conn: conn, cfg: cfg, authContext: ctx}
 	c.r = bufio.NewReaderSize(&countingReader{r: conn, n: &c.received, rec: cfg.Record}, 256<<10)
 	if dl, ok := ctx.Deadline(); ok {
 		conn.SetDeadline(dl)
@@ -368,15 +382,17 @@ func (c *Client) handshake() (err error) {
 	case SecNone:
 	case SecVNC:
 		progress.next("vnc-authentication")
-		challenge := make([]byte, 16)
-		if _, err := io.ReadFull(c.r, challenge); err != nil {
+		if err := c.passwordAuth(); err != nil {
 			return err
 		}
-		resp, err := vncAuthResponse(c.cfg.Password, challenge)
-		if err != nil {
+	case SecVeNCrypt:
+		progress.next("vencrypt-authentication")
+		if err := c.vencryptAuth(); err != nil {
 			return err
 		}
-		if _, err := c.conn.Write(resp); err != nil {
+	case SecRA2, SecRA256:
+		progress.next("rsa-aes-authentication")
+		if err := c.rsaAESAuth(sec == SecRA256); err != nil {
 			return err
 		}
 	case SecARD:
@@ -459,19 +475,22 @@ func (c *Client) handshake() (err error) {
 	return c.setEncodings(c.cfg.Encodings)
 }
 
-// chooseSecurity picks ARD when a username is given, then VNC password,
-// then no authentication.
+// chooseSecurity prefers encrypted authentication, preserving Apple SRP/ARD
+// for Apple sessions. A saved identity prevents an unverified downgrade.
 func (c *Client) chooseSecurity(offered []uint8) (uint8, error) {
-	prefs := []uint8{SecVNC, SecNone}
+	prefs := []uint8{SecRA256, SecRA2, SecVeNCrypt, SecVNC, SecNone}
 	switch {
 	case c.cfg.Security != nil:
 		prefs = c.cfg.Security
 	case c.apple:
 		prefs = []uint8{SecAppleSRP, SecARD} // SRP: what current macOS prefers
 	case c.cfg.Username != "":
-		prefs = []uint8{SecARD, SecVNC, SecNone}
+		prefs = []uint8{SecRA256, SecRA2, SecVeNCrypt, SecARD, SecVNC, SecNone}
 	}
 	for _, p := range prefs {
+		if c.cfg.ServerFingerprint != "" && p != SecRA256 && p != SecRA2 && p != SecVeNCrypt {
+			continue
+		}
 		if slices.Contains(offered, p) {
 			return p, nil
 		}

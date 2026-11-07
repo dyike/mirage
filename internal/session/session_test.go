@@ -58,8 +58,8 @@ func TestSessionConfigurationPreservesProtocolAndQuality(t *testing.T) {
 			if config.Apple != test.apple || config.MediaStream != test.media || config.FramebufferLock != &lock || config.Password != "test-secret" {
 				t.Fatal("session configuration changed during extraction")
 			}
-			if (config.Username != "") != test.apple {
-				t.Fatal("account authentication leaked into the VNC configuration")
+			if config.Username != "tester" {
+				t.Fatal("account username was not forwarded to RFB authentication")
 			}
 			if test.quality == connection.QualityClear {
 				if config.Encodings != nil {

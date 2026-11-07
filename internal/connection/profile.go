@@ -68,8 +68,9 @@ type Profile struct {
 	Name              string `json:"name"`
 	Host              string `json:"host"`
 	User              string `json:"user,omitempty"`
-	RDPCert           string `json:"rdp_cert,omitempty"`  // explicitly trusted SHA-256 leaf certificate
-	RDPScale          uint32 `json:"rdp_scale,omitempty"` // Windows desktop percentage; 0 chooses automatically
+	VNCFingerprint    string `json:"vnc_fingerprint,omitempty"` // explicitly trusted TLS certificate or RSA server key
+	RDPCert           string `json:"rdp_cert,omitempty"`        // explicitly trusted SHA-256 leaf certificate
+	RDPScale          uint32 `json:"rdp_scale,omitempty"`       // Windows desktop percentage; 0 chooses automatically
 	Proto             string `json:"proto"`
 	Quality           string `json:"quality"`
 	VideoPreset       string `json:"video_preset,omitempty"`

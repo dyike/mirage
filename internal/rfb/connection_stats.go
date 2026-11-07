@@ -12,6 +12,8 @@ func (c *Client) Encoding() string {
 	switch c.encoding.Load() {
 	case int64(EncRaw) + 1:
 		return "Raw"
+	case int64(EncTight) + 1:
+		return "Tight"
 	case int64(EncZRLE) + 1:
 		return "ZRLE"
 	case int64(EncAppleRGB555) + 1:

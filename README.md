@@ -141,6 +141,8 @@ MIRAGE_TEST_DISCOVERY=1 go test ./internal/discovery -run '^TestLocalDiscoveryIn
 
 Linux 的 Remember password 使用桌面 Secret Service 密钥环，通过 `secret-tool` 保存密码；Arch/Omarchy 需要 `libsecret` 和已启动的密钥环服务（如 GNOME Keyring），Debian/Ubuntu 的工具包名是 `libsecret-tools`。缺少工具或密钥环未解锁时，保存会显示错误，不会退回明文存储。
 
+普通 VNC 的 Auto/Smooth 画质优先协商 Tight（包含 Fill、调色板、梯度、四路持久 zlib 流和 JPEG），JPEG 质量提示为 7；Clear 保留无损 ZRLE。Apple RGB555 仅向 Mac 协议连接通告。Tight/JPEG 当前仍由 CPU 解码，不等同于 H.264/HEVC 视频硬解。重复的同尺寸桌面通知不再清空已有画面。可通过 `MIRAGE_TEST_NEATVNC=1 go test ./internal/rfb -run TestNeatVNCAnimatedFrames -count=1` 使用 NeatVNC 1.x 开发库运行独立动画服务器测试，验证连续帧和颜色，不采集真实桌面；iOS 实际帧率和闪烁仍需新包真机验证。
+
 VNC 连接支持填写可选用户名，所有平台共用认证实现。支持 RSA-AES-256（129）、RSA-AES（5）、VeNCrypt 0.2（19）的证书型 TLSNone/TLSVnc/TLSPlain、X509None/X509Vnc/X509Plain，以及原有 ARD 和传统 VNC 密码认证。优先选择 RSA-AES-256，第一次连接确认服务器 SHA-256 指纹并保存，指纹变化需重新确认；已保存指纹的连接不会自动降级到无服务器身份校验的认证。修改主机或协议会清除 VNC 指纹。
 
 VeNCrypt 要求 TLS 1.2+ 和服务器证书；匿名 DH、裸明文 Plain、SASL、RA2ne/RA2r 及其他厂商扩展尚不支持。RSA 密钥支持 2048–8192 位，RSA-AES 用户名和密码各最多 255 个 UTF-8 字节；传统 VNC challenge-response 只使用密码前 8 字节。

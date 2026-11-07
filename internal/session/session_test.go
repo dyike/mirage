@@ -51,6 +51,8 @@ func TestSessionConfigurationPreservesProtocolAndQuality(t *testing.T) {
 		{protocol: connection.ProtocolMac, quality: connection.QualitySmooth, apple: true},
 		{protocol: connection.ProtocolMac, quality: connection.QualityClear, apple: true},
 		{protocol: connection.ProtocolVNC, quality: connection.QualityAuto},
+		{protocol: connection.ProtocolVNC, quality: connection.QualitySmooth},
+		{protocol: connection.ProtocolVNC, quality: connection.QualityClear},
 	} {
 		t.Run(test.protocol+"/"+test.quality, func(t *testing.T) {
 			var lock sync.Mutex
@@ -64,6 +66,15 @@ func TestSessionConfigurationPreservesProtocolAndQuality(t *testing.T) {
 			if test.quality == connection.QualityClear {
 				if config.Encodings != nil {
 					t.Fatal("clear quality did not retain default lossless encodings")
+				}
+			} else if test.protocol == connection.ProtocolVNC {
+				if len(config.Encodings) == 0 || config.Encodings[0] != rfb.EncTight {
+					t.Fatal("VNC should prefer Tight")
+				}
+				for _, enc := range config.Encodings {
+					if enc == rfb.EncAppleRGB555 {
+						t.Fatal("Apple encoding advertised to VNC")
+					}
 				}
 			} else if len(config.Encodings) == 0 || config.Encodings[0] != rfb.EncAppleRGB555 {
 				t.Fatal("smooth encoding preference was lost")

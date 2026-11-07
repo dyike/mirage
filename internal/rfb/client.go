@@ -165,7 +165,9 @@ var DefaultEncodings = []int32{
 
 // Client is one RFB connection. Input methods are safe for concurrent use.
 type Client struct {
-	authContext context.Context
+	authContext   context.Context
+	decodeContext context.Context
+	stopDecode    context.CancelFunc
 
 	conn net.Conn
 	r    *bufio.Reader
@@ -204,6 +206,7 @@ type Client struct {
 	size   atomic.Uint64 // fb.W<<32 | fb.H, for Refresh from other goroutines
 	dirty  []image.Rectangle
 	zrle   zrleState
+	tight  [4]zrleState
 	a555   apple555State
 	// continuous is true while the server pushes updates by itself
 	// (ContinuousUpdates extension); the client then stops requesting.
@@ -280,7 +283,8 @@ func NewClient(ctx context.Context, conn net.Conn, cfg Config) (*Client, error) 
 	if cfg.Encodings == nil {
 		cfg.Encodings = DefaultEncodings
 	}
-	c := &Client{conn: conn, cfg: cfg, authContext: ctx}
+	decodeContext, stopDecode := context.WithCancel(context.Background())
+	c := &Client{conn: conn, cfg: cfg, authContext: ctx, decodeContext: decodeContext, stopDecode: stopDecode}
 	c.r = bufio.NewReaderSize(&countingReader{r: conn, n: &c.received, rec: cfg.Record}, 256<<10)
 	if dl, ok := ctx.Deadline(); ok {
 		conn.SetDeadline(dl)
@@ -289,6 +293,7 @@ func NewClient(ctx context.Context, conn net.Conn, cfg Config) (*Client, error) 
 	stop := context.AfterFunc(ctx, func() { conn.SetDeadline(time.Unix(1, 0)) })
 	defer stop()
 	if err := c.handshake(); err != nil {
+		stopDecode()
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -569,6 +574,9 @@ func (c *Client) Height() int { return c.fb.H }
 func (c *Client) Close() error {
 	c.closeOnce.Do(func() {
 		c.closing.Store(true)
+		if c.stopDecode != nil {
+			c.stopDecode()
+		}
 		// Lifting modifiers is best effort, never an unbounded write that
 		// keeps an old socket/media receiver alive while reconnecting.
 		c.conn.SetWriteDeadline(time.Now().Add(500 * time.Millisecond))
@@ -610,6 +618,11 @@ func (c *Client) Run() (err error) {
 	}()
 	defer c.Close() // also tear down media receivers after EOF/read failures
 	defer c.zrle.stop()
+	defer func() {
+		for i := range c.tight {
+			c.tight[i].stop()
+		}
+	}()
 	if c.cfg.OnResize != nil {
 		c.cfg.OnResize(c.fb.W, c.fb.H)
 	}
@@ -755,8 +768,10 @@ func (c *Client) framebufferUpdate() error {
 			n = 0
 			continue
 		case EncPseudoDesktopSize:
-			c.resizeFB(r.Dx(), r.Dy())
-			resized = true
+			if r.Size() != c.fb.Bounds().Size() {
+				c.resizeFB(r.Dx(), r.Dy())
+				resized = true
+			}
 			continue
 		case EncPseudoExtendedDesktopSize:
 			if err := c.skipExtendedDesktopSize(); err != nil {
@@ -764,7 +779,7 @@ func (c *Client) framebufferUpdate() error {
 			}
 			// x is the change reason; y the result. Non-zero y means a
 			// rejected client request: the size did not change.
-			if r.Min.Y == 0 {
+			if r.Min.Y == 0 && r.Size() != c.fb.Bounds().Size() {
 				c.resizeFB(r.Dx(), r.Dy())
 				resized = true
 			}
@@ -781,6 +796,8 @@ func (c *Client) framebufferUpdate() error {
 			err = c.decodeCopyRect(r)
 		case EncZRLE:
 			err = c.decodeZRLE(r)
+		case EncTight:
+			err = c.decodeTight(r)
 		case EncAppleRGB555:
 			err = c.decodeApple555(r)
 		default:

@@ -26,6 +26,7 @@ const (
 	EncPseudoCursor              int32 = -239
 	EncPseudoExtendedDesktopSize int32 = -308
 	EncPseudoContinuousUpdates   int32 = -313
+	EncPseudoJPEGQuality7        int32 = -25 // Tight JPEG quality hint: -32 + 7
 )
 
 // Security types (RFC 6143 §7.2 and Apple Remote Desktop).

@@ -68,8 +68,8 @@ func TestSessionConfigurationPreservesProtocolAndQuality(t *testing.T) {
 					t.Fatal("clear quality did not retain default lossless encodings")
 				}
 			} else if test.protocol == connection.ProtocolVNC {
-				if len(config.Encodings) == 0 || config.Encodings[0] != rfb.EncTight {
-					t.Fatal("VNC should prefer Tight")
+				if len(config.Encodings) == 0 || config.Encodings[0] != rfb.EncH264 {
+					t.Fatal("VNC should prefer hardware H.264")
 				}
 				for _, enc := range config.Encodings {
 					if enc == rfb.EncAppleRGB555 {

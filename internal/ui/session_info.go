@@ -104,6 +104,14 @@ func (s *sessionView) connectionDetails(stats session.ConnectionStats) connectio
 		}
 		return d
 	}
+	if s.conn.Proto == connection.ProtocolVNC {
+		d.audioEncoding, d.audioDecoder = "Not supported", "—"
+		if stats.Encoding == "H.264" {
+			d.videoActive = true
+			d.setVideoDecoder(stats.Video)
+		}
+		return d
+	}
 	d.videoActive = (s.screen != nil && s.screen.video || s.media.State == "Video active") && s.media.Fallback == ""
 	if d.videoActive {
 		d.transport = "SRTP/UDP · TCP control"

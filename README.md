@@ -141,7 +141,9 @@ MIRAGE_TEST_DISCOVERY=1 go test ./internal/discovery -run '^TestLocalDiscoveryIn
 
 Linux 的 Remember password 使用桌面 Secret Service 密钥环，通过 `secret-tool` 保存密码；Arch/Omarchy 需要 `libsecret` 和已启动的密钥环服务（如 GNOME Keyring），Debian/Ubuntu 的工具包名是 `libsecret-tools`。缺少工具或密钥环未解锁时，保存会显示错误，不会退回明文存储。
 
-普通 VNC 的 Auto/Smooth 画质优先协商 Tight（包含 Fill、调色板、梯度、四路持久 zlib 流和 JPEG），JPEG 质量提示为 7；Clear 保留无损 ZRLE。Apple RGB555 仅向 Mac 协议连接通告。Tight/JPEG 当前仍由 CPU 解码，不等同于 H.264/HEVC 视频硬解。重复的同尺寸桌面通知不再清空已有画面。可通过 `MIRAGE_TEST_NEATVNC=1 go test ./internal/rfb -run TestNeatVNCAnimatedFrames -count=1` 使用 NeatVNC 1.x 开发库运行独立动画服务器测试，验证连续帧和颜色，不采集真实桌面；iOS 实际帧率和闪烁仍需新包真机验证。
+普通 VNC 的 Auto/Smooth 画质在本机硬解探测成功后优先协商 Open H.264（编码 50，Baseline）。服务器不支持或硬解失败时回退到 Tight（包含 Fill、调色板、梯度、四路持久 zlib 流和 JPEG），JPEG 质量提示为 7；Clear 保留无损 ZRLE。H.264 仍使用 VNC 的 TCP 连接，服务端也必须支持此扩展；WayVNC 可用 `--gpu --max-fps=60` 开启 GPU 路径并设置帧率上限（不保证实际达到 60 FPS），无需额外服务端软件。全屏原生视频表面直接显示；局部矩形或混合普通矩形更新需要像素合成，不能保证零拷贝。Apple RGB555 仅向 Mac 协议连接通告。Tight/JPEG 当前仍由 CPU 解码，不等同于 H.264/HEVC 视频硬解。重复的同尺寸桌面通知不再清空已有画面。可通过 `MIRAGE_TEST_NEATVNC=1 go test ./internal/rfb -run TestNeatVNCAnimatedFrames -count=1` 使用 NeatVNC 1.x 开发库运行独立动画服务器测试，验证连续帧和颜色，不采集真实桌面；iOS 实际帧率和闪烁仍需新包真机验证。
+
+可运行 `MIRAGE_TEST_LINUX_VIDEO=1 go test -tags purego ./internal/rfb -run TestH264HardwareProbe -v` 验证逐帧硬解。`MIRAGE_TEST_WAYVNC_H264=1 go test -tags purego ./internal/rfb -run TestWayVNCH264Hardware -v` 启动禁用远程输入、仅监听回环地址的临时 WayVNC，捕获当前桌面到内存，验证 H.264 硬解及原生表面输出，不保存桌面图像。
 
 VNC 连接支持填写可选用户名，所有平台共用认证实现。支持 RSA-AES-256（129）、RSA-AES（5）、VeNCrypt 0.2（19）的证书型 TLSNone/TLSVnc/TLSPlain、X509None/X509Vnc/X509Plain，以及原有 ARD 和传统 VNC 密码认证。优先选择 RSA-AES-256，第一次连接确认服务器 SHA-256 指纹并保存，指纹变化需重新确认；已保存指纹的连接不会自动降级到无服务器身份校验的认证。修改主机或协议会清除 VNC 指纹。
 

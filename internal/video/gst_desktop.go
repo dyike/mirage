@@ -257,6 +257,15 @@ func (d *Decoder) Decode(nals [][]byte) error {
 	if gst.queued(d.source) > 8*1024*1024 {
 		return errors.New("video: Linux decoder input backlog exceeded")
 	}
+	if d.codec == H264 && d.Status().Name == "vah264dec" {
+		for i, nal := range nals {
+			if len(nal) > 0 && nal[0]&31 == 7 {
+				// Do not mutate the caller's NAL descriptors or stream bytes.
+				nals = append([][]byte(nil), nals...)
+				nals[i] = h264LowLatencySPS(nal)
+			}
+		}
+	}
 	total := 0
 	for _, nal := range nals {
 		if len(nal) > 64*1024*1024-total-4 {

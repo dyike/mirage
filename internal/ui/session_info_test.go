@@ -291,3 +291,15 @@ func TestFrameLatencyPrefersCalibratedPictureOverRTT(t *testing.T) {
 		t.Fatal("invalid RTT became a latency sample", got)
 	}
 }
+
+func TestVNCVideoUsesObservedHardwareAndTCP(t *testing.T) {
+	s := &sessionView{conn: connection.Profile{Proto: connection.ProtocolVNC}, screen: newScreen()}
+	d := s.connectionDetails(session.ConnectionStats{Encoding: "H.264", Transport: "TCP", Video: video.DecoderStatus{Codec: "H.264", Name: "vah264dec", HardwareKnown: true, Hardware: true}})
+	if d.transport != "TCP" || !d.videoActive || d.hardwareDecode != "Yes" || d.audioEncoding != "Not supported" {
+		t.Fatalf("incorrect VNC video details: %+v", d)
+	}
+	d = s.connectionDetails(session.ConnectionStats{Encoding: "Tight", Transport: "TCP", Video: video.DecoderStatus{HardwareKnown: true, Hardware: true}})
+	if d.videoActive || d.hardwareDecode != "No" {
+		t.Fatalf("stale hardware status: %+v", d)
+	}
+}

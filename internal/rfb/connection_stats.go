@@ -4,6 +4,8 @@ import (
 	"time"
 
 	"github.com/dyike/mirage/internal/netstats"
+
+	"github.com/dyike/mirage/internal/video"
 )
 
 // Encoding reports the last successfully decoded picture encoding. CopyRect
@@ -12,6 +14,8 @@ func (c *Client) Encoding() string {
 	switch c.encoding.Load() {
 	case int64(EncRaw) + 1:
 		return "Raw"
+	case int64(EncH264) + 1:
+		return "H.264"
 	case int64(EncTight) + 1:
 		return "Tight"
 	case int64(EncZRLE) + 1:
@@ -24,9 +28,19 @@ func (c *Client) Encoding() string {
 
 func (c *Client) NetworkRTT() (time.Duration, bool) { return netstats.RTT(c.conn) }
 
-// VideoFrames counts complete access units accepted by the video decoder,
-// before Android may coalesce decoded output while converting/rendering it.
+// VideoStatus reports the last ordinary VNC H.264 decoder observation.
+func (c *Client) VideoStatus() video.DecoderStatus {
+	if status := c.h264Status.Load(); status != nil {
+		return *status
+	}
+	return video.DecoderStatus{}
+}
+
+// VideoFrames counts decoded access units before display coalescing.
 func (c *Client) VideoFrames() (int64, bool) {
+	if frames := c.h264Frames.Load(); frames > 0 {
+		return frames, true
+	}
 	m := c.media.Load()
 	if m == nil || m.decoder.Load() == nil {
 		return 0, false

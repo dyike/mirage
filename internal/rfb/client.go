@@ -165,6 +165,15 @@ var DefaultEncodings = []int32{
 
 // Client is one RFB connection. Input methods are safe for concurrent use.
 type Client struct {
+	h264Factory      h264Factory
+	h264Contexts     map[image.Rectangle]*orderedH264
+	h264Clock        uint64
+	h264Disabled     bool
+	h264Picture      video.Frame
+	h264PictureDirty bool
+	h264Status       atomic.Pointer[video.DecoderStatus]
+	h264Frames       atomic.Int64
+
 	authContext   context.Context
 	decodeContext context.Context
 	stopDecode    context.CancelFunc
@@ -292,6 +301,7 @@ func NewClient(ctx context.Context, conn net.Conn, cfg Config) (*Client, error) 
 	}
 	stop := context.AfterFunc(ctx, func() { conn.SetDeadline(time.Unix(1, 0)) })
 	defer stop()
+	c.prepareH264()
 	if err := c.handshake(); err != nil {
 		stopDecode()
 		if ctx.Err() != nil {
@@ -526,6 +536,8 @@ func (c *Client) readString(n uint32) (string, error) {
 // resizeFB changes the framebuffer size. Only the reader goroutine (or the
 // handshake) calls it.
 func (c *Client) resizeFB(w, h int) {
+	c.clearH264Picture()
+	c.closeH264Contexts()
 	c.lockFB()
 	defer c.unlockFB()
 	c.fb.Resize(w, h)
@@ -618,6 +630,8 @@ func (c *Client) Run() (err error) {
 	}()
 	defer c.Close() // also tear down media receivers after EOF/read failures
 	defer c.zrle.stop()
+	defer c.closeH264Contexts()
+	defer c.clearH264Picture()
 	defer func() {
 		for i := range c.tight {
 			c.tight[i].stop()
@@ -735,6 +749,7 @@ func (c *Client) framebufferUpdate() error {
 	start, rx := time.Now(), c.received.Load()
 	c.fbBusy = 0
 	c.dirty = c.dirty[:0]
+	c.h264PictureDirty = false
 	resized := false
 	layoutChanged := false
 	for i := 0; n == 0xFFFF || i < n; i++ {
@@ -787,6 +802,21 @@ func (c *Client) framebufferUpdate() error {
 		}
 		if !r.In(c.fb.Bounds()) {
 			return protoErr("rectangle %v outside %dx%d framebuffer", r, c.fb.W, c.fb.H)
+		}
+		if enc == EncH264 {
+			changed, err := c.decodeH264(r)
+			if err != nil {
+				return err
+			}
+			if changed {
+				c.encoding.Store(int64(enc) + 1)
+				c.dirty = append(c.dirty, r)
+				c.cov.mark(r)
+			}
+			continue
+		}
+		if err := c.materializeH264(); err != nil {
+			return err
 		}
 		var err error
 		switch enc {
@@ -856,7 +886,9 @@ func (c *Client) framebufferUpdate() error {
 	if err := c.checkPushPace(time.Since(start)); err != nil {
 		return err
 	}
-	if len(c.dirty) > 0 && c.cfg.OnUpdate != nil {
+	if c.h264PictureDirty && c.cfg.OnVideoFrame != nil {
+		c.cfg.OnVideoFrame(c.h264Picture)
+	} else if len(c.dirty) > 0 && c.cfg.OnUpdate != nil {
 		c.fb.Timing = frame.Timing{}
 		c.cfg.OnUpdate(&c.fb, c.dirty)
 	}

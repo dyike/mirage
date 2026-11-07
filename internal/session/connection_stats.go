@@ -2,6 +2,7 @@ package session
 
 import (
 	"fmt"
+	"github.com/dyike/mirage/internal/video"
 	"time"
 
 	"github.com/dyike/mirage/internal/rdp"
@@ -10,6 +11,7 @@ import (
 
 // ConnectionStats contains only live connection metadata, never credentials.
 type ConnectionStats struct {
+	Video                         video.DecoderStatus
 	Protocol, Transport, Encoding string
 	RTT                           time.Duration
 	RTTSource                     string // empty means no measured RTT is available
@@ -30,6 +32,7 @@ func (c *Client) ConnectionStats() ConnectionStats {
 			stats.Protocol = fmt.Sprintf("RFB %d.%d", major, minor)
 		}
 		stats.Transport, stats.Encoding = "TCP", remote.Encoding()
+		stats.Video = remote.VideoStatus()
 		stats.VideoFrames, stats.VideoFramesKnown = remote.VideoFrames()
 	case *rdp.Client:
 		stats.Protocol, stats.Transport = "RDP", "TLS/TCP"

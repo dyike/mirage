@@ -99,7 +99,7 @@ func sessionConfig(profile connection.Profile, password string, callbacks Callba
 		} else if profile.Proto == connection.ProtocolVNC {
 			// Tight handles text/solid areas losslessly and permits JPEG for complex
 			// regions. Clear retains the existing lossless ZRLE preference.
-			encodings = append([]int32{rfb.EncTight, rfb.EncPseudoJPEGQuality7}, rfb.DefaultEncodings...)
+			encodings = append([]int32{rfb.EncH264, rfb.EncTight, rfb.EncPseudoJPEGQuality7}, rfb.DefaultEncodings...)
 		}
 	}
 	config := rfb.Config{

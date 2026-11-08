@@ -209,7 +209,7 @@ CGO_ENABLED=0 go build ./internal/connection ./internal/session ./internal/store
 
 以上无 UI 构建已在 macOS 验证。现有媒体传输使用 Darwin 的 `syscall.SO_REUSEPORT`，Windows 和 Linux 交叉编译仍有兼容问题；此次整理不修改这部分协议行为。
 
-当前以 Keel v0.4.1 为依赖基线，通过 `vendor/` 携带 Linux DMA-BUF、输入法和 X11 无边框窗口补丁；这些扩展尚未发布到 Keel，不依赖相邻目录源码或修改 Go 模块缓存。普通 `go build` 自动使用 vendor，勿用 `-mod=mod` 绕过。更新依赖后用 `python3 scripts/vendor-dependencies.py` 重建并重放补丁，详情见 [依赖补丁说明](third_party/README.zh-CN.md)；打包使用 `keel build`。
+依赖通过 Go Modules 管理，禁止引入 vendor。Keel 使用已发布的 v0.4.3，包含所需 Linux 渲染、输入和窗口扩展；正常构建不需要本地 `go.work`、`replace` 或相邻 Keel 源码。运行 `go run -tags purego ./cmd/mirage` 即可。
 
 ### Windows 安装包与签名
 

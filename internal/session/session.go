@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"sync"
 
+	"github.com/dyike/mirage/internal/audio"
 	"github.com/dyike/mirage/internal/clip"
 	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/internal/frame"
@@ -48,7 +49,7 @@ type Client struct {
 	ServerScale float64
 	Input       *Input
 	client      remote
-	audio       *pcmOutput // RDP sound, closed when the session ends
+	audio       *pcmOutput // Remote PCM sound, closed when the session ends
 	rdpScale    uint32     // explicit Windows scale; 0 follows the automatic policy
 }
 
@@ -85,11 +86,24 @@ func Dial(ctx context.Context, profile connection.Profile, password string, call
 
 func dialRFB(ctx context.Context, profile connection.Profile, password string, callbacks Callbacks) (*Client, error) {
 	config := sessionConfig(profile, password, callbacks)
+	var out *pcmOutput
+	if profile.Proto == connection.ProtocolVNC {
+		out = &pcmOutput{enabled: !profile.NoAudio, onError: callbacks.OnAudioError,
+			newPlayer: func(rate, channels int) (pcmPlayback, error) { return audio.NewNetworkPCM(rate, channels) },
+		}
+		if out.enabled {
+			trace := vncAudioTrace{enabled: os.Getenv("MIRAGE_VIDEO_TRACE") == "1"}
+			config.OnAudio = func(rate, channels int, pcm []byte) {
+				out.push(rate, channels, pcm)
+				trace.push(out, pcm)
+			}
+		}
+	}
 	client, err := rfb.Dial(ctx, profile.Host, config)
 	if err != nil {
 		return nil, authenticationError(err)
 	}
-	return &Client{Name: client.Name, ServerScale: config.AppleScale, Input: newInput(client, callbacks.OnClipboardError), client: client}, nil
+	return &Client{Name: client.Name, ServerScale: config.AppleScale, Input: newInput(client, callbacks.OnClipboardError), client: client, audio: out}, nil
 }
 
 func sessionConfig(profile connection.Profile, password string, callbacks Callbacks) rfb.Config {

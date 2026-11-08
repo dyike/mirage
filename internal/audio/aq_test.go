@@ -240,3 +240,38 @@ func TestAACELDResumesAfterSilence(t *testing.T) {
 		t.Fatal("resumed AAC exhausted its buffers", p.Status())
 	}
 }
+
+func TestNetworkPCMPrerollAndUnderrunRecovery(t *testing.T) {
+	p, err := NewNetworkPCM(48000, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	packet := make([]byte, 3840)
+	for cycle := range 6 {
+		before := p.Status().Completed
+		// First packet detects the previous underrun and raises the preroll.
+		if err := p.Push(packet); err != nil {
+			t.Fatal(err)
+		}
+		packets := p.primeBytes / len(packet)
+		if packets > 10 || packets < 3 {
+			t.Fatalf("unbounded preroll: %d", packets)
+		}
+		for i := 1; i < packets; i++ {
+			if p.started {
+				t.Fatalf("cycle %d started before preroll", cycle)
+			}
+			if err := p.Push(packet); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if !p.started {
+			t.Fatal("preroll did not start")
+		}
+		waitForAudioBuffers(t, p, before+int64(packets))
+	}
+	if p.Status().Dropped != 0 || p.Status().Underruns != 5 {
+		t.Fatal("recovery counters", p.Status())
+	}
+}

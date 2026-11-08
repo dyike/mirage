@@ -31,6 +31,8 @@ var be = binary.BigEndian
 // thread, never two at once; they must return quickly and must not call
 // Run.
 type Config struct {
+	// OnAudio receives negotiated S16LE system audio. The buffer is owned by the callback.
+	OnAudio func(rate, channels int, pcm []byte)
 	// ServerName is used for TLS certificate verification (filled by Dial).
 	ServerName string
 	// ServerFingerprint pins the SHA-256 certificate or RSA public-key wire
@@ -167,6 +169,7 @@ var DefaultEncodings = []int32{
 
 // Client is one RFB connection. Input methods are safe for concurrent use.
 type Client struct {
+	audio            audioState
 	h264Factory      h264Factory
 	h264Contexts     map[image.Rectangle]*orderedH264
 	h264Clock        uint64
@@ -296,6 +299,9 @@ func Dial(ctx context.Context, addr string, cfg Config) (*Client, error) {
 func NewClient(ctx context.Context, conn net.Conn, cfg Config) (*Client, error) {
 	if cfg.Encodings == nil {
 		cfg.Encodings = DefaultEncodings
+	}
+	if cfg.OnAudio != nil {
+		cfg.Encodings = append(append([]int32(nil), cfg.Encodings...), EncPseudoQEMUAudio)
 	}
 	decodeContext, stopDecode := context.WithCancel(context.Background())
 	c := &Client{conn: conn, cfg: cfg, authContext: ctx, decodeContext: decodeContext, stopDecode: stopDecode}
@@ -719,6 +725,8 @@ func (c *Client) readMessage() (byte, error) {
 		}
 	case 3:
 		err = c.serverCutText()
+	case 255:
+		err = c.readAudio()
 	case 150:
 		err = c.endOfContinuousUpdates()
 	default:
@@ -778,6 +786,11 @@ func (c *Client) framebufferUpdate() error {
 			}
 		}
 		switch enc {
+		case EncPseudoQEMUAudio:
+			if err := c.enableAudio(); err != nil {
+				return err
+			}
+			continue
 		case EncPseudoCursor:
 			// x, y is the hotspot, not a framebuffer position.
 			if err := c.decodeCursor(r.Size(), r.Min); err != nil {

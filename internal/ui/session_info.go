@@ -106,6 +106,21 @@ func (s *sessionView) connectionDetails(stats session.ConnectionStats) connectio
 	}
 	if s.conn.Proto == connection.ProtocolVNC {
 		d.audioEncoding, d.audioDecoder = "Not supported", "—"
+		if s.client != nil {
+			if wire, sound, ok := s.client.VNCAudioStatus(); ok {
+				if !sound.Enabled {
+					d.audioEncoding = "Disabled"
+				} else if wire.Supported {
+					d.audioEncoding = "Waiting for audio"
+					if wire.Active {
+						d.audioEncoding, d.audioDecoder = "PCM · 48 kHz stereo", "Not required (PCM)"
+					}
+					if sound.Playback.Error != "" {
+						d.audioDecoder = "Unavailable: " + sound.Playback.Error
+					}
+				}
+			}
+		}
 		if stats.Encoding == "H.264" {
 			d.videoActive = true
 			d.setVideoDecoder(stats.Video)

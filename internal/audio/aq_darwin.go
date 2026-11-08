@@ -5,6 +5,7 @@ package audio
 import (
 	"fmt"
 	"io"
+	"math"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -21,14 +22,15 @@ var aq struct {
 	once sync.Once
 	err  error
 
-	newOutput   func(format unsafe.Pointer, cb, user, runLoop, mode uintptr, flags uint32, out *uintptr) int32
-	setProperty func(q uintptr, id uint32, data unsafe.Pointer, size uint32) int32
-	getProperty func(q uintptr, id uint32, data unsafe.Pointer, size *uint32) int32
-	allocBuffer func(q uintptr, size, descs uint32, out *uintptr) int32
-	enqueue     func(q, buf uintptr, descs uint32, desc uintptr) int32
-	start       func(q, at uintptr) int32
-	stop        func(q uintptr, immediate bool) int32
-	dispose     func(q uintptr, immediate bool) int32
+	newOutput    func(format unsafe.Pointer, cb, user, runLoop, mode uintptr, flags uint32, out *uintptr) int32
+	setProperty  func(q uintptr, id uint32, data unsafe.Pointer, size uint32) int32
+	getProperty  func(q uintptr, id uint32, data unsafe.Pointer, size *uint32) int32
+	getParameter func(q uintptr, id uint32, value *float32) int32
+	allocBuffer  func(q uintptr, size, descs uint32, out *uintptr) int32
+	enqueue      func(q, buf uintptr, descs uint32, desc uintptr) int32
+	start        func(q, at uintptr) int32
+	stop         func(q uintptr, immediate bool) int32
+	dispose      func(q uintptr, immediate bool) int32
 
 	callback uintptr
 }
@@ -43,6 +45,7 @@ func load() error {
 		purego.RegisterLibFunc(&aq.newOutput, h, "AudioQueueNewOutput")
 		purego.RegisterLibFunc(&aq.setProperty, h, "AudioQueueSetProperty")
 		purego.RegisterLibFunc(&aq.getProperty, h, "AudioQueueGetProperty")
+		purego.RegisterLibFunc(&aq.getParameter, h, "AudioQueueGetParameter")
 		purego.RegisterLibFunc(&aq.allocBuffer, h, "AudioQueueAllocateBufferWithPacketDescriptions")
 		purego.RegisterLibFunc(&aq.enqueue, h, "AudioQueueEnqueueBuffer")
 		purego.RegisterLibFunc(&aq.start, h, "AudioQueueStart")
@@ -94,25 +97,30 @@ var (
 
 // Player plays one stream. Push and Close must not run concurrently.
 type Player struct {
-	id             uintptr
-	queue          uintptr
-	free           chan uintptr // buffers back from the queue
-	queued         int
-	started        bool
-	dropped        atomic.Int64
-	enqueued       atomic.Int64
-	completed      atomic.Int64
-	startRequested atomic.Bool
-	runningKnown   atomic.Bool
-	running        atomic.Bool
-	lastError      atomic.Pointer[string]
-	pcm            bool // constant bit rate: no packet descriptions
-	size           int  // bytes per buffer
-	releaseOutput  func()
-	lastPacket     time.Time
-	lastStart      time.Time
-	progressAt     time.Time
-	progressCount  int64
+	id                      uintptr
+	queue                   uintptr
+	free                    chan uintptr // buffers back from the queue
+	queued                  int
+	primeBytes, queuedBytes int
+	primeStep, primeLimit   int
+	underruns               atomic.Int64
+	started                 bool
+	dropped                 atomic.Int64
+	enqueued                atomic.Int64
+	completed               atomic.Int64
+	startRequested          atomic.Bool
+	runningKnown            atomic.Bool
+	running                 atomic.Bool
+	volumeBits              atomic.Uint32
+	volumeKnown             atomic.Bool
+	lastError               atomic.Pointer[string]
+	pcm                     bool // constant bit rate: no packet descriptions
+	size                    int  // bytes per buffer
+	releaseOutput           func()
+	lastPacket              time.Time
+	lastStart               time.Time
+	progressAt              time.Time
+	progressCount           int64
 }
 
 // NewAACELD returns a player for an AAC-ELD stream.
@@ -211,6 +219,11 @@ func (p *Player) Push(pkt []byte) error {
 func (p *Player) prepare(now time.Time) error {
 	idle := !p.lastPacket.IsZero() && now.Sub(p.lastPacket) >= idleTimeout
 	p.lastPacket = now
+	var volume float32
+	if aq.getParameter(p.queue, 1, &volume) == 0 {
+		p.volumeBits.Store(math.Float32bits(volume))
+		p.volumeKnown.Store(true)
+	}
 	stopped, stalled := false, false
 	if p.started {
 		var running uint32
@@ -226,20 +239,25 @@ func (p *Player) prepare(now time.Time) error {
 		}
 		stalled = p.enqueued.Load() > p.completed.Load() && now.Sub(p.progressAt) >= stallTimeout
 	}
-	if idle || stopped || stalled {
+	starved := p.pcm && p.primeBytes > 0 && p.started && p.enqueued.Load() == p.completed.Load()
+	if starved {
+		p.underruns.Add(1)
+		p.primeBytes = min(p.primeLimit, p.primeBytes+p.primeStep)
+	}
+	if idle || stopped || stalled || starved {
 		// Stop synchronously returns pending buffers and resets the AAC
 		// decoder. Do not replay stale remote sound after returning to the app.
 		if st := aq.stop(p.queue, true); st != 0 {
 			return fmt.Errorf("audio: AudioQueueStop for recovery: %d", st)
 		}
-		p.started, p.queued = false, 0
+		p.started, p.queued, p.queuedBytes = false, 0, 0
 		p.running.Store(false)
 	}
 	return nil
 }
 
 func (p *Player) startIfReady() error {
-	if p.started || p.queued == 0 || !p.pcm && p.queued < primePackets {
+	if p.started || p.queued == 0 || !p.pcm && p.queued < primePackets || p.pcm && p.queuedBytes < p.primeBytes {
 		return nil
 	}
 	// The app's audio session may have become inactive since the player
@@ -286,6 +304,9 @@ func (p *Player) push(pkt []byte) error {
 		return p.recordError(fmt.Errorf("audio: AudioQueueEnqueueBuffer: %d", st))
 	}
 	p.queued++
+	if !p.started {
+		p.queuedBytes += len(pkt)
+	}
 	p.enqueued.Add(1)
 	return p.startIfReady()
 }
@@ -299,7 +320,8 @@ func (p *Player) recordError(err error) error {
 // Status only reads atomics; it never touches a queue that may be closing.
 func (p *Player) Status() PlaybackStatus {
 	s := PlaybackStatus{Enqueued: p.enqueued.Load(), Completed: p.completed.Load(), Dropped: p.dropped.Load(),
-		StartRequested: p.startRequested.Load(), RunningKnown: p.runningKnown.Load(), Running: p.running.Load()}
+		StartRequested: p.startRequested.Load(), RunningKnown: p.runningKnown.Load(), Running: p.running.Load(),
+		Volume: math.Float32frombits(p.volumeBits.Load()), VolumeKnown: p.volumeKnown.Load(), Underruns: p.underruns.Load()}
 	if !p.pcm {
 		s.Decoder = "AudioToolbox"
 	}
@@ -347,4 +369,10 @@ func bufferDone(user, _, buf uintptr) {
 	case p.free <- buf:
 	default:
 	}
+}
+
+func (p *Player) bufferNetworkPCM(rate, channels int) {
+	p.primeBytes = rate * channels * 2 * 60 / 1000
+	p.primeStep = rate * channels * 2 * 40 / 1000
+	p.primeLimit = rate * channels * 2 * 200 / 1000
 }

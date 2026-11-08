@@ -367,6 +367,9 @@ func (a *App) dial(c connection.Profile, password string) {
 	a.status = ""
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	scr := newScreen()
+	// Desktop Fit uses all available space, including for a smaller Mac
+	// framebuffer. Actual Size still selects a one-to-one pixel scale.
+	scr.upscale = a.desktop
 	scr.keyboardCapture = a.keyboardCapture
 	scr.clipboard = c.Clip
 	scr.haptic = a.haptic

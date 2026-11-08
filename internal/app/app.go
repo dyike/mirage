@@ -75,12 +75,15 @@ func Run() {
 	}
 	a.Start()
 	minWidth := 0
+	minHeight := 0
 	if runtime.GOOS != "ios" && runtime.GOOS != "android" {
 		// Leave room to cross the library's 700 dp sidebar breakpoint.
 		minWidth = 600
+		minHeight = 400
 	}
 	width, height := initialWindowSize(1280, 840)
 	minWidth = min(minWidth, width)
+	minHeight = min(minHeight, height)
 	window.Open(window.Options{
 		// Desktop navigation shares the titlebar. macOS keeps AppKit's
 		// standard traffic lights above the custom chrome.
@@ -91,6 +94,7 @@ func Run() {
 		Width:               width,
 		Height:              height,
 		MinWidth:            minWidth,
+		MinHeight:           minHeight,
 		Content:             a.WindowContent(),
 		OnClose:             a.Close,
 	})

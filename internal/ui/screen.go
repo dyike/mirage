@@ -98,7 +98,7 @@ type screen struct {
 	scale                float32
 	viewportTracePending bool
 	viewMode             displayMode
-	upscale              bool // Fit may enlarge a remote desktop sized for this view
+	upscale              bool // Fit may enlarge a remote desktop to fill the view
 	canvas               image.Point
 	onCanvas             func(image.Point) // RDP: the desktop follows the view
 	zoom                 float32

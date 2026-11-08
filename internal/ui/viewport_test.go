@@ -82,7 +82,15 @@ func TestFitEnlargesOnlyWhenUpscaling(t *testing.T) {
 	s.upscale = true
 	s.transform(s.viewSize)
 	if s.scale != 2 || s.origin != f32.Pt(0, 80) {
-		t.Fatalf("RDP fit: %v %v", s.scale, s.origin)
+		t.Fatalf("desktop/RDP fit: %v %v", s.scale, s.origin)
+	}
+	s.setDisplayMode(displayPixels)
+	if s.scale != 1 || s.origin != f32.Pt(640, 440) {
+		t.Fatalf("actual size enlarged the desktop: %v %v", s.scale, s.origin)
+	}
+	s.setDisplayMode(displayFit)
+	if s.scale != 2 || s.origin != f32.Pt(0, 80) {
+		t.Fatalf("returning to fit: %v %v", s.scale, s.origin)
 	}
 }
 

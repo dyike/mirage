@@ -182,7 +182,7 @@ func (s *sessionView) connectionInfoFields(stats session.ConnectionStats) []conn
 	if s.size.X > 0 && s.size.Y > 0 {
 		resolution = fmt.Sprintf("%d × %d", s.size.X, s.size.Y)
 	}
-	return []connectionInfoField{
+	fields := []connectionInfoField{
 		{"Stream encoding", "Video encoding", d.encoding},
 		{"Connection protocol", "Protocol", d.protocol},
 		{"Connection transport", "Transport", d.transport},
@@ -195,6 +195,35 @@ func (s *sessionView) connectionInfoFields(stats session.ConnectionStats) []conn
 		{"Audio decoder", "Audio decoder", d.audioDecoder},
 		{"Hardware decode", "Hardware decode", d.hardwareDecode},
 	}
+	if s.conn.Proto == connection.ProtocolVNC {
+		fields = append(fields, connectionInfoField{"VNC video status", "Video status", s.vncVideoStatus(stats)})
+		if s.desktop != nil {
+			fields = append(fields, connectionInfoField{"Remote display count", "Displays", fmt.Sprint(len(s.desktop.Screens))})
+		}
+	}
+	return fields
+}
+
+func (s *sessionView) vncVideoStatus(stats session.ConnectionStats) string {
+	if stats.Encoding == "H.264" {
+		if stats.Video.HardwareKnown && stats.Video.Hardware {
+			return "H.264 hardware decoding active"
+		}
+		return "H.264 received; verifying hardware decoding"
+	}
+	if stats.H264Requested {
+		if stats.Video.Error != "" {
+			return "H.264 unavailable on this device: " + stats.Video.Error
+		}
+		if stats.Encoding == "" {
+			return "H.264 requested; waiting for the server"
+		}
+		return "H.264 requested; server sent " + stats.Encoding + ". Check server GPU capture and encoding."
+	}
+	if s.conn.Quality == connection.QualityClear {
+		return "Lossless mode uses image encoding"
+	}
+	return "H.264 capability not yet confirmed"
 }
 
 func formatRTT(stats session.ConnectionStats) string {

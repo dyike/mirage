@@ -6,6 +6,7 @@ import (
 	"image"
 	"io"
 
+	"github.com/dyike/mirage/internal/inputtrace"
 	"github.com/dyike/mirage/internal/video"
 )
 
@@ -96,6 +97,12 @@ func (c *Client) materializeH264() error {
 	return nil
 }
 func (c *Client) h264Fallback(reason error) error {
+	inputtrace.Video("h264-fallback", struct {
+		Error   string
+		Frames  int64
+		Status  video.DecoderStatus
+		Desktop *DesktopLayout
+	}{reason.Error(), c.h264Frames.Load(), c.VideoStatus(), c.Desktop()})
 	c.closeH264Contexts()
 	c.h264Disabled = true
 	c.cfg.Encodings = withoutH264(c.cfg.Encodings)
@@ -136,14 +143,14 @@ func (c *Client) decodeH264(r image.Rectangle) (bool, error) {
 	}
 	units, err := h264AccessUnits(payload)
 	if err != nil {
-		return false, c.h264Fallback(err)
+		return false, c.h264Fallback(fmt.Errorf("rectangle %v: %w", r, err))
 	}
 	if len(units) == 0 {
 		return false, c.h264Fallback(fmt.Errorf("rfb: H.264 packet contains no complete picture"))
 	}
 	d, err := c.h264Context(r)
 	if err != nil {
-		return false, c.h264Fallback(err)
+		return false, c.h264Fallback(fmt.Errorf("rectangle %v: %w", r, err))
 	}
 	ctx := c.decodeContext
 	if ctx == nil {
@@ -158,7 +165,7 @@ func (c *Client) decodeH264(r image.Rectangle) (bool, error) {
 			if ctx.Err() != nil {
 				return false, ctx.Err()
 			}
-			return false, c.h264Fallback(err)
+			return false, c.h264Fallback(fmt.Errorf("rectangle %v: %w", r, err))
 		}
 		last = f
 	}
@@ -183,11 +190,18 @@ func (c *Client) decodeH264(r image.Rectangle) (bool, error) {
 			return false, err
 		}
 		if err := c.composeH264(r, last); err != nil {
-			return false, c.h264Fallback(err)
+			return false, c.h264Fallback(fmt.Errorf("rectangle %v: %w", r, err))
 		}
 		status.ZeroCopy = false
 		status.Conversion = "BGRA rectangle composition"
 	}
 	c.h264Status.Store(&status)
+	if c.h264Frames.Load() < 5 || c.h264Frames.Load()%120 == 0 {
+		inputtrace.Video("h264-active", struct {
+			Frames  int64
+			Status  video.DecoderStatus
+			Desktop *DesktopLayout
+		}{c.h264Frames.Load(), status, c.Desktop()})
+	}
 	return true, nil
 }

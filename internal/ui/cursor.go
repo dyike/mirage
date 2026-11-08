@@ -11,6 +11,28 @@ import (
 	"github.com/dyike/keel/ui/core"
 )
 
+// Some WayVNC captures arrive as zero RGB pixels with an all-one opacity
+// mask and a zero hotspot (observed at 48x48 and 60x60). There is no shape to
+// recover from that packet. Keep this narrowly scoped to large solid black
+// squares; small dots, text cursors and shaped black arrows remain valid.
+func blackCursorBlock(img *image.RGBA, hot image.Point) bool {
+	if img == nil || hot != (image.Point{}) {
+		return false
+	}
+	b := img.Bounds()
+	if b.Dx() < 32 || b.Dx() != b.Dy() {
+		return false
+	}
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			if img.RGBAAt(x, y) != (color.RGBA{A: 255}) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func cursorOpaqueBounds(img *image.RGBA) image.Rectangle {
 	var bounds image.Rectangle
 	if img == nil {

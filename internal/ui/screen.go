@@ -2,7 +2,9 @@ package ui
 
 import (
 	"image"
+	"image/draw"
 	"io"
+	"math"
 	"os"
 	"runtime"
 	"slices"
@@ -87,48 +89,53 @@ type screen struct {
 	tiles    []tileImage
 	tilesFB  image.Point // framebuffer size the tiles were cut from
 
-	input        inputSink
-	presentation presentationTarget
-	keys         keyState
-	buttons      uint8
-	scroll       f32.Point
-	origin       f32.Point
-	scale        float32
-	viewMode     displayMode
-	upscale      bool // Fit may enlarge a remote desktop sized for this view
-	canvas       image.Point
-	onCanvas     func(image.Point) // RDP: the desktop follows the view
-	zoom         float32
-	pan          f32.Point
-	viewSize     image.Point
-	lastSent     image.Point
+	input                inputSink
+	presentation         presentationTarget
+	keys                 keyState
+	buttons              uint8
+	scroll               f32.Point
+	origin               f32.Point
+	scale                float32
+	viewportTracePending bool
+	viewMode             displayMode
+	upscale              bool // Fit may enlarge a remote desktop sized for this view
+	canvas               image.Point
+	onCanvas             func(image.Point) // RDP: the desktop follows the view
+	zoom                 float32
+	pan                  f32.Point
+	viewSize             image.Point
+	lastSent             image.Point
 
 	// Local cursor, from the Cursor pseudo-encoding.
-	cursor       paint.ImageOp
-	cursorHot    image.Point
-	hasCursor    bool
-	pointerIn    bool
-	pointerAt    f32.Point
-	touchPointer bool // the visible pointer is controlled by a touch gesture
+	displayCrop            image.Rectangle // standard RFB viewport; input stays in full framebuffer coordinates
+	cursor                 paint.ImageOp
+	cursorHot              image.Point
+	rejectBlackCursorBlock bool // standard VNC malformed capture workaround
+	cursorFallback         bool
+	hasCursor              bool
+	pointerIn              bool
+	pointerAt              f32.Point
+	touchPointer           bool // the visible pointer is controlled by a touch gesture
 
 	// Touch input and the on-screen keyboard (touch.go).
-	mode             pointerMode
-	touch            touchState
-	glide            momentum // two-finger flick still scrolling
-	localMomentum    bool     // RDP: the remote has no momentum of its own
-	keyboard         bool     // the on-screen keyboard should be up
-	keyBarPinned     bool     // keep extension keys visible without the system keyboard
-	kbdPending       bool     // keyboard state changed; applied in Layout
-	refocusing       bool
-	textEvents       bool
-	windowsKeyboard  bool             // Reconcile modifiers on the Windows fallback key path.
-	textInput        *remoteTextInput // Editable document for Android IME commits.
-	focused          bool
-	desktopFocusOnly bool // Desktop capture requires an actual click/focus on the canvas.
-	canvasPressed    bool
-	keyboardCapture  func(bool)
-	nativeKeys       map[uint32]bool
-	latch            map[uint32]bool
+	mode                pointerMode
+	touch               touchState
+	glide               momentum // two-finger flick still scrolling
+	wheelDistanceFactor float32  // protocol-specific discrete wheel sensitivity
+	localMomentum       bool     // RDP: the remote has no momentum of its own
+	keyboard            bool     // the on-screen keyboard should be up
+	keyBarPinned        bool     // keep extension keys visible without the system keyboard
+	kbdPending          bool     // keyboard state changed; applied in Layout
+	refocusing          bool
+	textEvents          bool
+	windowsKeyboard     bool             // Reconcile modifiers on the Windows fallback key path.
+	textInput           *remoteTextInput // Editable document for Android IME commits.
+	focused             bool
+	desktopFocusOnly    bool // Desktop capture requires an actual click/focus on the canvas.
+	canvasPressed       bool
+	keyboardCapture     func(bool)
+	nativeKeys          map[uint32]bool
+	latch               map[uint32]bool
 
 	// Keep the desktop at its original scale while the software keyboard or
 	// extra key rows cover it; local panning reveals obscured content.
@@ -368,6 +375,11 @@ func (s *screen) drain() {
 
 // setCursor runs under the frame lock.
 func (s *screen) setCursor(img *image.RGBA, hotspot image.Point) {
+	s.cursorFallback = s.rejectBlackCursorBlock && blackCursorBlock(img, hotspot)
+	if s.cursorFallback {
+		inputtrace.Printf("rejected solid black VNC cursor: %v hotspot=%v", img.Bounds(), hotspot)
+		img = nil
+	}
 	bounds := cursorOpaqueBounds(img)
 	inputtrace.Printf("cursor hotspot=%v opaque=%v", hotspot, bounds)
 	s.hasCursor = !bounds.Empty()
@@ -376,11 +388,13 @@ func (s *screen) setCursor(img *image.RGBA, hotspot image.Point) {
 		return
 	}
 	// Drop transparent padding before choosing the pointer's readable size.
-	// Normalize the subimage coordinates, preserving the original hotspot.
-	cropped := *img.SubImage(bounds).(*image.RGBA)
-	cropped.Rect = image.Rectangle{Max: bounds.Size()}
-	s.cursor = paint.NewImageOp(&cropped)
+	// Give the GPU tightly packed, immutable pixels, independent of the
+	// server image's padded stride and backing storage.
+	cropped := image.NewRGBA(image.Rectangle{Max: bounds.Size()})
+	draw.Draw(cropped, cropped.Bounds(), img, bounds.Min, draw.Src)
+	s.cursor = paint.NewImageOp(cropped)
 	s.cursorHot = hotspot.Sub(bounds.Min)
+	inputtrace.Cursor("texture", cropped, s.cursorHot, nil)
 }
 
 // remoteClipboard runs under the frame lock with text the server copied.
@@ -408,7 +422,7 @@ func (s *screen) Layout(gtx core.C) core.D {
 	area := clip.Rect{Max: size}.Push(gtx.Ops)
 	paint.FillShape(gtx.Ops, black, clip.Rect{Max: size}.Op())
 	event.Op(gtx.Ops, s)
-	if s.hasCursor || s.usingTouchPointer() {
+	if s.hasCursor || s.cursorFallback || s.usingTouchPointer() {
 		pointer.CursorNone.Add(gtx.Ops) // the remote cursor is drawn below
 	} else {
 		pointer.CursorCrosshair.Add(gtx.Ops)
@@ -462,8 +476,19 @@ func (s *screen) presentationForDraw(enabled bool) (presentationTarget, uint64) 
 }
 
 func (s *screen) draw(gtx core.C) bool {
+	if s.viewportTracePending && gtx.Source.Enabled() {
+		s.traceViewport("paint")
+		s.viewportTracePending = false
+	}
 	if s.scale == 0 {
 		return false
+	}
+	if !s.displayCrop.Empty() {
+		b := s.displayBounds()
+		a := s.localPoint(f32.Pt(float32(b.Min.X), float32(b.Min.Y)))
+		z := s.localPoint(f32.Pt(float32(b.Max.X), float32(b.Max.Y)))
+		crop := clip.Rect(image.Rect(int(math.Ceil(float64(a.X))), int(math.Ceil(float64(a.Y))), int(math.Floor(float64(z.X))), int(math.Floor(float64(z.Y))))).Push(gtx.Ops)
+		defer crop.Pop()
 	}
 	// Tiles change often: skip mipmaps unless the screen is shrunk enough
 	// to alias without them. Metal regenerates mipmaps on the GPU.
@@ -506,6 +531,9 @@ func (s *screen) draw(gtx core.C) bool {
 		return true
 	}
 	for _, t := range s.tiles {
+		if !s.displayCrop.Empty() && !t.img.Rect.Overlaps(s.displayBounds()) {
+			continue
+		}
 		// Each tile includes its neighbours' edge pixels and is drawn
 		// overlapping them. Linear filtering then samples real neighbours at
 		// tile borders, and antialiased tile edges fall on pixels a
@@ -522,14 +550,15 @@ func (s *screen) drawCursor(gtx core.C) {
 		return
 	}
 	if !s.hasCursor {
-		if s.usingTouchPointer() {
+		if s.cursorFallback || s.usingTouchPointer() {
 			s.drawTouchPointer(gtx)
 		}
 		return
 	}
 	scale := s.cursorScale(gtx)
 	hot := f32.Pt(float32(s.cursorHot.X), float32(s.cursorHot.Y)).Mul(scale)
-	filter := paint.FilterLinear
+	// Cursor bitmaps are small; use their initialized base texture directly.
+	filter := paint.FilterLinearNoMipmap
 	if scale == 1 {
 		filter = paint.FilterNearest
 	}
@@ -561,10 +590,7 @@ func (s *screen) remotePoint(p f32.Point) image.Point {
 	if s.scale == 0 {
 		return image.Point{}
 	}
-	q := p.Sub(s.origin).Div(s.scale)
-	return image.Pt(
-		max(0, min(s.uiW-1, int(q.X))),
-		max(0, min(s.uiH-1, int(q.Y))))
+	return imagePt(ptOf(s.clampRemote(s.remoteF(p))))
 }
 
 func (s *screen) handleInput(gtx core.C) {
@@ -815,7 +841,7 @@ func (s *screen) wheel(gtx core.C, d f32.Point, pos image.Point) {
 		s.input.Scroll(pos, delta.X, delta.Y)
 		return
 	}
-	step := float32(max(1, gtx.Dp(unit.Dp(scrollStep)))) // never 0: the loops below need progress
+	step := float32(max(1, gtx.Dp(unit.Dp(scrollStep*max(1, s.wheelDistanceFactor))))) // never 0: the loops below need progress
 	s.scroll = s.scroll.Add(d)
 	click := func(bit uint8) {
 		s.input.Pointer(s.buttons|bit, pos, false)

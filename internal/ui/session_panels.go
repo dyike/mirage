@@ -282,7 +282,7 @@ func (s *sessionView) zoomPanel(cx *el.Context) el.Element {
 		}),
 		el.Div().Row().Gap(6).Child(
 			button("zoom-out", "Zoom out", "−", zoom <= 0.5, func() { adjust(zoom - 0.25) }),
-			el.Div().Grow().Center().Child(el.Text(fmt.Sprintf("%.0f%%", zoom*100)).TextSize(14).Mono()),
+			el.Div().Grow().Center().Child(el.Text(fmt.Sprintf("%.0f%%", s.screen.scale*100)).TextSize(14).Mono()),
 			button("zoom-in", "Zoom in", "+", zoom >= 4, func() { adjust(zoom + 0.25) }),
 			button("zoom-reset", "Reset zoom", "Reset", zoom == 1, func() { adjust(1) }),
 		),

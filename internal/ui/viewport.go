@@ -22,10 +22,12 @@ func (s *screen) setDisplayMode(mode displayMode) {
 		if s.keyboardView.Y > height {
 			height = s.keyboardView.Y
 		}
-		s.pan.Y = max(0, float32(s.uiH-height)/2)
+		s.pan.Y = max(0, float32(s.displayBounds().Dy()-height)/2)
 		s.keyboardOffset = 0
 	}
 	s.transform(s.viewSize)
+	s.traceViewport("click")
+	s.viewportTracePending = true
 }
 
 func (s *screen) transform(size image.Point) {
@@ -59,9 +61,13 @@ func (s *screen) transform(size image.Point) {
 			s.onCanvas(canvas)
 		}
 	}
-	x, y := float32(canvas.X)/float32(s.uiW), float32(canvas.Y)/float32(s.uiH)
+	bounds := s.displayBounds()
+	w, h := bounds.Dx(), bounds.Dy()
+	x, y := float32(canvas.X)/float32(w), float32(canvas.Y)/float32(h)
 	base := min(1, x, y)
-	if s.upscale {
+	// A selected monitor should fit the viewport even when its transmitted
+	// resolution is smaller than a Retina canvas. Actual Size retains 1:1.
+	if s.upscale || !s.displayCrop.Empty() {
 		base = min(x, y)
 	}
 	switch s.viewMode {
@@ -74,14 +80,15 @@ func (s *screen) transform(size image.Point) {
 		s.zoom = 1
 	}
 	s.scale = base * s.zoom
-	excessX := max(0, (float32(s.uiW)*s.scale-float32(canvas.X))/2)
-	excessY := max(0, (float32(s.uiH)*s.scale-float32(canvas.Y))/2)
+	excessX := max(0, (float32(w)*s.scale-float32(canvas.X))/2)
+	excessY := max(0, (float32(h)*s.scale-float32(canvas.Y))/2)
 	s.pan.X = max(-excessX, min(excessX, s.pan.X))
 	s.pan.Y = max(-excessY, min(excessY, s.pan.Y))
-	s.origin = f32.Pt((float32(canvas.X)-float32(s.uiW)*s.scale)/2+s.pan.X, (float32(canvas.Y)-float32(s.uiH)*s.scale)/2+s.pan.Y)
+	s.origin = f32.Pt((float32(canvas.X)-float32(w)*s.scale)/2+s.pan.X, (float32(canvas.Y)-float32(h)*s.scale)/2+s.pan.Y)
+	s.origin = s.origin.Sub(f32.Pt(float32(bounds.Min.X), float32(bounds.Min.Y)).Mul(s.scale))
 	if canvas.Y > size.Y || (s.keyboard || s.keyBarPinned) && s.keyboardInset > 0 {
 		bottom := float32(max(1, size.Y-s.keyboardInset))
-		minimum := min(0, bottom-(s.origin.Y+float32(s.uiH)*s.scale))
+		minimum := min(0, bottom-(s.origin.Y+float32(bounds.Max.Y)*s.scale))
 		if canvas.Y > size.Y && (s.keyboardVisible != size || s.keyboardLastInset != s.keyboardInset) {
 			// The protocol reports a pointer, not the text insertion caret.
 			// Reveal the bottom of the desktop predictably rather than

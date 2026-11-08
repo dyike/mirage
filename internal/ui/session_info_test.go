@@ -15,6 +15,27 @@ import (
 	"github.com/dyike/mirage/internal/video"
 )
 
+func TestVNCVideoStatusDistinguishesServerChoiceFromDecoderFailure(t *testing.T) {
+	s := &sessionView{conn: connection.Profile{Proto: connection.ProtocolVNC}}
+	stats := session.ConnectionStats{Encoding: "Tight", H264Requested: true}
+	if got := s.vncVideoStatus(stats); !strings.Contains(got, "server sent Tight") {
+		t.Fatal(got)
+	}
+	stats.Video.Error = "decoder timed out"
+	if got := s.vncVideoStatus(stats); !strings.Contains(got, "decoder timed out") || strings.Contains(got, "server sent") {
+		t.Fatal(got)
+	}
+	stats.Video = video.DecoderStatus{HardwareKnown: true, Hardware: true}
+	stats.Encoding = "H.264"
+	if got := s.vncVideoStatus(stats); got != "H.264 hardware decoding active" {
+		t.Fatal(got)
+	}
+	stats = session.ConnectionStats{H264Requested: true}
+	if got := s.vncVideoStatus(stats); !strings.Contains(got, "waiting for the server") {
+		t.Fatal(got)
+	}
+}
+
 func TestInfoKeepsOnlyRequestedFieldsAndObservedDecoderState(t *testing.T) {
 	for _, hardware := range []struct {
 		known, enabled bool

@@ -25,6 +25,7 @@ type Callbacks struct {
 	OnVideoFrame       func(video.Frame)
 	OnResize           func(int, int)
 	OnDisplays         func(rfb.DisplayLayout)
+	OnDesktop          func(rfb.DesktopLayout)
 	OnCursor           func(*image.RGBA, image.Point)
 	OnCutText          func(string)
 	OnClipboard        func(clip.Content)
@@ -117,6 +118,7 @@ func sessionConfig(profile connection.Profile, password string, callbacks Callba
 		OnVideoFrame:          callbacks.OnVideoFrame,
 		OnResize:              callbacks.OnResize,
 		OnDisplays:            callbacks.OnDisplays,
+		OnDesktop:             callbacks.OnDesktop,
 		Diagnostics:           os.Getenv("MIRAGE_DIAGNOSTICS") == "1",
 		ConnectionDiagnostics: os.Getenv("MIRAGE_CONNECTION_DIAGNOSTICS") == "1",
 		Network:               os.Getenv("MIRAGE_NETWORK"),

@@ -180,6 +180,7 @@ func (c *Client) prepareH264() {
 	if !found {
 		return
 	}
+	c.h264Requested = true
 	factory := c.h264Factory
 	if factory == nil {
 		factory = platformH264

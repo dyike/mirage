@@ -112,6 +112,8 @@ type Config struct {
 	Network string
 	// OnDisplays receives the remote display layout (Apple dialect).
 	OnDisplays func(DisplayLayout)
+	// OnDesktop receives standard RFB screen geometry, independent of Apple display selection.
+	OnDesktop func(DesktopLayout)
 	// MediaStream asks macOS for its high-performance mode (HEVC over
 	// SRTP) in the Apple dialect. Experimental: negotiation only.
 	MediaStream bool
@@ -168,6 +170,7 @@ type Client struct {
 	h264Factory      h264Factory
 	h264Contexts     map[image.Rectangle]*orderedH264
 	h264Clock        uint64
+	h264Requested    bool // immutable after construction
 	h264Disabled     bool
 	h264Picture      video.Frame
 	h264PictureDirty bool
@@ -185,6 +188,8 @@ type Client struct {
 	Version string // negotiated protocol, e.g. "003.008"
 	Name    string // desktop name from ServerInit
 	Server  PixelFormat
+
+	standardLayout atomic.Pointer[DesktopLayout] // RFB ExtendedDesktopSize, separate from Apple layout
 
 	wmu         sync.Mutex
 	wbuf        [20]byte
@@ -789,12 +794,11 @@ func (c *Client) framebufferUpdate() error {
 			}
 			continue
 		case EncPseudoExtendedDesktopSize:
-			if err := c.skipExtendedDesktopSize(); err != nil {
+			if err := c.readExtendedDesktopSize(r); err != nil {
 				return err
 			}
-			// x is the change reason; y the result. Non-zero y means a
-			// rejected client request: the size did not change.
-			if r.Min.Y == 0 && r.Size() != c.fb.Bounds().Size() {
+			// Only reason 1 defines a result code; other reasons ignore y.
+			if (r.Min.X != 1 || r.Min.Y == 0) && r.Size() != c.fb.Bounds().Size() {
 				c.resizeFB(r.Dx(), r.Dy())
 				resized = true
 			}
@@ -952,15 +956,6 @@ func (c *Client) enableContinuous(on bool) error {
 	be.PutUint16(b[6:], uint16(size>>32))
 	be.PutUint16(b[8:], uint16(size))
 	return c.send(b)
-}
-
-func (c *Client) skipExtendedDesktopSize() error {
-	var h [4]byte
-	if _, err := io.ReadFull(c.r, h[:]); err != nil {
-		return err
-	}
-	_, err := c.r.Discard(int(h[0]) * 16)
-	return err
 }
 
 func (c *Client) colourMapEntries() error {

@@ -7,6 +7,7 @@ import (
 	"sync"
 	"unsafe"
 
+	"github.com/dyike/mirage/internal/inputtrace"
 	"github.com/klauspost/compress/flate"
 )
 
@@ -116,6 +117,7 @@ func (c *Client) decodeCursor(size, hotspot image.Point) error {
 			img.Pix[i+3] = 0xFF
 		}
 	}
+	inputtrace.Cursor("rfb", img, hotspot, buf)
 	c.cfg.OnCursor(img, hotspot)
 	return nil
 }

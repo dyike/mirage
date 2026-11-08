@@ -261,8 +261,9 @@ func (s *screen) remoteF(p f32.Point) f32.Point {
 }
 
 func (s *screen) clampRemote(p f32.Point) f32.Point {
-	p.X = max(0, min(float32(s.uiW-1), p.X))
-	p.Y = max(0, min(float32(s.uiH-1), p.Y))
+	b := s.displayBounds()
+	p.X = max(float32(b.Min.X), min(float32(b.Max.X-1), p.X))
+	p.Y = max(float32(b.Min.Y), min(float32(b.Max.Y-1), p.Y))
 	return p
 }
 

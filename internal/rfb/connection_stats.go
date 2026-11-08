@@ -47,3 +47,6 @@ func (c *Client) VideoFrames() (int64, bool) {
 	}
 	return m.submitted.Load(), true
 }
+
+// H264Requested reports intent independently of a later decoder fallback.
+func (c *Client) H264Requested() bool { return c.h264Requested }

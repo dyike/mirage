@@ -11,6 +11,7 @@ import (
 
 // ConnectionStats contains only live connection metadata, never credentials.
 type ConnectionStats struct {
+	H264Requested                 bool
 	Video                         video.DecoderStatus
 	Protocol, Transport, Encoding string
 	RTT                           time.Duration
@@ -33,6 +34,7 @@ func (c *Client) ConnectionStats() ConnectionStats {
 		}
 		stats.Transport, stats.Encoding = "TCP", remote.Encoding()
 		stats.Video = remote.VideoStatus()
+		stats.H264Requested = remote.H264Requested()
 		stats.VideoFrames, stats.VideoFramesKnown = remote.VideoFrames()
 	case *rdp.Client:
 		stats.Protocol, stats.Transport = "RDP", "TLS/TCP"

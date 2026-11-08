@@ -320,3 +320,46 @@ func TestSessionChromeDoesNotInterceptRemoteTwoFingerScroll(t *testing.T) {
 		}
 	}
 }
+
+// Exercise actual controls at iPad density with Omarchy's mixed-DPI layout.
+func TestSelectedDisplayScalingControlsOnRetina(t *testing.T) {
+	s, h := toolbarHarness(t, 2)
+	s.conn.Proto = connection.ProtocolVNC
+	s.screen.uiW, s.screen.uiH = 4320, 1350
+	s.desktop = &rfb.DesktopLayout{Size: image.Pt(4320, 1350), Screens: []rfb.DesktopScreen{
+		{ID: 0, Bounds: image.Rect(2400, 0, 4320, 1080)},
+		{ID: 1, Bounds: image.Rect(0, 0, 2400, 1350)},
+	}}
+	s.hideBar = false
+	for _, d := range s.desktop.Screens {
+		s.displayID, s.displaySelected = d.ID, true
+		s.applyDesktopSelection()
+		s.panel = "zoom"
+		h.frame()
+		for _, option := range []struct {
+			name string
+			mode displayMode
+		}{
+			{"Fill", displayFill}, {"Actual Size", displayPixels}, {"Fit", displayFit},
+		} {
+			tapToolbarControl(t, h, option.name)
+			w, h := float32(d.Bounds.Dx()), float32(d.Bounds.Dy())
+			x, y := float32(s.screen.canvas.X)/w, float32(s.screen.canvas.Y)/h
+			want := min(x, y)
+			if option.mode == displayFill {
+				want = max(x, y)
+			}
+			if option.mode == displayPixels {
+				want = 1
+			}
+			if s.screen.viewMode != option.mode || s.screen.scale != want {
+				t.Fatalf("display %d %s: mode=%v scale=%v want=%v", d.ID, option.name, s.screen.viewMode, s.screen.scale, want)
+			}
+			// Full-desktop coordinates must survive a nonzero selected origin.
+			at := f32.Pt(float32(s.screen.viewSize.X)/2, float32(s.screen.viewSize.Y)/2)
+			if p := s.screen.remotePoint(at); !p.In(d.Bounds) {
+				t.Fatalf("display %d %s: input escaped selection: %v", d.ID, option.name, p)
+			}
+		}
+	}
+}

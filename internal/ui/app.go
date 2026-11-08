@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"net"
 	"os"
 	"runtime"
 	"time"
@@ -131,6 +132,20 @@ func New(options Options, storage *store.Store, vault credentials.Vault) *App {
 
 func (a *App) Start() {
 	a.scan()
+	// Explicit developer launch only; reuse the existing vault without exporting credentials.
+	if target := os.Getenv("MIRAGE_DIAGNOSTIC_CONNECT_HOST"); target != "" && os.Getenv("MIRAGE_VIDEO_TRACE") == "1" {
+		for _, profile := range a.store.List() {
+			host, _, err := net.SplitHostPort(profile.Host)
+			if err != nil {
+				host = profile.Host
+			}
+			if host == target && profile.Proto == connection.ProtocolVNC {
+				core.Update(func() { a.connect(profile) })
+				return
+			}
+		}
+	}
+
 	if c := a.autoConnect; c != nil {
 		a.autoConnect = nil
 		core.Update(func() { a.dial(*c, a.autoPassword) })
@@ -375,6 +390,13 @@ func (a *App) dial(c connection.Profile, password string) {
 		a.dialSSH(s, ctx)
 		return
 	}
+	if c.Proto == connection.ProtocolVNC {
+		if c.VNCDisplayID != nil {
+			s.displayID, s.displaySelected = *c.VNCDisplayID, true
+		}
+		scr.rejectBlackCursorBlock = true
+		scr.wheelDistanceFactor = 6 // 24dp per discrete wheel click in ordinary VNC
+	}
 	if c.Proto == connection.ProtocolRDP {
 		scr.upscale = true       // the desktop is sized to this view
 		scr.localMomentum = true // Windows wheel events carry no inertia
@@ -407,6 +429,12 @@ func (a *App) dial(c connection.Profile, password string) {
 			})
 		},
 		OnResize: func(w, h int) { core.Update(func() { s.size = image.Pt(w, h) }) },
+		OnDesktop: func(l rfb.DesktopLayout) {
+			core.Update(func() {
+				s.desktop = &l
+				s.applyDesktopSelection()
+			})
+		},
 		OnDisplays: func(l rfb.DisplayLayout) {
 			core.Update(func() {
 				s.layout = &l

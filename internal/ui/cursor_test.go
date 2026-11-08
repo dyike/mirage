@@ -226,6 +226,76 @@ func TestCursorPaddingDoesNotShrinkVisibleShape(t *testing.T) {
 	}
 }
 
+func TestCursorFirstFramePreservesTransparency(t *testing.T) {
+	s, h := mouseHarness(t)
+	s.pointerIn = false
+	h.frame()
+	background := snapshotHarness(t, h)
+	bitmap := image.NewRGBA(image.Rect(0, 0, 128, 128))
+	// A padded L shape: the interior must stay transparent, including on
+	// the first GPU upload at fractional scale.
+	for y := 20; y < 60; y++ {
+		for x := 16; x < 56; x++ {
+			if x < 24 || y >= 52 {
+				i := bitmap.PixOffset(x, y)
+				copy(bitmap.Pix[i:i+4], []byte{255, 255, 255, 255})
+			}
+		}
+	}
+	s.setCursor(bitmap, image.Pt(16, 20))
+	// The bitmap's storage must no longer be used by the queued texture.
+	clear(bitmap.Pix)
+	s.pointerIn, s.pointerAt = true, f32.Pt(400, 400)
+	h.frame()
+	pixels := snapshotHarness(t, h)
+	scale := s.cursorScale(core.C{})
+	inside := image.Pt(400+int(4*scale), 400+int(16*scale))
+	if p := pixels.RGBAAt(inside.X, inside.Y); p.R < 220 || p.G < 220 || p.B < 220 {
+		t.Fatalf("first frame lost cursor pixels: %v", p)
+	}
+	hole := image.Pt(400+int(24*scale), 400+int(16*scale))
+	if got, want := pixels.RGBAAt(hole.X, hole.Y), background.RGBAAt(hole.X, hole.Y); got != want {
+		t.Fatalf("transparent cursor interior = %v, want %v", got, want)
+	}
+}
+
+func TestMalformedVNCBlackCursorFallsBackAndRecovers(t *testing.T) {
+	s, h := mouseHarness(t)
+	s.rejectBlackCursorBlock = true
+	s.setMode(modeTrackpad)
+	for _, size := range []int{48, 60} {
+		bitmap := image.NewRGBA(image.Rect(0, 0, size, size))
+		// Matches the captured packets: zero RGB, all opaque mask bits.
+		for i := 3; i < len(bitmap.Pix); i += 4 {
+			bitmap.Pix[i] = 255
+		}
+		s.setCursor(bitmap, image.Point{})
+		h.frame()
+		if s.hasCursor || !s.cursorFallback {
+			t.Fatal("malformed black block was accepted")
+		}
+		pixels := snapshotHarness(t, h)
+		at := s.pointerAt
+		if p := pixels.RGBAAt(int(at.X)+3, int(at.Y)+8); p.R < 220 || p.G < 220 || p.B < 220 {
+			t.Fatalf("fallback arrow not drawn: %v", p)
+		}
+		// A transparent pixel makes this a real silhouette, not the captured
+		// all-black placeholder. The next cursor must be accepted immediately.
+		bitmap.Pix[3] = 0
+		s.setCursor(bitmap, image.Point{})
+		if !s.hasCursor || s.cursorFallback {
+			t.Fatal("valid next cursor did not replace fallback")
+		}
+		bitmap.Pix[3] = 255
+		s.rejectBlackCursorBlock = false
+		s.setCursor(bitmap, image.Point{})
+		if !s.hasCursor || s.cursorFallback {
+			t.Fatal("workaround affected non-VNC protocol")
+		}
+		s.rejectBlackCursorBlock = true
+	}
+}
+
 func TestDefaultPointerRemainsVisibleAtBottomRightEdge(t *testing.T) {
 	s, h := mouseHarness(t)
 	s.setMode(modeTrackpad)

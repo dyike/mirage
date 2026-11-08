@@ -20,7 +20,7 @@ type keyboardScrollDrag struct {
 // A centered actual-size desktop can start above the visible viewport.
 func (s *screen) keyboardScrollTop(baseY float32) float32 {
 	if s.viewMode == displayPixels {
-		return max(0, -baseY)
+		return max(0, -(baseY + float32(s.displayBounds().Min.Y)*s.scale))
 	}
 	return 0
 }
@@ -33,7 +33,7 @@ func (s *screen) keyboardScrollGeometry(gtx core.C) (track, thumb image.Rectangl
 	}
 	bottom := max(1, s.viewSize.Y-s.keyboardInset)
 	baseY := s.origin.Y - s.keyboardOffset
-	minimum = min(0, float32(bottom)-(baseY+float32(s.uiH)*s.scale))
+	minimum = min(0, float32(bottom)-(baseY+float32(s.displayBounds().Max.Y)*s.scale))
 	top := s.keyboardScrollTop(baseY)
 	minimum -= top // signed travel from the top to the bottom
 	if minimum >= 0 {

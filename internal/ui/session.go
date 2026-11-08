@@ -35,11 +35,14 @@ type sessionView struct {
 	screen                 *screen
 	cancel                 func()
 
-	connecting bool
-	name       string
-	size       image.Point
-	layout     *rfb.DisplayLayout
-	started    time.Time
+	connecting      bool
+	name            string
+	size            image.Point
+	layout          *rfb.DisplayLayout
+	desktop         *rfb.DesktopLayout
+	displayID       uint32
+	displaySelected bool
+	started         time.Time
 
 	rateFrames int
 	rateBytes  int64
@@ -335,6 +338,22 @@ func (s *sessionView) displayPanel(cx *el.Context) el.Element {
 			el.Text(s.notice).Grow().W(el.Dp(0)).TextSize(11).TextColor(colChromeDim),
 			s.copyButton(cx, "display-copy-message", "Copy session message", func() string { return s.notice }),
 		))
+	}
+	if l := s.desktop; l != nil && len(l.Screens) > 1 {
+		chips := el.Div().Row().Wrap().Gap(6)
+		chip := func(id uint32, all bool, name string) {
+			on := !s.displaySelected && all || s.displaySelected && !all && s.displayID == id
+			chips.Child(choiceControl(on, true).ID(fmt.Sprintf("rfb-display-%v-%d", all, id)).H(el.Dp(sessionControlSize)).Px(10).Rounded(8).Center().CursorPointer().Name(name).OnClick(func() {
+				s.displayID, s.displaySelected = id, !all
+				s.applyDesktopSelection()
+				s.saveDesktopSelection()
+			}).Child(el.Text(name).TextSize(12)))
+		}
+		chip(0, true, "All Displays")
+		for i, d := range l.Screens {
+			chip(d.ID, false, fmt.Sprintf("Display %d", i+1))
+		}
+		panel.Child(el.Div().Gap(6).Child(label("Remote Displays"), chips))
 	}
 	if l := s.layout; l != nil && len(l.Displays) > 1 {
 		chips := el.Div().Row().Wrap().Gap(6)

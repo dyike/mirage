@@ -4,7 +4,11 @@ package app
 
 import (
 	"fmt"
+	"runtime/cgo"
 	"strings"
+
+	"github.com/dyike/keel/gio/io/event"
+	"github.com/dyike/keel/gio/io/key"
 
 	"github.com/ebitengine/purego/objc"
 )
@@ -12,10 +16,22 @@ import (
 // Build with GOFLAGS=-tags=imecheck to exercise UIKit's real marked-text
 // methods on the device's main thread before launching the normal interface.
 // This fixture uses a separate receiver, never a user's field or credentials.
+type inputCheckEvents struct{ events []key.Event }
+
+func (s *inputCheckEvents) ProcessEvent(e event.Event) {
+	if k, ok := e.(key.Event); ok {
+		s.events = append(s.events, k)
+	}
+}
+
 func init() {
+	events := &inputCheckEvents{}
+	handle := cgo.NewHandle(events)
+	defer handle.Delete()
 	var received strings.Builder
 	deletes := 0
 	sink, err := objc.RegisterClass("MirageInputCheck", objc.GetClass("NSObject"), nil, nil, []objc.MethodDef{
+		{Cmd: iosInputSel("handle"), Fn: func(_ objc.ID, _ objc.SEL) uintptr { return uintptr(handle) }},
 		{Cmd: iosInputSel("insertText:"), Fn: func(_ objc.ID, _ objc.SEL, text objc.ID) {
 			received.WriteString(objc.Send[string](text, iosInputSel("UTF8String")))
 		}},
@@ -74,12 +90,14 @@ func init() {
 	v.commit()
 	check(received.String() == "你abc123🙂", "direct typing was committed twice")
 	editor.Send(iosInputSel("deleteBackward"))
-	check(deletes == 1, "backspace did not reach the field")
+	check(len(events.events) == 2 && events.events[0] == (key.Event{Name: key.NameDeleteBackward, State: key.Press}) && events.events[1] == (key.Event{Name: key.NameDeleteBackward, State: key.Release}), "software backspace did not send a complete tap")
+	editor.Send(iosInputSel("insertText:"), iosInputString("x"))
+	check(received.String() == "你abc123🙂x", "typing stopped after backspace")
 	editor.Send(marked, iosInputString("hao"), nsRange{Location: 3})
 	editor.Send(iosInputSel("deleteBackward"))
-	check(deletes == 1, "composition backspace deleted committed text")
+	check(deletes == 0 && len(events.events) == 2, "composition backspace deleted committed text")
 	v.reset()
-	check(received.String() == "你abc123🙂", "cancelled composition was committed")
+	check(received.String() == "你abc123🙂x", "cancelled composition was committed")
 	remoteSoftwareKeyboard.active.Store(false)
 	capture := newKeyboardCapture()
 	capture.setActive(true)
@@ -90,7 +108,7 @@ func init() {
 	}
 	editor.Send(marked, iosInputString("好"), nsRange{Location: 1})
 	editor.Send(iosInputSel("unmarkText"))
-	check(received.String() == "你abc123🙂好", "hardware candidate did not commit once with key dock hidden")
+	check(received.String() == "你abc123🙂x好", "hardware candidate did not commit once with key dock hidden")
 	capture.setActive(false)
 	editor.Send(marked, iosInputString("library"), nsRange{Location: 7})
 	check(!v.preserveOnShow(true), "library field change incorrectly kept a remote composition")

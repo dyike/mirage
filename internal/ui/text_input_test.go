@@ -147,3 +147,30 @@ func TestAndroidEditBeforeReturnInSameFrame(t *testing.T) {
 		t.Fatalf("fast submit lost or reordered the last edit: %+v", input.q)
 	}
 }
+
+func TestMobileDeleteTapThenTyping(t *testing.T) {
+	s, h := retentionHarness(t, 1)
+	s.screen.textEvents = true
+	s.screen.textInput = nil // iOS commits text, without Android's local document.
+	input := s.screen.input.(*recordedInput)
+	input.q = nil
+	h.router.Queue(key.EditEvent{Text: "a"})
+	h.frame()
+	for range 3 {
+		h.router.Queue(key.Event{Name: key.NameDeleteBackward, State: key.Press}, key.Event{Name: key.NameDeleteBackward, State: key.Release})
+		h.frame()
+	}
+	h.router.Queue(key.EditEvent{Text: "b中"})
+	h.frame()
+	var want []inputEvent
+	for _, sym := range []uint32{'a', rfb.XKBackSpace, rfb.XKBackSpace, rfb.XKBackSpace, 'b', rfb.RuneKeysym('中')} {
+		want = append(want, inputEvent{isKey: true, sym: sym, down: true}, inputEvent{isKey: true, sym: sym})
+	}
+	if !reflect.DeepEqual(input.q, want) {
+		t.Fatalf("delete/retype sequence: got %+v, want %+v", input.q, want)
+	}
+	if len(s.screen.keys.down) != 0 {
+		t.Fatalf("keys remain held: %v", s.screen.keys.down)
+	}
+	assertRemoteKeyboardOpen(t, s, h)
+}

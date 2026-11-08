@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/dyike/keel/gio/io/key"
+
 	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
 )
@@ -66,6 +68,18 @@ func (v *iosInputView) commit() {
 	v.reset()
 	v.owner.Send(iosInputSel("insertText:"), text)
 	text.Send(iosInputSel("release"))
+}
+
+// UIKit software commands are complete taps, unlike physical key presses.
+// Keel's onKeyCommand emits only Press, leaving Backspace held on VNC servers.
+func (v *iosInputView) command(selector objc.SEL, name key.Name) {
+	if byte(v.owner.Send(iosInputSel("respondsToSelector:"), iosInputSel("handle"))) != 0 {
+		if iosInjectEvent(v.owner, key.Event{Name: name, State: key.Press}) {
+			iosInjectEvent(v.owner, key.Event{Name: name, State: key.Release})
+			return
+		}
+	}
+	v.owner.Send(selector)
 }
 
 func iosInputState(editor objc.ID) *iosInputView {
@@ -196,7 +210,7 @@ func init() {
 			if self.Send(iosInputSel("markedTextRange")) != 0 {
 				self.SendSuper(cmd) // Backspace edits the unconfirmed Pinyin first.
 			} else if v := iosInputState(self); v != nil {
-				v.owner.Send(cmd)
+				v.command(cmd, key.NameDeleteBackward)
 			}
 		}},
 		{Cmd: iosInputSel("keyCommands"), Fn: func(self objc.ID, cmd objc.SEL) objc.ID {
@@ -262,10 +276,13 @@ func init() {
 			}
 		}},
 	}
-	for _, name := range []string{"onUpArrow", "onDownArrow", "onLeftArrow", "onRightArrow"} {
-		methods = append(methods, objc.MethodDef{Cmd: iosInputSel(name), Fn: func(self objc.ID, cmd objc.SEL) {
+	for selector, name := range map[string]key.Name{
+		"onUpArrow": key.NameUpArrow, "onDownArrow": key.NameDownArrow,
+		"onLeftArrow": key.NameLeftArrow, "onRightArrow": key.NameRightArrow,
+	} {
+		methods = append(methods, objc.MethodDef{Cmd: iosInputSel(selector), Fn: func(self objc.ID, cmd objc.SEL) {
 			if v := iosInputState(self); v != nil {
-				v.owner.Send(cmd)
+				v.command(cmd, name)
 			}
 		}})
 	}

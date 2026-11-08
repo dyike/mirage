@@ -1,0 +1,19 @@
+diff --git i/src/desktop.c w/src/desktop.c
+index d1bc9ab..9b702aa 100644
+--- i/src/desktop.c
++++ w/src/desktop.c
+@@ -47,6 +47,14 @@ void desktop_destroy(struct desktop *self)
+ 
+ static double desktop_image_source_get_min_scale(const struct image_source* base)
+ {
++	// Optional remote-only density; local monitor scale stays untouched.
++ const char* density = getenv("MIRAGE_DESKTOP_SCALE");
++ if (density) {
++  char* end;
++  double value = strtod(density, &end);
++  if (end != density && *end == 0 && isfinite(value) && value >= 0.5 && value <= 2.0)
++   return 1.0 / value;
++ }
+ 	struct desktop* self = desktop_from_image_source(base);
+ 
+ 	double min_scale = HUGE_VAL;

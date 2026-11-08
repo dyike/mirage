@@ -1,0 +1,2 @@
+# Unified patches require leading spaces on context and empty context lines.
+scripts/patches/*.patch -whitespace

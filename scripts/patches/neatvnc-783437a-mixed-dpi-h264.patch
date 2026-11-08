@@ -1,0 +1,441 @@
+diff --git i/include/crypto.h w/include/crypto.h
+index 9a1aee4..1e5886f 100644
+--- i/include/crypto.h
++++ w/include/crypto.h
+@@ -88,12 +88,11 @@ void crypto_hash_del(struct crypto_hash* self);
+ 
+ void crypto_hash_append(struct crypto_hash* self, const uint8_t* src,
+ 		size_t len);
+-void crypto_hash_digest(struct crypto_hash* self, uint8_t* dst,
+-		size_t len);
++void crypto_hash_digest(struct crypto_hash* self, uint8_t* dst);
+ 
+-void crypto_hash_one(uint8_t* dst, size_t dst_len, enum crypto_hash_type type,
++void crypto_hash_one(uint8_t* dst, enum crypto_hash_type type,
+ 		const uint8_t* src, size_t src_len);
+-void crypto_hash_many(uint8_t* dst, size_t dst_len, enum crypto_hash_type type,
++void crypto_hash_many(uint8_t* dst, enum crypto_hash_type type,
+ 		const struct crypto_data_entry *src);
+ 
+ // RSA
+diff --git i/include/enc/h264-encoder.h w/include/enc/h264-encoder.h
+index 14e5941..1fa867d 100644
+--- i/include/enc/h264-encoder.h
++++ w/include/enc/h264-encoder.h
+@@ -28,6 +28,7 @@ typedef void (*h264_encoder_packet_handler_fn)(const void* payload, size_t size,
+ struct h264_encoder_impl {
+ 	struct h264_encoder* (*create)(uint32_t width, uint32_t height,
+ 			uint32_t format, int quality);
++	struct h264_encoder* (*create_scaled)(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, int);
+ 	void (*destroy)(struct h264_encoder*);
+ 	void (*feed)(struct h264_encoder*, struct nvnc_frame*);
+ };
+@@ -51,3 +52,5 @@ void h264_encoder_set_userdata(struct h264_encoder*, void* userdata);
+ void h264_encoder_feed(struct h264_encoder*, struct nvnc_frame*);
+ 
+ void h264_encoder_request_keyframe(struct h264_encoder*);
++
++struct h264_encoder* h264_encoder_create_scaled(uint32_t width, uint32_t height, uint32_t output_width, uint32_t output_height, uint32_t format, int quality);
+diff --git i/meson.build w/meson.build
+index 0014868..682ab47 100644
+--- i/meson.build
++++ w/meson.build
+@@ -61,8 +61,10 @@ libm = cc.find_library('m', required: false)
+ pixman = dependency('pixman-1')
+ libturbojpeg = dependency('libturbojpeg', required: get_option('jpeg'))
+ gnutls = dependency('gnutls', required: get_option('tls'))
+-nettle = dependency('nettle', required: get_option('nettle'))
+-hogweed = dependency('hogweed', required: get_option('nettle'))
++nettle = dependency('nettle', required: get_option('nettle'),
++                    version: ['>=4.0', '<5.0'])
++hogweed = dependency('hogweed', required: get_option('nettle'),
++                     version: ['>=4.0', '<5.0'])
+ gmp = dependency('gmp', required: get_option('nettle'))
+ zlib = dependency('zlib')
+ gbm = dependency('gbm', required: get_option('gbm'))
+diff --git i/src/auth/apple-dh.c w/src/auth/apple-dh.c
+index 4383397..2385618 100644
+--- i/src/auth/apple-dh.c
++++ w/src/auth/apple-dh.c
+@@ -78,8 +78,7 @@ int apple_dh_handle_response(struct nvnc_client* client)
+ 	crypto_key_del(shared_secret);
+ 
+ 	uint8_t hash[16] = {};
+-	crypto_hash_one(hash, sizeof(hash), CRYPTO_HASH_MD5, shared_buf,
+-			sizeof(shared_buf));
++	crypto_hash_one(hash, CRYPTO_HASH_MD5, shared_buf, sizeof(shared_buf));
+ 
+ 	struct crypto_cipher* cipher;
+ 	cipher = crypto_cipher_new(NULL, hash, CRYPTO_CIPHER_AES128_ECB);
+diff --git i/src/auth/rsa-aes.c w/src/auth/rsa-aes.c
+index dea2e7c..d2f217d 100644
+--- i/src/auth/rsa-aes.c
++++ w/src/auth/rsa-aes.c
+@@ -154,8 +154,8 @@ static int on_rsa_aes_challenge(struct nvnc_client* client)
+ 
+ 	// ClientSessionKey = the first 16 bytes of SHA1(ServerRandom || ClientRandom)
+ 	uint8_t client_session_key[32];
+-	crypto_hash_many(client_session_key, client_rsa_aes_hash_len(client),
+-			client->rsa.hash_type, (const struct crypto_data_entry[]) {
++	crypto_hash_many(client_session_key, client->rsa.hash_type,
++			(const struct crypto_data_entry[]) {
+ 		{ client->rsa.challenge, client->rsa.challenge_len },
+ 		{ client_random, client->rsa.challenge_len },
+ 		{}
+@@ -163,8 +163,8 @@ static int on_rsa_aes_challenge(struct nvnc_client* client)
+ 
+ 	// ServerSessionKey = the first 16 bytes of SHA1(ClientRandom || ServerRandom)
+ 	uint8_t server_session_key[32];
+-	crypto_hash_many(server_session_key, client_rsa_aes_hash_len(client),
+-			client->rsa.hash_type, (const struct crypto_data_entry[]) {
++	crypto_hash_many(server_session_key, client->rsa.hash_type,
++			(const struct crypto_data_entry[]) {
+ 		{ client_random, client->rsa.challenge_len },
+ 		{ client->rsa.challenge, client->rsa.challenge_len },
+ 		{}
+@@ -195,8 +195,8 @@ static int on_rsa_aes_challenge(struct nvnc_client* client)
+ 	uint32_t client_key_len_be = htonl(client_key_len * 8);
+ 
+ 	uint8_t server_hash[32] = {};
+-	crypto_hash_many(server_hash, client_rsa_aes_hash_len(client),
+-			client->rsa.hash_type, (const struct crypto_data_entry[]) {
++	crypto_hash_many(server_hash, client->rsa.hash_type,
++			(const struct crypto_data_entry[]) {
+ 		{ (uint8_t*)&server_key_len_be, 4 },
+ 		{ server_modulus, server_key_len },
+ 		{ server_exponent, server_key_len },
+@@ -249,8 +249,8 @@ static int on_rsa_aes_client_hash(struct nvnc_client* client)
+ 	uint32_t client_key_len_be = htonl(client_key_len * 8);
+ 
+ 	uint8_t client_hash[32] = {};
+-	crypto_hash_many(client_hash, client_rsa_aes_hash_len(client),
+-			client->rsa.hash_type, (const struct crypto_data_entry[]) {
++	crypto_hash_many(client_hash, client->rsa.hash_type,
++			(const struct crypto_data_entry[]) {
+ 		{ (uint8_t*)&client_key_len_be, 4 },
+ 		{ client_modulus, client_key_len },
+ 		{ client_exponent, client_key_len },
+diff --git i/src/crypto/nettle/cipher.c w/src/crypto/nettle/cipher.c
+index 0dd2262..6eb8770 100644
+--- i/src/crypto/nettle/cipher.c
++++ w/src/crypto/nettle/cipher.c
+@@ -119,7 +119,7 @@ static bool crypto_cipher_aes_eax_encrypt(struct crypto_cipher* self,
+ 			(uint8_t*)dst->data + dst->len, src);
+ 	dst->len += src_len;
+ 
+-	nettle_eax_aes128_digest(&self->enc_ctx.aes_eax.ctx, 16, mac);
++	nettle_eax_aes128_digest(&self->enc_ctx.aes_eax.ctx, mac);
+ 
+ 	return true;
+ }
+@@ -131,7 +131,7 @@ static ssize_t crypto_cipher_aes_eax_decrypt(struct crypto_cipher* self,
+ 	crypto_aes_eax_update_nonce(&self->dec_ctx.aes_eax);
+ 	nettle_eax_aes128_update(&self->dec_ctx.aes_eax.ctx, ad_len, ad);
+ 	nettle_eax_aes128_decrypt(&self->dec_ctx.aes_eax.ctx, len, dst, src);
+-	nettle_eax_aes128_digest(&self->dec_ctx.aes_eax.ctx, 16, mac);
++	nettle_eax_aes128_digest(&self->dec_ctx.aes_eax.ctx, mac);
+ 	return len;
+ }
+ 
+@@ -179,7 +179,7 @@ static bool crypto_cipher_aes256_eax_encrypt(struct crypto_cipher* self,
+ 			(uint8_t*)dst->data + dst->len, src);
+ 	dst->len += src_len;
+ 
+-	EAX_DIGEST(&self->enc_ctx.aes256_eax.ctx, aes256_encrypt, 16, mac);
++	EAX_DIGEST(&self->enc_ctx.aes256_eax.ctx, aes256_encrypt, mac);
+ 
+ 	return true;
+ }
+@@ -191,7 +191,7 @@ static ssize_t crypto_cipher_aes256_eax_decrypt(struct crypto_cipher* self,
+ 	crypto_aes256_eax_update_nonce(&self->dec_ctx.aes256_eax);
+ 	EAX_UPDATE(&self->dec_ctx.aes256_eax.ctx, aes256_encrypt, ad_len, ad);
+ 	EAX_DECRYPT(&self->dec_ctx.aes256_eax.ctx, aes256_encrypt, len, dst, src);
+-	EAX_DIGEST(&self->dec_ctx.aes256_eax.ctx, aes256_encrypt, 16, mac);
++	EAX_DIGEST(&self->dec_ctx.aes256_eax.ctx, aes256_encrypt, mac);
+ 	return len;
+ }
+ 
+diff --git i/src/crypto/nettle/hash.c w/src/crypto/nettle/hash.c
+index 71318f4..8329533 100644
+--- i/src/crypto/nettle/hash.c
++++ w/src/crypto/nettle/hash.c
+@@ -21,7 +21,7 @@
+ #include <stdlib.h>
+ #include <nettle/md5.h>
+ #include <nettle/sha1.h>
+-#include <nettle/sha.h>
++#include <nettle/sha2.h>
+ 
+ struct crypto_hash {
+ 	union {
+@@ -31,7 +31,7 @@ struct crypto_hash {
+ 	} ctx;
+ 
+ 	void (*update)(void* ctx, size_t len, const uint8_t* src);
+-	void (*digest)(void* ctx, size_t len, uint8_t* dst);
++	void (*digest)(void* ctx, uint8_t* dst);
+ };
+ 
+ struct crypto_hash* crypto_hash_new(enum crypto_hash_type type)
+@@ -75,27 +75,27 @@ void crypto_hash_append(struct crypto_hash* self, const uint8_t* src,
+ 	self->update(&self->ctx, len, src);
+ }
+ 
+-void crypto_hash_digest(struct crypto_hash* self, uint8_t* dst, size_t len)
++void crypto_hash_digest(struct crypto_hash* self, uint8_t* dst)
+ {
+-	self->digest(&self->ctx, len, dst);
++	self->digest(&self->ctx, dst);
+ }
+ 
+-void crypto_hash_one(uint8_t* dst, size_t dst_len, enum crypto_hash_type type,
++void crypto_hash_one(uint8_t* dst, enum crypto_hash_type type,
+ 		const uint8_t* src, size_t src_len)
+ {
+ 	struct crypto_hash *hash = crypto_hash_new(type);
+ 	crypto_hash_append(hash, src, src_len);
+-	crypto_hash_digest(hash, dst, dst_len);
++	crypto_hash_digest(hash, dst);
+ 	crypto_hash_del(hash);
+ }
+ 
+-void crypto_hash_many(uint8_t* dst, size_t dst_len, enum crypto_hash_type type,
++void crypto_hash_many(uint8_t* dst, enum crypto_hash_type type,
+ 		const struct crypto_data_entry *src)
+ {
+ 	struct crypto_hash *hash = crypto_hash_new(type);
+ 	for (int i = 0; src[i].data && src[i].len; ++i)
+ 		crypto_hash_append(hash, src[i].data, src[i].len);
+-	crypto_hash_digest(hash, dst, dst_len);
++	crypto_hash_digest(hash, dst);
+ 	crypto_hash_del(hash);
+ }
+ 
+diff --git i/src/enc/h264/encoder.c w/src/enc/h264/encoder.c
+index 6635786..b1bfd81 100644
+--- i/src/enc/h264/encoder.c
++++ w/src/enc/h264/encoder.c
+@@ -73,3 +73,13 @@ void h264_encoder_request_keyframe(struct h264_encoder* self)
+ {
+ 	self->next_frame_should_be_keyframe = true;
+ }
++
++struct h264_encoder* h264_encoder_create_scaled(uint32_t w, uint32_t h,
++ uint32_t ow, uint32_t oh, uint32_t format, int quality) {
++ if (w == ow && h == oh) return h264_encoder_create(w,h,format,quality);
++#ifdef HAVE_FFMPEG
++ if (h264_encoder_ffmpeg_impl.create_scaled)
++  return h264_encoder_ffmpeg_impl.create_scaled(w,h,ow,oh,format,quality);
++#endif
++ return NULL;
++}
+diff --git i/src/enc/h264/ffmpeg-impl.c w/src/enc/h264/ffmpeg-impl.c
+index 0479a47..b2c7177 100644
+--- i/src/enc/h264/ffmpeg-impl.c
++++ w/src/enc/h264/ffmpeg-impl.c
+@@ -53,6 +53,7 @@ TAILQ_HEAD(fb_queue, fb_queue_entry);
+ struct h264_encoder_ffmpeg {
+ 	struct h264_encoder base;
+ 
++	uint32_t output_width, output_height;
+ 	uint32_t width;
+ 	uint32_t height;
+ 	uint32_t format;
+@@ -279,12 +280,12 @@ static int h264_encoder__init_filters(struct h264_encoder_ffmpeg* self)
+ 	outputs->pad_idx = 0;
+ 	outputs->next = NULL;
+ 
+-	rc = avfilter_graph_parse(self->filter_graph,
+-			"hwmap=mode=direct:derive_device=vaapi"
+-			",scale_vaapi=format=nv12:mode=fast"
+-			":out_color_matrix=bt709:out_range=limited"
+-			":out_color_primaries=bt709:out_color_transfer=bt709",
+-			outputs, inputs, NULL);
++	char filters[512];
++ snprintf(filters,sizeof(filters),
++   "hwmap=mode=direct:derive_device=vaapi,scale_vaapi=w=%u:h=%u:format=nv12:mode=fast"
++   ":out_color_matrix=bt709:out_range=limited"
++   ":out_color_primaries=bt709:out_color_transfer=bt709",self->output_width,self->output_height);
++ rc = avfilter_graph_parse(self->filter_graph,filters,outputs,inputs,NULL);
+ 	if (rc != 0)
+ 		goto failure;
+ 
+@@ -314,8 +315,8 @@ static int h264_encoder__init_codec_context(struct h264_encoder_ffmpeg* self,
+ 		return -1;
+ 
+ 	struct AVCodecContext* c = self->codec_ctx;
+-	c->width = self->width;
+-	c->height = self->height;
++	c->width = self->output_width;
++	c->height = self->output_height;
+ 	c->time_base = self->timebase;
+ 	c->sample_aspect_ratio = (AVRational){1, 1};
+ 	c->pix_fmt = AV_PIX_FMT_VAAPI;
+@@ -609,8 +610,8 @@ static int find_render_node(char *node, size_t maxlen) {
+ 	return r;
+ }
+ 
+-static struct h264_encoder* h264_encoder_ffmpeg_create(uint32_t width,
+-		uint32_t height, uint32_t format, int quality)
++static struct h264_encoder* h264_encoder_ffmpeg_create_scaled(uint32_t width,
++		uint32_t height, uint32_t output_width, uint32_t output_height, uint32_t format, int quality)
+ {
+ 	struct h264_encoder_ffmpeg* self = calloc(1, sizeof(*self));
+ 	if (!self)
+@@ -629,6 +630,8 @@ static struct h264_encoder* h264_encoder_ffmpeg_create(uint32_t width,
+ 	self->base.next_frame_should_be_keyframe = true;
+ 	TAILQ_INIT(&self->fb_queue);
+ 
++	self->output_width = output_width;
++	self->output_height = output_height;
+ 	self->width = width;
+ 	self->height = height;
+ 	self->format = format;
+@@ -656,6 +659,10 @@ packet_failure:
+ 	return NULL;
+ }
+ 
++static struct h264_encoder* h264_encoder_ffmpeg_create(uint32_t w, uint32_t h, uint32_t f, int q) {
++ return h264_encoder_ffmpeg_create_scaled(w,h,w,h,f,q);
++}
++
+ static void h264_encoder_ffmpeg_destroy(struct h264_encoder* base)
+ {
+ 	struct h264_encoder_ffmpeg* self = (struct h264_encoder_ffmpeg*)base;
+@@ -689,6 +696,7 @@ static void h264_encoder_ffmpeg_feed(struct h264_encoder* base,
+ 
+ struct h264_encoder_impl h264_encoder_ffmpeg_impl = {
+ 	.create = h264_encoder_ffmpeg_create,
++	.create_scaled = h264_encoder_ffmpeg_create_scaled,
+ 	.destroy = h264_encoder_ffmpeg_destroy,
+ 	.feed = h264_encoder_ffmpeg_feed,
+ };
+diff --git i/src/enc/h264/open-h264.c w/src/enc/h264/open-h264.c
+index ad42a82..6195119 100644
+--- i/src/enc/h264/open-h264.c
++++ w/src/enc/h264/open-h264.c
+@@ -46,6 +46,7 @@ struct open_h264_context {
+ 
+ 	uint16_t x;
+ 	uint16_t y;
++	uint16_t source_width, source_height;
+ 	uint16_t width;
+ 	uint16_t height;
+ 
+@@ -75,8 +76,8 @@ struct open_h264 {
+ };
+ 
+ enum open_h264_flags {
+-	OPEN_H264_FLAG_RESET_CONTEXT = 0,
+-	OPEN_H264_FLAG_RESET_ALL_CONTEXTS = 1,
++	OPEN_H264_FLAG_RESET_CONTEXT = 1 << 0,
++	OPEN_H264_FLAG_RESET_ALL_CONTEXTS = 1 << 1,
+ };
+ 
+ // TODO: Add some method to remove contexts when displays are removed
+@@ -240,8 +241,9 @@ static int open_h264_resize(struct open_h264_context* self, struct nvnc_frame* f
+ {
+ 	int quality = 51 - round((50.0 / 9.0) * (float)self->parent->quality);
+ 
+-	struct h264_encoder* encoder = h264_encoder_create(fb->width,
+-			fb->height, fb->fourcc_format, quality);
++	struct h264_encoder* encoder = h264_encoder_create_scaled(fb->width,
++			fb->height, fb->logical_width ? fb->logical_width : fb->width,
++			fb->logical_height ? fb->logical_height : fb->height, fb->fourcc_format, quality);
+ 	if (!encoder)
+ 		return -1;
+ 
+@@ -253,8 +255,10 @@ static int open_h264_resize(struct open_h264_context* self, struct nvnc_frame* f
+ 
+ 	self->encoder = encoder;
+ 
+-	self->width = fb->width;
+-	self->height = fb->height;
++	self->source_width = fb->width;
++	self->source_height = fb->height;
++	self->width = fb->logical_width ? fb->logical_width : fb->width;
++	self->height = fb->logical_height ? fb->logical_height : fb->height;
+ 	self->format = fb->fourcc_format;
+ 	self->needs_reset = true;
+ 	self->quality_changed = false;
+@@ -266,7 +270,9 @@ static int open_h264_ctx_encode(struct open_h264_context* self, struct nvnc_fram
+ {
+ 	DTRACE_PROBE1(neatvnc, open_h264_encode, fb->pts);
+ 
+-	if (fb->width != self->width || fb->height != self->height ||
++	if (fb->width != self->source_width || fb->height != self->source_height ||
++			(fb->logical_width ? fb->logical_width : fb->width) != self->width ||
++			(fb->logical_height ? fb->logical_height : fb->height) != self->height ||
+ 			fb->fourcc_format != self->format ||
+ 			self->quality_changed) {
+ 		if (open_h264_resize(self, fb) < 0)
+@@ -353,8 +359,8 @@ static int open_h264_encode(struct encoder* enc,
+ 		struct pixman_box16 box = {
+ 			.x1 = fb->x_off,
+ 			.y1 = fb->y_off,
+-			.x2 = fb->x_off + fb->width,
+-			.y2 = fb->y_off + fb->height,
++			.x2 = fb->x_off + (fb->logical_width ? fb->logical_width : fb->width),
++			.y2 = fb->y_off + (fb->logical_height ? fb->logical_height : fb->height),
+ 		};
+ 
+ 		if (!region_intersects_box(damage, &box))
+diff --git i/src/server.c w/src/server.c
+index 6a3f067..20ee64d 100644
+--- i/src/server.c
++++ w/src/server.c
+@@ -1056,6 +1056,16 @@ static bool ensure_encoder(struct nvnc_client* client,
+ 
+ 	nvnc_log(NVNC_LOG_INFO, "Choosing %s encoding for client %p",
+ 			encoding_to_string(encoding), client);
++#ifdef ENABLE_OPEN_H264
++ if (encoding != RFB_ENCODING_OPEN_H264) {
++  nvnc_log(NVNC_LOG_INFO, "H264 selection: client_offered=%d buffers=%d", client_has_encoding(client,RFB_ENCODING_OPEN_H264),fb->n_fbs);
++  for (int i=0;i<fb->n_fbs;i++)
++   nvnc_log(NVNC_LOG_INFO,"H264 source %d: gpu=%d pixels=%ux%u logical=%ux%u transform=%d",i,
++    fb->fbs[i]->buffer->type==NVNC_BUFFER_GBM_BO,fb->fbs[i]->width,fb->fbs[i]->height,
++    fb->fbs[i]->logical_width,fb->fbs[i]->logical_height,fb->fbs[i]->transform);
++ }
++#endif
++
+ 
+ 	return true;
+ }
+@@ -1232,6 +1242,23 @@ static void process_fb_update_requests(struct nvnc_client* client)
+ 			nvnc_composite_fb_width(&cfb),
+ 			nvnc_composite_fb_height(&cfb));
+ 
++#ifdef ENABLE_OPEN_H264
++ // VAAPI scales each native display separately. Preserve its logical
++ // rectangle instead of composing mixed-DPI outputs into a CPU buffer.
++ bool direct_h264 = choose_frame_encoding(client, &cfb) == RFB_ENCODING_OPEN_H264;
++ for (int i=0; i<cfb.n_fbs; i++) {
++  struct nvnc_frame* f=cfb.fbs[i];
++  uint32_t w=f->logical_width ? f->logical_width : f->width;
++  uint32_t h=f->logical_height ? f->logical_height : f->height;
++#ifndef HAVE_FFMPEG
++  if (w != f->width || h != f->height) direct_h264=false;
++#endif
++  // Conservative 4K-per-stream envelope for this VAAPI compatibility path.
++  if (f->transform != NVNC_TRANSFORM_NORMAL || (w&1) || (h&1) || w < 128 || h < 128 || w > 4096 || h > 4096) direct_h264=false;
++ }
++ if (direct_h264) on_compositing_done(&cfb,&damage,client);
++ else
++#endif
+ 	compositor_feed(client->compositor, &cfb, &damage, on_compositing_done,
+ 			client);
+ 
+diff --git i/src/stream/ws/handshake.c w/src/stream/ws/handshake.c
+index 8088118..aa0db3f 100644
+--- i/src/stream/ws/handshake.c
++++ w/src/stream/ws/handshake.c
+@@ -79,8 +79,7 @@ ssize_t ws_handshake(char* output, size_t output_maxlen, const char* input)
+ 		goto failure;
+ 
+ 	uint8_t hash[20];
+-	crypto_hash_many(hash, sizeof(hash), CRYPTO_HASH_SHA1,
+-			(struct crypto_data_entry[]){
++	crypto_hash_many(hash, sizeof(hash), (struct crypto_data_entry[]){
+ 		{ (uint8_t*)challenge, strlen(challenge) },
+ 		{ (uint8_t*)magic_uuid, strlen(magic_uuid) },
+ 		{}

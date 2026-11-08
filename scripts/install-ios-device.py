@@ -337,7 +337,31 @@ def keel_command(root: Path) -> list[str]:
     return ["go", "run", f"github.com/dyike/keel/cmd/keel@{version}"]
 
 
+def check_signing_access(identity: dict[str, str]) -> None:
+    """Test private-key access in this terminal before the expensive build."""
+    print("Checking codesign private-key access...", flush=True)
+    with tempfile.TemporaryDirectory(prefix="mirage-signing-check-") as temporary:
+        probe = Path(temporary) / "signing-check"
+        shutil.copyfile("/usr/bin/true", probe)
+        try:
+            run(["/usr/bin/codesign", "--force", "--sign", identity["sha1"],
+                 "--timestamp=none", str(probe)], capture=True)
+        except InstallError as error:
+            raise InstallError(
+                f"Signing preflight failed for {identity['name']}. No device installation was attempted.\n"
+                f"{error}\n"
+                "If the error is errSecInternalComponent or User interaction is not allowed, "
+                "unlock the login keychain in this same terminal:\n"
+                '  security unlock-keychain "$HOME/Library/Keychains/login.keychain-db"\n'
+                "Enter the keychain password locally, then rerun this script. "
+                "If macOS asks whether codesign may access the signing key, authorize it locally. "
+                "For SSH/tmux sessions, try a terminal opened directly in the Mac desktop session. "
+                "If unlocking does not help, check the certificate chain and private-key access in Keychain Access."
+            ) from error
+
+
 def build(root: Path, output: Path, identity: dict[str, str], profile: Path) -> None:
+    check_signing_access(identity)
     # Persistent SSH needs the remote helpers embedded before compiling the client.
     run([sys.executable, str(root / "scripts/build-session-agent.py")], cwd=root)
     command = keel_command(root) + [

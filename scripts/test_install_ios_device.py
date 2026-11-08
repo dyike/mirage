@@ -105,5 +105,16 @@ class DeviceConnectionTests(unittest.TestCase):
             self.assertEqual(run.call_count, 1)
 
 
+class SigningAccessTests(unittest.TestCase):
+    def test_signing_failure_stops_before_build(self):
+        identity = {"name": "Apple Development: Test", "sha1": "ABC"}
+        with patch.object(installer, "run", side_effect=installer.InstallError("errSecInternalComponent")) as run:
+            with self.assertRaisesRegex(installer.InstallError, "unlock-keychain"):
+                installer.build(Path.cwd(), Path("dist"), identity, Path("profile"))
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(run.call_args.args[0][0], "/usr/bin/codesign")
+        self.assertIn("ABC", run.call_args.args[0])
+
+
 if __name__ == "__main__":
     unittest.main()

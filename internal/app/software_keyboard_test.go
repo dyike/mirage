@@ -40,9 +40,10 @@ func TestKeyboardPresentationRecoversFailedFocusAndStaleResponder(t *testing.T) 
 	}
 	// A focused UITextView can still have no keyboard. Router/native focus
 	// must not count as proof that UIKit presented its input view.
-	if action, again := p.retry(true, false, true, true, false, false); action != keyboardRecoveryRestart || again {
+	if action, again := p.retry(true, false, true, true, false, false); action != keyboardRecoveryRestart || !again {
 		t.Fatal("stale responder was not recovered within the bounded budget")
 	}
+	p.retry(true, false, true, true, false, false)
 	if action, again := p.retry(true, false, true, true, false, false); action != keyboardRecoveryNone || again {
 		t.Fatal("exhausted recovery continued polling")
 	}
@@ -96,13 +97,26 @@ func TestKeyboardPresentationStopsWhenShownHiddenOrOwnershipChanges(t *testing.T
 func TestKeyboardPresentationDoesNotRestartAnOpeningKeyboard(t *testing.T) {
 	var p keyboardPresentation
 	p.request(false)
-	for attempt := range 3 {
+	for attempt := range 12 {
 		action, again := p.retry(true, false, true, true, false, true)
-		if action != keyboardRecoveryNone || again != (attempt < 2) {
+		if action != keyboardRecoveryNone || again != (attempt < 11) {
 			t.Fatal("recovery interrupted UIKit presentation and moved the key dock")
 		}
 	}
 	if p.request(false) {
 		t.Fatal("focus refresh replenished retries during the same opening")
+	}
+}
+
+func TestKeyboardRecoveryAfterSlowActivation(t *testing.T) {
+	var p keyboardPresentation
+	p.request(false)
+	for range 6 {
+		if action, again := p.retry(true, false, false, false, false, false); action != keyboardRecoveryNone || !again {
+			t.Fatal("activation spent focus budget")
+		}
+	}
+	if action, again := p.retry(true, false, true, false, false, false); action != keyboardRecoveryFocus || !again {
+		t.Fatal("ready window did not retry focus")
 	}
 }

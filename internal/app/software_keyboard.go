@@ -27,6 +27,7 @@ type keyboardPresentation struct {
 	pending   bool
 	requested bool
 	tries     int
+	waits     int
 }
 
 func (p *keyboardPresentation) request(visible bool) bool {
@@ -51,13 +52,16 @@ func (p *keyboardPresentation) retry(enabled, visible, ready, focused, composing
 		p.cancel()
 		return keyboardRecoveryNone, false
 	}
-	p.tries++
-	p.pending = p.tries < 3
-	// Restarting an in-flight UIKit presentation briefly restores the full
-	// viewport and drops the key dock. Wait for its completion instead.
+	// Do not restart UIKit while its presentation is still in flight.
 	if !ready || opening {
+		// Waiting for UIKit is not a failed presentation attempt. Bound the wait
+		// separately so slow activation cannot spend all actual recovery attempts.
+		p.waits++
+		p.pending = p.waits < 12
 		return keyboardRecoveryNone, p.pending
 	}
+	p.tries++
+	p.pending = p.tries < 3
 	if !focused {
 		return keyboardRecoveryFocus, p.pending
 	}

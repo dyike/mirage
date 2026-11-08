@@ -260,13 +260,13 @@ func (t *terminalView) Layout(gtx core.C) core.D {
 		}
 	}
 	t.flushIME()
-	if t.showKeyboard {
+	if t.showKeyboard && gtx.Enabled() {
 		t.showKeyboard = false
 		t.keyboard = true
 		gtx.Execute(key.FocusCmd{Tag: t})
 		gtx.Execute(key.SoftKeyboardCmd{Show: true})
 	}
-	if t.hideKeyboard {
+	if t.hideKeyboard && gtx.Enabled() {
 		t.hideKeyboard = false
 		t.keyboard, t.ctrl, t.auxiliaryMods = false, false, 0
 		gtx.Execute(key.SoftKeyboardCmd{Show: false})

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math/bits"
 	"net"
 	"sync"
@@ -366,6 +367,7 @@ func (s *RFBServer) handleRFB(ctx context.Context, raw net.Conn, active *rfbClie
 	readerDone := make(chan error, 1)
 	go func() { e := s.readRFB(c, state, requests, peer); readerDone <- e; cancel() }()
 	defer func() { cancel(); raw.Close(); <-readerDone }()
+	queuedFor := videoTransport(raw)
 	rate := newRateController(s.VideoBitrate, s.VideoFPS)
 	pixels := new(pixelEncoder)
 	defer pixels.close()
@@ -454,10 +456,13 @@ func (s *RFBServer) handleRFB(ctx context.Context, raw net.Conn, active *rfbClie
 			}
 			first = false
 			start := time.Now()
-			if err := peer.send(header, data); err != nil {
+			paced, err := peer.sendPaced(rate.current, header, data)
+			if err != nil {
 				return err
 			}
-			if s.DesktopSource != nil && rate.observe(time.Now(), time.Since(start)) {
+			writeTime, queueTime := max(0, time.Since(start)-paced), queuedFor()
+			if s.DesktopSource != nil && rate.observe(time.Now(), writeTime, queueTime) {
+				log.Printf("RFB adaptive codec=%s bitrate=%d kbit/s write=%s queued=%s", codec, rate.current, writeTime, queueTime)
 				select {
 				case requests <- struct{}{}:
 				default:

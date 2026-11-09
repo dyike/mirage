@@ -7,7 +7,7 @@ StartLimitBurst=3
 
 [Service]
 Type=simple
-ExecStart=%h/.local/bin/mirage-server -listen 0.0.0.0:5902 -pam-service system-auth -cert %h/.config/mirage-server/tls_cert.pem -key %h/.config/mirage-server/tls_key.pem -output MIRAGE -width 3840 -height 2160 -fps 60 -bitrate 20000 -codec hevc
+ExecStart=%h/.local/bin/mirage-server -listen 0.0.0.0:5902 -pam-service system-auth -cert %h/.config/mirage-server/tls_cert.pem -key %h/.config/mirage-server/tls_key.pem -output MIRAGE -width 3840 -height 2160 -fps 30 -bitrate 8000 -codec hevc
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=10

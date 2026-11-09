@@ -281,7 +281,7 @@ go run --tags purego ./cmd/mirage-server -listen 127.0.0.1:5910 \
 
 `password.txt` 保存 1–8 字节 VNC 密码（末尾换行会去除）；VNC challenge/response 在 VeNCrypt X509Vnc 的 TLS 内传输。若指定 `-username`，则改用 TLS 内的 X509Plain 账户认证，支持最多 256 字节密码；客户端填写相同用户名即可。客户端沿用已有证书验证/确认流程。服务端使用 RFB 3.8，参考 [RFC 6143](https://www.rfc-editor.org/rfc/rfc6143.html)，不使用之前实验的 `MIRAGE/2` 协议。
 
-编码由现有客户端协商：H.264、已启用的 Mirage HEVC 扩展、ZRLE、Tight、Raw 均可使用。清晰模式优先 ZRLE；Tight/ZRLE 使用连接内持续的 zlib 流。Raw 支持 8/16/32 位 true-color 像素格式和大小端。视频切换、尺寸变化或码率调整会重启编码器，从独立画面开始。持续网络写入阻塞会降低视频码率，稳定后缓慢恢复，最大码率由 `-bitrate` 限制。
+编码由现有客户端协商：H.264、已启用的 Mirage HEVC 扩展、ZRLE、Tight、Raw 均可使用。清晰模式优先 ZRLE；Tight/ZRLE 使用连接内持续的 zlib 流。Raw 支持 8/16/32 位 true-color 像素格式和大小端。视频切换、尺寸变化或码率调整会重启编码器，从独立画面开始。连接从最高 2 Mbit/s 起步，默认上限 8 Mbit/s、30 FPS。视频编码使用 VBR、小 CPB；驱动在复杂画面上仍可能超过目标，因此发送端还按实际编码字节限速，允许最多 50 ms 突发，不丢弃有参考依赖的编码帧。TCP 发送队列和真实写入阻塞用于快速降码率，稳定后缓慢恢复，最大视频码率由 `-bitrate` 限制。编码前的有界队列丢弃过时原始帧；音频和协议开销不包含在视频码率限制内，48 kHz 双声道 S16 音频约占 1.536 Mbit/s。
 
 功能与连接方式：
 

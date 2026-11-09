@@ -57,3 +57,47 @@ func TestCompositeCapture(t *testing.T) {
 		})
 	}
 }
+
+func TestHardwareVideoBitrateBudget(t *testing.T) {
+	if os.Getenv("MIRAGE_TEST_RFB_GPU") != "1" {
+		t.Skip("requires VA-API")
+	}
+	for _, codec := range []string{"h264", "hevc"} {
+		t.Run(codec, func(t *testing.T) {
+			var rates []float64
+			for _, budget := range []int{2000, 8000} {
+				o := Options{Test: true, Codec: codec, Width: 1920, Height: 1080, FPS: 30, Bitrate: budget}
+				p, err := Pipeline(o)
+				if err != nil {
+					t.Fatal(err)
+				}
+				p = strings.Replace(p, "pattern=ball", "pattern=snow", 1)
+				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				frames, bytes := 0, 0
+				done := errors.New("measured")
+				err = runPipeline(ctx, p, func(data []byte) error {
+					frames++
+					if frames > 30 {
+						bytes += len(data)
+					}
+					if frames == 90 {
+						return done
+					}
+					return nil
+				})
+				cancel()
+				if !errors.Is(err, done) {
+					t.Fatal(err)
+				}
+				kbps := float64(bytes*8) / 2 / 1000
+				rates = append(rates, kbps)
+				t.Logf("%s limit=%d steady payload=%.0f kbit/s", codec, budget, kbps)
+				// VA driver rate control is advisory: the server separately
+				// paces actual wire bytes, including high-entropy overshoot.
+			}
+			if rates[0] > rates[1]*0.85 {
+				t.Fatalf("lower bitrate did not reduce payload: %v", rates)
+			}
+		})
+	}
+}

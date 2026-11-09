@@ -22,6 +22,7 @@ type AudioFormat struct {
 	Rate             uint32
 }
 type rfbPeer struct {
+	videoPacer          videoPacer
 	server              *RFBServer
 	ctx                 context.Context
 	cancel              context.CancelFunc
@@ -46,19 +47,36 @@ type rfbPeer struct {
 }
 
 func (p *rfbPeer) send(chunks ...[]byte) error {
+	_, err := p.sendPaced(0, chunks...)
+	return err
+}
+func (p *rfbPeer) sendPaced(bitrate int, chunks ...[]byte) (time.Duration, error) {
 	p.write.Lock()
 	defer p.write.Unlock()
-	if err := p.ctx.Err(); err != nil {
-		return err
-	}
-	p.conn.SetWriteDeadline(time.Now().Add(3 * time.Second))
+	var waited time.Duration
 	for _, b := range chunks {
-		if err := writeBytes(p.conn, b); err != nil {
-			p.cancel()
-			return err
+		for len(b) > 0 {
+			if err := p.ctx.Err(); err != nil {
+				return waited, err
+			}
+			n := len(b)
+			if bitrate > 0 {
+				n = min(n, 16<<10)
+				delay, err := p.videoPacer.wait(p.ctx, n, bitrate)
+				waited += delay
+				if err != nil {
+					return waited, err
+				}
+			}
+			p.conn.SetWriteDeadline(time.Now().Add(3 * time.Second))
+			if err := writeBytes(p.conn, b[:n]); err != nil {
+				p.cancel()
+				return waited, err
+			}
+			b = b[n:]
 		}
 	}
-	return nil
+	return waited, nil
 }
 func (p *rfbPeer) announce(offers map[uint32]bool) error {
 	if offers[extClipboard] && p.clipboard != nil {

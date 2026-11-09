@@ -30,8 +30,8 @@ func main() {
 	codec := flag.String("codec", "hevc", "hevc or h264")
 	width := flag.Int("width", 1920, "encoded width")
 	height := flag.Int("height", 1080, "encoded height")
-	fps := flag.Int("fps", 60, "maximum frames per second")
-	bitrate := flag.Int("bitrate", 12000, "bitrate in kbit/s")
+	fps := flag.Int("fps", 30, "maximum frames per second")
+	bitrate := flag.Int("bitrate", 8000, "maximum video bitrate in kbit/s (connections start at up to 2000)")
 	frames := flag.Int("probe-frames", 60, "frames to encode for capture verification")
 	listen := flag.String("listen", "", "RFB/VNC listener; empty runs capture verification")
 	cert := flag.String("cert", "", "TLS certificate PEM")
@@ -228,7 +228,7 @@ func main() {
 					selected.Layers = append(selected.Layers, capture.Layer{Node: st.Node, FD: options.FD, X: screen.Bounds.Min.X, Y: screen.Bounds.Min.Y, Width: screen.Bounds.Dx(), Height: screen.Bounds.Dy()})
 				}
 			}
-			log.Printf("RFB codec=%s dimensions=%dx%d screens=%d", request.Codec, selected.Width, selected.Height, len(request.Desktop.Screens))
+			log.Printf("RFB codec=%s dimensions=%dx%d screens=%d bitrate=%d fps=%d", request.Codec, selected.Width, selected.Height, len(request.Desktop.Screens), selected.Bitrate, selected.FPS)
 			return capture.Run(ctx, selected, func(f capture.Frame) error { return send(f.Data) })
 		}
 		if *allowResize {

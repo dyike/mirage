@@ -2,6 +2,7 @@ package ui
 
 import (
 	"image"
+	"math"
 
 	"github.com/dyike/keel/gio/f32"
 )
@@ -17,6 +18,10 @@ const (
 func (s *screen) setDisplayMode(mode displayMode) {
 	s.cancelTouch()
 	s.viewMode, s.zoom, s.pan = mode, 1, f32.Point{}
+	if mode == displayFill {
+		// Keep the remote menu bar visible; excess height is cropped at the bottom.
+		s.pan.Y = math.MaxFloat32
+	}
 	if mode == displayPixels {
 		height := s.viewSize.Y
 		if s.keyboardView.Y > height {
@@ -31,6 +36,7 @@ func (s *screen) setDisplayMode(mode displayMode) {
 }
 
 func (s *screen) transform(size image.Point) {
+	previousScale := s.scale
 	s.viewSize = size
 	s.scale = 0
 	if s.uiW <= 0 || s.uiH <= 0 || size.X <= 0 || size.Y <= 0 {
@@ -53,6 +59,7 @@ func (s *screen) transform(size image.Point) {
 			}
 		}
 	}
+	keepFillTop := s.viewMode == displayFill && canvas != s.canvas && previousScale > 0 && math.Abs(float64(s.origin.Y+float32(s.displayBounds().Min.Y)*previousScale)) < 0.01
 	if canvas != s.canvas {
 		// The keyboard keeps its pre-keyboard canvas, so showing it does
 		// not resize the remote desktop.
@@ -82,6 +89,9 @@ func (s *screen) transform(size image.Point) {
 	s.scale = base * s.zoom
 	excessX := max(0, (float32(w)*s.scale-float32(canvas.X))/2)
 	excessY := max(0, (float32(h)*s.scale-float32(canvas.Y))/2)
+	if keepFillTop {
+		s.pan.Y = excessY
+	}
 	s.pan.X = max(-excessX, min(excessX, s.pan.X))
 	s.pan.Y = max(-excessY, min(excessY, s.pan.Y))
 	s.origin = f32.Pt((float32(canvas.X)-float32(w)*s.scale)/2+s.pan.X, (float32(canvas.Y)-float32(h)*s.scale)/2+s.pan.Y)

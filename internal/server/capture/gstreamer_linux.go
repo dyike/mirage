@@ -192,7 +192,7 @@ func Pipeline(o Options) (string, error) {
 		}
 	}
 	// Drop raw frames before encoding; never drop reference pictures after encoding.
-	return fmt.Sprintf("%s ! videorate drop-only=true ! video/x-raw(ANY),framerate=%d/1 ! queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream ! vapostproc ! video/x-raw(memory:VAMemory),format=NV12,width=%d,height=%d ! %s bitrate=%d key-int-max=%d b-frames=0 ! %s config-interval=-1 ! %s,stream-format=byte-stream,alignment=au ! appsink name=encoded sync=false max-buffers=2 drop=false", source, o.FPS, o.Width, o.Height, encoder, o.Bitrate, o.FPS, parser, caps) + branches, nil
+	return fmt.Sprintf("%s ! videorate drop-only=true ! video/x-raw(ANY),framerate=%d/1 ! queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream ! vapostproc ! video/x-raw(memory:VAMemory),format=NV12,width=%d,height=%d ! %s rate-control=vbr target-percentage=75 bitrate=%d cpb-size=%d key-int-max=%d b-frames=0 ! %s config-interval=-1 ! %s,stream-format=byte-stream,alignment=au ! appsink name=encoded sync=false max-buffers=2 drop=false", source, o.FPS, o.Width, o.Height, encoder, o.Bitrate, max(128, o.Bitrate/4), o.FPS*2, parser, caps) + branches, nil
 }
 func Run(ctx context.Context, o Options, consume func(Frame) error) error {
 	if o.Output != "" && !o.Test {

@@ -246,3 +246,27 @@ func TestPinnedKeyDockCanRevealDesktopWithoutSystemKeyboard(t *testing.T) {
 		t.Fatal("unpinning did not restore the desktop viewport")
 	}
 }
+
+func TestFillKeepsRemoteMenuBarVisible(t *testing.T) {
+	s := newScreen()
+	s.uiW, s.uiH = 3840, 2160
+	s.transform(image.Pt(1600, 800))
+	s.setDisplayMode(displayFill)
+	if s.origin.Y != 0 || s.remotePoint(f32.Pt(800, 0)).Y != 0 {
+		t.Fatalf("Fill cropped menu bar: origin=%v", s.origin)
+	}
+	s.transform(image.Pt(1800, 800))
+	if s.origin.Y != 0 {
+		t.Fatalf("resizing cropped menu bar: %v", s.origin)
+	}
+	// Users can still pan down to reach the bottom of the remote desktop.
+	s.pan.Y = -10000
+	s.transform(s.viewSize)
+	if s.origin.Y >= 0 {
+		t.Fatal("Fill no longer permits vertical panning")
+	}
+	s.setDisplayMode(displayFill)
+	if s.origin.Y != 0 {
+		t.Fatal("reselecting Fill must restore the menu bar")
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/internal/systemclipboard"
 	"image/color"
 	"slices"
 )
@@ -249,6 +250,9 @@ func (s *sessionView) keyboardDock(cx *el.Context) el.Element {
 				}
 			}
 		}
+		if layer == "extra" && s.terminalView == nil && s.screen.manualClipboard {
+			keys.Child(control().ID("copy-to-phone").Name("Copy to phone").W(el.Dp(96)).H(el.Dp(36)).NoShrink().Rounded(6).Bg(colChromeKey).Center().OnClick(s.copyRemoteToPhone).Child(el.Text("Copy to phone").TextSize(11)))
+		}
 		name := "Common keys"
 		if layer != "main" {
 			name = "Keyboard layer " + layer
@@ -337,4 +341,20 @@ func (s *sessionView) pasteDock() {
 	} else {
 		s.screen.shortcut(rfb.XKSuperL, 'v')
 	}
+}
+
+func (s *sessionView) copyRemoteToPhone() {
+	if !s.screen.clipboard || s.screen.remoteClip == nil {
+		s.notice = "Copy something on the remote desktop first."
+		return
+	}
+	content := s.screen.remoteClip.Clone()
+	go func() {
+		err := systemclipboard.Write(content)
+		core.Update(func() {
+			if err != nil {
+				s.notice = "Couldn't copy to phone: " + err.Error()
+			}
+		})
+	}()
 }

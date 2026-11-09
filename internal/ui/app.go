@@ -459,6 +459,9 @@ func (a *App) dial(c connection.Profile, password string) {
 			receivedAt := time.Now()
 			core.Update(func() {
 				if a.sess == s && c.Clip {
+					if scr.cacheRemoteClipboard(content) {
+						return
+					}
 					if input, ok := scr.input.(interface{ RemoteClipboardAt(clip.Content, time.Time) }); ok {
 						input.RemoteClipboardAt(content, receivedAt)
 					}

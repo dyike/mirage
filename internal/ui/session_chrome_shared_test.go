@@ -108,7 +108,7 @@ func revealDockKey(t *testing.T, h *appHarness, name string) {
 		return
 	}
 	layer := "more"
-	if name == "Paste" || name == "Enter" || name == "Backspace" {
+	if name == "Paste" || name == "Enter" || name == "Backspace" || name == "Copy to phone" {
 		layer = "extra"
 	}
 	if strings.HasPrefix(name, "F") {

@@ -14,9 +14,55 @@ import (
 	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/el"
 
+	"github.com/dyike/mirage/internal/clip"
 	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/internal/rfb"
 )
+
+func TestAndroidRemoteClipboardStaysInSession(t *testing.T) {
+	s := touchScreen()
+	s.manualClipboard = true
+	for _, text := range []string{"first", "typing", "typing again"} {
+		s.remoteClipboard(text)
+		if s.clipOut != nil || s.remoteClip == nil || string(s.remoteClip.Data) != text {
+			t.Fatal("remote update queued a system write or lost the latest copy")
+		}
+	}
+	content := clip.Content{MIME: clip.PNG, Data: []byte{1, 2, 3}}
+	if !s.cacheRemoteClipboard(content) {
+		t.Fatal("rich clipboard was not intercepted")
+	}
+	content.Data[0] = 9
+	if s.remoteClip.Data[0] != 1 {
+		t.Fatal("cached content aliases network buffer")
+	}
+	s.clipboard = false
+	s.remoteClipboard("disabled")
+	if s.remoteClip.MIME != clip.PNG || s.clipOut != nil {
+		t.Fatal("disabled sharing changed clipboard")
+	}
+	s.manualClipboard, s.clipboard = false, true
+	s.remoteClipboard("desktop")
+	if s.clipOut == nil || *s.clipOut != "desktop" {
+		t.Fatal("desktop automatic synchronization changed")
+	}
+}
+
+func TestAndroidCopyToPhoneControl(t *testing.T) {
+	a := testApp(t)
+	s := touchScreen()
+	s.manualClipboard = true
+	s.keyboard = true
+	a.sess = &sessionView{a: a, screen: s, rateAt: time.Now()}
+	h := &appHarness{root: el.Root(a), size: image.Pt(390, 400)}
+	h.frame()
+	openDockMore(t, h)
+	revealDockKey(t, h, "Copy to phone")
+	h.click(t, "Copy to phone", semantic.Button)
+	if a.sess.notice != "Copy something on the remote desktop first." {
+		t.Fatal("empty remote clipboard was not handled")
+	}
+}
 
 type nativeClipboardInput struct {
 	recordedInput

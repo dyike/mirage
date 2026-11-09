@@ -2,6 +2,7 @@ package session
 
 import (
 	"errors"
+	"runtime"
 	"time"
 
 	"github.com/dyike/mirage/internal/clip"
@@ -51,6 +52,12 @@ func (s *Input) RichClipboard() bool {
 // SyncClipboard schedules background synchronization. Only an explicit paste
 // waits for the current clipboard; clicks and ordinary keys never wait for it.
 func (s *Input) SyncClipboard() {
+	// Android announces clipboard reads. Focus changes and canvas taps are
+	// not paste requests; PasteLocal and paste shortcuts read explicitly.
+	// Remote clipboard events still run through their conflict handling.
+	if runtime.GOOS == "android" {
+		return
+	}
 	if s.RichClipboard() {
 		s.push(inputEvent{clip: &clipboardEvent{}})
 	}

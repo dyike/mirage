@@ -26,6 +26,7 @@ import (
 	"github.com/dyike/keel/gio/unit"
 	"github.com/dyike/keel/ui/core"
 
+	clipcontent "github.com/dyike/mirage/internal/clip"
 	"github.com/dyike/mirage/internal/frame"
 	"github.com/dyike/mirage/internal/inputtrace"
 	"github.com/dyike/mirage/internal/rfb"
@@ -154,9 +155,11 @@ type screen struct {
 
 	// Clipboard. lastClip is the text most recently exchanged in either
 	// direction, so a value is not echoed back to where it came from.
-	clipOut   *string // remote text waiting to be written locally
-	lastClip  string
-	clipboard bool
+	clipOut         *string // remote text waiting to be written locally
+	lastClip        string
+	clipboard       bool
+	manualClipboard bool // Android: receiving remote content must not show a system overlay.
+	remoteClip      *clipcontent.Content
 }
 
 type tileImage struct {
@@ -175,6 +178,7 @@ func newScreen() *screen {
 	mobile := runtime.GOOS == "ios" || runtime.GOOS == "android"
 	s := &screen{clipboard: true, textEvents: mobile, touchPointer: mobile, keyboardPanning: true, viewMode: displayFit}
 	s.windowsKeyboard = runtime.GOOS == "windows"
+	s.manualClipboard = runtime.GOOS == "android"
 	if runtime.GOOS == "android" {
 		s.textInput = &remoteTextInput{}
 	}
@@ -399,11 +403,27 @@ func (s *screen) setCursor(img *image.RGBA, hotspot image.Point) {
 
 // remoteClipboard runs under the frame lock with text the server copied.
 func (s *screen) remoteClipboard(text string) {
+	if s.cacheRemoteClipboard(clipcontent.Content{MIME: clipcontent.Text, Data: []byte(text)}) {
+		return
+	}
 	if text == s.lastClip {
 		return
 	}
 	s.lastClip = text
 	s.clipOut = &text
+}
+
+// Keep remote copies inside the session until the user exports one to the
+// phone. Android displays an overlay for every system clipboard write.
+func (s *screen) cacheRemoteClipboard(content clipcontent.Content) bool {
+	if !s.manualClipboard {
+		return false
+	}
+	if s.clipboard {
+		owned := content.Clone()
+		s.remoteClip = &owned
+	}
+	return true
 }
 
 // Layout draws the framebuffer with the selected viewport transform and
@@ -722,7 +742,7 @@ func (s *screen) requestClipboard(gtx core.C) {
 		if input, ok := s.input.(interface{ SyncClipboard() }); ok {
 			input.SyncClipboard()
 		}
-	} else if runtime.GOOS != "ios" {
+	} else if runtime.GOOS != "ios" && runtime.GOOS != "android" {
 		gtx.Execute(clipboard.ReadCmd{Tag: s})
 	}
 }

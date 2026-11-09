@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"image"
 	"io"
+	"log"
+	"time"
 
 	"github.com/dyike/mirage/internal/inputtrace"
 	"github.com/dyike/mirage/internal/video"
@@ -100,6 +102,11 @@ func (c *Client) materializeH264() error {
 	return nil
 }
 func (c *Client) h264Fallback(reason error) error {
+	codec := "H.264"
+	if c.hevcActive {
+		codec = "HEVC"
+	}
+	log.Printf("VNC %s decode failed: %v", codec, reason)
 	inputtrace.Video("h264-fallback", struct {
 		Error   string
 		Frames  int64
@@ -107,15 +114,107 @@ func (c *Client) h264Fallback(reason error) error {
 		Desktop *DesktopLayout
 	}{reason.Error(), c.h264Frames.Load(), c.VideoStatus(), c.Desktop()})
 	c.closeH264Contexts()
-	c.h264Disabled = true
-	c.cfg.Encodings = withoutH264(c.cfg.Encodings)
-	status := video.DecoderStatus{Codec: "H.264", Error: reason.Error()}
+	clear(c.videoRecovery)
+	if c.hevcActive {
+		c.hevcDisabled = true
+		encodings := make([]int32, 0, len(c.cfg.Encodings))
+		h264 := false
+		for _, enc := range c.cfg.Encodings {
+			if enc == EncMirageHEVC {
+				continue
+			}
+			encodings = append(encodings, enc)
+			h264 = h264 || enc == EncH264
+		}
+		c.cfg.Encodings = encodings
+		c.h264Disabled = !h264
+	} else {
+		c.h264Disabled = true
+		c.cfg.Encodings = withoutH264(c.cfg.Encodings)
+	}
+	status := video.DecoderStatus{Codec: codec, Error: reason.Error()}
 	c.h264Status.Store(&status)
 	if err := c.setEncodings(c.cfg.Encodings); err != nil {
 		return err
 	}
 	return c.requestUpdate(false)
 }
+
+// A running hardware decoder can fail transiently (for example when iOS
+// takes its resources away). Recover from a new independently decodable picture
+// before permanently withdrawing the codec. Never feed dependent frames into a
+// newly created decoder, and bound repeated recovery failures.
+type videoRecovery struct {
+	awaiting       bool
+	started        time.Time
+	attempts, good int
+}
+
+func (c *Client) recoverVideo(r image.Rectangle, reason error) error {
+	if c.h264Frames.Load() == 0 {
+		return c.h264Fallback(reason)
+	}
+	if c.videoRecovery == nil {
+		c.videoRecovery = make(map[image.Rectangle]*videoRecovery)
+	}
+	state := c.videoRecovery[r]
+	if state == nil {
+		state = &videoRecovery{}
+		c.videoRecovery[r] = state
+	}
+	if state.attempts >= 2 {
+		return c.h264Fallback(reason)
+	}
+	state.attempts++
+	state.good = 0
+	state.awaiting, state.started = true, time.Now()
+	if d := c.h264Contexts[r]; d != nil {
+		d.close()
+		delete(c.h264Contexts, r)
+	}
+	codec := "H.264"
+	if c.hevcActive {
+		codec = "HEVC"
+	}
+	status := video.DecoderStatus{Codec: codec, Error: "Recovering hardware decoder: " + reason.Error()}
+	c.h264Status.Store(&status)
+	inputtrace.Video("video-recovery", status)
+	log.Printf("VNC %s restarting decoder for %v (attempt %d): %v", codec, r, state.attempts, reason)
+	return c.requestUpdate(false)
+}
+
+func videoRestartPicture(units [][][]byte, hevc bool) bool {
+	var sets uint8
+	picture := false
+	for _, unit := range units {
+		for _, nal := range unit {
+			if len(nal) == 0 {
+				continue
+			}
+			if hevc {
+				kind := (nal[0] >> 1) & 63
+				if kind >= 32 && kind <= 34 {
+					sets |= 1 << (kind - 32)
+				}
+				picture = picture || kind >= 16 && kind <= 21
+			} else {
+				kind := nal[0] & 31
+				if kind == 7 {
+					sets |= 1
+				}
+				if kind == 8 {
+					sets |= 2
+				}
+				picture = picture || kind == 5
+			}
+		}
+	}
+	if hevc {
+		return picture && sets == 7
+	}
+	return picture && sets == 3
+}
+
 func (c *Client) decodeH264(r image.Rectangle) (bool, error) {
 	var header [8]byte
 	if _, err := io.ReadFull(c.r, header[:]); err != nil {
@@ -138,7 +237,7 @@ func (c *Client) decodeH264(r image.Rectangle) (bool, error) {
 			delete(c.h264Contexts, r)
 		}
 	}
-	if length == 0 || c.h264Disabled {
+	if length == 0 || c.h264Disabled || c.hevcActive && c.hevcDisabled {
 		return false, nil
 	}
 	if r.Empty() {
@@ -154,6 +253,15 @@ func (c *Client) decodeH264(r image.Rectangle) (bool, error) {
 	}
 	if len(units) == 0 {
 		return false, c.h264Fallback(fmt.Errorf("rfb: H.264 packet contains no complete picture"))
+	}
+	if state := c.videoRecovery[r]; state != nil && state.awaiting {
+		if !videoRestartPicture(units, c.hevcActive) {
+			if time.Since(state.started) > 5*time.Second {
+				return false, c.h264Fallback(fmt.Errorf("%s recovery: no independent picture within 5 seconds", c.VideoStatus().Codec))
+			}
+			return false, nil
+		}
+		state.awaiting = false
 	}
 	d, err := c.h264Context(r)
 	if err != nil {
@@ -172,7 +280,7 @@ func (c *Client) decodeH264(r image.Rectangle) (bool, error) {
 			if ctx.Err() != nil {
 				return false, ctx.Err()
 			}
-			return false, c.h264Fallback(fmt.Errorf("rectangle %v: %w", r, err))
+			return false, c.recoverVideo(r, fmt.Errorf("rectangle %v: %w", r, err))
 		}
 		last = f
 	}
@@ -183,6 +291,12 @@ func (c *Client) decodeH264(r image.Rectangle) (bool, error) {
 	}
 	if last.W < r.Dx() || last.H < r.Dy() {
 		return false, c.h264Fallback(fmt.Errorf("rfb: undersized H.264 picture"))
+	}
+	if state := c.videoRecovery[r]; state != nil {
+		state.good += len(units)
+		if state.good >= 120 {
+			delete(c.videoRecovery, r)
+		}
 	}
 	c.h264Frames.Add(int64(len(units)))
 	if r == c.fb.Bounds() && last.Buffer != 0 && last.Surface != 0 && c.cfg.OnVideoFrame != nil {

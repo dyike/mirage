@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"image"
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/dyike/mirage/internal/frame"
@@ -175,5 +177,89 @@ func TestOrderedVideoCPUOutputOwnsAndReusesPixels(t *testing.T) {
 	shrunk := send(1, 1, []byte{4, 5, 6, 255})
 	if len(shrunk.Pix) != 4 || shrunk.Pix[0] != 4 {
 		t.Fatal("invalid smaller picture")
+	}
+}
+
+func TestHEVCFailurePreservesH264AndSkipsQueuedHEVC(t *testing.T) {
+	offers := []int32{EncMirageHEVC, EncH264, EncTight, EncRaw}
+	conn := &keyWriteConn{}
+	c := &Client{conn: conn, hevcActive: true, cfg: Config{Encodings: offers}, h264Factory: func(cb func(video.Frame)) (h264Decoder, error) { return &fakeH264{cb: cb}, nil }}
+	c.fb.Resize(3, 2)
+	defer c.closeH264Contexts()
+	if err := c.h264Fallback(errors.New("HEVC output failed")); err != nil {
+		t.Fatal(err)
+	}
+	if c.h264Disabled || !c.hevcDisabled || !slices.Equal(c.cfg.Encodings, []int32{EncH264, EncTight, EncRaw}) || offers[0] != EncMirageHEVC {
+		t.Fatal("HEVC failure disabled H264 or mutated offers")
+	}
+	if c.VideoStatus().Codec != "HEVC" {
+		t.Fatal(c.VideoStatus())
+	}
+	c.r = h264Packet(0, []byte{1, 2, 3})
+	if changed, err := c.decodeH264(image.Rect(0, 0, 3, 2)); changed || err != nil {
+		t.Fatal("queued HEVC was decoded", changed, err)
+	}
+	c.hevcActive = false
+	c.r = h264Packet(2, h264Probe)
+	if changed, err := c.decodeH264(image.Rect(0, 0, 3, 2)); !changed || err != nil {
+		t.Fatal("H264 recovery failed", changed, err)
+	}
+	if c.VideoStatus().Error != "" || !c.VideoStatus().Hardware {
+		t.Fatal(c.VideoStatus())
+	}
+	if err := c.h264Fallback(errors.New("H264 also failed")); err != nil {
+		t.Fatal(err)
+	}
+	if !c.h264Disabled || !slices.Equal(c.cfg.Encodings, []int32{EncTight, EncRaw}) {
+		t.Fatal("second failure did not select image encoding")
+	}
+}
+
+func TestVideoRecoveryWaitsForIndependentPictureAndIsBounded(t *testing.T) {
+	r := image.Rect(0, 0, 3, 2)
+	calls := 0
+	c := &Client{conn: &keyWriteConn{}, cfg: Config{Encodings: []int32{EncH264, EncTight}}, h264Factory: func(cb func(video.Frame)) (h264Decoder, error) {
+		calls++
+		return &fakeH264{cb: cb}, nil
+	}}
+	c.fb.Resize(3, 2)
+	c.h264Frames.Store(1)
+	defer c.closeH264Contexts()
+	if err := c.recoverVideo(r, errors.New("temporary decoder failure")); err != nil {
+		t.Fatal(err)
+	}
+	if c.h264Disabled {
+		t.Fatal("transient error disabled hardware video")
+	}
+	c.r = h264Packet(0, []byte{0, 0, 1, 0x41, 0x80})
+	if changed, err := c.decodeH264(r); changed || err != nil || calls != 0 {
+		t.Fatal("dependent frame reached fresh decoder", changed, err, calls)
+	}
+	c.r = h264Packet(2, h264Probe)
+	if changed, err := c.decodeH264(r); !changed || err != nil || calls != 1 {
+		t.Fatal("keyframe did not recover", changed, err, calls)
+	}
+	if c.VideoStatus().Error != "" {
+		t.Fatal("successful recovery retained error")
+	}
+	for range 2 {
+		if err := c.recoverVideo(r, errors.New("persistent failure")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !c.h264Disabled {
+		t.Fatal("persistent failure retries were unbounded")
+	}
+}
+
+func TestVideoRestartPictureRequiresParameters(t *testing.T) {
+	if videoRestartPicture([][][]byte{{{0x65, 0x80}}}, false) {
+		t.Fatal("H264 keyframe without sets accepted")
+	}
+	if videoRestartPicture([][][]byte{{{19 << 1, 1, 128}}}, true) {
+		t.Fatal("HEVC keyframe without sets accepted")
+	}
+	if !videoRestartPicture([][][]byte{{{32 << 1, 1}, {33 << 1, 1}, {34 << 1, 1}, {19 << 1, 1, 128}}}, true) {
+		t.Fatal("complete HEVC restart rejected")
 	}
 }

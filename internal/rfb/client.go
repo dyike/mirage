@@ -171,6 +171,8 @@ var DefaultEncodings = []int32{
 type Client struct {
 	audio            audioState
 	hevcActive       bool
+	hevcDisabled     bool
+	videoRecovery    map[image.Rectangle]*videoRecovery
 	h264Factory      h264Factory
 	h264Contexts     map[image.Rectangle]*orderedH264
 	h264Clock        uint64

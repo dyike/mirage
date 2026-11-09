@@ -68,14 +68,14 @@ func (s *screen) ensureTouchCursor() {
 	s.touch.cursor, s.touch.cursorSet = s.clampRemote(s.remoteF(p)), true
 }
 
-// A 4K desktop may be heavily scaled down on iPad. Keep the pointer readable
-// independently of that scale, while leaving its hotspot at the input position.
+// Follow desktop scaling within a compact readable range on touch devices.
+// Physical mice retain the remote scale; the input hotspot never changes.
 func (s *screen) cursorScale(gtx core.C) float32 {
 	scale := s.scale
 	if s.usingTouchPointer() {
 		size := s.cursor.Size()
 		if side := max(size.X, size.Y); side > 0 {
-			scale = max(scale, float32(gtx.Dp(24))/float32(side))
+			scale = min(max(scale, float32(gtx.Dp(12))/float32(side)), float32(gtx.Dp(18))/float32(side))
 		}
 	}
 	return scale
@@ -84,7 +84,7 @@ func (s *screen) cursorScale(gtx core.C) float32 {
 // Default arrow for servers that send no cursor bitmap, including macOS's
 // system-cursor IDs. A white fill and dark border work on both desktop themes.
 func (s *screen) drawTouchPointer(gtx core.C) {
-	dp := gtx.Metric.PxPerDp
+	dp := float32(gtx.Dp(16)) / 25
 	sx, sy := float32(1), float32(1)
 	if s.pointerAt.X+20*dp >= float32(s.viewSize.X) {
 		sx = -1

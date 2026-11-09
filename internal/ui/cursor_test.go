@@ -115,8 +115,8 @@ func TestTouchCursorSizeAndPhysicalMouseHandoff(t *testing.T) {
 	s.setCursor(bitmap, image.Pt(2, 3))
 	s.scale = 0.25
 	gtx := core.C{Metric: unit.Metric{PxPerDp: 2, PxPerSp: 2}}
-	if scale := s.cursorScale(gtx); scale != 3 {
-		t.Fatalf("custom pointer shrank below 24 dp: scale=%v", scale)
+	if scale := s.cursorScale(gtx); scale != 1.5 {
+		t.Fatalf("custom pointer did not use 12 dp minimum: scale=%v", scale)
 	}
 	h.router.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: f32.Pt(400, 400)})
 	h.frame()
@@ -217,7 +217,7 @@ func TestCursorPaddingDoesNotShrinkVisibleShape(t *testing.T) {
 	}
 	s.setCursor(bitmap, image.Pt(18, 23))
 	gtx := core.C{Metric: unit.Metric{PxPerDp: 2, PxPerSp: 2}}
-	if !s.hasCursor || s.cursor.Size() != image.Pt(8, 16) || s.cursorHot != image.Pt(2, 3) || s.cursorScale(gtx) != 3 {
+	if !s.hasCursor || s.cursor.Size() != image.Pt(8, 16) || s.cursorHot != image.Pt(2, 3) || s.cursorScale(gtx) != 1.5 {
 		t.Fatalf("transparent padding changed pointer size or hotspot: size=%v hotspot=%v scale=%v", s.cursor.Size(), s.cursorHot, s.cursorScale(gtx))
 	}
 	s.setCursor(nil, image.Point{})
@@ -306,5 +306,52 @@ func TestDefaultPointerRemainsVisibleAtBottomRightEdge(t *testing.T) {
 	pixels := snapshotHarness(t, h)
 	if p := pixels.RGBAAt(1190, 825); p.R < 220 || p.G < 220 || p.B < 220 {
 		t.Fatalf("default arrow disappeared beyond the viewport edge: %v", p)
+	}
+}
+
+func TestVNCExplicitHiddenCursorDoesNotDrawFallback(t *testing.T) {
+	s, h := mouseHarness(t)
+	s.respectCursorHidden = true
+	s.setMode(modeTrackpad)
+	s.cursorHidden = true
+	s.pointerIn = false
+	h.frame()
+	background := snapshotHarness(t, h)
+	s.pointerIn = true
+	for _, img := range []*image.RGBA{image.NewRGBA(image.Rectangle{}), image.NewRGBA(image.Rect(0, 0, 32, 32))} {
+		s.setCursor(img, image.Point{})
+		h.frame()
+		if !s.cursorHidden {
+			t.Fatal("VNC hidden cursor was ignored")
+		}
+		got := snapshotHarness(t, h)
+		at := image.Pt(int(s.pointerAt.X)+3, int(s.pointerAt.Y)+8)
+		if got.RGBAAt(at.X, at.Y) != background.RGBAAt(at.X, at.Y) {
+			t.Fatal("hidden cursor still drew fallback arrow")
+		}
+	}
+	bitmap := image.NewRGBA(image.Rect(0, 0, 8, 8))
+	for i := 3; i < len(bitmap.Pix); i += 4 {
+		bitmap.Pix[i] = 255
+	}
+	s.setCursor(bitmap, image.Point{})
+	if s.cursorHidden || !s.hasCursor {
+		t.Fatal("visible cursor did not recover")
+	}
+}
+
+func TestTouchCursorSizeIsBoundedAtHighZoom(t *testing.T) {
+	s := touchScreen()
+	s.transform(image.Pt(1024, 768))
+	s.setMode(modeTrackpad)
+	bitmap := image.NewRGBA(image.Rect(0, 0, 60, 60))
+	for i := 3; i < len(bitmap.Pix); i += 4 {
+		bitmap.Pix[i] = 255
+	}
+	s.setCursor(bitmap, image.Pt(1, 1))
+	s.scale = 4
+	gtx := core.C{Metric: unit.Metric{PxPerDp: 3}}
+	if got := s.cursorScale(gtx) * 60; got != 54 {
+		t.Fatalf("cursor grew beyond 18dp: %v pixels", got)
 	}
 }

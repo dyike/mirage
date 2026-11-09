@@ -113,6 +113,8 @@ type screen struct {
 	cursorHot              image.Point
 	rejectBlackCursorBlock bool // standard VNC malformed capture workaround
 	cursorFallback         bool
+	respectCursorHidden    bool
+	cursorHidden           bool
 	hasCursor              bool
 	pointerIn              bool
 	pointerAt              f32.Point
@@ -387,6 +389,7 @@ func (s *screen) setCursor(img *image.RGBA, hotspot image.Point) {
 	bounds := cursorOpaqueBounds(img)
 	inputtrace.Printf("cursor hotspot=%v opaque=%v", hotspot, bounds)
 	s.hasCursor = !bounds.Empty()
+	s.cursorHidden = s.respectCursorHidden && img != nil && bounds.Empty() && !s.cursorFallback
 	if !s.hasCursor {
 		s.cursor, s.cursorHot = paint.ImageOp{}, image.Point{}
 		return
@@ -442,7 +445,7 @@ func (s *screen) Layout(gtx core.C) core.D {
 	area := clip.Rect{Max: size}.Push(gtx.Ops)
 	paint.FillShape(gtx.Ops, black, clip.Rect{Max: size}.Op())
 	event.Op(gtx.Ops, s)
-	if s.hasCursor || s.cursorFallback || s.usingTouchPointer() {
+	if s.cursorHidden || s.hasCursor || s.cursorFallback || s.usingTouchPointer() {
 		pointer.CursorNone.Add(gtx.Ops) // the remote cursor is drawn below
 	} else {
 		pointer.CursorCrosshair.Add(gtx.Ops)
@@ -566,7 +569,7 @@ func (s *screen) draw(gtx core.C) bool {
 
 // drawCursor paints at the actual input hotspot, without a server round trip.
 func (s *screen) drawCursor(gtx core.C) {
-	if !s.pointerIn || s.scale == 0 {
+	if !s.pointerIn || s.scale == 0 || s.cursorHidden {
 		return
 	}
 	if !s.hasCursor {

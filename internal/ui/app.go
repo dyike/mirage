@@ -398,6 +398,7 @@ func (a *App) dial(c connection.Profile, password string) {
 			s.displayID, s.displaySelected = *c.VNCDisplayID, true
 		}
 		scr.rejectBlackCursorBlock = true
+		scr.respectCursorHidden = true
 		scr.wheelDistanceFactor = 6 // 24dp per discrete wheel click in ordinary VNC
 	}
 	if c.Proto == connection.ProtocolRDP {

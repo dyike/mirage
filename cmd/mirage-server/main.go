@@ -211,6 +211,7 @@ func main() {
 		srv.DesktopSource = func(ctx context.Context, request server.CaptureRequest, send func([]byte) error) error {
 			selected := options
 			selected.Codec = request.Codec
+			selected.BindBitrate = request.BindBitrate
 			if request.Bitrate > 0 {
 				selected.Bitrate = request.Bitrate
 			}

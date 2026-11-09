@@ -40,3 +40,22 @@ func TestVideoPacerSustainedRate(t *testing.T) {
 		t.Fatalf("wire budget not honored: %s", elapsed)
 	}
 }
+
+func TestPacingUsesMeasuredHeadroomOnly(t *testing.T) {
+	for _, tt := range []struct {
+		rtt, queue time.Duration
+		delivery   uint64
+		want       int
+	}{
+		{5 * time.Millisecond, 0, 6500000, 8000},
+		{40 * time.Millisecond, 0, 6500000, 2000},
+		{5 * time.Millisecond, 20 * time.Millisecond, 6500000, 2000},
+		{5 * time.Millisecond, 0, 300000, 2000},
+		{0, 0, 6500000, 2000},
+		{5 * time.Millisecond, 0, 0, 2000},
+	} {
+		if got := linkPacingRate(2000, tt.rtt, tt.queue, tt.delivery); got != tt.want {
+			t.Fatalf("%+v: got %d", tt, got)
+		}
+	}
+}

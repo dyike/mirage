@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"unsafe"
@@ -16,6 +17,7 @@ type Layer struct {
 	FD, X, Y, Width, Height int
 }
 type Options struct {
+	BindBitrate                 func(func(int))
 	DMA                         bool
 	DMAFormat                   string
 	Output                      string
@@ -50,6 +52,7 @@ var api struct {
 	err         error
 	init        func(uintptr, uintptr, **nativeError) bool
 	parse       func(string, **nativeError) uintptr
+	setArg      func(uintptr, string, string)
 	get         func(uintptr, string) uintptr
 	state       func(uintptr, int32) int32
 	unref       func(uintptr)
@@ -90,7 +93,7 @@ func load() {
 		name    string
 		symbols map[string]any
 	}{
-		{"libgstreamer-1.0.so.0", map[string]any{"gst_buffer_new_allocate": &api.allocBuffer, "gst_buffer_fill": &api.fillBuffer, "gst_init_check": &api.init, "gst_parse_launch": &api.parse, "gst_bin_get_by_name": &api.get, "gst_element_set_state": &api.state, "gst_object_unref": &api.unref, "gst_mini_object_unref": &api.miniUnref, "gst_sample_get_buffer": &api.buffer, "gst_sample_get_caps": &api.caps, "gst_caps_get_structure": &api.structure, "gst_structure_get_int": &api.getInt, "gst_buffer_map": &api.mapBuf, "gst_buffer_unmap": &api.unmap, "gst_element_get_bus": &api.bus, "gst_bus_timed_pop_filtered": &api.pop, "gst_message_parse_error": &api.parseError}},
+		{"libgstreamer-1.0.so.0", map[string]any{"gst_buffer_new_allocate": &api.allocBuffer, "gst_buffer_fill": &api.fillBuffer, "gst_init_check": &api.init, "gst_parse_launch": &api.parse, "gst_util_set_object_arg": &api.setArg, "gst_bin_get_by_name": &api.get, "gst_element_set_state": &api.state, "gst_object_unref": &api.unref, "gst_mini_object_unref": &api.miniUnref, "gst_sample_get_buffer": &api.buffer, "gst_sample_get_caps": &api.caps, "gst_caps_get_structure": &api.structure, "gst_structure_get_int": &api.getInt, "gst_buffer_map": &api.mapBuf, "gst_buffer_unmap": &api.unmap, "gst_element_get_bus": &api.bus, "gst_bus_timed_pop_filtered": &api.pop, "gst_message_parse_error": &api.parseError}},
 		{"libgstapp-1.0.so.0", map[string]any{"gst_app_src_push_buffer": &api.pushBuffer, "gst_app_sink_try_pull_sample": &api.pull}},
 		{"libglib-2.0.so.0", map[string]any{"g_error_free": &api.freeError, "g_free": &api.free}},
 	} {
@@ -192,7 +195,7 @@ func Pipeline(o Options) (string, error) {
 		}
 	}
 	// Drop raw frames before encoding; never drop reference pictures after encoding.
-	return fmt.Sprintf("%s ! videorate drop-only=true ! video/x-raw(ANY),framerate=%d/1 ! queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream ! vapostproc ! video/x-raw(memory:VAMemory),format=NV12,width=%d,height=%d ! %s rate-control=vbr target-percentage=75 bitrate=%d cpb-size=%d key-int-max=%d b-frames=0 ! %s config-interval=-1 ! %s,stream-format=byte-stream,alignment=au ! appsink name=encoded sync=false max-buffers=2 drop=false", source, o.FPS, o.Width, o.Height, encoder, o.Bitrate, max(128, o.Bitrate/4), o.FPS*2, parser, caps) + branches, nil
+	return fmt.Sprintf("%s ! videorate drop-only=true ! video/x-raw(ANY),framerate=%d/1 ! queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream ! vapostproc ! video/x-raw(memory:VAMemory),format=NV12,width=%d,height=%d ! %s name=video_encoder rate-control=vbr target-percentage=75 bitrate=%d cpb-size=%d key-int-max=%d b-frames=0 ! %s config-interval=-1 ! %s,stream-format=byte-stream,alignment=au ! appsink name=encoded sync=false max-buffers=2 drop=false", source, o.FPS, o.Width, o.Height, encoder, o.Bitrate, max(128, o.Bitrate/4), o.FPS*2, parser, caps) + branches, nil
 }
 func Run(ctx context.Context, o Options, consume func(Frame) error) error {
 	if o.Output != "" && !o.Test {
@@ -202,12 +205,12 @@ func Run(ctx context.Context, o Options, consume func(Frame) error) error {
 	if err != nil {
 		return err
 	}
-	return runPipeline(ctx, description, func(data []byte) error { return consume(Frame{Data: data, Width: o.Width, Height: o.Height}) })
+	return runPipelineFeed(ctx, description, func(data []byte) error { return consume(Frame{Data: data, Width: o.Width, Height: o.Height}) }, nil, o.BindBitrate)
 }
 func runPipeline(ctx context.Context, description string, consume func([]byte) error) error {
 	return runPipelineFeed(ctx, description, consume, nil)
 }
-func runPipelineFeed(ctx context.Context, description string, consume func([]byte) error, feed func(context.Context, uintptr) error) error {
+func runPipelineFeed(ctx context.Context, description string, consume func([]byte) error, feed func(context.Context, uintptr) error, bind ...func(func(int))) error {
 	api.once.Do(load)
 	if api.err != nil {
 		return api.err
@@ -229,6 +232,20 @@ func runPipelineFeed(ctx context.Context, description string, consume func([]byt
 		return errors.New("missing encoded sink")
 	}
 	defer api.unref(sink)
+	if len(bind) > 0 && bind[0] != nil {
+		encoder := api.get(p, "video_encoder")
+		if encoder != 0 {
+			defer api.unref(encoder)
+			bind[0](func(rate int) {
+				if rate <= 0 {
+					return
+				}
+				api.setArg(encoder, "bitrate", strconv.Itoa(rate))
+				api.setArg(encoder, "cpb-size", strconv.Itoa(max(128, rate/4)))
+			})
+			defer bind[0](nil)
+		}
+	}
 	bus := api.bus(p)
 	defer api.unref(bus)
 	defer api.state(p, 1)

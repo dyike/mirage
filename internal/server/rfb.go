@@ -367,7 +367,7 @@ func (s *RFBServer) handleRFB(ctx context.Context, raw net.Conn, active *rfbClie
 	readerDone := make(chan error, 1)
 	go func() { e := s.readRFB(c, state, requests, peer); readerDone <- e; cancel() }()
 	defer func() { cancel(); raw.Close(); <-readerDone }()
-	queuedFor := videoTransport(raw)
+	linkBudget := videoTransport(raw)
 	rate := newRateController(s.VideoBitrate, s.VideoFPS)
 	pixels := new(pixelEncoder)
 	defer pixels.close()
@@ -388,9 +388,10 @@ func (s *RFBServer) handleRFB(ctx context.Context, raw net.Conn, active *rfbClie
 			codec = "hevc"
 		}
 		first := true
+		var setBitrate func(int)
 		source := func(ctx context.Context, send func([]byte) error) error {
 			if s.DesktopSource != nil {
-				return s.DesktopSource(ctx, CaptureRequest{Codec: codec, Desktop: desktop, Bitrate: rate.current, FPS: rate.fps}, send)
+				return s.DesktopSource(ctx, CaptureRequest{Codec: codec, Desktop: desktop, Bitrate: rate.current, FPS: rate.fps, BindBitrate: func(update func(int)) { setBitrate = update }}, send)
 			}
 			return s.Source(ctx, codec, send)
 		}
@@ -456,13 +457,19 @@ func (s *RFBServer) handleRFB(ctx context.Context, raw net.Conn, active *rfbClie
 			}
 			first = false
 			start := time.Now()
-			paced, err := peer.sendPaced(rate.current, header, data)
+			_, pacingRate := linkBudget(rate.current)
+			paced, err := peer.sendPaced(pacingRate, header, data)
 			if err != nil {
 				return err
 			}
-			writeTime, queueTime := max(0, time.Since(start)-paced), queuedFor()
+			writeTime := max(0, time.Since(start)-paced)
+			queueTime, _ := linkBudget(rate.current)
 			if s.DesktopSource != nil && rate.observe(time.Now(), writeTime, queueTime) {
-				log.Printf("RFB adaptive codec=%s bitrate=%d kbit/s write=%s queued=%s", codec, rate.current, writeTime, queueTime)
+				log.Printf("RFB adaptive codec=%s bitrate=%d kbit/s write=%s queued=%s live=%v", codec, rate.current, writeTime, queueTime, setBitrate != nil)
+				if setBitrate != nil {
+					setBitrate(rate.current)
+					return nil
+				}
 				select {
 				case requests <- struct{}{}:
 				default:
@@ -533,8 +540,19 @@ func (s *RFBServer) readRFB(c net.Conn, state *rfbState, requests chan struct{},
 				return err
 			}
 		case 3:
-			if _, e := readBytes(c, 9); e != nil {
+			b, e := readBytes(c, 9)
+			if e != nil {
 				return e
+			}
+			// A non-incremental request must restore a decoder with no references.
+			// Restart the video source so its first packet includes parameter sets,
+			// an independent picture, and the RFB reset flag.
+			if b[0] == 0 {
+				state.Lock()
+				if state.encoding == rfbH264 || state.encoding == rfbHEVC {
+					state.revision++
+				}
+				state.Unlock()
 			}
 			select {
 			case requests <- struct{}{}:

@@ -101,3 +101,59 @@ func TestHardwareVideoBitrateBudget(t *testing.T) {
 		})
 	}
 }
+
+// Keep one real VA encoder running while repeatedly changing its bitrate.
+func TestLiveBitrateDoesNotRestartCapture(t *testing.T) {
+	if os.Getenv("MIRAGE_TEST_RFB_GPU") != "1" {
+		t.Skip("requires VA-API")
+	}
+	for _, codec := range []string{"h264", "hevc"} {
+		t.Run(codec, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			var update func(int)
+			binds, frames := 0, 0
+			var previous time.Time
+			var maxGap time.Duration
+			stop := errors.New("complete")
+			o := Options{Test: true, Codec: codec, Width: 3840, Height: 2160, FPS: 30, Bitrate: 2000, BindBitrate: func(f func(int)) {
+				update = f
+				if f != nil {
+					binds++
+				}
+			}}
+			err := Run(ctx, o, func(f Frame) error {
+				now := time.Now()
+				if frames > 5 {
+					maxGap = max(maxGap, now.Sub(previous))
+				}
+				previous = now
+				frames++
+				if update == nil {
+					t.Fatal("encoder control missing")
+				}
+				switch frames {
+				case 30:
+					update(8000)
+				case 60:
+					update(1000)
+				case 90:
+					update(4000)
+				case 120:
+					return stop
+				}
+				return nil
+			})
+			if !errors.Is(err, stop) {
+				t.Fatal(err)
+			}
+			if binds != 1 || update != nil {
+				t.Fatalf("binding lifecycle: binds=%d active=%v", binds, update != nil)
+			}
+			if maxGap > 500*time.Millisecond {
+				t.Fatalf("capture stalled: %v", maxGap)
+			}
+			t.Logf("%s 4K: %d frames, one pipeline, three live bitrate changes, max frame gap %v", codec, frames, maxGap)
+		})
+	}
+}

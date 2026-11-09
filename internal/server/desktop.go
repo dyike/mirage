@@ -16,6 +16,8 @@ type DesktopLayout struct {
 	Screens []DesktopScreen
 }
 type CaptureRequest struct {
+	// BindBitrate registers an in-place encoder update, used on the send goroutine.
+	BindBitrate  func(func(int))
 	Bitrate, FPS int
 	Codec        string
 	Desktop      DesktopLayout

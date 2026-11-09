@@ -42,3 +42,19 @@ func (p *videoPacer) wait(ctx context.Context, bytes, rate int) (time.Duration, 
 		return time.Since(start), nil
 	}
 }
+
+// Permit short-frame delivery above the encoder average only when TCP has
+// actually measured spare low-latency capacity. Private addresses alone are
+// not evidence: VPN and slow Wi-Fi must keep the conservative wire budget.
+func linkPacingRate(target int, rtt, queued time.Duration, bytesPerSecond uint64) int {
+	if target <= 0 || rtt <= 0 || rtt > 10*time.Millisecond || queued > 5*time.Millisecond {
+		return target
+	}
+	// 75% of measured delivery, capped to 4x the encoder target. Require
+	// at least 2x headroom; a sender-limited measurement cannot inflate itself.
+	kbps := min(bytesPerSecond/1000*6, uint64(target)*4)
+	if kbps < uint64(target)*2 {
+		return target
+	}
+	return int(kbps)
+}

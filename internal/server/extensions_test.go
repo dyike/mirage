@@ -151,3 +151,38 @@ func TestExistingClientExtensions(t *testing.T) {
 		})
 	}
 }
+
+func TestFullVideoRefreshRestartsStream(t *testing.T) {
+	for _, enc := range []uint32{rfbH264, rfbHEVC, encTight} {
+		for _, incremental := range []byte{0, 1} {
+			serverConn, clientConn := net.Pipe()
+			state := &rfbState{encoding: enc}
+			requests := make(chan struct{}, 1)
+			done := make(chan error, 1)
+			go func() { done <- new(RFBServer).readRFB(serverConn, state, requests, nil) }()
+			message := make([]byte, 10)
+			message[0], message[1] = 3, incremental
+			if _, err := clientConn.Write(message); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-requests:
+			case <-time.After(time.Second):
+				t.Fatal("refresh not queued")
+			}
+			state.Lock()
+			revision := state.revision
+			state.Unlock()
+			clientConn.Close()
+			serverConn.Close()
+			<-done
+			want := uint64(0)
+			if incremental == 0 && enc != encTight {
+				want = 1
+			}
+			if revision != want {
+				t.Fatalf("encoding=%d incremental=%d revision=%d want=%d", enc, incremental, revision, want)
+			}
+		}
+	}
+}

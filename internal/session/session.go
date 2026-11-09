@@ -115,7 +115,9 @@ func sessionConfig(profile connection.Profile, password string, callbacks Callba
 			// Tight handles text/solid areas losslessly and permits JPEG for complex
 			// regions. Clear retains the existing lossless ZRLE preference.
 			encodings = append([]int32{rfb.EncH264, rfb.EncTight, rfb.EncPseudoJPEGQuality7}, rfb.DefaultEncodings...)
-			if os.Getenv("MIRAGE_VNC_HEVC") == "1" {
+			// Servers without this extension retain H.264/Tight fallback.
+			// Mobile app launches cannot depend on shell environment opt-in.
+			if os.Getenv("MIRAGE_VNC_HEVC") != "0" {
 				encodings = append([]int32{rfb.EncMirageHEVC}, encodings...)
 			}
 		}

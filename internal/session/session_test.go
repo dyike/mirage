@@ -12,6 +12,7 @@ import (
 )
 
 func clearSessionEnvironment(t *testing.T) {
+	t.Setenv("MIRAGE_VNC_HEVC", "")
 	t.Helper()
 	for _, name := range []string{"MIRAGE_ENCODINGS", "MIRAGE_APPLE", "MIRAGE_MEDIA", "MIRAGE_TRACE", "MIRAGE_RECORD", "MIRAGE_SCALE", "MIRAGE_INFLIGHT", "MIRAGE_DIAGNOSTICS", "MIRAGE_CONNECTION_DIAGNOSTICS", "MIRAGE_NETWORK"} {
 		t.Setenv(name, "")
@@ -68,8 +69,8 @@ func TestSessionConfigurationPreservesProtocolAndQuality(t *testing.T) {
 					t.Fatal("clear quality did not retain default lossless encodings")
 				}
 			} else if test.protocol == connection.ProtocolVNC {
-				if len(config.Encodings) == 0 || config.Encodings[0] != rfb.EncH264 {
-					t.Fatal("VNC should prefer hardware H.264")
+				if len(config.Encodings) < 2 || config.Encodings[0] != rfb.EncMirageHEVC || config.Encodings[1] != rfb.EncH264 {
+					t.Fatal("VNC should prefer HEVC with H.264 fallback")
 				}
 				for _, enc := range config.Encodings {
 					if enc == rfb.EncAppleRGB555 {
@@ -157,5 +158,26 @@ func TestVideoPresetsOnlyTuneMacStreaming(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestVNCHEVCOptOutAndEncodingOverride(t *testing.T) {
+	clearSessionEnvironment(t)
+	profile := connection.Profile{Proto: connection.ProtocolVNC, Quality: connection.QualityAuto}
+	t.Setenv("MIRAGE_VNC_HEVC", "0")
+	cfg := sessionConfig(profile, "", Callbacks{})
+	if len(cfg.Encodings) == 0 || cfg.Encodings[0] != rfb.EncH264 {
+		t.Fatal("HEVC opt-out should retain H.264")
+	}
+	for _, enc := range cfg.Encodings {
+		if enc == rfb.EncMirageHEVC {
+			t.Fatal("HEVC advertised after opt-out")
+		}
+	}
+	t.Setenv("MIRAGE_VNC_HEVC", "1")
+	t.Setenv("MIRAGE_ENCODINGS", "16,0")
+	cfg = sessionConfig(profile, "", Callbacks{})
+	if len(cfg.Encodings) != 2 || cfg.Encodings[0] != rfb.EncZRLE || cfg.Encodings[1] != rfb.EncRaw {
+		t.Fatal("explicit encodings overridden by HEVC preference")
 	}
 }

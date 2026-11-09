@@ -121,7 +121,7 @@ func (s *sessionView) connectionDetails(stats session.ConnectionStats) connectio
 				}
 			}
 		}
-		if stats.Encoding == "H.264" {
+		if stats.Encoding == "H.264" || stats.Encoding == "HEVC" {
 			d.videoActive = true
 			d.setVideoDecoder(stats.Video)
 		}
@@ -220,11 +220,11 @@ func (s *sessionView) connectionInfoFields(stats session.ConnectionStats) []conn
 }
 
 func (s *sessionView) vncVideoStatus(stats session.ConnectionStats) string {
-	if stats.Encoding == "H.264" {
+	if stats.Encoding == "H.264" || stats.Encoding == "HEVC" {
 		if stats.Video.HardwareKnown && stats.Video.Hardware {
-			return "H.264 hardware decoding active"
+			return stats.Encoding + " hardware decoding active"
 		}
-		return "H.264 received; verifying hardware decoding"
+		return stats.Encoding + " received; verifying hardware decoding"
 	}
 	if stats.H264Requested {
 		if stats.Video.Error != "" {

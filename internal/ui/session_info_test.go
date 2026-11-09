@@ -324,3 +324,27 @@ func TestVNCVideoUsesObservedHardwareAndTCP(t *testing.T) {
 		t.Fatalf("stale hardware status: %+v", d)
 	}
 }
+
+func TestVNCHEVCDetailsUseObservedDecoder(t *testing.T) {
+	s := &sessionView{conn: connection.Profile{Proto: connection.ProtocolVNC}, screen: newScreen()}
+	for _, tc := range []struct {
+		known, hardware, zeroCopy bool
+		want                      string
+	}{
+		{true, true, false, "Yes"}, {true, true, true, "Yes · zero-copy"}, {true, false, false, "No"}, {false, false, false, "Unknown"},
+	} {
+		stats := session.ConnectionStats{Encoding: "HEVC", Transport: "TCP", H264Requested: true, Video: video.DecoderStatus{Codec: "HEVC", Backend: "MediaCodec", Name: "c2.exynos.hevc.decoder", HardwareKnown: tc.known, Hardware: tc.hardware, ZeroCopy: tc.zeroCopy}}
+		d := s.connectionDetails(stats)
+		if !d.videoActive || d.encoding != "HEVC" || d.videoDecoder != "c2.exynos.hevc.decoder" || d.hardwareDecode != tc.want || d.transport != "TCP" {
+			t.Fatalf("incorrect HEVC details: %+v", d)
+		}
+		if tc.hardware && s.vncVideoStatus(stats) != "HEVC hardware decoding active" {
+			t.Fatal(s.vncVideoStatus(stats))
+		}
+		stats.Encoding = "Tight"
+		d = s.connectionDetails(stats)
+		if d.videoActive || d.hardwareDecode != "No" || d.videoDecoder != "Mirage" {
+			t.Fatalf("retained stale HEVC decoder after fallback: %+v", d)
+		}
+	}
+}

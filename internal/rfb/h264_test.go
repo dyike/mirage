@@ -127,3 +127,53 @@ func TestH264UnavailablePreservesFallbackOrder(t *testing.T) {
 		t.Fatal("missing probe failure")
 	}
 }
+
+func BenchmarkOrderedVideoCPUOutput4K(b *testing.B) {
+	pixels := make([]byte, 3840*2160*4)
+	d := &orderedH264{ready: make(chan h264Result, 1)}
+	f := video.Frame{W: 3840, H: 2160, Stride: 3840 * 4, Pix: pixels}
+	b.ReportAllocs()
+	b.SetBytes(int64(len(pixels)))
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		d.waiting = true
+		d.output(f)
+		<-d.ready
+	}
+}
+
+func TestOrderedVideoCPUOutputOwnsAndReusesPixels(t *testing.T) {
+	d := &orderedH264{ready: make(chan h264Result, 1)}
+	send := func(w, h int, pixels []byte) video.Frame {
+		t.Helper()
+		d.waiting = true
+		d.output(video.Frame{W: w, H: h, Stride: w * 4, Pix: pixels})
+		r := <-d.ready
+		if r.err != nil {
+			t.Fatal(r.err)
+		}
+		return r.frame
+	}
+	source := bytes.Repeat([]byte{10, 20, 30, 255}, 6)
+	first := send(3, 2, source)
+	saved := append([]byte(nil), first.Pix...)
+	source[0] = 99
+	if first.Pix[0] != 10 {
+		t.Fatal("output aliases platform buffer")
+	}
+	second := send(3, 2, source)
+	if &first.Pix[0] != &second.Pix[0] || second.Pix[0] != 99 {
+		t.Fatal("same-size output did not reuse storage")
+	}
+	if saved[0] != 10 {
+		t.Fatal("consumer snapshot changed")
+	}
+	resized := send(4, 3, bytes.Repeat([]byte{1, 2, 3, 255}, 12))
+	if len(resized.Pix) != 48 || resized.Pix[0] != 1 {
+		t.Fatal("invalid resized picture")
+	}
+	shrunk := send(1, 1, []byte{4, 5, 6, 255})
+	if len(shrunk.Pix) != 4 || shrunk.Pix[0] != 4 {
+		t.Fatal("invalid smaller picture")
+	}
+}

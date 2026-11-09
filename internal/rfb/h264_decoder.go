@@ -34,6 +34,10 @@ type orderedH264 struct {
 	waiting, failed bool
 	ready           chan h264Result
 	used            uint64
+	// CPU output belongs to this sequential decoder until the next decode.
+	// Copy out of the platform's borrowed buffer without allocating a 4K
+	// image on every frame. Native surface frames retain their own ownership.
+	pixels []byte
 }
 
 func newOrderedH264(factory h264Factory) (*orderedH264, error) {
@@ -64,7 +68,13 @@ func (d *orderedH264) output(f video.Frame) {
 	} else {
 		result.frame.Buffer = 0
 		result.frame.Surface = 0
-		result.frame.Pix = append([]byte(nil), f.Pix[:f.Stride*f.H]...)
+		size := f.Stride * f.H
+		if cap(d.pixels) < size {
+			d.pixels = make([]byte, size)
+		}
+		d.pixels = d.pixels[:size]
+		copy(d.pixels, f.Pix[:size])
+		result.frame.Pix = d.pixels
 	}
 	if result.err != nil {
 		result.frame = video.Frame{}

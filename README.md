@@ -252,3 +252,89 @@ python3 scripts/install-ios-device.py --device '你的设备UDID' --skip-build
 ## 数据兼容
 
 连接记录仍保存在 `os.UserConfigDir()/Mirage`，JSON 字段和连接 ID 格式不变；密码不写入连接 JSON。macOS 钥匙串服务标识保持为 `com.dyike.mirage`，此次整理不迁移用户数据。命令行参数、`-probe`、`-exec` 和 `MIRAGE_*` 诊断开关保持不变。
+
+### HEVC 扩展
+
+Go 服务端支持私有编码 `0x4d485643`（MHVC），只有客户端主动声明才会使用，普通 VNC 客户端仍协商已有编码。当前实现为 VA-API HEVC Main 8-bit，禁用 B 帧；不是标准 RFB HEVC 扩展。
+
+客户端运行 `MIRAGE_VNC_HEVC=1 go run -tags purego ./cmd/mirage`，选择 VNC 和自动画质，连接服务端地址的 `5902` 端口。HEVC 目前是实验开关，默认不启用。
+
+### Go 服务端开发入口
+
+服务端直接在本仓库实现，共用根目录 `go.mod`，不创建独立模块或 vendor。入口为 `cmd/mirage-server`，代码位于 `internal/server/`。Linux 支持按输出名称直接使用 Wayland ext-image-copy-capture 采集，也可通过桌面 Portal 获取 PipeWire 流；使用 purego 调用 GStreamer/VA-API 编码 HEVC/H.264，不启动 WayVNC/NeatVNC 子进程。
+
+捕获验证（弹出系统屏幕选择框，编码数据仅计数，不保存或发送）：
+
+```sh
+go run ./cmd/mirage-server -codec hevc -probe-frames 60
+```
+
+添加 `-test-source` 使用合成画面。原生库运行时需要 PipeWire、GStreamer VA、编码解析器与 appsink 插件。
+
+加密 VNC 服务端（现有 Mirage 客户端选择 VNC 即可，不需要新协议）：
+
+```sh
+go run --tags purego ./cmd/mirage-server -listen 127.0.0.1:5910 \
+  -cert server.crt -key server.key -password-file password.txt \
+  -input-output MIRAGE -keyboard-layout us
+```
+
+`password.txt` 保存 1–8 字节 VNC 密码（末尾换行会去除）；VNC challenge/response 在 VeNCrypt X509Vnc 的 TLS 内传输。若指定 `-username`，则改用 TLS 内的 X509Plain 账户认证，支持最多 256 字节密码；客户端填写相同用户名即可。客户端沿用已有证书验证/确认流程。服务端使用 RFB 3.8，参考 [RFC 6143](https://www.rfc-editor.org/rfc/rfc6143.html)，不使用之前实验的 `MIRAGE/2` 协议。
+
+编码由现有客户端协商：H.264、已启用的 Mirage HEVC 扩展、ZRLE、Tight、Raw 均可使用。清晰模式优先 ZRLE；Tight/ZRLE 使用连接内持续的 zlib 流。Raw 支持 8/16/32 位 true-color 像素格式和大小端。视频切换、尺寸变化或码率调整会重启编码器，从独立画面开始。持续网络写入阻塞会降低视频码率，稳定后缓慢恢复，最大码率由 `-bitrate` 限制。
+
+功能与连接方式：
+
+| 功能 | Go 服务端实现 |
+| --- | --- |
+| 认证 | RFB 3.8、VeNCrypt TLS、VNC 密码或账户密码；验证后才创建桌面控制设备 |
+| 键鼠 | XKB 布局、组合键、物理键码、按键去重、LED、五键鼠标、四向滚轮、断线释放 |
+| 输入扩展 | QEMU Extended Key Event、QEMU LED State、Extended Mouse Buttons；只在协商后启用 |
+| 剪贴板 | Wayland data-control 双向文本；经典 Latin-1 和扩展 UTF-8 文本协议；长度与解压上限 |
+| 音频 | PipeWire 输出音频，QEMU Audio 协商、启停、格式切换；默认 48 kHz 双声道 S16LE；不采集麦克风 |
+| 光标 | 原生 Wayland cursor capture、本地 Cursor 形状与热点、随编码尺寸缩放；不支持时选择嵌入画面 |
+| 多屏 | Portal 多流、VA-API 合成、ExtendedDesktopSize 布局、按 screen ID 路由输入、同一指针跨屏拖动 |
+| 尺寸调整 | 可选连接内缩放/重排；可选原子 wlr-output-management 模式配置，拒绝时返回失败状态 |
+| 传输 | 连续更新、Fence 回复、统一消息写锁、有限缓冲、慢连接超时、共享/独占连接语义 |
+
+所有服务端代码位于本项目，依赖继续通过根 `go.mod` 管理。输入、剪贴板和光标由 Go 直接处理 Wayland 消息和 FD；系统 libxkbcommon、PipeWire、GStreamer/VA-API 通过现有 purego 依赖调用，不启动 C 服务端子进程。
+
+`-output MIRAGE` 按 Wayland 输出名称直接采集整屏，无需 Portal、选择框或恢复令牌，同时将键鼠绑定到同一输出；不存在的输出直接报错。此路径要求 compositor 支持 `ext-image-copy-capture-v1`、`ext-output-image-capture-source-v1`，当前只接受单屏。H.264/HEVC 使用 GBM 分配的 DMA-BUF，经 `zwp_linux_dmabuf_v1` 交给 compositor 写入，再由 GStreamer/VA-API 导入；不经 CPU 映射或像素复制。六帧有界池在编码器释放最后一个内存引用后复用缓冲区，缩放和颜色转换在 GPU 上完成。编码路径禁止 CPU 映射，不支持 DMA 导入时明确报错，不自动降级。当前支持同一 DRM 设备的线性 XRGB/ARGB、未旋转输出；其他修饰符或旋转输出会报错。Raw/Tight/ZRLE 像素编码仍使用 `wl_shm` 的 CPU 路径。
+
+不传 `-output` 时仍使用 Portal。`-input-output` 必须与 Portal 中所选屏幕对应，省略时不开放键鼠。多屏使用 `-multiple`，并按 Portal 流的顺序填写逗号分隔的输出名称，例如 `-input-output DP-1,HDMI-A-1`；Portal 后端必须支持多选。多屏坐标使用 XDG logical geometry，处理不同桌面缩放；键鼠共用一个虚拟设备，跨屏不重新按下鼠标键。
+
+`-input-seat` 选择 seat；`-keyboard-rules/model/layout/variant/options` 配置 XKB；`-input-transform` 指定捕获图像的 Wayland 变换（0..7）。`-no-clipboard` 和 `-no-audio` 可分别关闭剪贴板和桌面音频。`-max-clients` 默认 4，每个连接独立维护认证、编码、输入和音频状态。
+
+`-cursor-mode auto` 在提供输出名称且 compositor 支持 cursor capture 时选择本地光标，否则嵌入画面；也可显式选择 `local` 或 `embedded`。本地模式面向支持标准 Cursor 编码的客户端，现有 Mirage 已支持。
+
+`-allow-resize` 允许客户端通过标准 SetDesktopSize 请求调整编码尺寸、选择已授权的屏幕或重排布局，不改物理显示模式。额外开启 `-resize-output-mode` 才会向 compositor 提交物理输出模式和位置修改；其他输出保持原状。物理配置是否成功由 compositor 决定，代码已验证成功/拒绝的协议路径，未在本机修改真实显示模式。
+
+客户端保持兼容，但服务端不能增加旧客户端尚未发出的协议请求：当前 Mirage VNC 剪贴板发送的是经典 Latin-1，切屏/服务端缩放按钮仅针对 Mac 协议；Go 服务端的 UTF-8 扩展剪贴板、标准 VNC 布局修改和物理键码扩展供已实现对应协商的客户端使用。普通画面、已有键鼠、音频和光标无需改客户端。
+
+验证覆盖现有客户端的认证、三种像素编码、持续解压、键鼠、双向文本、音频与光标；另有扩展 UTF-8、QEMU 输入、连接内缩放、并发客户端和异常清理测试。真实机器验证了 VA-API H.264/HEVC 硬解零 CPU 回读、双流合成、PipeWire 输出音频和 Hyprland 光标。多屏真实显示器热插拔、各 compositor 的 Portal 行为和长时间多客户端压力仍需部署环境验证，不能据此宣称与 WayVNC 所有平台行为完全等价。
+
+运行测试：
+
+```sh
+go test -race -tags purego ./cmd/mirage-server ./internal/server/... ./internal/rfb ./internal/session
+go vet -tags purego ./cmd/mirage-server ./internal/server/...
+# 合成画面和 GPU 编解码（不捕获桌面内容）
+MIRAGE_TEST_RFB_GPU=1 go test -tags purego ./internal/server/... -run 'TestRFBHardwareInterop|TestCompositeCapture' -v
+# 真实 DMA-BUF 采集、禁止 CPU 映射、缓冲区释放与客户端硬解联调
+MIRAGE_TEST_NATIVE_OUTPUT=MIRAGE go test -race -tags purego ./internal/server/input ./internal/server/capture -run 'TestNativeDMA|TestNativeOutputCapture|TestDMAOwnership' -v
+MIRAGE_TEST_RFB_GPU=1 MIRAGE_TEST_NATIVE_OUTPUT=MIRAGE go test -tags purego ./internal/server -run TestRFBHardwareInterop -v
+# 真实输出音频、光标、剪贴板连接；不发送键鼠或改写桌面剪贴板
+MIRAGE_TEST_NATIVE_OUTPUT=MIRAGE go test -tags purego ./internal/server -run TestNativeServicesWithExistingClient -v
+```
+
+构建并安装 Go 服务端（默认安装到 `~/.local/bin`，不启动或重启服务）：
+
+```sh
+bash scripts/build-mirage-server.sh
+# 或指定绝对安装前缀
+bash scripts/build-mirage-server.sh /绝对安装前缀
+```
+
+本机 5902 的 Go 服务模板为 `scripts/mirage-server.service`，安装到 `~/.config/systemd/user/` 后使用 `systemctl --user enable --now mirage-server.service` 启动；先停止占用同一端口的旧服务。二进制安装在 `~/.local/bin/mirage-server`，部署前按本机调整输出名称、尺寸和证书路径。5900 的服务独立运行。
+
+`-pam-service system-auth` 使用 `/etc/pam.d/system-auth` 的系统 PAM 账户认证策略，代替 `-password-file`；其他发行版需选择对应的 PAM 策略。证书和私钥分别放在 `~/.config/mirage-server/tls_cert.pem`、`~/.config/mirage-server/tls_key.pem`，私钥权限设为 0600。迁移已有服务时复制原证书和私钥，可保持客户端已保存的证书指纹；客户端仍填写系统账户和密码。模板使用 `-output MIRAGE`，首次启动和重启均直接选择指定整屏，不弹框。使用 Portal 模式时，首次选择整屏；`-restore-token-file` 以 0600 权限保存共享恢复令牌，后端支持时重启无需重新选择。令牌属于本机私密状态，不应提交到仓库；后端拒绝恢复时仍需重新选择屏幕。

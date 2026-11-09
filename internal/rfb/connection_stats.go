@@ -14,6 +14,8 @@ func (c *Client) Encoding() string {
 	switch c.encoding.Load() {
 	case int64(EncRaw) + 1:
 		return "Raw"
+	case int64(EncMirageHEVC) + 1:
+		return "HEVC"
 	case int64(EncH264) + 1:
 		return "H.264"
 	case int64(EncTight) + 1:

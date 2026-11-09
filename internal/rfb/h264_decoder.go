@@ -219,7 +219,7 @@ func (c *Client) prepareH264() {
 func withoutH264(encodings []int32) []int32 {
 	out := make([]int32, 0, len(encodings))
 	for _, enc := range encodings {
-		if enc != EncH264 {
+		if enc != EncH264 && enc != EncMirageHEVC {
 			out = append(out, enc)
 		}
 	}

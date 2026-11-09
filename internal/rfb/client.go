@@ -170,6 +170,7 @@ var DefaultEncodings = []int32{
 // Client is one RFB connection. Input methods are safe for concurrent use.
 type Client struct {
 	audio            audioState
+	hevcActive       bool
 	h264Factory      h264Factory
 	h264Contexts     map[image.Rectangle]*orderedH264
 	h264Clock        uint64
@@ -820,7 +821,11 @@ func (c *Client) framebufferUpdate() error {
 		if !r.In(c.fb.Bounds()) {
 			return protoErr("rectangle %v outside %dx%d framebuffer", r, c.fb.W, c.fb.H)
 		}
-		if enc == EncH264 {
+		if enc == EncH264 || enc == EncMirageHEVC {
+			if c.hevcActive != (enc == EncMirageHEVC) {
+				c.closeH264Contexts()
+				c.hevcActive = enc == EncMirageHEVC
+			}
 			changed, err := c.decodeH264(r)
 			if err != nil {
 				return err

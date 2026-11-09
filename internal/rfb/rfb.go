@@ -10,13 +10,14 @@ import "fmt"
 
 // Encoding numbers from RFC 6143 §7.7 and the community registry.
 const (
-	EncRaw      int32 = 0
-	EncCopyRect int32 = 1
-	EncRRE      int32 = 2
-	EncHextile  int32 = 5
-	EncTight    int32 = 7
-	EncZRLE     int32 = 16
-	EncH264     int32 = 50
+	EncRaw        int32 = 0
+	EncCopyRect   int32 = 1
+	EncRRE        int32 = 2
+	EncHextile    int32 = 5
+	EncTight      int32 = 7
+	EncZRLE       int32 = 16
+	EncH264       int32 = 50
+	EncMirageHEVC int32 = 0x4d485643 // Private opt-in server extension.
 
 	// EncAppleRGB555 is macOS Screen Sharing's 15-bit encoding (0x3ea),
 	// one of its "adaptive quality" tiers; see apple555.go.

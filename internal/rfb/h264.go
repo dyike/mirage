@@ -41,6 +41,9 @@ func (c *Client) h264Context(r image.Rectangle) (*orderedH264, error) {
 	factory := c.h264Factory
 	if factory == nil {
 		factory = platformH264
+		if c.hevcActive {
+			factory = platformHEVC
+		}
 	}
 	d, err := newOrderedH264(factory)
 	if err != nil {
@@ -141,7 +144,11 @@ func (c *Client) decodeH264(r image.Rectangle) (bool, error) {
 	if r.Empty() {
 		return false, protoErr("H.264 picture has empty rectangle")
 	}
-	units, err := h264AccessUnits(payload)
+	split := h264AccessUnits
+	if c.hevcActive {
+		split = hevcAccessUnits
+	}
+	units, err := split(payload)
 	if err != nil {
 		return false, c.h264Fallback(fmt.Errorf("rectangle %v: %w", r, err))
 	}

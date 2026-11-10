@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"github.com/dyike/mirage/internal/vncfeedback"
 	"image"
 	"net"
 	"sync"
@@ -91,7 +92,7 @@ func (p *rfbPeer) announce(offers map[uint32]bool) error {
 		}
 	}
 
-	for _, code := range []int32{-258, -259, -261, -316, -308, -239} {
+	for _, code := range []int32{-258, -259, -261, -316, -308, -239, vncfeedback.Encoding} {
 		v := uint32(code)
 		if !offers[v] || p.advertised[v] {
 			continue

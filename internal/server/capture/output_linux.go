@@ -30,7 +30,8 @@ func runOutput(ctx context.Context, o Options, consume func(Frame) error) error 
 		return err
 	}
 	return runPipelineFeed(ctx, description, func(data []byte) error { return consume(Frame{Data: data, Width: o.Width, Height: o.Height}) }, func(ctx context.Context, source uintptr) error {
-		ticker := time.NewTicker(time.Second / time.Duration(o.FPS))
+		currentFPS := o.FPS
+		ticker := time.NewTicker(time.Second / time.Duration(currentFPS))
 		defer ticker.Stop()
 		for {
 			if ctx.Err() != nil {
@@ -46,6 +47,12 @@ func runOutput(ctx context.Context, o Options, consume func(Frame) error) error 
 			}
 			if flow := api.pushBuffer(source, buffer); flow != 0 {
 				return fmt.Errorf("native capture appsrc flow %d", flow)
+			}
+			if o.FPSNow != nil {
+				if fps := max(1, min(o.FPS, o.FPSNow())); fps != currentFPS {
+					currentFPS = fps
+					ticker.Reset(time.Second / time.Duration(fps))
+				}
 			}
 			select {
 			case <-ctx.Done():

@@ -17,6 +17,7 @@ type Layer struct {
 	FD, X, Y, Width, Height int
 }
 type Options struct {
+	FPSNow                      func() int
 	BindBitrate                 func(func(int))
 	DMA                         bool
 	DMAFormat                   string

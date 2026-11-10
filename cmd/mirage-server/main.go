@@ -14,6 +14,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -217,6 +218,13 @@ func main() {
 			}
 			if request.FPS > 0 {
 				selected.FPS = request.FPS
+			}
+			if selected.Output != "" && request.BindFPS != nil {
+				var fps atomic.Int32
+				fps.Store(int32(selected.FPS))
+				selected.FPSNow = func() int { return int(fps.Load()) }
+				request.BindFPS(func(value int) { fps.Store(int32(max(1, min(value, selected.FPS)))) })
+				defer request.BindFPS(nil)
 			}
 			selected.Width, selected.Height = request.Desktop.Size.X, request.Desktop.Size.Y
 			selected.Layers = nil

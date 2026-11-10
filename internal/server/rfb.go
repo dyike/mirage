@@ -10,6 +10,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"github.com/dyike/mirage/internal/vncfeedback"
 	"io"
 	"log"
 	"math/bits"
@@ -296,6 +297,9 @@ func (p rfbFormat) pack(rgba []byte, w, h int) ([]byte, error) {
 }
 
 type rfbState struct {
+	feedback         vncfeedback.Report
+	feedbackAt       time.Time
+	feedbackSequence uint64
 	sync.Mutex
 	encoding      uint32
 	format        rfbFormat
@@ -389,9 +393,12 @@ func (s *RFBServer) handleRFB(ctx context.Context, raw net.Conn, active *rfbClie
 		}
 		first := true
 		var setBitrate func(int)
+		var setFPS func(int)
+		var feedbackSeen uint64
+		delivery := newClientController(rate.fps)
 		source := func(ctx context.Context, send func([]byte) error) error {
 			if s.DesktopSource != nil {
-				return s.DesktopSource(ctx, CaptureRequest{Codec: codec, Desktop: desktop, Bitrate: rate.current, FPS: rate.fps, BindBitrate: func(update func(int)) { setBitrate = update }}, send)
+				return s.DesktopSource(ctx, CaptureRequest{Codec: codec, Desktop: desktop, Bitrate: rate.current, FPS: rate.fps, BindBitrate: func(update func(int)) { setBitrate = update }, BindFPS: func(update func(int)) { setFPS = update }}, send)
 			}
 			return s.Source(ctx, codec, send)
 		}
@@ -408,6 +415,7 @@ func (s *RFBServer) handleRFB(ctx context.Context, raw net.Conn, active *rfbClie
 			}
 			state.Lock()
 			current, pf, currentRevision := state.encoding, state.format, state.revision
+			feedback, feedbackAt, feedbackSequence := state.feedback, state.feedbackAt, state.feedbackSequence
 			pending := state.layoutPending
 			if current == enc && currentRevision == revision {
 				state.layoutPending = false
@@ -416,6 +424,13 @@ func (s *RFBServer) handleRFB(ctx context.Context, raw net.Conn, active *rfbClie
 				}
 			}
 			state.Unlock()
+			if feedbackSequence != feedbackSeen && time.Since(feedbackAt) < 3*time.Second {
+				feedbackSeen = feedbackSequence
+				if setFPS != nil && delivery.observe(time.Now(), feedback) {
+					setFPS(delivery.current)
+					log.Printf("RFB client adaptive fps=%d decode=%dus drawn=%d/%d pending=%d", delivery.current, feedback.DecodeUS, feedback.Presented, feedback.Frames, feedback.Pending)
+				}
+			}
 			if current != enc || currentRevision != revision {
 				select {
 				case requests <- struct{}{}:
@@ -617,6 +632,26 @@ func (s *RFBServer) readRFB(c net.Conn, state *rfbState, requests chan struct{},
 			if err := peer.resize(); err != nil {
 				return err
 			}
+		case vncfeedback.Message:
+			if !peer.advertised[uint32(vncfeedback.Encoding)] {
+				return errors.New("unnegotiated video feedback")
+			}
+			b, e := readBytes(c, vncfeedback.Size-1)
+			if e != nil {
+				return e
+			}
+			report, e := vncfeedback.Parse(append([]byte{vncfeedback.Message}, b...))
+			if e != nil {
+				return e
+			}
+			state.Lock()
+			// Bound accepted reports even if a peer ignores the negotiated cadence.
+			if time.Since(state.feedbackAt) >= 500*time.Millisecond {
+				state.feedback = report
+				state.feedbackAt = time.Now()
+				state.feedbackSequence++
+			}
+			state.Unlock()
 		case 255:
 			if err := peer.qemu(); err != nil {
 				return err

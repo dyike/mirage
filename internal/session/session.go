@@ -202,7 +202,7 @@ type presentationRemote interface {
 }
 
 // PresentationSeq opts a protocol into logical-frame presentation tracking.
-// RFB's independent update pipeline does not use these acknowledgements.
+// RFB uses the same draw acknowledgements for negotiated adaptive feedback.
 func (c *Client) PresentationSeq() (uint64, bool) {
 	if p, ok := c.client.(presentationRemote); ok {
 		return p.SubmittedFrames(), true

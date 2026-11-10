@@ -273,7 +273,10 @@ func (c *Client) decodeH264(r image.Rectangle) (bool, error) {
 	}
 	var last video.Frame
 	for _, unit := range units {
+		decodeStart := time.Now()
 		f, err := d.decode(ctx, unit)
+		c.feedback.decode += time.Since(decodeStart)
+		c.feedback.decoded++
 		releaseH264Frame(last)
 		last = video.Frame{}
 		if err != nil {

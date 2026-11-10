@@ -186,3 +186,58 @@ func TestFullVideoRefreshRestartsStream(t *testing.T) {
 		}
 	}
 }
+
+func TestNegotiatedClientFeedbackReducesFrameRate(t *testing.T) {
+	cfg, _ := testTLS(t)
+	sum := sha256.Sum256(cfg.Certificates[0].Certificate[0])
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := make(chan int, 8)
+	s := RFBServer{TLS: cfg, Password: "test", Width: 64, Height: 64, VideoFPS: 30,
+		DesktopSource: func(ctx context.Context, r CaptureRequest, send func([]byte) error) error {
+			r.BindFPS(func(fps int) { changed <- fps })
+			defer r.BindFPS(nil)
+			tick := time.NewTicker(time.Second / 30)
+			defer tick.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-tick.C:
+					if err := send(make([]byte, 64*64*4)); err != nil {
+						return err
+					}
+				}
+			}
+		}}
+	done := make(chan error, 1)
+	go func() { done <- s.Serve(ctx, l) }()
+	defer func() { cancel(); l.Close(); <-done }()
+	var c *rfb.Client
+	frames := 0
+	c, err = rfb.Dial(ctx, l.Addr().String(), rfb.Config{Password: "test", ServerFingerprint: hex.EncodeToString(sum[:]), Encodings: []int32{rfb.EncRaw}, OnUpdate: func(_ *frame.Framebuffer, _ []image.Rectangle) {
+		frames++
+		// Simulate a renderer that only draws every third submitted picture.
+		if frames%3 == 0 {
+			c.FramesPresented(c.SubmittedFrames())
+		}
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientDone := make(chan error, 1)
+	go func() { clientDone <- c.Run() }()
+	defer func() { c.Close(); <-clientDone }()
+	select {
+	case fps := <-changed:
+		if fps != 22 {
+			t.Fatalf("unexpected first adaptive rate %d", fps)
+		}
+	case <-ctx.Done():
+		t.Fatal("negotiated feedback never adjusted FPS")
+	}
+}

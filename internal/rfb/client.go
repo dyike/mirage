@@ -22,6 +22,7 @@ import (
 	"github.com/dyike/mirage/internal/frame"
 	"github.com/dyike/mirage/internal/inputtrace"
 	"github.com/dyike/mirage/internal/video"
+	"github.com/dyike/mirage/internal/vncfeedback"
 )
 
 var be = binary.BigEndian
@@ -170,6 +171,7 @@ var DefaultEncodings = []int32{
 // Client is one RFB connection. Input methods are safe for concurrent use.
 type Client struct {
 	audio            audioState
+	feedback         videoFeedback
 	hevcActive       bool
 	hevcDisabled     bool
 	videoRecovery    map[image.Rectangle]*videoRecovery
@@ -306,6 +308,7 @@ func NewClient(ctx context.Context, conn net.Conn, cfg Config) (*Client, error) 
 	if cfg.OnAudio != nil {
 		cfg.Encodings = append(append([]int32(nil), cfg.Encodings...), EncPseudoQEMUAudio)
 	}
+	cfg.Encodings = append(append([]int32(nil), cfg.Encodings...), vncfeedback.Encoding)
 	decodeContext, stopDecode := context.WithCancel(context.Background())
 	c := &Client{conn: conn, cfg: cfg, authContext: ctx, decodeContext: decodeContext, stopDecode: stopDecode}
 	c.r = bufio.NewReaderSize(&countingReader{r: conn, n: &c.received, rec: cfg.Record}, 256<<10)
@@ -789,6 +792,9 @@ func (c *Client) framebufferUpdate() error {
 			}
 		}
 		switch enc {
+		case vncfeedback.Encoding:
+			c.feedback.enabled = true
+			continue
 		case EncPseudoQEMUAudio:
 			if err := c.enableAudio(); err != nil {
 				return err
@@ -918,9 +924,10 @@ func (c *Client) framebufferUpdate() error {
 	}
 	if len(c.dirty) > 0 {
 		c.pictureFrames.Add(1)
+		c.feedback.submitted.Add(1)
 		c.pictureWatch.frame(time.Now())
 	}
-	return nil
+	return c.reportVideoFeedback(time.Now())
 }
 
 // endOfContinuousUpdates handles message 150. The first one announces that

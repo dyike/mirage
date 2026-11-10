@@ -17,8 +17,10 @@ type Layer struct {
 	FD, X, Y, Width, Height int
 }
 type Options struct {
+	RepeatIdle                  bool // ARD receivers require periodic video even without Wayland damage.
 	FPSNow                      func() int
 	BindBitrate                 func(func(int))
+	BindKeyframe                func(func() bool)
 	DMA                         bool
 	DMAFormat                   string
 	Output                      string
@@ -73,6 +75,8 @@ var api struct {
 	allocBuffer func(uintptr, uintptr, uintptr) uintptr
 	fillBuffer  func(uintptr, uintptr, *byte, uintptr) uintptr
 	pushBuffer  func(uintptr, uintptr) int32
+	sendEvent   func(uintptr, uintptr) bool
+	keyUnit     func(uint64, bool, uint32) uintptr
 }
 
 func cstring(p *byte) string {
@@ -94,7 +98,8 @@ func load() {
 		name    string
 		symbols map[string]any
 	}{
-		{"libgstreamer-1.0.so.0", map[string]any{"gst_buffer_new_allocate": &api.allocBuffer, "gst_buffer_fill": &api.fillBuffer, "gst_init_check": &api.init, "gst_parse_launch": &api.parse, "gst_util_set_object_arg": &api.setArg, "gst_bin_get_by_name": &api.get, "gst_element_set_state": &api.state, "gst_object_unref": &api.unref, "gst_mini_object_unref": &api.miniUnref, "gst_sample_get_buffer": &api.buffer, "gst_sample_get_caps": &api.caps, "gst_caps_get_structure": &api.structure, "gst_structure_get_int": &api.getInt, "gst_buffer_map": &api.mapBuf, "gst_buffer_unmap": &api.unmap, "gst_element_get_bus": &api.bus, "gst_bus_timed_pop_filtered": &api.pop, "gst_message_parse_error": &api.parseError}},
+		{"libgstreamer-1.0.so.0", map[string]any{"gst_element_send_event": &api.sendEvent, "gst_buffer_new_allocate": &api.allocBuffer, "gst_buffer_fill": &api.fillBuffer, "gst_init_check": &api.init, "gst_parse_launch": &api.parse, "gst_util_set_object_arg": &api.setArg, "gst_bin_get_by_name": &api.get, "gst_element_set_state": &api.state, "gst_object_unref": &api.unref, "gst_mini_object_unref": &api.miniUnref, "gst_sample_get_buffer": &api.buffer, "gst_sample_get_caps": &api.caps, "gst_caps_get_structure": &api.structure, "gst_structure_get_int": &api.getInt, "gst_buffer_map": &api.mapBuf, "gst_buffer_unmap": &api.unmap, "gst_element_get_bus": &api.bus, "gst_bus_timed_pop_filtered": &api.pop, "gst_message_parse_error": &api.parseError}},
+		{"libgstvideo-1.0.so.0", map[string]any{"gst_video_event_new_upstream_force_key_unit": &api.keyUnit}},
 		{"libgstapp-1.0.so.0", map[string]any{"gst_app_src_push_buffer": &api.pushBuffer, "gst_app_sink_try_pull_sample": &api.pull}},
 		{"libglib-2.0.so.0", map[string]any{"g_error_free": &api.freeError, "g_free": &api.free}},
 	} {
@@ -206,12 +211,18 @@ func Run(ctx context.Context, o Options, consume func(Frame) error) error {
 	if err != nil {
 		return err
 	}
-	return runPipelineFeed(ctx, description, func(data []byte) error { return consume(Frame{Data: data, Width: o.Width, Height: o.Height}) }, nil, o.BindBitrate)
+	return runPipelineFeed(ctx, description, func(data []byte) error { return consume(Frame{Data: data, Width: o.Width, Height: o.Height}) }, nil, encoderControls{o.BindBitrate, o.BindKeyframe})
 }
 func runPipeline(ctx context.Context, description string, consume func([]byte) error) error {
 	return runPipelineFeed(ctx, description, consume, nil)
 }
-func runPipelineFeed(ctx context.Context, description string, consume func([]byte) error, feed func(context.Context, uintptr) error, bind ...func(func(int))) error {
+
+type encoderControls struct {
+	bitrate  func(func(int))
+	keyframe func(func() bool)
+}
+
+func runPipelineFeed(ctx context.Context, description string, consume func([]byte) error, feed func(context.Context, uintptr) error, bind ...encoderControls) error {
 	api.once.Do(load)
 	if api.err != nil {
 		return api.err
@@ -233,18 +244,27 @@ func runPipelineFeed(ctx context.Context, description string, consume func([]byt
 		return errors.New("missing encoded sink")
 	}
 	defer api.unref(sink)
-	if len(bind) > 0 && bind[0] != nil {
+	if len(bind) > 0 && (bind[0].bitrate != nil || bind[0].keyframe != nil) {
 		encoder := api.get(p, "video_encoder")
 		if encoder != 0 {
 			defer api.unref(encoder)
-			bind[0](func(rate int) {
-				if rate <= 0 {
-					return
-				}
-				api.setArg(encoder, "bitrate", strconv.Itoa(rate))
-				api.setArg(encoder, "cpb-size", strconv.Itoa(max(128, rate/4)))
-			})
-			defer bind[0](nil)
+			if bind[0].bitrate != nil {
+				bind[0].bitrate(func(rate int) {
+					if rate <= 0 {
+						return
+					}
+					api.setArg(encoder, "bitrate", strconv.Itoa(rate))
+					api.setArg(encoder, "cpb-size", strconv.Itoa(max(128, rate/4)))
+				})
+				defer bind[0].bitrate(nil)
+			}
+			if bind[0].keyframe != nil {
+				bind[0].keyframe(func() bool {
+					event := api.keyUnit(^uint64(0), true, 0)
+					return event != 0 && api.sendEvent(encoder, event)
+				})
+				defer bind[0].keyframe(nil)
+			}
 		}
 	}
 	bus := api.bus(p)

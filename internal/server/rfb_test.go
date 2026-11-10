@@ -17,10 +17,11 @@ import (
 )
 
 func TestExistingRFBClient(t *testing.T) {
+	t.Run("ARDServerWithStandardClient", func(t *testing.T) { testExistingRFBClient(t, "mirage", "long-account-password", true) })
 	t.Run("VNCPassword", func(t *testing.T) { testExistingRFBClient(t, "", "vnc-test") })
 	t.Run("AccountPassword", func(t *testing.T) { testExistingRFBClient(t, "mirage", "long-account-password") })
 }
-func testExistingRFBClient(t *testing.T, username, password string) {
+func testExistingRFBClient(t *testing.T, username, password string, ard ...bool) {
 	tlsConfig, _ := testTLS(t)
 	sum := sha256.Sum256(tlsConfig.Certificates[0].Certificate[0])
 	pin := hex.EncodeToString(sum[:])
@@ -32,7 +33,7 @@ func testExistingRFBClient(t *testing.T, username, password string) {
 	}
 	controls := &testInput{events: make(chan input.Event, 16), closed: make(chan struct{})}
 	var opened atomic.Int32
-	s := RFBServer{TLS: tlsConfig, Password: password, Username: username, Width: 64, Height: 64, OpenInput: func() (InputSession, error) { opened.Add(1); return controls, nil }, Source: func(ctx context.Context, codec string, send func([]byte) error) error {
+	s := RFBServer{ARD: len(ard) > 0 && ard[0], TLS: tlsConfig, Password: password, Username: username, Width: 64, Height: 64, OpenInput: func() (InputSession, error) { opened.Add(1); return controls, nil }, Source: func(ctx context.Context, codec string, send func([]byte) error) error {
 		if codec != "raw" {
 			return fmt.Errorf("unexpected codec %s", codec)
 		}

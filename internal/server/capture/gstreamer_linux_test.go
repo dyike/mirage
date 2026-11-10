@@ -3,6 +3,7 @@ package capture
 import (
 	"context"
 	"errors"
+	"github.com/dyike/mirage/internal/video"
 	"os"
 	"strings"
 	"testing"
@@ -154,6 +155,60 @@ func TestLiveBitrateDoesNotRestartCapture(t *testing.T) {
 				t.Fatalf("capture stalled: %v", maxGap)
 			}
 			t.Logf("%s 4K: %d frames, one pipeline, three live bitrate changes, max frame gap %v", codec, frames, maxGap)
+		})
+	}
+}
+
+func TestHardwareKeyframeWithoutRestart(t *testing.T) {
+	if os.Getenv("MIRAGE_TEST_RFB_GPU") != "1" {
+		t.Skip("opt-in hardware encoder")
+	}
+	for _, codec := range []string{"h264", "hevc"} {
+		t.Run(codec, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			var request func() bool
+			binds, frames := 0, 0
+			requested := 0
+			found := false
+			stop := errors.New("keyframe received")
+			opts := Options{Test: true, Codec: codec, Width: 640, Height: 360, FPS: 30, Bitrate: 2000, BindKeyframe: func(f func() bool) {
+				request = f
+				if f != nil {
+					binds++
+				}
+			}}
+			err := Run(ctx, opts, func(frame Frame) error {
+				frames++
+				if frames == 10 {
+					if request == nil || !request() {
+						t.Fatal("encoder rejected keyframe request")
+					}
+					requested = frames
+					return nil
+				}
+				if requested == 0 {
+					return nil
+				}
+				c := video.H264
+				if codec == "hevc" {
+					c = video.HEVC
+				}
+				for _, nal := range video.AppendAnnexB(nil, frame.Data) {
+					kind := video.NALType(c, nal)
+					if c == video.H264 && kind == 5 || c == video.HEVC && kind >= 16 && kind <= 21 {
+						found = true
+						return stop
+					}
+				}
+				if frames-requested > 5 {
+					t.Fatal("keyframe did not arrive promptly")
+				}
+				return nil
+			})
+			if !errors.Is(err, stop) || !found || binds != 1 || request != nil {
+				t.Fatalf("keyframe lifecycle: err=%v found=%v binds=%d active=%v", err, found, binds, request != nil)
+			}
 		})
 	}
 }

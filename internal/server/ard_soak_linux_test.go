@@ -1,0 +1,132 @@
+package server
+
+import (
+	"context"
+	"net"
+	"net/netip"
+	"os"
+	"sort"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/dyike/keel/gio/gpu/headless"
+	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/internal/server/capture"
+	"github.com/dyike/mirage/internal/video"
+)
+
+// Opt-in local performance probe using the unchanged Mac client and 4K capture.
+// Logs timing/byte counts only, never screen content or authentication material.
+func TestARDLocalSoak(t *testing.T) {
+	if os.Getenv("MIRAGE_TEST_ARD_SOAK") != "1" {
+		t.Skip("opt-in local 4K SRTP soak")
+	}
+	window, err := headless.NewWindow(64, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer window.Release()
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	cfg, _ := testTLS(t)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var starts, encoded, bytesSent, maxFrame atomic.Int64
+	var timingMu sync.Mutex
+	var sends, gaps []time.Duration
+	var last time.Time
+	frames := 0
+	srv := RFBServer{TLS: cfg, ARD: true, Username: "probe", Password: "local-test", Width: 3840, Height: 2160, PreferHEVC: true, VideoBitrate: 8000, VideoFPS: 30, DesktopSource: func(ctx context.Context, r CaptureRequest, send func([]byte) error) error {
+		starts.Add(1)
+		output := os.Getenv("MIRAGE_TEST_NATIVE_OUTPUT")
+		return capture.Run(ctx, capture.Options{Test: output == "", Output: output, Codec: r.Codec, Width: 3840, Height: 2160, FPS: 30, Bitrate: r.Bitrate, BindBitrate: r.BindBitrate, BindKeyframe: r.BindKeyframe, RepeatIdle: r.RepeatIdle}, func(f capture.Frame) error {
+			encoded.Add(1)
+			bytesSent.Add(int64(len(f.Data)))
+			for old := maxFrame.Load(); int64(len(f.Data)) > old; old = maxFrame.Load() {
+				if maxFrame.CompareAndSwap(old, int64(len(f.Data))) {
+					break
+				}
+			}
+			start := time.Now()
+			err := send(f.Data)
+			timingMu.Lock()
+			sends = append(sends, time.Since(start))
+			timingMu.Unlock()
+			return err
+		})
+	}}
+	serverDone := make(chan error, 1)
+	go func() { serverDone <- srv.Serve(ctx, listener) }()
+	defer func() { cancel(); <-serverDone }()
+	c, err := rfb.Dial(ctx, listener.Addr().String(), rfb.Config{Apple: true, MediaStream: true, Username: "probe", Password: "local-test", NoAudio: true, Network: rfb.NetworkLocal, Dialer: ardSoakDialer{}, OnVideoFrame: func(f video.Frame) {
+		now := time.Now()
+		timingMu.Lock()
+		defer timingMu.Unlock()
+		if !last.IsZero() {
+			gaps = append(gaps, now.Sub(last))
+		}
+		last = now
+		frames++
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- c.Run() }()
+	<-ctx.Done()
+	c.Close()
+	<-done
+	timingMu.Lock()
+	defer timingMu.Unlock()
+	percentile := func(v []time.Duration, p int) time.Duration {
+		if len(v) == 0 {
+			return 0
+		}
+		sort.Slice(v, func(i, j int) bool { return v[i] < v[j] })
+		return v[(len(v)-1)*p/100]
+	}
+	t.Logf("source=%q captures=%d encoded=%d decoded=%d bytes=%d maxFrame=%d send(p50/p95/max)=%s/%s/%s frameGap(p50/p95/max)=%s/%s/%s diagnostics=%+v", os.Getenv("MIRAGE_TEST_NATIVE_OUTPUT"), starts.Load(), encoded.Load(), frames, bytesSent.Load(), maxFrame.Load(), percentile(sends, 50), percentile(sends, 95), percentile(sends, 100), percentile(gaps, 50), percentile(gaps, 95), percentile(gaps, 100), c.MediaDiagnostics())
+	if frames < 120 || starts.Load() > 1 || c.MediaDiagnostics().Fallback != "" {
+		t.Fatalf("4K stream stalls: decoded=%d capture restarts=%d", frames, starts.Load())
+	}
+}
+
+type ardSoakDialer struct{ ardLoopbackDialer }
+
+func (d ardSoakDialer) DialUDP(local, remote netip.AddrPort) (net.Conn, error) {
+	c, err := d.ardLoopbackDialer.DialUDP(local, remote)
+	if err != nil {
+		return nil, err
+	}
+	every, _ := strconv.Atoi(os.Getenv("MIRAGE_TEST_DROP_EVERY"))
+	if every > 0 {
+		return &ardPeriodicLoss{Conn: c, every: every}, nil
+	}
+	return c, nil
+}
+
+type ardPeriodicLoss struct {
+	net.Conn
+	every, count int
+}
+
+func (c *ardPeriodicLoss) Read(b []byte) (int, error) {
+	for {
+		n, err := c.Conn.Read(b)
+		if err != nil {
+			return n, err
+		}
+		if n > 2 && (b[1] < 192 || b[1] > 223) {
+			c.count++
+			if c.count%c.every == 0 {
+				continue
+			}
+		}
+		return n, nil
+	}
+}

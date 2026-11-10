@@ -253,6 +253,24 @@ python3 scripts/install-ios-device.py --device '你的设备UDID' --skip-build
 
 连接记录仍保存在 `os.UserConfigDir()/Mirage`，JSON 字段和连接 ID 格式不变；密码不写入连接 JSON。macOS 钥匙串服务标识保持为 `com.dyike.mirage`，此次整理不迁移用户数据。命令行参数、`-probe`、`-exec` 和 `MIRAGE_*` 诊断开关保持不变。
 
+### ARD 高性能模式（复用现有 Mac 客户端）
+
+Go 服务端增加 `-ard -ard-udp-port 5902` 后，同时接受 Apple `RFB 003.889` 和标准 `RFB 003.008`。现有 Mirage 客户端无需更新代码：新建 **Mac** 类型连接，选择 **自动画质**，填写系统账户、密码和 `5902` 端口，即复用现有 HEVC/H.264 SRTP 接收与硬件解码路径。原有 **VNC** 类型连接继续使用 VeNCrypt/TCP。
+
+- ARD 路径使用现有客户端支持的 security type 30、Apple 加密记录层、MediaStream 协商，以及 AES-256 SRTP/SRTCP。账户可由 `-pam-service` 验证；固定账户使用 `-username` 和 `-password-file`。ARD 的用户名和密码字段各最多 63 字节。标准 VNC 的 TLS 证书校验保持原样；不要把带有 VNC 证书指纹的旧配置直接改成 Mac 配置来绕过校验。
+- 首个媒体会话使用 `5902/UDP`，后续并发会话依次使用后面的端口（默认最多四个，即 `5902–5905/UDP`）。UDP 端口在媒体协商时绑定；`-ard-udp-port 0` 使用临时端口，适合测试。外网需要相应的 UDP 放行及同端口转发，仅转发 TCP 不够。
+- 控制、键鼠和文本剪贴板保留可靠传输；视频独立通过 SRTP。服务端根据认证后的 RTCP 丢包与排队反馈降低码率，按关键帧请求让现有编码器原地生成关键帧（不重建采集管线）。发送队列受限，完整帧不会因正常限速等待而被截断重启；单包丢失不直接触发码率骤降。原生 DMA-BUF 采集在画面静止时复用 GPU 帧保持媒体输出，避免客户端误判断流，不映射 CPU 像素。客户端在原端口重新协商低码率时，服务端接受新 SRTP 密钥并继续视频，不再拒绝重新协商。UDP 不通时，现有客户端在首帧等待超时后回退 TCP 画面。
+- 已验证现有 Mirage Mac 客户端的 H.264/HEVC 硬件解码、DMA-BUF 零拷贝、丢包恢复及 UDP 黑洞回退。此实现针对 Mirage 已有的 ARD 子集，未宣称兼容 Apple 原生 Screen Sharing.app 的全部功能。
+- 当前 ARD 通道只提供视频，不提供 AAC-ELD 音频或 Apple 富剪贴板；标准 VNC 原有音频不受影响。画面使用服务端配置的输出；码率自适应及重新协商始终保持输出分辨率，不因低码率或大帧自动缩小画面。大帧按协商码率完整发送，低带宽下可能增加延迟。输入坐标仍对应原生桌面。客户端手动缩放及多屏切换尚未实现。
+
+硬件端到端验证（需要本机 VA-API、GStreamer 和 EGL）：
+
+```bash
+MIRAGE_TEST_RFB_GPU=1 go test -race -tags purego ./internal/server -run '^TestARDHardwareInterop$' -v
+# 真实 4K 输出，模拟每 200 个视频包丢 1 个；仅输出计数与时序，不记录画面
+MIRAGE_TEST_ARD_SOAK=1 MIRAGE_TEST_NATIVE_OUTPUT=MIRAGE MIRAGE_TEST_DROP_EVERY=200 go test -race -tags purego ./internal/server -run '^TestARDLocalSoak$' -v
+```
+
 ### HEVC 扩展
 
 Go 服务端支持私有编码 `0x4d485643`（MHVC），只有客户端主动声明才会使用，普通 VNC 客户端仍协商已有编码。当前实现为 VA-API HEVC Main 8-bit，禁用 B 帧；不是标准 RFB HEVC 扩展。

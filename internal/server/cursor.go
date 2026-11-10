@@ -109,7 +109,13 @@ func (p *rfbPeer) refreshCursor() error {
 			break
 		}
 	}
-	message, err := cursorMessage(pf, v)
+	var message []byte
+	var err error
+	if p.ard != nil {
+		message, err = ardCursorMessage(v)
+	} else {
+		message, err = cursorMessage(pf, v)
+	}
 	if err != nil {
 		return err
 	}

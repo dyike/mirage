@@ -26,6 +26,8 @@ import (
 )
 
 func main() {
+	ard := flag.Bool("ard", false, "enable the existing Mirage Mac/ARD client and SRTP video")
+	ardPort := flag.Int("ard-udp-port", 5902, "first ARD video UDP port (one per client); 0 selects ephemeral ports")
 	output := flag.String("output", "", "capture this Wayland output directly, without a Portal picker")
 	test := flag.Bool("test-source", false, "use synthetic source instead of desktop")
 	codec := flag.String("codec", "hevc", "hevc or h264")
@@ -57,6 +59,9 @@ func main() {
 	keyboardVariant := flag.String("keyboard-variant", "", "XKB keyboard variant(s)")
 	inputTransform := flag.Uint("input-transform", 0, "captured image rotation/flip (Wayland 0..7)")
 	flag.Parse()
+	if *ardPort < 0 || *ardPort > 65471 {
+		log.Fatal("ard-udp-port must be 0..65471")
+	}
 	if *output != "" {
 		if *test || *multiple || strings.Contains(*output, ",") {
 			log.Fatal("output selects one native screen and cannot be combined with test-source or multiple")
@@ -193,6 +198,7 @@ func main() {
 			log.Fatal(err)
 		}
 		srv := server.RFBServer{
+			ARD: *ard, ARDUDPPort: *ardPort,
 			TLS: &tls.Config{Certificates: []tls.Certificate{pair}}, Password: strings.TrimRight(string(password), "\r\n"), Username: *username,
 			Width: *width, Height: *height, PreferHEVC: *codec == "hevc", VideoBitrate: *bitrate, VideoFPS: *fps,
 			OnError: func(err error) { log.Printf("session ended: %v", err) },
@@ -213,6 +219,8 @@ func main() {
 			selected := options
 			selected.Codec = request.Codec
 			selected.BindBitrate = request.BindBitrate
+			selected.BindKeyframe = request.BindKeyframe
+			selected.RepeatIdle = request.RepeatIdle
 			if request.Bitrate > 0 {
 				selected.Bitrate = request.Bitrate
 			}

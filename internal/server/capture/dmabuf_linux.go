@@ -180,6 +180,20 @@ func runDMAOutput(ctx context.Context, o Options, consume func(Frame) error) err
 	}()
 	log.Printf("native DMA-BUF %dx%d stride=%d modifier=%#x pool=%d", first.Width, first.Height, first.Stride, first.Modifier, len(pool.Buffers))
 	return runPipelineFeed(ctx, description, func(data []byte) error { return consume(Frame{Data: data, Width: o.Width, Height: o.Height}) }, func(ctx context.Context, source uintptr) error {
+		if o.RepeatIdle {
+			return feedDMAContinuous(ctx, o, first, available, pool.Capture, func(b *input.DMABuffer, release func()) error {
+				buffer, err := wrapDMA(a, b, release)
+				if err != nil {
+					release()
+					return err
+				}
+				submitted.Add(1)
+				if flow := api.pushBuffer(source, buffer); flow != 0 {
+					return fmt.Errorf("DMA appsrc flow %d", flow)
+				}
+				return nil
+			})
+		}
 		currentFPS := o.FPS
 		ticker := time.NewTicker(time.Second / time.Duration(currentFPS))
 		defer ticker.Stop()
@@ -218,5 +232,5 @@ func runDMAOutput(ctx context.Context, o Options, consume func(Frame) error) err
 				return fmt.Errorf("output transform changed; DMA capture stopped")
 			}
 		}
-	}, o.BindBitrate)
+	}, encoderControls{o.BindBitrate, o.BindKeyframe})
 }

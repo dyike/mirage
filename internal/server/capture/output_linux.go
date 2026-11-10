@@ -67,5 +67,5 @@ func runOutput(ctx context.Context, o Options, consume func(Frame) error) error 
 				return fmt.Errorf("output dimensions changed; reconnect")
 			}
 		}
-	}, o.BindBitrate)
+	}, encoderControls{o.BindBitrate, o.BindKeyframe})
 }

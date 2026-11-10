@@ -23,6 +23,7 @@ type AudioFormat struct {
 	Rate             uint32
 }
 type rfbPeer struct {
+	ard                 *ardPeer
 	videoPacer          videoPacer
 	server              *RFBServer
 	ctx                 context.Context
@@ -80,6 +81,11 @@ func (p *rfbPeer) sendPaced(bitrate int, chunks ...[]byte) (time.Duration, error
 	return waited, nil
 }
 func (p *rfbPeer) announce(offers map[uint32]bool) error {
+	if p.ard != nil {
+		if err := p.announceARD(offers); err != nil {
+			return err
+		}
+	}
 	if offers[extClipboard] && p.clipboard != nil {
 		p.clipMu.Lock()
 		first := !p.clipExtended
@@ -94,6 +100,12 @@ func (p *rfbPeer) announce(offers map[uint32]bool) error {
 
 	for _, code := range []int32{-258, -259, -261, -316, -308, -239, vncfeedback.Encoding} {
 		v := uint32(code)
+		// ARD already uses authenticated RTCP feedback. Older Mac clients
+		// send the ordinary VNC feedback without the Apple record write lock.
+		// Do not negotiate this unrelated extension on an ARD connection.
+		if p.ard != nil && code == vncfeedback.Encoding {
+			continue
+		}
 		if !offers[v] || p.advertised[v] {
 			continue
 		}

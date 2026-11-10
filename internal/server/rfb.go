@@ -32,10 +32,13 @@ type InputSession interface {
 	Close() error
 }
 
-// RFBServer serves existing VNC clients. Authentication is VeNCrypt X509Vnc:
-// the VNC challenge is exchanged only after establishing verified TLS.
+// RFBServer serves standard VNC over VeNCrypt TLS and, when explicitly enabled,
+// the existing Mirage Mac client over ARD authentication and Apple records.
 type RFBServer struct {
-	TLS                    *tls.Config
+	TLS *tls.Config
+	// ARD enables the existing Mirage Mac client dialect and SRTP video.
+	ARD                    bool
+	ARDUDPPort             int // first video port; zero allocates per-session ephemeral ports
 	Password               string
 	Authenticate           func(context.Context, string, string) error
 	Username               string
@@ -60,6 +63,9 @@ type RFBServer struct {
 
 func (s *RFBServer) Serve(ctx context.Context, l net.Listener) error {
 	defer l.Close()
+	if s.ARD && (s.ARDUDPPort < 0 || s.ARDUDPPort > 65471 || (s.Authenticate == nil && (s.Username == "" || len(s.Username) > 63 || len(s.Password) > 63))) {
+		return errors.New("ARD requires an account (credentials <=63 bytes) and UDP base port 0..65471")
+	}
 	if s.TLS == nil || len(s.TLS.Certificates) == 0 || (s.Authenticate == nil && (len(s.Password) < 1 || (s.Username == "" && len(s.Password) > 8) || len(s.Password) > 256 || len(s.Username) > 256)) || (s.Source == nil && s.DesktopSource == nil) || s.Width < 1 || s.Height < 1 || s.Width > 8192 || s.Height > 8192 {
 		return errors.New("RFB requires certificate, password (1–8 bytes for VNC, up to 256 with username), dimensions and source")
 	}
@@ -133,12 +139,19 @@ func readBytes(r io.Reader, n int) ([]byte, error) {
 func u32(v uint32) []byte { b := make([]byte, 4); networkOrder.PutUint32(b, v); return b }
 func (s *RFBServer) authenticate(ctx context.Context, c net.Conn) (net.Conn, error) {
 	c.SetDeadline(time.Now().Add(15 * time.Second))
-	if e := writeBytes(c, []byte("RFB 003.008\n")); e != nil {
+	greeting := "RFB 003.008\n"
+	if s.ARD {
+		greeting = "RFB 003.889\n"
+	}
+	if e := writeBytes(c, []byte(greeting)); e != nil {
 		return nil, e
 	}
 	b, e := readBytes(c, 12)
 	if e != nil {
 		return nil, e
+	}
+	if s.ARD && string(b) == "RFB 003.889\n" {
+		return s.authenticateARD(ctx, c)
 	}
 	if string(b) != "RFB 003.008\n" {
 		return nil, errors.New("RFB 3.8 required")
@@ -325,7 +338,7 @@ func (s *RFBServer) handleRFB(ctx context.Context, raw net.Conn, active *rfbClie
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	if !active.add(raw, func() { cancel(); raw.Close() }, initFlag[0] != 0) {
+	if !active.add(raw, func() { cancel(); raw.Close() }, initFlag[0]&1 != 0) {
 		return errors.New("maximum clients reached")
 	}
 	defer active.remove(raw)
@@ -342,14 +355,27 @@ func (s *RFBServer) handleRFB(ctx context.Context, raw net.Conn, active *rfbClie
 	networkOrder.PutUint16(init[2:], uint16(s.Height))
 	copy(init[4:], defaultRFBFormat[:])
 	name := []byte("Mirage Go Desktop")
+	ard, isARD := c.(*ardConn)
+	if isARD {
+		name = ardName(name)
+	}
 	networkOrder.PutUint32(init[20:], uint32(len(name)))
 	if err = writeBytes(c, append(init, name...)); err != nil {
 		return err
+	}
+	if isARD {
+		if err = ard.startRecords(); err != nil {
+			return err
+		}
 	}
 	c.SetDeadline(time.Time{})
 	state := &rfbState{format: defaultRFBFormat, desktop: s.desktop(), presented: s.desktop()}
 	requests := make(chan struct{}, 1)
 	peer := &rfbPeer{server: s, ctx: ctx, cancel: cancel, conn: c, state: state, controls: controls, requests: requests, advertised: map[uint32]bool{}, audioFormat: AudioFormat{3, 2, 48000}}
+	if isARD {
+		peer.ard = &ardPeer{conn: ard}
+		defer peer.ard.close()
+	}
 	if s.OpenClipboard != nil {
 		peer.clipboard, err = s.OpenClipboard()
 		if err != nil {
@@ -385,20 +411,32 @@ func (s *RFBServer) handleRFB(ctx context.Context, raw net.Conn, active *rfbClie
 		enc := state.encoding
 		desktop, revision := state.desktop.clone(), state.revision
 		state.Unlock()
+		var media *ardMedia
+		if enc == ardMediaEncoding && peer.ard != nil {
+			media = peer.ard.media.Load()
+			if media == nil {
+				continue
+			}
+		}
 		codec := "raw"
 		if enc == rfbH264 {
 			codec = "h264"
 		} else if enc == rfbHEVC {
 			codec = "hevc"
 		}
+		if media != nil {
+			codec = media.codec
+			rate.current = media.rate()
+		}
 		first := true
 		var setBitrate func(int)
+		var forceKeyframe func() bool
 		var setFPS func(int)
 		var feedbackSeen uint64
 		delivery := newClientController(rate.fps)
 		source := func(ctx context.Context, send func([]byte) error) error {
 			if s.DesktopSource != nil {
-				return s.DesktopSource(ctx, CaptureRequest{Codec: codec, Desktop: desktop, Bitrate: rate.current, FPS: rate.fps, BindBitrate: func(update func(int)) { setBitrate = update }, BindFPS: func(update func(int)) { setFPS = update }}, send)
+				return s.DesktopSource(ctx, CaptureRequest{RepeatIdle: media != nil, Codec: codec, Desktop: desktop, Bitrate: rate.current, FPS: rate.fps, BindKeyframe: func(f func() bool) { forceKeyframe = f }, BindBitrate: func(update func(int)) { setBitrate = update }, BindFPS: func(update func(int)) { setFPS = update }}, send)
 			}
 			return s.Source(ctx, codec, send)
 		}
@@ -406,7 +444,7 @@ func (s *RFBServer) handleRFB(ctx context.Context, raw net.Conn, active *rfbClie
 			state.Lock()
 			continuous := state.continuous
 			state.Unlock()
-			if !first && !continuous {
+			if !first && !continuous && media == nil {
 				select {
 				case <-ctx.Done():
 					return ctx.Err()
@@ -445,6 +483,39 @@ func (s *RFBServer) handleRFB(ctx context.Context, raw net.Conn, active *rfbClie
 				if err := peer.refreshCursor(); err != nil {
 					return err
 				}
+			}
+			if media != nil {
+				if next := media.rate(); next != rate.current {
+					rate.current = next
+					if setBitrate != nil {
+						setBitrate(next)
+					} else {
+						peer.wakeCapture()
+						return renegotiate
+					}
+				}
+				err := media.send(ctx, data, first, forceKeyframe)
+				first = false
+				// A client key/bitrate renegotiation deliberately closes the
+				// old socket. Do not turn that expected close into a refusal
+				// of the replacement media session.
+				if peer.ard.media.Load() != media {
+					peer.wakeCapture()
+					return renegotiate
+				}
+				if err != nil && !errors.Is(err, renegotiate) && ctx.Err() == nil {
+					log.Printf("ARD media stopped: %v; requesting TCP fallback", err)
+					peer.ard.media.CompareAndSwap(media, nil)
+					media.close()
+					err = peer.ardRefuse()
+					if err == nil {
+						err = renegotiate
+					}
+				}
+				if errors.Is(err, renegotiate) {
+					peer.wakeCapture()
+				}
+				return err
 			}
 			if enc == 0 || enc == encTight || enc == encZRLE {
 				message, e := pixels.encode(enc, pf, data, desktop.Size.X, desktop.Size.Y)
@@ -505,6 +576,15 @@ func (s *RFBServer) readRFB(c net.Conn, state *rfbState, requests chan struct{},
 		if e != nil {
 			return e
 		}
+		if peer != nil && peer.ard != nil {
+			handled, err := peer.readARD(t[0])
+			if err != nil {
+				return err
+			}
+			if handled {
+				continue
+			}
+		}
 		switch t[0] {
 		case 0:
 			b, e := readBytes(c, 19)
@@ -539,6 +619,10 @@ func (s *RFBServer) readRFB(c net.Conn, state *rfbState, requests chan struct{},
 			enc := uint32(0)
 			for i := 0; i < n; i++ {
 				v := networkOrder.Uint32(b[4*i:])
+				if v == ardMediaEncoding && peer.ard != nil {
+					enc = v
+					break
+				}
 				if v == rfbHEVC && s.PreferHEVC {
 					enc = v
 					break
@@ -549,6 +633,9 @@ func (s *RFBServer) readRFB(c net.Conn, state *rfbState, requests chan struct{},
 				}
 			}
 			state.Lock()
+			if state.encoding != enc {
+				state.revision++
+			}
 			state.encoding = enc
 			state.Unlock()
 			if err := peer.announce(offers); err != nil {
@@ -564,7 +651,11 @@ func (s *RFBServer) readRFB(c net.Conn, state *rfbState, requests chan struct{},
 			// an independent picture, and the RFB reset flag.
 			if b[0] == 0 {
 				state.Lock()
-				if state.encoding == rfbH264 || state.encoding == rfbHEVC {
+				if state.encoding == ardMediaEncoding && peer != nil && peer.ard != nil {
+					if media := peer.ard.media.Load(); media != nil {
+						media.keyframe.Store(true)
+					}
+				} else if state.encoding == rfbH264 || state.encoding == rfbHEVC {
 					state.revision++
 				}
 				state.Unlock()

@@ -66,7 +66,7 @@ func TestARDScrollConnection(t *testing.T) {
 	if err := c.Scroll(50, 75, 12, -24); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []input.Event{{Type: "scroll", X: .25, Y: .75, DX: 12, DY: -24}, {Type: "scroll", X: .25, Y: .75, ScrollStop: true}} {
+	for _, want := range []input.Event{{Type: "scroll", X: .25, Y: .75, DX: 3, DY: -6}, {Type: "scroll", X: .25, Y: .75, ScrollStop: true}} {
 		select {
 		case got := <-controls.events:
 			if got != want {
@@ -161,7 +161,7 @@ func TestARDContinuousScroll(t *testing.T) {
 			}
 			select {
 			case got := <-c.events:
-				if got.Type != "scroll" || got.X != .25 || got.Y != .75 || math.Abs(got.DX+tc.dx) > .0002 || math.Abs(got.DY+tc.dy) > .0002 || got.ScrollStop != tc.stop {
+				if got.Type != "scroll" || got.X != .25 || got.Y != .75 || math.Abs(got.DX+tc.dx*.25) > .0002 || math.Abs(got.DY+tc.dy*.25) > .0002 || got.ScrollStop != tc.stop {
 					t.Fatalf("unexpected input: %+v", got)
 				}
 			default:
@@ -243,7 +243,7 @@ func TestARDScrollRoutesPresentedDisplay(t *testing.T) {
 	if err := readTestARDEvent(t, p); err != nil {
 		t.Fatal(err)
 	}
-	if c.id != 9 || c.event.X != .5 || c.event.Y != .5 || c.event.DX != -1 || c.event.DY != 2 {
+	if c.id != 9 || c.event.X != .5 || c.event.Y != .5 || c.event.DX != -.25 || c.event.DY != .5 {
 		t.Fatalf("wrong display: %d %+v", c.id, c.event)
 	}
 }

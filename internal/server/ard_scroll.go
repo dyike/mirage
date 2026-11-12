@@ -71,6 +71,12 @@ func (p *rfbPeer) ardEvent() error {
 	if err := e.Validate(); err != nil {
 		return err
 	}
+	// Reduce Apple continuous input, including client-generated momentum,
+	// without rounding away fractional movement. Validate wire deltas first.
+	if continuous {
+		e.DX *= .25
+		e.DY *= .25
+	}
 	if e.DX == 0 && e.DY == 0 && !e.ScrollStop {
 		return nil
 	}

@@ -52,12 +52,14 @@ func (p *keyboardPresentation) retry(enabled, visible, ready, focused, composing
 		p.cancel()
 		return keyboardRecoveryNone, false
 	}
-	// Do not restart UIKit while its presentation is still in flight.
-	if !ready || opening {
+	// Allow UIKit time to finish opening, but do not let a missing did-show
+	// notification permanently suppress recovery. An inactive window must
+	// never be refocused, even after the wait budget expires.
+	if !ready || opening && p.waits < 12 {
 		// Waiting for UIKit is not a failed presentation attempt. Bound the wait
 		// separately so slow activation cannot spend all actual recovery attempts.
 		p.waits++
-		p.pending = p.waits < 12
+		p.pending = ready || p.waits < 12
 		return keyboardRecoveryNone, p.pending
 	}
 	p.tries++

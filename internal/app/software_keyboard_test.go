@@ -97,14 +97,20 @@ func TestKeyboardPresentationStopsWhenShownHiddenOrOwnershipChanges(t *testing.T
 func TestKeyboardPresentationDoesNotRestartAnOpeningKeyboard(t *testing.T) {
 	var p keyboardPresentation
 	p.request(false)
-	for attempt := range 12 {
+	for range 12 {
 		action, again := p.retry(true, false, true, true, false, true)
-		if action != keyboardRecoveryNone || again != (attempt < 11) {
+		if action != keyboardRecoveryNone || !again {
 			t.Fatal("recovery interrupted UIKit presentation and moved the key dock")
 		}
 	}
 	if p.request(false) {
 		t.Fatal("focus refresh replenished retries during the same opening")
+	}
+	if action, again := p.retry(true, false, true, true, false, true); action != keyboardRecoveryReload || !again {
+		t.Fatal("missing did-show notification permanently blocked recovery")
+	}
+	if action, again := p.retry(true, false, true, true, false, true); action != keyboardRecoveryRestart || !again {
+		t.Fatal("stalled presentation did not recover its responder")
 	}
 }
 
@@ -118,5 +124,15 @@ func TestKeyboardRecoveryAfterSlowActivation(t *testing.T) {
 	}
 	if action, again := p.retry(true, false, true, false, false, false); action != keyboardRecoveryFocus || !again {
 		t.Fatal("ready window did not retry focus")
+	}
+}
+
+func TestKeyboardOpeningTimeoutDoesNotStealInactiveWindowFocus(t *testing.T) {
+	var p keyboardPresentation
+	p.request(false)
+	for range 13 {
+		if action, _ := p.retry(true, false, false, true, false, true); action != keyboardRecoveryNone {
+			t.Fatal("recovery stole focus from an inactive window")
+		}
 	}
 }

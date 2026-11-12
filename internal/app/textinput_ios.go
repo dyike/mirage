@@ -110,8 +110,10 @@ func (v *iosInputView) cancelKeyboardRecovery() {
 		v.editor, iosInputSel("mirageRestoreKeyboard"), objc.ID(0))
 }
 
+// Presentation recovery applies to every text field. The remote policy only
+// controls composition retention and input language, not UIKit focus recovery.
 func (v *iosInputView) scheduleKeyboardRecovery() {
-	if !v.wantsKeyboard || !remoteSoftwareKeyboard.active.Load() || !v.presentation.request(v.keyboardShown) {
+	if !v.wantsKeyboard || !v.presentation.request(v.keyboardShown) {
 		return
 	}
 	v.editor.Send(iosInputSel("performSelector:withObject:afterDelay:"), iosInputSel("mirageRetryKeyboard"), objc.ID(0), float64(.35))
@@ -121,7 +123,7 @@ func (v *iosInputView) retryKeyboard() {
 	ready := v.keyboardWindowReady()
 	focused := byte(v.editor.Send(iosInputSel("isFirstResponder"))) != 0
 	composing := v.editor.Send(iosInputSel("markedTextRange")) != 0
-	action, again := v.presentation.retry(v.wantsKeyboard && remoteSoftwareKeyboard.active.Load(), v.keyboardShown, ready, focused, composing, v.keyboardOpening)
+	action, again := v.presentation.retry(v.wantsKeyboard, v.keyboardShown, ready, focused, composing, v.keyboardOpening)
 	switch action {
 	case keyboardRecoveryFocus:
 		v.editor.Send(iosInputSel("becomeFirstResponder"))
@@ -235,7 +237,7 @@ func init() {
 		{Cmd: iosInputSel("mirageRestoreKeyboard"), Fn: func(self objc.ID, _ objc.SEL) {
 			if v := iosInputState(self); v != nil && v.restoring {
 				v.restoring = false
-				if v.wantsKeyboard && remoteSoftwareKeyboard.active.Load() && !v.keyboardShown && v.keyboardWindowReady() {
+				if v.wantsKeyboard && !v.keyboardShown && v.keyboardWindowReady() {
 					self.Send(iosInputSel("becomeFirstResponder"))
 				}
 			}
@@ -248,7 +250,7 @@ func init() {
 			}
 		}},
 		{Cmd: iosInputSel("mirageKeyboardOpening:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) {
-			if v := iosInputState(self); v != nil && v.wantsKeyboard && remoteSoftwareKeyboard.active.Load() {
+			if v := iosInputState(self); v != nil && v.wantsKeyboard {
 				v.keyboardOpening = true
 			}
 		}},

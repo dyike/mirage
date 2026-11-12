@@ -22,9 +22,9 @@ type ardPeer struct {
 func rectHeaderEmpty(enc uint32) []byte { return rectHeader(image.Rectangle{}, enc) }
 func ardName(name []byte) []byte {
 	header := make([]byte, 22)
-	// Only implemented commands are advertised. Clipboard uses ordinary RFB;
-	// wheel input uses the client's existing button fallback.
-	for _, v := range []byte{0, 2, 3, 4, 5, 6, 8, 9, 10, 16, 18, 28, 33} {
+	// Only implemented commands are advertised. Message 23 carries native
+	// scroll events, so Screen Sharing need not synthesize wheel clicks.
+	for _, v := range []byte{0, 2, 3, 4, 5, 6, 8, 9, 10, 16, 18, 23, 28, 33} {
 		header[6+v/8] |= 0x80 >> (v % 8)
 	}
 	return append(header, name...)
@@ -268,6 +268,8 @@ func (p *rfbPeer) readARD(t byte) (bool, error) {
 			return true, errors.New("invalid ARD pointer event")
 		}
 		return true, p.pointer(uint16(v[11]), int(networkOrder.Uint16(v[12:])), int(networkOrder.Uint16(v[14:])))
+	case 23:
+		return true, p.ardEvent()
 	case 28:
 		return true, p.ardOffer()
 	}

@@ -9,15 +9,16 @@ import (
 // Coordinates are normalized to the captured image, independent of encoder
 // resolution and local DPI. Code is a Linux evdev code; Symbol is an X keysym.
 type Event struct {
-	Type    string  `json:"type"`
-	X       float64 `json:"x,omitempty"`
-	Y       float64 `json:"y,omitempty"`
-	Buttons uint16  `json:"buttons,omitempty"`
-	Symbol  uint32  `json:"symbol,omitempty"`
-	Code    uint32  `json:"code,omitempty"`
-	Down    bool    `json:"down,omitempty"`
-	DX      float64 `json:"dx,omitempty"`
-	DY      float64 `json:"dy,omitempty"`
+	Type       string  `json:"type"`
+	X          float64 `json:"x,omitempty"`
+	Y          float64 `json:"y,omitempty"`
+	Buttons    uint16  `json:"buttons,omitempty"`
+	Symbol     uint32  `json:"symbol,omitempty"`
+	Code       uint32  `json:"code,omitempty"`
+	Down       bool    `json:"down,omitempty"`
+	DX         float64 `json:"dx,omitempty"`
+	DY         float64 `json:"dy,omitempty"`
+	ScrollStop bool    `json:"scroll_stop,omitempty"` // end the continuous axis sequence
 }
 
 func (e Event) Validate() error {

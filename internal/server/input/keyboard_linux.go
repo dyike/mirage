@@ -37,6 +37,7 @@ type nativeInput interface {
 	motion(float64, float64) error
 	button(uint32, bool) error
 	axis(uint32, float64, int32) error
+	axisStop(uint32) error
 	frame() error
 	key(uint32, bool) error
 	mods(uint32, uint32, uint32, uint32) error

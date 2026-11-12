@@ -58,16 +58,22 @@ func OpenOutputs(outputs []string, options Options) (*MultiController, error) {
 }
 func (m *MultiController) Apply(e Event) error { return m.controller.Apply(e) }
 func (m *MultiController) PointerOnScreen(id uint32, x, y float64, mask uint16) error {
+	return m.eventOnScreen(id, Event{Type: "pointer", X: x, Y: y, Buttons: mask})
+}
+func (m *MultiController) ScrollOnScreen(id uint32, e Event) error {
+	return m.eventOnScreen(id, e)
+}
+func (m *MultiController) eventOnScreen(id uint32, e Event) error {
 	r, ok := m.outputs[id]
 	if !ok {
 		return errors.New("unknown output")
 	}
 	if !m.single {
-		x, y = TransformPoint(x, y, m.transform)
-		x = (float64(r.Min.X-m.desktop.Min.X) + x*float64(r.Dx())) / float64(m.desktop.Dx())
-		y = (float64(r.Min.Y-m.desktop.Min.Y) + y*float64(r.Dy())) / float64(m.desktop.Dy())
+		x, y := TransformPoint(e.X, e.Y, m.transform)
+		e.X = (float64(r.Min.X-m.desktop.Min.X) + x*float64(r.Dx())) / float64(m.desktop.Dx())
+		e.Y = (float64(r.Min.Y-m.desktop.Min.Y) + y*float64(r.Dy())) / float64(m.desktop.Dy())
 	}
-	return m.controller.Apply(Event{Type: "pointer", X: x, Y: y, Buttons: mask})
+	return m.controller.Apply(e)
 }
 func (m *MultiController) LEDs() uint32 { return m.controller.LEDs() }
 func (m *MultiController) Close() error { return m.controller.Close() }

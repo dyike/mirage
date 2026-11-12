@@ -36,6 +36,7 @@ type Controller struct {
 	native             nativeInput
 	keyboard           *keyboard
 	mask               uint16
+	scrollAxes         [2]bool
 	x, y               float64
 	positioned, closed bool
 	transform          uint32
@@ -99,6 +100,13 @@ func (c *Controller) Apply(e Event) error {
 				if err := c.native.axis(uint32(axis), delta, 0); err != nil {
 					return err
 				}
+				c.scrollAxes[axis] = true
+			}
+			if e.ScrollStop && c.scrollAxes[axis] {
+				if err := c.native.axisStop(uint32(axis)); err != nil {
+					return err
+				}
+				c.scrollAxes[axis] = false
 			}
 		}
 		return c.native.frame()
@@ -158,6 +166,14 @@ func (c *Controller) reset() error {
 		}
 	}
 	c.mask = 0
+	for axis, active := range c.scrollAxes {
+		if active {
+			if e := c.native.axisStop(uint32(axis)); err == nil {
+				err = e
+			}
+		}
+	}
+	c.scrollAxes = [2]bool{}
 	if e := c.native.frame(); err == nil {
 		err = e
 	}

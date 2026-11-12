@@ -36,6 +36,10 @@ func (r *recorder) axis(c uint32, v float64, s int32) error {
 	return nil
 }
 func (r *recorder) frame() error { r.actions = append(r.actions, action{kind: "frame"}); return nil }
+func (r *recorder) axisStop(axis uint32) error {
+	r.actions = append(r.actions, action{kind: "axis-stop", code: axis})
+	return nil
+}
 func (r *recorder) key(c uint32, d bool) error {
 	r.actions = append(r.actions, action{kind: "key", code: c, down: d})
 	return nil
@@ -242,5 +246,31 @@ func TestCrossScreenDragKeepsButtonDown(t *testing.T) {
 	}
 	if c.x != .75 || c.y != .5 {
 		t.Fatalf("logical coordinate mismatch %v %v", c.x, c.y)
+	}
+}
+
+func TestContinuousScrollPreservesFractionAndStops(t *testing.T) {
+	r := new(recorder)
+	c := &Controller{native: r}
+	if err := c.Apply(Event{Type: "scroll", X: .25, Y: .5, DX: .25, DY: -.125, ScrollStop: true}); err != nil {
+		t.Fatal(err)
+	}
+	want := []action{{kind: "motion", x: .25, y: .5}, {kind: "axis", code: 0, x: -.125}, {kind: "axis-stop", code: 0}, {kind: "axis", code: 1, x: .25}, {kind: "axis-stop", code: 1}, {kind: "frame"}}
+	if !reflect.DeepEqual(r.actions, want) {
+		t.Fatalf("scroll sequence: %+v", r.actions)
+	}
+}
+func TestContinuousScrollOnSecondOutput(t *testing.T) {
+	r := new(recorder)
+	c := &Controller{native: r}
+	m := &MultiController{controller: c, outputs: map[uint32]image.Rectangle{2: image.Rect(0, 0, 100, 100)}, desktop: image.Rect(-100, 0, 100, 100)}
+	if err := m.ScrollOnScreen(2, Event{Type: "scroll", X: .5, Y: .25, DY: .125}); err != nil {
+		t.Fatal(err)
+	}
+	if c.x != .75 || c.y != .25 {
+		t.Fatalf("wrong logical position: %v %v", c.x, c.y)
+	}
+	if r.actions[1].kind != "axis" || r.actions[1].x != .125 || r.actions[1].step != 0 {
+		t.Fatalf("fractional axis lost: %+v", r.actions)
 	}
 }

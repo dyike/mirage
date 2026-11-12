@@ -330,6 +330,12 @@ func (w *wayland) axis(axis uint32, value float64, steps int32) error {
 	}
 	return w.send(w.pointer, 3, words(w.stamp(), axis, uint32(int32(value*256))), -1)
 }
+func (w *wayland) axisStop(axis uint32) error {
+	if err := w.send(w.pointer, 5, words(3), -1); err != nil {
+		return err
+	}
+	return w.send(w.pointer, 6, words(w.stamp(), axis), -1)
+}
 func (w *wayland) frame() error { return w.send(w.pointer, 4, nil, -1) }
 func (w *wayland) key(code uint32, down bool) error {
 	return w.send(w.keyboard, 1, words(w.stamp(), code, boolWord(down)), -1)

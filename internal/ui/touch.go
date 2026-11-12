@@ -11,6 +11,7 @@ import (
 	"github.com/dyike/keel/gio/io/pointer"
 	"github.com/dyike/keel/ui/core"
 
+	"github.com/dyike/mirage/internal/inputtrace"
 	"github.com/dyike/mirage/internal/rfb"
 )
 
@@ -124,6 +125,7 @@ func (s *screen) cancelTouch() {
 
 // setKeyboard shows or hides the on-screen keyboard at the next layout.
 func (s *screen) setKeyboard(on bool) {
+	inputtrace.Keyboard("UI request show=%v previous=%v pending=%v textEvents=%v", on, s.keyboard, s.kbdPending, s.textEvents)
 	if on != s.keyboard {
 		s.cancelTouch()
 	}
@@ -165,6 +167,7 @@ func (s *screen) applyKeyboard(gtx core.C) {
 		return
 	}
 	s.kbdPending = false
+	inputtrace.Keyboard("UI dispatch show=%v", s.keyboard && s.textEvents)
 	gtx.Execute(key.FocusCmd{Tag: s})
 	gtx.Execute(key.SoftKeyboardCmd{Show: s.keyboard && s.textEvents})
 }

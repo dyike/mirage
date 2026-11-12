@@ -78,12 +78,22 @@ func init() {
 			owner.Send(iosInputSel("becomeFirstResponder"))
 			self.Send(iosInputSel("performSelector:withObject:afterDelay:"), iosInputSel("checkResult"), objc.ID(0), float64(2))
 		}},
-		{Cmd: iosInputSel("checkResult"), Fn: func(_ objc.ID, _ objc.SEL) {
+		{Cmd: iosInputSel("checkResult"), Fn: func(self objc.ID, _ objc.SEL) {
 			if !verified {
 				panic(fmt.Sprintf("MIRAGE_KEYBOARD_CHECK: keyboard did not appear, attempts=%d active=%v", attempts, remoteSoftwareKeyboard.active.Load()))
 			}
 			owner.Send(iosInputSel("resignFirstResponder"))
 			remoteSoftwareKeyboard.active.Store(false)
+			self.Send(iosInputSel("performSelector:withObject:afterDelay:"), iosInputSel("checkCancellation"), objc.ID(0), float64(.8))
+		}},
+		{Cmd: iosInputSel("checkCancellation"), Fn: func(_ objc.ID, _ objc.SEL) {
+			iosInputViews.Range(func(_, value any) bool {
+				v := value.(*iosInputView)
+				if v.owner == owner && (v.wantsKeyboard || v.presentation.pending || v.restoring || byte(v.editor.Send(iosInputSel("isFirstResponder"))) != 0) {
+					panic("MIRAGE_KEYBOARD_CHECK: explicit hide reopened the editor through its parent")
+				}
+				return true
+			})
 			fmt.Println("MIRAGE_KEYBOARD_CHECK: PASS (automatic native presentation and explicit cancellation)")
 		}},
 		{Cmd: iosInputSel("shown:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) {

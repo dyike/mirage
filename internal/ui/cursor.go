@@ -5,9 +5,6 @@ import (
 	"image/color"
 
 	"github.com/dyike/keel/gio/f32"
-	"github.com/dyike/keel/gio/op"
-	"github.com/dyike/keel/gio/op/clip"
-	"github.com/dyike/keel/gio/op/paint"
 	"github.com/dyike/keel/ui/core"
 )
 
@@ -79,31 +76,4 @@ func (s *screen) cursorScale(gtx core.C) float32 {
 		}
 	}
 	return scale
-}
-
-// Default arrow for servers that send no cursor bitmap, including macOS's
-// system-cursor IDs. A white fill and dark border work on both desktop themes.
-func (s *screen) drawTouchPointer(gtx core.C) {
-	dp := float32(gtx.Dp(16)) / 25
-	sx, sy := float32(1), float32(1)
-	if s.pointerAt.X+20*dp >= float32(s.viewSize.X) {
-		sx = -1
-	}
-	if s.pointerAt.Y+27*dp >= float32(s.viewSize.Y-s.keyboardInset) {
-		sy = -1
-	}
-	// Point inward at viewport edges instead of clipping almost the entire
-	// arrow. The tip remains at the same remote-input hotspot.
-	position := op.Affine(f32.AffineId().Scale(f32.Point{}, f32.Pt(sx, sy)).Offset(s.pointerAt)).Push(gtx.Ops)
-	defer position.Pop()
-	var path clip.Path
-	path.Begin(gtx.Ops)
-	path.MoveTo(f32.Pt(0, 0))
-	for _, p := range []f32.Point{f32.Pt(0, 22), f32.Pt(6, 16), f32.Pt(10, 25), f32.Pt(14, 23), f32.Pt(10, 14), f32.Pt(18, 14)} {
-		path.LineTo(p.Mul(dp))
-	}
-	path.Close()
-	shape := path.End()
-	paint.FillShape(gtx.Ops, color.NRGBA{R: 255, G: 255, B: 255, A: 255}, clip.Outline{Path: shape}.Op())
-	paint.FillShape(gtx.Ops, color.NRGBA{R: 20, G: 20, B: 24, A: 255}, clip.Stroke{Path: shape, Width: 1.5 * dp}.Op())
 }

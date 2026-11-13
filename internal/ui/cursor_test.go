@@ -14,7 +14,7 @@ import (
 	"github.com/dyike/keel/ui/el"
 )
 
-func TestTrackpadDrawsDefaultPointerWithoutServerBitmap(t *testing.T) {
+func TestTrackpadDoesNotDrawInventedPointerWithoutServerBitmap(t *testing.T) {
 	for _, remote := range []image.Point{image.Pt(1024, 768), image.Pt(4096, 2160)} {
 		t.Run(fmt.Sprint(remote), func(t *testing.T) {
 			a := testApp(t)
@@ -30,8 +30,8 @@ func TestTrackpadDrawsDefaultPointerWithoutServerBitmap(t *testing.T) {
 			}
 			at := image.Pt(int(s.pointerAt.X)+3, int(s.pointerAt.Y)+8)
 			pixels := snapshotHarness(t, h)
-			if pixel := pixels.RGBAAt(at.X, at.Y); pixel.R < 220 || pixel.G < 220 || pixel.B < 220 {
-				t.Fatalf("default arrow was not drawn at %v: %v", at, pixel)
+			if pixel := pixels.RGBAAt(at.X, at.Y); pixel.R != 0 || pixel.G != 0 || pixel.B != 0 {
+				t.Fatalf("unexpected fallback arrow drawn at %v: %v", at, pixel)
 			}
 			// The arrow stays 25 dp high even when a 4K desktop is reduced.
 			if pixel := pixels.RGBAAt(at.X, int(s.pointerAt.Y)+30); pixel.R != 0 || pixel.G != 0 || pixel.B != 0 {
@@ -125,17 +125,17 @@ func TestTouchCursorSizeAndPhysicalMouseHandoff(t *testing.T) {
 	}
 }
 
-func TestTransparentRemoteCursorKeepsTrackpadArrow(t *testing.T) {
+func TestTransparentRemoteCursorKeepsTrackpadInput(t *testing.T) {
 	s, h := mouseHarness(t)
 	s.setMode(modeTrackpad)
 	s.setCursor(image.NewRGBA(image.Rect(0, 0, 64, 64)), image.Point{})
 	h.frame()
 	if s.hasCursor || !s.usingTouchPointer() {
-		t.Fatal("a transparent remote cursor suppressed the local trackpad arrow")
+		t.Fatal("a transparent remote cursor changed trackpad input state")
 	}
 	pixels := snapshotHarness(t, h)
-	if p := pixels.RGBAAt(int(s.pointerAt.X)+3, int(s.pointerAt.Y)+8); p.R < 220 {
-		t.Fatalf("typing hid the trackpad pointer: %v", p)
+	if p := pixels.RGBAAt(int(s.pointerAt.X)+3, int(s.pointerAt.Y)+8); p.R != 0 || p.G != 0 || p.B != 0 {
+		t.Fatalf("an inferred arrow was drawn for a transparent cursor: %v", p)
 	}
 }
 
@@ -155,8 +155,8 @@ func TestTouchCancellationDoesNotHideIdleTrackpadPointer(t *testing.T) {
 		t.Fatalf("cancelled touch hid or moved the idle pointer: visible=%v before=%v after=%v", s.usingTouchPointer(), before, s.pointerAt)
 	}
 	pixels := snapshotHarness(t, h)
-	if p := pixels.RGBAAt(int(before.X)+3, int(before.Y)+8); p.R < 220 || p.G < 220 || p.B < 220 {
-		t.Fatalf("the cancellation frame did not paint the arrow: %v", p)
+	if p := pixels.RGBAAt(int(before.X)+3, int(before.Y)+8); p.R != 0 || p.G != 0 || p.B != 0 {
+		t.Fatalf("the cancellation frame painted an inferred arrow: %v", p)
 	}
 	if len(s.input.(*recordedInput).q) != 0 {
 		t.Fatal("pointer recovery sent remote input")
@@ -222,7 +222,7 @@ func TestCursorPaddingDoesNotShrinkVisibleShape(t *testing.T) {
 	}
 	s.setCursor(nil, image.Point{})
 	if s.hasCursor || !s.usingTouchPointer() {
-		t.Fatal("missing cursor did not return to the default touch arrow")
+		t.Fatal("missing cursor changed trackpad input state")
 	}
 }
 
@@ -276,8 +276,8 @@ func TestMalformedVNCBlackCursorFallsBackAndRecovers(t *testing.T) {
 		}
 		pixels := snapshotHarness(t, h)
 		at := s.pointerAt
-		if p := pixels.RGBAAt(int(at.X)+3, int(at.Y)+8); p.R < 220 || p.G < 220 || p.B < 220 {
-			t.Fatalf("fallback arrow not drawn: %v", p)
+		if p := pixels.RGBAAt(int(at.X)+3, int(at.Y)+8); p.R != 0 || p.G != 0 || p.B != 0 {
+			t.Fatalf("unexpected fallback arrow drawn: %v", p)
 		}
 		// A transparent pixel makes this a real silhouette, not the captured
 		// all-black placeholder. The next cursor must be accepted immediately.
@@ -296,16 +296,20 @@ func TestMalformedVNCBlackCursorFallsBackAndRecovers(t *testing.T) {
 	}
 }
 
-func TestDefaultPointerRemainsVisibleAtBottomRightEdge(t *testing.T) {
+func TestNoInventedPointerAtBottomRightEdge(t *testing.T) {
 	s, h := mouseHarness(t)
 	s.setMode(modeTrackpad)
 	// Fill the viewport so the actual remote edge has no letterbox padding.
 	s.uiW, s.uiH, s.viewMode = 1194, 834, displayPixels
 	s.touch.cursor = f32.Pt(1193, 833)
+	s.cursorHidden = true
+	h.frame()
+	background := snapshotHarness(t, h)
+	s.cursorHidden = false
 	h.frame()
 	pixels := snapshotHarness(t, h)
-	if p := pixels.RGBAAt(1190, 825); p.R < 220 || p.G < 220 || p.B < 220 {
-		t.Fatalf("default arrow disappeared beyond the viewport edge: %v", p)
+	if p := pixels.RGBAAt(1190, 825); p != background.RGBAAt(1190, 825) {
+		t.Fatalf("unexpected flipped arrow at viewport edge: %v", p)
 	}
 }
 

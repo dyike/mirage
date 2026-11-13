@@ -445,10 +445,10 @@ func (s *screen) Layout(gtx core.C) core.D {
 	area := clip.Rect{Max: size}.Push(gtx.Ops)
 	paint.FillShape(gtx.Ops, black, clip.Rect{Max: size}.Op())
 	event.Op(gtx.Ops, s)
-	if s.cursorHidden || s.hasCursor || s.cursorFallback || s.usingTouchPointer() {
+	if s.cursorHidden || s.hasCursor {
 		pointer.CursorNone.Add(gtx.Ops) // the remote cursor is drawn below
 	} else {
-		pointer.CursorCrosshair.Add(gtx.Ops)
+		pointer.CursorDefault.Add(gtx.Ops)
 	}
 	s.handleInput(gtx)
 	s.glideTick(gtx)
@@ -573,9 +573,6 @@ func (s *screen) drawCursor(gtx core.C) {
 		return
 	}
 	if !s.hasCursor {
-		if s.cursorFallback || s.usingTouchPointer() {
-			s.drawTouchPointer(gtx)
-		}
 		return
 	}
 	scale := s.cursorScale(gtx)

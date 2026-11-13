@@ -133,8 +133,8 @@ func TestTrackpadPointerUpdatesWithoutRemoteFrame(t *testing.T) {
 		t.Fatalf("pointer waited for a remote picture: before=%v after=%v frames=%v", before, s.pointerAt, s.frames)
 	}
 	pixels := snapshotHarness(t, h)
-	if p := pixels.RGBAAt(int(s.pointerAt.X)+3, int(s.pointerAt.Y)+8); p.R < 220 || p.G < 220 || p.B < 220 {
-		t.Fatalf("local redraw did not paint the updated pointer: %v", p)
+	if p := pixels.RGBAAt(int(s.pointerAt.X)+3, int(s.pointerAt.Y)+8); p.R != 0 || p.G != 0 || p.B != 0 {
+		t.Fatalf("local redraw painted an inferred pointer: %v", p)
 	}
 }
 
@@ -175,12 +175,15 @@ func TestTrackpadDriftTapKeepsKeyboardInputAndPointer(t *testing.T) {
 	if presses != 6 || !h.router.Source().Focused(s) || !s.touchCursorVisible() {
 		t.Fatalf("keyboard transition lost input or its visible pointer: presses=%v focus=%v pointer=%v", presses, h.router.Source().Focused(s), s.pointerAt)
 	}
-	// Servers may hide the cursor while typing. A touch viewer still needs
-	// a visible locator, even if no custom bitmap remains.
+	// Servers may hide the cursor while typing. A touch viewer keeps its
+	// trackpad input state but must not invent a pointer of its own.
 	s.setCursor(image.NewRGBA(image.Rect(0, 0, 64, 64)), image.Point{})
 	h.frame()
-	pixels := snapshotHarness(t, h)
-	if p := pixels.RGBAAt(int(s.pointerAt.X)+3, int(s.pointerAt.Y)+8); p.R < 220 {
-		t.Fatalf("typing suppressed the default touch arrow: %v", p)
+	at := image.Pt(int(s.pointerAt.X)+3, int(s.pointerAt.Y)+8)
+	painted := snapshotHarness(t, h).RGBAAt(at.X, at.Y)
+	s.touch.cursor = f32.Pt(120, 120)
+	h.frame()
+	if p := snapshotHarness(t, h).RGBAAt(at.X, at.Y); p != painted {
+		t.Fatalf("typing painted an inferred touch arrow: %v", p)
 	}
 }

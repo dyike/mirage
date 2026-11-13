@@ -44,16 +44,18 @@ type sessionView struct {
 	displaySelected bool
 	started         time.Time
 
-	rateFrames int
-	rateBytes  int64
-	rateAt     time.Time
-	rate       float64
-	bitrate    float64 // actual incoming bit/s, not the configured ceiling
-	infoStats  session.ConnectionStats
-	infoAt     time.Time
-	infoClient *session.Client
-	inputRate  float64 // complete video access units accepted by the decoder / s
-	inputKnown bool
+	rateFrames         int
+	rateBytes          int64
+	rateAt             time.Time
+	rate               float64
+	bitrate            float64 // actual incoming bit/s, not the configured ceiling
+	infoStats          session.ConnectionStats
+	infoLatencyReading latencyReading
+	infoLatency        string // sampled with infoStats, never on every video redraw
+	infoAt             time.Time
+	infoClient         *session.Client
+	inputRate          float64 // complete video access units accepted by the decoder / s
+	inputKnown         bool
 
 	clipboardFocused bool
 	resumeChecking   bool

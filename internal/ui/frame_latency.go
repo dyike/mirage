@@ -47,20 +47,45 @@ func (s *screen) recordFrameDraw(id int, timing frame.Timing, now time.Time) {
 // Numeric values require a matched two-way clock exchange. Clock error is
 // included in the display; RTT itself is never presented as picture latency.
 // The endpoint is client drawing, not physical panel scanout.
-func (s *screen) frameLatencyDescription() string {
+type latencyReading struct {
+	text, source       string
+	value, uncertainty time.Duration
+}
+
+func (s *screen) frameLatencyDescription() string { return s.frameLatencyReading().text }
+func (s *screen) frameLatencyReading() latencyReading {
 	if s == nil {
-		return "Unavailable"
+		return latencyReading{text: "Unavailable"}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.frameDelayKnown {
+		r := latencyReading{source: "frame", value: s.frameDelay, uncertainty: s.frameClockError}
 		if s.frameDelay < s.frameClockError {
-			return fmt.Sprintf("<%.0f ms", math.Ceil(float64(s.frameDelay+s.frameClockError)/float64(time.Millisecond)))
+			r.text = fmt.Sprintf("<%.0f ms", math.Ceil(float64(s.frameDelay+s.frameClockError)/float64(time.Millisecond)))
+		} else {
+			r.text = fmt.Sprintf("≈%.0f ±%.0f ms", float64(s.frameDelay)/float64(time.Millisecond), math.Ceil(float64(s.frameClockError)/float64(time.Millisecond)))
 		}
-		return fmt.Sprintf("≈%.0f ±%.0f ms", float64(s.frameDelay)/float64(time.Millisecond), math.Ceil(float64(s.frameClockError)/float64(time.Millisecond)))
+		return r
 	}
 	if s.frameClockUnverified {
-		return "Clock unverified"
+		return latencyReading{text: "Clock unverified"}
 	}
-	return "Unavailable"
+	return latencyReading{text: "Unavailable"}
+}
+
+func (r latencyReading) changeFrom(previous latencyReading) string {
+	if r.source == "" || r.source != previous.source {
+		return ""
+	}
+	delta := r.value - previous.value
+	// Do not turn clock uncertainty or sub-millisecond rounding into a trend.
+	tolerance := max(time.Millisecond, r.uncertainty+previous.uncertainty)
+	if delta <= tolerance && delta >= -tolerance {
+		return " · →"
+	}
+	if delta > 0 {
+		return fmt.Sprintf(" · ↑ +%.0f ms", float64(delta)/float64(time.Millisecond))
+	}
+	return fmt.Sprintf(" · ↓ −%.0f ms", float64(-delta)/float64(time.Millisecond))
 }

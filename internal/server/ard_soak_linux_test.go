@@ -71,10 +71,14 @@ func TestARDLocalSoak(t *testing.T) {
 			return err
 		})
 	}}
+	audioEnabled := os.Getenv("MIRAGE_TEST_ARD_AUDIO") == "1"
+	if audioEnabled {
+		srv.ARDAudio = func(ctx context.Context, send func([]byte) error) error { return capture.AudioELD(ctx, true, send) }
+	}
 	serverDone := make(chan error, 1)
 	go func() { serverDone <- srv.Serve(ctx, listener) }()
 	defer func() { cancel(); <-serverDone }()
-	c, err := rfb.Dial(ctx, listener.Addr().String(), rfb.Config{Apple: true, MediaStream: true, Username: "probe", Password: "local-test", NoAudio: true, Network: rfb.NetworkLocal, MediaMaxBitrate: uint64(bitrate) * 1000, Dialer: ardSoakDialer{}, OnVideoFrame: func(f video.Frame) {
+	c, err := rfb.Dial(ctx, listener.Addr().String(), rfb.Config{Apple: true, MediaStream: true, Username: "probe", Password: "local-test", NoAudio: !audioEnabled, MuteAudio: true, Network: rfb.NetworkLocal, MediaMaxBitrate: uint64(bitrate) * 1000, Dialer: ardSoakDialer{}, OnVideoFrame: func(f video.Frame) {
 		now := time.Now()
 		timingMu.Lock()
 		defer timingMu.Unlock()
@@ -102,6 +106,12 @@ func TestARDLocalSoak(t *testing.T) {
 		return v[(len(v)-1)*p/100]
 	}
 	t.Logf("source=%q captures=%d encoded=%d decoded=%d bytes=%d maxFrame=%d send(p50/p95/max)=%s/%s/%s frameGap(p50/p95/max)=%s/%s/%s diagnostics=%+v", os.Getenv("MIRAGE_TEST_NATIVE_OUTPUT"), starts.Load(), encoded.Load(), frames, bytesSent.Load(), maxFrame.Load(), percentile(sends, 50), percentile(sends, 95), percentile(sends, 100), percentile(gaps, 50), percentile(gaps, 95), percentile(gaps, 100), c.MediaDiagnostics())
+	if audioEnabled {
+		d := c.MediaDiagnostics()
+		if d.AudioPackets < 100 || d.AudioBad != 0 || d.AudioPort == 0 {
+			t.Fatalf("ARD audio failed: %+v", d)
+		}
+	}
 	if frames < 120 || starts.Load() > 1 || c.MediaDiagnostics().Fallback != "" {
 		t.Fatalf("4K stream stalls: decoded=%d capture restarts=%d", frames, starts.Load())
 	}

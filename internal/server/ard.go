@@ -13,10 +13,11 @@ import (
 )
 
 type ardPeer struct {
-	conn    *ardConn
-	media   atomic.Pointer[ardMedia]
-	socket  *net.UDPConn // readRFB owns negotiation until it exits
-	offered bool
+	conn        *ardConn
+	media       atomic.Pointer[ardMedia]
+	audioSocket *net.UDPConn
+	socket      *net.UDPConn // readRFB owns negotiation until it exits
+	offered     bool
 }
 
 func rectHeaderEmpty(enc uint32) []byte { return rectHeader(image.Rectangle{}, enc) }
@@ -30,6 +31,9 @@ func ardName(name []byte) []byte {
 	return append(header, name...)
 }
 func (a *ardPeer) close() {
+	if a.audioSocket != nil {
+		a.audioSocket.Close()
+	}
 	if m := a.media.Swap(nil); m != nil {
 		m.close()
 	}
@@ -69,6 +73,10 @@ func (p *rfbPeer) announceARD(offers map[uint32]bool) error {
 		}
 	}
 	if !offers[ardMediaEncoding] {
+		if p.ard.audioSocket != nil {
+			p.ard.audioSocket.Close()
+			p.ard.audioSocket = nil
+		}
 		if m := p.ard.media.Swap(nil); m != nil {
 			m.close()
 		}
@@ -90,6 +98,16 @@ func (p *rfbPeer) announceARD(offers map[uint32]bool) error {
 	}
 	p.ard.socket = socket
 	body := make([]byte, 36)
+	if p.server.ARDAudio != nil {
+		audioSocket, e := p.openARDMediaPort(true)
+		if e != nil {
+			log.Printf("ARD audio port unavailable: %v", e)
+		} else {
+			p.ard.audioSocket = audioSocket
+			networkOrder.PutUint16(body[8:], uint16(audioSocket.LocalAddr().(*net.UDPAddr).Port))
+			networkOrder.PutUint32(body[10:], 1)
+		}
+	}
 	networkOrder.PutUint16(body, 1)
 	networkOrder.PutUint16(body[2:], 1)
 	networkOrder.PutUint16(body[14:], uint16(socket.LocalAddr().(*net.UDPAddr).Port))
@@ -121,11 +139,23 @@ func (p *rfbPeer) ardOffer() error {
 	log.Printf("ARD bandwidth offer: mode=%d selected=%d kbit/s tiers:%s", offer.mode, offer.bitrate, offer.bandwidthSummary)
 	defer clear(offer.sendKey[:])
 	defer clear(offer.receiveKey[:])
+	defer clear(offer.audioSendKey[:])
+	defer clear(offer.audioReceiveKey[:])
 	// The existing client renegotiates lower bitrate on the SAME advertised
 	// port, with fresh SRTP keys. A new ports reply is not required.
 	if old := p.ard.media.Swap(nil); old != nil {
 		address := old.socket.LocalAddr().(*net.UDPAddr)
+		var audioAddress *net.UDPAddr
+		if old.audio != nil {
+			audioAddress = old.audio.socket.LocalAddr().(*net.UDPAddr)
+		}
 		old.close()
+		if audioAddress != nil {
+			p.ard.audioSocket, err = net.ListenUDP("udp", audioAddress)
+			if err != nil {
+				return p.ardRefuse()
+			}
+		}
 		p.ard.socket, err = net.ListenUDP("udp", address)
 		if err != nil {
 			log.Printf("ARD renegotiation could not reopen media port: %v", err)
@@ -147,6 +177,14 @@ func (p *rfbPeer) ardOffer() error {
 		return p.ardRefuse()
 	}
 	p.ard.socket = nil
+	if p.ard.audioSocket != nil && offer.audioPeerSSRC != 0 && p.server.ARDAudio != nil {
+		media.audio, err = newARDAudio(p.ctx, p.ard.audioSocket, offer, remote.IP, p.server.ARDAudio)
+		if err != nil {
+			media.close()
+			return p.ardRefuse()
+		}
+		p.ard.audioSocket = nil
+	}
 	p.state.Lock()
 	size := p.state.desktop.Size
 	p.state.Unlock()

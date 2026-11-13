@@ -16,7 +16,14 @@ func (s *sessionView) sampleConnectionStats(now time.Time) bool {
 	stats := s.client.ConnectionStats()
 	oldRate, oldKnown := s.inputRate, s.inputKnown
 	s.sampleInputRate(now, stats)
-	changed := stats != s.infoStats || oldRate != s.inputRate || oldKnown != s.inputKnown
+	reading := s.currentLatencyReading(stats)
+	latency := reading.text
+	if s.infoClient == s.client && !s.infoAt.IsZero() && now.Sub(s.infoAt) <= 2*time.Second {
+		latency += reading.changeFrom(s.infoLatencyReading)
+	}
+	s.infoLatencyReading = reading
+	changed := stats != s.infoStats || oldRate != s.inputRate || oldKnown != s.inputKnown || latency != s.infoLatency
+	s.infoLatency = latency
 	s.infoStats, s.infoAt, s.infoClient = stats, now, s.client
 	return changed
 }
@@ -42,12 +49,21 @@ type connectionDetails struct {
 	audioEncoding, audioDecoder   string
 }
 
+func (s *sessionView) currentFrameLatency(stats session.ConnectionStats) string {
+	return s.currentLatencyReading(stats).text
+}
+func (s *sessionView) currentLatencyReading(stats session.ConnectionStats) latencyReading {
+	r := s.screen.frameLatencyReading()
+	if r.source == "" && stats.RTTSource != "" && stats.RTT >= 0 {
+		return latencyReading{text: formatRTT(stats), value: stats.RTT, source: "rtt:" + stats.RTTSource}
+	}
+	return r
+}
+
 func (s *sessionView) connectionDetails(stats session.ConnectionStats) connectionDetails {
-	// Prefer calibrated timing from the drawn picture. Other modes use
-	// measured transport RTT in the same row, with its source identified.
-	latency := s.screen.frameLatencyDescription()
-	if (latency == "Unavailable" || latency == "Clock unverified") && stats.RTTSource != "" && stats.RTT >= 0 {
-		latency = formatRTT(stats)
+	latency := s.infoLatency
+	if latency == "" || s.infoClient != s.client {
+		latency = s.currentFrameLatency(stats)
 	}
 	d := connectionDetails{
 		protocol: stats.Protocol, transport: stats.Transport, encoding: "Unknown",

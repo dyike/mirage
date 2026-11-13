@@ -270,6 +270,11 @@ func main() {
 			srv.OpenCursor = func() (server.Cursor, error) { return input.OpenCursors(strings.Split(*inputOutput, ","), *inputSeat) }
 		}
 		if !*noAudio {
+			if err := capture.AudioELDAvailable(); err != nil {
+				log.Printf("ARD audio unavailable: %v", err)
+			} else {
+				srv.ARDAudio = func(ctx context.Context, send func([]byte) error) error { return capture.AudioELD(ctx, *test, send) }
+			}
 			srv.Audio = func(ctx context.Context, f server.AudioFormat, send func([]byte) error) error {
 				return capture.Audio(ctx, f.Format, f.Channels, f.Rate, *test, send)
 			}

@@ -50,6 +50,7 @@ type RFBServer struct {
 	OpenInput              func() (InputSession, error)
 	OpenClipboard          func() (Clipboard, error)
 	OpenCursor             func() (Cursor, error)
+	ARDAudio               func(context.Context, func([]byte) error) error
 	Audio                  func(context.Context, AudioFormat, func([]byte) error) error
 	EmbeddedCursor         bool
 	Screens                []DesktopScreen

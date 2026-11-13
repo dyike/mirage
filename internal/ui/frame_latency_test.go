@@ -73,3 +73,53 @@ func TestFrameLatencyUsesOnlyCalibratedFrameAndReportsError(t *testing.T) {
 		t.Fatal("uncertainty was shown as fake precision", got)
 	}
 }
+
+func TestFrameLatencyDisplaySamplesOncePerSecond(t *testing.T) {
+	s := &sessionView{screen: newScreen()}
+	now := time.Now()
+	s.screen.frameDelayKnown = true
+	s.screen.frameDelay = 45 * time.Millisecond
+	s.screen.frameClockError = 3 * time.Millisecond
+	if !s.sampleConnectionStats(now) {
+		t.Fatal("initial latency did not request a redraw")
+	}
+	s.screen.frameDelay = 200 * time.Millisecond
+	if s.sampleConnectionStats(now.Add(100 * time.Millisecond)) {
+		t.Fatal("latency refreshed faster than once a second")
+	}
+	if got := s.connectionDetails(s.infoStats).frameLatency; got != "≈45 ±3 ms" {
+		t.Fatal("video redraw changed the sampled display", got)
+	}
+	if got := s.screen.frameLatencyDescription(); got != "≈200 ±3 ms" {
+		t.Fatal("display throttling changed raw measurements", got)
+	}
+	if !s.sampleConnectionStats(now.Add(time.Second)) {
+		t.Fatal("latency-only change did not request a redraw")
+	}
+	if got := s.connectionDetails(s.infoStats).frameLatency; got != "≈200 ±3 ms · ↑ +155 ms" {
+		t.Fatal("next sample did not update latency", got)
+	}
+	s.screen.frameDelayKnown = false
+	s.sampleConnectionStats(now.Add(2 * time.Second))
+	if got := s.connectionDetails(s.infoStats).frameLatency; got != "Unavailable" {
+		t.Fatal("invalid timing retained a numeric latency", got)
+	}
+}
+
+func TestLatencyChangesRespectClockUncertaintyAndSource(t *testing.T) {
+	previous := latencyReading{source: "frame", value: 100 * time.Millisecond, uncertainty: 3 * time.Millisecond}
+	for _, tc := range []struct {
+		reading latencyReading
+		want    string
+	}{
+		{latencyReading{source: "frame", value: 124 * time.Millisecond, uncertainty: 3 * time.Millisecond}, " · ↑ +24 ms"},
+		{latencyReading{source: "frame", value: 82 * time.Millisecond, uncertainty: 3 * time.Millisecond}, " · ↓ −18 ms"},
+		{latencyReading{source: "frame", value: 105 * time.Millisecond, uncertainty: 3 * time.Millisecond}, " · →"},
+		{latencyReading{source: "rtt:TCP", value: 20 * time.Millisecond}, ""},
+		{latencyReading{text: "Unavailable"}, ""},
+	} {
+		if got := tc.reading.changeFrom(previous); got != tc.want {
+			t.Fatalf("change=%q want=%q", got, tc.want)
+		}
+	}
+}

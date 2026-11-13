@@ -13,12 +13,14 @@ var errARDPlistMissing = errors.New("missing ARD plist key")
 var errARDOffer = errors.New("invalid ARD media offer")
 
 type ardOffer struct {
-	sendKey, receiveKey [46]byte
-	peerSSRC            uint32
-	codec               string
-	bitrate             int
-	mode                uint64
-	bandwidthSummary    string
+	audioSendKey, audioReceiveKey [46]byte
+	audioPeerSSRC                 uint32
+	sendKey, receiveKey           [46]byte
+	peerSSRC                      uint32
+	codec                         string
+	bitrate                       int
+	mode                          uint64
+	bandwidthSummary              string
 }
 
 func parseARDOffer(b []byte, preferHEVC bool) (o ardOffer, err error) {
@@ -29,6 +31,43 @@ func parseARDOffer(b []byte, preferHEVC bool) (o ardOffer, err error) {
 	at := 0x80 + audio
 	if len(b) != at+92+video {
 		return o, errARDOffer
+	}
+	if audio > 0 {
+		copy(o.audioReceiveKey[:], b[0x24:0x52])
+		copy(o.audioSendKey[:], b[0x52:0x80])
+		blob, e := ardPlistData(b[0x80:at], "avcMediaStreamNegotiatorMediaBlob")
+		if e != nil {
+			return o, e
+		}
+		zr, e := zlib.NewReader(bytes.NewReader(blob))
+		if e != nil {
+			return o, e
+		}
+		raw, e := io.ReadAll(io.LimitReader(zr, (1<<20)+1))
+		zr.Close()
+		if e != nil || len(raw) > 1<<20 {
+			return o, errARDOffer
+		}
+		fields, e := ardPBFields(raw)
+		if e != nil {
+			return o, e
+		}
+		for _, f := range fields {
+			if f.number == 3 {
+				stream, e := ardPBFields(f.data)
+				if e != nil {
+					return o, e
+				}
+				for _, v := range stream {
+					if v.number == 1 && v.value <= 0xffffffff {
+						o.audioPeerSSRC = uint32(v.value)
+					}
+				}
+			}
+		}
+		if o.audioPeerSSRC == 0 {
+			return o, errARDOffer
+		}
 	}
 	// Offer directions are relative to the viewer: send first, receive second.
 	copy(o.receiveKey[:], b[at:at+46])

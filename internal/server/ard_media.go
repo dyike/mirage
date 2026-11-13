@@ -23,6 +23,7 @@ const ardMediaEncoding uint32 = 1010
 const ardClock = 24000
 
 type ardMedia struct {
+	audio                 *ardAudio
 	ignoreQueueFeedback   bool // diagnostic override; loss feedback remains active
 	frameRate, maximumFPS int
 	lastFPSAdjust         time.Time
@@ -65,7 +66,8 @@ type ardMedia struct {
 	wireMaximum       int
 }
 
-func (p *rfbPeer) openARDPort() (*net.UDPConn, error) {
+func (p *rfbPeer) openARDPort() (*net.UDPConn, error) { return p.openARDMediaPort(false) }
+func (p *rfbPeer) openARDMediaPort(audio bool) (*net.UDPConn, error) {
 	local, ok := p.conn.LocalAddr().(*net.TCPAddr)
 	if !ok {
 		return nil, errors.New("ARD media requires TCP addresses")
@@ -80,6 +82,9 @@ func (p *rfbPeer) openARDPort() (*net.UDPConn, error) {
 		port := p.server.ARDUDPPort
 		if port != 0 {
 			port += i
+			if audio {
+				port += count
+			}
 		}
 		var sock *net.UDPConn
 		sock, err = net.ListenUDP("udp", &net.UDPAddr{IP: local.IP, Port: port, Zone: local.Zone})
@@ -129,6 +134,8 @@ func newARDMedia(socket *net.UDPConn, offer ardOffer, remote net.IP, maximum int
 	m.peakPacer.burst = time.Millisecond
 	clear(m.offer.sendKey[:])
 	clear(m.offer.receiveKey[:])
+	clear(m.offer.audioSendKey[:])
+	clear(m.offer.audioReceiveKey[:])
 	if offer.codec == "hevc" {
 		m.payloader = &codecs.H265Payloader{}
 	} else {
@@ -140,6 +147,9 @@ func newARDMedia(socket *net.UDPConn, offer ardOffer, remote net.IP, maximum int
 func (m *ardMedia) close() {
 	if m != nil && !m.closed.Swap(true) {
 		m.socket.Close()
+		if m.audio != nil {
+			m.audio.close()
+		}
 		<-m.done
 	}
 }

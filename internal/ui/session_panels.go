@@ -93,11 +93,10 @@ func (s *sessionView) connectionInfo(cx *el.Context, bar toolbarBox) el.Element 
 	// A still desktop may produce no frames. Poll only while details are
 	// visible so its actual receive rate can fall to zero without animation.
 	s.sampleConnectionStats(time.Now())
-	delay := s.screen.frameLatencyDescription()
 	cx.Poll(&s.bitrate, time.Second, func() bool {
 		changed := s.sampleRates(time.Now())
 		statsChanged := s.sampleConnectionStats(time.Now())
-		return changed || statsChanged || s.screen.frameLatencyDescription() != delay || s.conn.Proto == connection.ProtocolRDP
+		return changed || statsChanged || s.conn.Proto == connection.ProtocolRDP
 	})
 	at, size := s.informationGeometry(cx, bar)
 	if size.X <= 0 || size.Y <= 0 {

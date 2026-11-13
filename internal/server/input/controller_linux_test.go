@@ -274,3 +274,25 @@ func TestContinuousScrollOnSecondOutput(t *testing.T) {
 		t.Fatalf("fractional axis lost: %+v", r.actions)
 	}
 }
+
+func TestScrollEndDoesNotRestoreStalePointerPosition(t *testing.T) {
+	for _, mask := range []uint16{0, 1} {
+		c, r := testController(t, "us")
+		apply(t, c, Event{Type: "scroll", X: .2, Y: .3, DY: 10})
+		apply(t, c, Event{Type: "pointer", X: .8, Y: .7, Buttons: mask})
+		r.actions = nil
+		// A delayed ARD end event still carries the earlier scroll coordinates.
+		apply(t, c, Event{Type: "scroll", X: .2, Y: .3, ScrollStop: true})
+		if !reflect.DeepEqual(r.actions, []action{{kind: "axis-stop", code: 0}, {kind: "frame"}}) {
+			t.Fatalf("scroll end injected movement or buttons (held=%d): %+v", mask, r.actions)
+		}
+		if c.x != .8 || c.y != .7 || c.mask != mask {
+			t.Fatal("scroll end changed pointer state")
+		}
+		r.actions = nil
+		apply(t, c, Event{Type: "scroll", X: .2, Y: .3, ScrollStop: true})
+		if !reflect.DeepEqual(r.actions, []action{{kind: "frame"}}) {
+			t.Fatalf("duplicate end moved pointer: %+v", r.actions)
+		}
+	}
+}

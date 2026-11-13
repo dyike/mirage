@@ -92,8 +92,13 @@ func (c *Controller) Apply(e Event) error {
 	case "pointer":
 		return c.pointer(e.X, e.Y, e.Buttons)
 	case "scroll":
-		if err := c.move(e.X, e.Y); err != nil {
-			return err
+		// End-only events may arrive after a newer pointer move or press.
+		// Their stored scroll coordinates must not move an idle/held pointer.
+		// A final event with real deltas still scrolls at its stated position.
+		if e.DX != 0 || e.DY != 0 {
+			if err := c.move(e.X, e.Y); err != nil {
+				return err
+			}
 		}
 		for axis, delta := range []float64{e.DY, e.DX} {
 			if delta != 0 {

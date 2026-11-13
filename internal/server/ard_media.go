@@ -27,6 +27,9 @@ type ardMedia struct {
 	mu               sync.Mutex // address and receiver feedback; SRTP tx has only the capture writer
 	remote           *net.UDPAddr
 	lastFeedback     time.Time
+	queueBaseline    time.Duration
+	queueSeen        bool
+	lastQueueLog     time.Time
 	lastAdjust       time.Time
 	lastLoss         time.Time
 	bitrate, maximum int
@@ -201,7 +204,22 @@ func (m *ardMedia) observeRateControl(raw []byte, now time.Time) {
 	}
 	queue := time.Duration(networkOrder.Uint16(raw[26:])) * time.Second / 8192
 	burst := networkOrder.Uint16(raw[28:]) >> 12
-	m.adjust(now, burst >= 3, queue > 80*time.Millisecond)
+	// A persistent delay offset is not repeated evidence of growing queues.
+	// Compare against the post-adjustment baseline so a stable receiver delay
+	// cannot drive successive cuts down to the minimum bitrate.
+	if !m.queueSeen || queue < m.queueBaseline {
+		m.queueBaseline, m.queueSeen = queue, true
+	}
+	growing := queue > 80*time.Millisecond && queue-m.queueBaseline > 20*time.Millisecond
+	previous := m.bitrate
+	m.adjust(now, burst >= 3, growing)
+	if previous != m.bitrate {
+		m.queueBaseline = queue
+	}
+	if now.Sub(m.lastQueueLog) >= 10*time.Second {
+		log.Printf("ARD receiver feedback: delay=%s baseline=%s burst-loss=%d growing=%t", queue.Round(time.Millisecond), m.queueBaseline.Round(time.Millisecond), burst, growing)
+		m.lastQueueLog = now
+	}
 }
 func ardRTCPPackets(b []byte) ([][]byte, error) {
 	var out [][]byte
@@ -224,7 +242,11 @@ func (m *ardMedia) adjust(now time.Time, loss, queued bool) {
 	if loss || queued {
 		m.lastLoss = now
 		if now.Sub(m.lastAdjust) >= time.Second {
+			previous := m.bitrate
 			m.bitrate = max(min(500, m.maximum), m.bitrate*2/3)
+			if previous != m.bitrate {
+				log.Printf("ARD rate reduced: %d -> %d kbit/s loss=%t queued=%t", previous, m.bitrate, loss, queued)
+			}
 			m.lastAdjust = now
 		}
 		return

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/dyike/mirage/internal/vncfeedback"
 	"image"
+	"log"
 	"net"
 	"sync"
 	"time"
@@ -23,6 +24,12 @@ type AudioFormat struct {
 	Rate             uint32
 }
 type rfbPeer struct {
+	inputTiming struct {
+		sync.Mutex
+		since          time.Time
+		count          uint64
+		total, maximum time.Duration
+	}
 	ard                 *ardPeer
 	videoPacer          videoPacer
 	server              *RFBServer
@@ -163,6 +170,26 @@ func (p *rfbPeer) announce(offers map[uint32]bool) error {
 	return nil
 }
 func (p *rfbPeer) apply(e input.Event) error {
+	started := time.Now()
+	defer func() {
+		elapsed := time.Since(started)
+		s := &p.inputTiming
+		s.Lock()
+		defer s.Unlock()
+		if s.since.IsZero() {
+			s.since = started
+		}
+		s.count++
+		s.total += elapsed
+		s.maximum = max(s.maximum, elapsed)
+		if time.Since(s.since) >= 10*time.Second {
+			log.Printf("RFB input dispatch: events=%d avg=%s max=%s", s.count, (s.total / time.Duration(s.count)).Round(time.Microsecond), s.maximum.Round(time.Microsecond))
+			s.since = time.Now()
+			s.count = 0
+			s.total = 0
+			s.maximum = 0
+		}
+	}()
 	if p.controls == nil {
 		return nil
 	}

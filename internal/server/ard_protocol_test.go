@@ -131,3 +131,29 @@ func TestARDDoesNotNegotiateVNCFeedback(t *testing.T) {
 		t.Fatal("ARD must use RTCP, not ordinary VNC feedback")
 	}
 }
+
+func TestARDStableReceiverDelayDoesNotRepeatedlyCutRate(t *testing.T) {
+	now := time.Now()
+	m := &ardMedia{maximum: 6000, bitrate: 6000, lastAdjust: now, lastLoss: now}
+	packet := make([]byte, 32)
+	copy(packet[8:], "RCTL")
+	report := func(ms uint16, sec int) {
+		networkOrder.PutUint16(packet[26:], uint16(uint32(ms)*8192/1000))
+		m.observeRateControl(packet, now.Add(time.Duration(sec)*time.Second))
+	}
+	report(10, 1)
+	report(120, 2)
+	if m.bitrate != 4000 {
+		t.Fatalf("growing queue not handled: %d", m.bitrate)
+	}
+	for i := 3; i < 10; i++ {
+		report(120, i)
+	}
+	if m.bitrate != 4000 {
+		t.Fatalf("stable delay collapsed bitrate: %d", m.bitrate)
+	}
+	report(160, 10)
+	if m.bitrate >= 4000 {
+		t.Fatal("additional growth not handled")
+	}
+}

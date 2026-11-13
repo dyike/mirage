@@ -18,7 +18,7 @@ import (
 	"github.com/dyike/mirage/internal/video"
 )
 
-// Opt-in local performance probe using the unchanged Mac client and 4K capture.
+// Opt-in local performance probe using the Go ARD client and 4K capture (not macOS Screen Sharing).
 // Logs timing/byte counts only, never screen content or authentication material.
 func TestARDLocalSoak(t *testing.T) {
 	if os.Getenv("MIRAGE_TEST_ARD_SOAK") != "1" {
@@ -44,7 +44,7 @@ func TestARDLocalSoak(t *testing.T) {
 	srv := RFBServer{TLS: cfg, ARD: true, Username: "probe", Password: "local-test", Width: 3840, Height: 2160, PreferHEVC: true, VideoBitrate: 8000, VideoFPS: 30, DesktopSource: func(ctx context.Context, r CaptureRequest, send func([]byte) error) error {
 		starts.Add(1)
 		output := os.Getenv("MIRAGE_TEST_NATIVE_OUTPUT")
-		return capture.Run(ctx, capture.Options{Test: output == "", Output: output, Codec: r.Codec, Width: 3840, Height: 2160, FPS: 30, Bitrate: r.Bitrate, BindBitrate: r.BindBitrate, BindKeyframe: r.BindKeyframe, RepeatIdle: r.RepeatIdle}, func(f capture.Frame) error {
+		return capture.Run(ctx, capture.Options{Test: output == "", Output: output, Codec: r.Codec, Width: 3840, Height: 2160, FPS: 30, Bitrate: r.Bitrate, BindBitrate: r.BindBitrate, BindKeyframe: r.BindKeyframe, RepeatIdle: r.RepeatIdle, MinQP: r.MinQP}, func(f capture.Frame) error {
 			encoded.Add(1)
 			bytesSent.Add(int64(len(f.Data)))
 			for old := maxFrame.Load(); int64(len(f.Data)) > old; old = maxFrame.Load() {

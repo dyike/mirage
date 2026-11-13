@@ -23,6 +23,7 @@ package input
 
 import (
 	"errors"
+	"log"
 	"sync"
 )
 
@@ -141,6 +142,9 @@ func (c *Controller) pointer(x, y float64, mask uint16) error {
 	diff := c.mask ^ mask
 	for _, b := range buttons {
 		if diff&b.bit != 0 {
+			if b.bit == 2 {
+				log.Printf("RFB paste input: pointer=%p middle-button down=%t", c, mask&b.bit != 0)
+			}
 			if err := c.native.button(b.code, mask&b.bit != 0); err != nil {
 				return err
 			}

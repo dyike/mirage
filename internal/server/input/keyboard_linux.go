@@ -24,6 +24,7 @@ package input
 import (
 	"errors"
 	"fmt"
+	"log"
 	"runtime"
 	"sort"
 	"strings"
@@ -98,11 +99,12 @@ func loadXKB() {
 
 type keyEntry struct{ code, level, group uint32 }
 type keyboard struct {
-	ctx, keymap, state uintptr
-	native             nativeInput
-	table              map[uint32][]keyEntry
-	held               map[uint32]bool
-	symbols            map[uint32]keyEntry
+	pasteDiagnosticCode uint32
+	ctx, keymap, state  uintptr
+	native              nativeInput
+	table               map[uint32][]keyEntry
+	held                map[uint32]bool
+	symbols             map[uint32]keyEntry
 }
 
 func newKeyboard(n nativeInput, layout, variant string) (*keyboard, error) {
@@ -218,7 +220,7 @@ func (k *keyboard) keycode(code uint32, down bool) error {
 			return err
 		}
 	}
-	return k.native.key(code-8, down)
+	return k.sendKey(code-8, down)
 }
 func modifier(sym uint32) bool {
 	return sym >= 0xffe1 && sym <= 0xffee || sym == 0xfe03 || sym == 0xfe11 || sym == 0xfe13 || sym == 0xff7f
@@ -277,7 +279,7 @@ func (k *keyboard) symbol(sym uint32, down bool) error {
 		return err
 	}
 	if matched {
-		return k.native.key(chosen.code-8, down)
+		return k.sendKey(chosen.code-8, down)
 	}
 	saved := k.masks()
 	group := k.group()
@@ -286,7 +288,7 @@ func (k *keyboard) symbol(sym uint32, down bool) error {
 	xkb.updateMask(k.state, mods, 0, 0, 0, 0, chosen.group)
 	err := k.sendMods()
 	if err == nil {
-		err = k.native.key(chosen.code-8, down)
+		err = k.sendKey(chosen.code-8, down)
 	}
 	xkb.updateMask(k.state, saved[0], saved[1], saved[2], 0, 0, group)
 	restore := k.sendMods()
@@ -324,4 +326,19 @@ func (k *keyboard) close() {
 	if k.ctx != 0 {
 		xkb.contextFree(k.ctx)
 	}
+}
+
+// Log paste triggers only, never ordinary typing or clipboard contents.
+// Codes here are Linux evdev codes, as passed to the virtual keyboard.
+func (k *keyboard) sendKey(code uint32, down bool) error {
+	ctrl := k.held[29+8] || k.held[97+8]
+	shift := k.held[42+8] || k.held[54+8]
+	if down && ((code == 47 && ctrl) || (code == 110 && shift)) {
+		k.pasteDiagnosticCode = code
+		log.Printf("RFB paste input: keyboard=%p keycode=%d down=true ctrl=%t shift=%t", k, code, ctrl, shift)
+	} else if !down && k.pasteDiagnosticCode != 0 && code == k.pasteDiagnosticCode {
+		log.Printf("RFB paste input: keyboard=%p keycode=%d down=false", k, code)
+		k.pasteDiagnosticCode = 0
+	}
+	return k.native.key(code, down)
 }

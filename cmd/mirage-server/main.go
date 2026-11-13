@@ -221,6 +221,7 @@ func main() {
 			selected.BindBitrate = request.BindBitrate
 			selected.BindKeyframe = request.BindKeyframe
 			selected.RepeatIdle = request.RepeatIdle
+			selected.MinQP = request.MinQP
 			if request.Bitrate > 0 {
 				selected.Bitrate = request.Bitrate
 			}

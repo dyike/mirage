@@ -7,10 +7,12 @@ import (
 
 // Encoders may exceed requested bitrate on difficult frames. Pace the complete
 // reference stream instead of dropping encoded pictures and corrupting decode.
-// Only 50ms of burst credit is allowed; raw capture queues discard stale frames.
+// Default burst credit is 50ms. ARD can use a larger bounded credit with
+// a separate peak-rate limiter; raw capture queues discard stale frames.
 type videoPacer struct {
-	next time.Time
-	rate int
+	next  time.Time
+	rate  int
+	burst time.Duration
 }
 
 func (p *videoPacer) delay(now time.Time, bytes, rate int) time.Duration {
@@ -25,7 +27,11 @@ func (p *videoPacer) delay(now time.Time, bytes, rate int) time.Duration {
 		p.next = now
 	}
 	p.next = p.next.Add(time.Duration(int64(bytes) * 8 * int64(time.Millisecond) / int64(rate)))
-	return max(0, p.next.Sub(now)-50*time.Millisecond)
+	burst := p.burst
+	if burst == 0 {
+		burst = 50 * time.Millisecond
+	}
+	return max(0, p.next.Sub(now)-burst)
 }
 func (p *videoPacer) wait(ctx context.Context, bytes, rate int) (time.Duration, error) {
 	d := p.delay(time.Now(), bytes, rate)

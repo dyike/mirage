@@ -17,6 +17,7 @@ type Layer struct {
 	FD, X, Y, Width, Height int
 }
 type Options struct {
+	MinQP                       int
 	RepeatIdle                  bool // ARD receivers require periodic video even without Wayland damage.
 	FPSNow                      func() int
 	BindBitrate                 func(func(int))
@@ -131,7 +132,7 @@ func consumeError(e *nativeError) error {
 	return errors.New(s)
 }
 func Pipeline(o Options) (string, error) {
-	if o.FPS < 1 || o.FPS > 120 || o.Bitrate < 128 || o.Bitrate > 200000 || o.Width < 64 || o.Height < 64 || o.Width > 8192 || o.Height > 8192 || o.Width%2 != 0 || o.Height%2 != 0 {
+	if o.MinQP < 0 || o.MinQP > 51 || o.FPS < 1 || o.FPS > 120 || o.Bitrate < 128 || o.Bitrate > 200000 || o.Width < 64 || o.Height < 64 || o.Width > 8192 || o.Height > 8192 || o.Width%2 != 0 || o.Height%2 != 0 {
 		return "", errors.New("invalid capture dimensions, FPS or bitrate")
 	}
 	encoder, parser, caps := "vah265enc", "h265parse", "video/x-h265"
@@ -201,7 +202,8 @@ func Pipeline(o Options) (string, error) {
 		}
 	}
 	// Drop raw frames before encoding; never drop reference pictures after encoding.
-	return fmt.Sprintf("%s ! videorate drop-only=true ! video/x-raw(ANY),framerate=%d/1 ! queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream ! vapostproc ! video/x-raw(memory:VAMemory),format=NV12,width=%d,height=%d ! %s name=video_encoder rate-control=vbr target-percentage=75 bitrate=%d cpb-size=%d key-int-max=%d b-frames=0 ! %s config-interval=-1 ! %s,stream-format=byte-stream,alignment=au ! appsink name=encoded sync=false max-buffers=2 drop=false", source, o.FPS, o.Width, o.Height, encoder, o.Bitrate, max(128, o.Bitrate/4), o.FPS*2, parser, caps) + branches, nil
+	// Keep only one encoded frame queued behind the network sender.
+	return fmt.Sprintf("%s ! videorate drop-only=true ! video/x-raw(ANY),framerate=%d/1 ! queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream ! vapostproc ! video/x-raw(memory:VAMemory),format=NV12,width=%d,height=%d ! %s name=video_encoder min-qp=%d rate-control=vbr target-percentage=75 bitrate=%d cpb-size=%d key-int-max=%d b-frames=0 ! %s config-interval=-1 ! %s,stream-format=byte-stream,alignment=au ! appsink name=encoded sync=false max-buffers=1 drop=false", source, o.FPS, o.Width, o.Height, encoder, max(1, o.MinQP), o.Bitrate, max(128, o.Bitrate/4), o.FPS*2, parser, caps) + branches, nil
 }
 func Run(ctx context.Context, o Options, consume func(Frame) error) error {
 	if o.Output != "" && !o.Test {

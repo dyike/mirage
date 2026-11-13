@@ -59,3 +59,19 @@ func TestPacingUsesMeasuredHeadroomOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestBurstPacingPreservesSustainedBudget(t *testing.T) {
+	p := videoPacer{burst: 500 * time.Millisecond}
+	start := time.Unix(100, 0)
+	now := start
+	for range 100 {
+		now = now.Add(p.delay(now, 16000, 2000))
+	}
+	if got := now.Sub(start); got != 5900*time.Millisecond {
+		t.Fatalf("sustained budget: %s", got)
+	}
+	peak := videoPacer{burst: 5 * time.Millisecond}
+	if got := peak.delay(start, 25000, 20000); got != 5*time.Millisecond {
+		t.Fatalf("peak budget: %s", got)
+	}
+}

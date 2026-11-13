@@ -41,9 +41,16 @@ type ardMedia struct {
 	epoch            time.Time
 	packets, octets  uint32
 	lastReport       time.Time
+	lastFrameReport  time.Time
+	reportFrames     uint64
+	reportMaxSend    time.Duration
+	reportMaxBytes   int
+	lastSlowFrame    time.Time
 	lastKeyframe     time.Time
 	payloader        rtp.Payloader
 	pacer            videoPacer
+	peakPacer        videoPacer
+	wireMaximum      int
 }
 
 func (p *rfbPeer) openARDPort() (*net.UDPConn, error) {
@@ -84,6 +91,7 @@ func newARDMedia(socket *net.UDPConn, offer ardOffer, remote net.IP, maximum int
 	if maximum <= 0 {
 		maximum = 8000
 	}
+	wireMaximum := maximum
 	if offer.bitrate > 0 {
 		maximum = min(maximum, offer.bitrate)
 	}
@@ -91,7 +99,13 @@ func newARDMedia(socket *net.UDPConn, offer ardOffer, remote net.IP, maximum int
 	if _, err = rand.Read(random[:]); err != nil {
 		return nil, err
 	}
-	m := &ardMedia{socket: socket, offer: offer, tx: tx, rx: rx, remoteIP: remote, maximum: maximum, bitrate: min(maximum, 2000), codec: offer.codec, ssrc: networkOrder.Uint32(random[:]) | 1, sequence: networkOrder.Uint16(random[4:]), epoch: time.Now(), lastAdjust: time.Now(), lastLoss: time.Now(), done: make(chan struct{})}
+	// Start within both negotiated caps; a fixed 2 Mbit/s startup budget
+	// can hold a 4K keyframe for hundreds of milliseconds. Receiver feedback
+	// still reduces the encoder and wire rate when the path is congested.
+	m := &ardMedia{socket: socket, offer: offer, tx: tx, rx: rx, remoteIP: remote, maximum: maximum, bitrate: maximum, codec: offer.codec, ssrc: networkOrder.Uint32(random[:]) | 1, sequence: networkOrder.Uint16(random[4:]), epoch: time.Now(), lastAdjust: time.Now(), lastLoss: time.Now(), done: make(chan struct{})}
+	m.wireMaximum = wireMaximum
+	m.pacer.burst = 500 * time.Millisecond
+	m.peakPacer.burst = 5 * time.Millisecond
 	clear(m.offer.sendKey[:])
 	clear(m.offer.receiveKey[:])
 	if offer.codec == "hevc" {
@@ -282,12 +296,43 @@ func (m *ardMedia) send(ctx context.Context, data []byte, first bool, forceKeyfr
 		}
 		m.lastReport = now
 	}
+	started := time.Now()
+	var paced time.Duration
+	defer func() {
+		elapsed := time.Since(started)
+		if m.lastFrameReport.IsZero() {
+			m.lastFrameReport = started
+		}
+		m.reportFrames++
+		m.reportMaxSend = max(m.reportMaxSend, elapsed)
+		m.reportMaxBytes = max(m.reportMaxBytes, len(data))
+		if time.Since(m.lastFrameReport) >= 10*time.Second {
+			log.Printf("ARD video window: frames=%d max-frame-bytes=%d max-send=%s rate=%d kbit/s", m.reportFrames, m.reportMaxBytes, m.reportMaxSend.Round(time.Millisecond), rate)
+			m.lastFrameReport = time.Now()
+			m.reportFrames, m.reportMaxBytes, m.reportMaxSend = 0, 0, 0
+		}
+		if elapsed >= 100*time.Millisecond && time.Since(m.lastSlowFrame) >= 2*time.Second {
+			m.lastSlowFrame = time.Now()
+			log.Printf("ARD slow frame: bytes=%d rate=%d kbit/s send=%s pacing=%s", len(data), rate, elapsed.Round(time.Millisecond), paced.Round(time.Millisecond))
+		}
+	}()
 	// Complete the paced access unit at the negotiated bitrate. A slow frame
 	// must not resize the desktop or force TCP fallback; context cancellation
 	// and socket errors still interrupt delivery.
 	for i, payload := range payloads {
-		if _, err := m.pacer.wait(ctx, len(payload)+22, rate); err != nil {
+		waited, err := m.pacer.wait(ctx, len(payload)+22, rate)
+		paced += waited
+		if err != nil {
 			return err
+		}
+		// A bounded burst finishes large frames promptly without changing
+		// the negotiated sustained budget. The second bucket caps wire peaks.
+		if m.wireMaximum > 0 {
+			waited, err = m.peakPacer.wait(ctx, len(payload)+22, min(m.wireMaximum, rate*4))
+			paced += waited
+			if err != nil {
+				return err
+			}
 		}
 		packet := rtp.Packet{Header: rtp.Header{Version: 2, PayloadType: 123, SequenceNumber: m.sequence, Timestamp: timestamp, SSRC: m.ssrc, Marker: i == len(payloads)-1}, Payload: payload}
 		if m.codec == "hevc" {

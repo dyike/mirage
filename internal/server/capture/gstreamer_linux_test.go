@@ -212,3 +212,18 @@ func TestHardwareKeyframeWithoutRestart(t *testing.T) {
 		})
 	}
 }
+
+func TestPipelineInteractiveQuantizerLimit(t *testing.T) {
+	o := Options{Test: true, Codec: "hevc", Width: 3840, Height: 2160, FPS: 30, Bitrate: 6000, MinQP: 30}
+	p, err := Pipeline(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(p, "min-qp=30") || !strings.Contains(p, "max-buffers=1 drop=false") {
+		t.Fatal(p)
+	}
+	o.MinQP = 52
+	if _, err := Pipeline(o); err == nil {
+		t.Fatal("accepted invalid quantizer")
+	}
+}

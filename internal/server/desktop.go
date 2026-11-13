@@ -16,6 +16,7 @@ type DesktopLayout struct {
 	Screens []DesktopScreen
 }
 type CaptureRequest struct {
+	MinQP        int // quality ceiling used to bound interactive video frame sizes
 	RepeatIdle   bool
 	BindFPS      func(func(int))
 	BindKeyframe func(func() bool)

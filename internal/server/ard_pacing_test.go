@@ -65,3 +65,28 @@ func TestARDPacedAccessUnitStaysComplete(t *testing.T) {
 		t.Fatal("sender reduced bitrate because of its own pacing")
 	}
 }
+
+func TestARDInitialRateHonorsBothCaps(t *testing.T) {
+	for _, tc := range []struct{ server, client, want int }{
+		{8000, 12000, 8000}, {8000, 1500, 1500}, {0, 0, 8000},
+	} {
+		socket, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := newARDMedia(socket, ardOffer{codec: "h264", bitrate: tc.client}, net.IPv4(127, 0, 0, 1), tc.server)
+		if err != nil {
+			socket.Close()
+			t.Fatal(err)
+		}
+		got := m.rate()
+		if m.pacer.burst != 500*time.Millisecond || m.peakPacer.burst != 5*time.Millisecond || m.wireMaximum < got {
+			m.close()
+			t.Fatal("invalid bounded burst configuration")
+		}
+		m.close()
+		if got != tc.want {
+			t.Fatalf("caps %+v: initial rate %d", tc, got)
+		}
+	}
+}

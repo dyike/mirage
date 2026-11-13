@@ -428,6 +428,10 @@ func (s *RFBServer) handleRFB(ctx context.Context, raw net.Conn, active *rfbClie
 			codec = media.codec
 			rate.current = media.rate()
 		}
+		minQP := 0
+		if media != nil {
+			minQP = 30
+		}
 		first := true
 		var setBitrate func(int)
 		var forceKeyframe func() bool
@@ -436,7 +440,7 @@ func (s *RFBServer) handleRFB(ctx context.Context, raw net.Conn, active *rfbClie
 		delivery := newClientController(rate.fps)
 		source := func(ctx context.Context, send func([]byte) error) error {
 			if s.DesktopSource != nil {
-				return s.DesktopSource(ctx, CaptureRequest{RepeatIdle: media != nil, Codec: codec, Desktop: desktop, Bitrate: rate.current, FPS: rate.fps, BindKeyframe: func(f func() bool) { forceKeyframe = f }, BindBitrate: func(update func(int)) { setBitrate = update }, BindFPS: func(update func(int)) { setFPS = update }}, send)
+				return s.DesktopSource(ctx, CaptureRequest{MinQP: minQP, RepeatIdle: media != nil, Codec: codec, Desktop: desktop, Bitrate: rate.current, FPS: rate.fps, BindKeyframe: func(f func() bool) { forceKeyframe = f }, BindBitrate: func(update func(int)) { setBitrate = update }, BindFPS: func(update func(int)) { setFPS = update }}, send)
 			}
 			return s.Source(ctx, codec, send)
 		}

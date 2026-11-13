@@ -13,7 +13,7 @@ import (
 	"github.com/dyike/mirage/internal/video"
 )
 
-func TestEncodingRemainsVisibleWithoutScrollingAtCompactSizes(t *testing.T) {
+func TestProtocolLeadsInformationAtCompactSizes(t *testing.T) {
 	for _, density := range []int{1, 2} {
 		for _, size := range []image.Point{{1194, 834}, {390, 600}, {600, 280}, {640, 160}, {320, 220}} {
 			for _, codec := range []string{"H.264", "HEVC"} {
@@ -27,9 +27,13 @@ func TestEncodingRemainsVisibleWithoutScrollingAtCompactSizes(t *testing.T) {
 					}
 					tapToolbarControl(t, h, "Show connection information")
 					card := h.control(t, "Connection information", semantic.Unknown)
-					encoding := h.control(t, "Stream encoding", semantic.Unknown)
-					if !encoding.In(card) || encoding.Dy() < 12*density || !hasSessionControl(h, codec) {
-						t.Fatalf("encoding is clipped or missing: encoding=%v card=%v", encoding, card)
+					protocol := h.control(t, "Connection protocol", semantic.Unknown)
+					if !protocol.In(card) || protocol.Dy() < 12*density {
+						t.Fatalf("protocol is clipped or missing: protocol=%v card=%v", protocol, card)
+					}
+					fields := s.connectionInfoFields(s.infoStats)
+					if fields[6].label != "Video Encoder" || fields[6].value != codec {
+						t.Fatal("video encoder lost its requested position or value", fields[6])
 					}
 					if card.Overlaps(h.control(t, "Session toolbar", semantic.Unknown)) || card.Overlaps(h.control(t, "Keyboard extensions", semantic.Unknown)) {
 						t.Fatal("encoding card covers toolbar or keyboard")

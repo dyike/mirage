@@ -16,12 +16,7 @@ func (s *sessionView) sampleConnectionStats(now time.Time) bool {
 	stats := s.client.ConnectionStats()
 	oldRate, oldKnown := s.inputRate, s.inputKnown
 	s.sampleInputRate(now, stats)
-	reading := s.currentLatencyReading(stats)
-	latency := reading.text
-	if s.infoClient == s.client && !s.infoAt.IsZero() && now.Sub(s.infoAt) <= 2*time.Second {
-		latency += reading.changeFrom(s.infoLatencyReading)
-	}
-	s.infoLatencyReading = reading
+	latency := s.currentFrameLatency(stats)
 	changed := stats != s.infoStats || oldRate != s.inputRate || oldKnown != s.inputKnown || latency != s.infoLatency
 	s.infoLatency = latency
 	s.infoStats, s.infoAt, s.infoClient = stats, now, s.client
@@ -49,15 +44,18 @@ type connectionDetails struct {
 	audioEncoding, audioDecoder   string
 }
 
-func (s *sessionView) currentFrameLatency(stats session.ConnectionStats) string {
-	return s.currentLatencyReading(stats).text
-}
-func (s *sessionView) currentLatencyReading(stats session.ConnectionStats) latencyReading {
-	r := s.screen.frameLatencyReading()
-	if r.source == "" && stats.RTTSource != "" && stats.RTT >= 0 {
-		return latencyReading{text: formatRTT(stats), value: stats.RTT, source: "rtt:" + stats.RTTSource}
+// Present one picture-delay estimate. Network RTT measures a different path
+// and must not substitute for unavailable picture timing.
+func (s *sessionView) currentFrameLatency(_ session.ConnectionStats) string {
+	if s.screen == nil {
+		return "Unavailable"
 	}
-	return r
+	s.screen.mu.Lock()
+	defer s.screen.mu.Unlock()
+	if !s.screen.frameDelayKnown {
+		return "Unavailable"
+	}
+	return fmt.Sprintf("%.0f ms", float64(max(0, s.screen.frameDelay))/float64(time.Millisecond))
 }
 
 func (s *sessionView) connectionDetails(stats session.ConnectionStats) connectionDetails {
@@ -214,17 +212,17 @@ func (s *sessionView) connectionInfoFields(stats session.ConnectionStats) []conn
 		resolution = fmt.Sprintf("%d × %d", s.size.X, s.size.Y)
 	}
 	fields := []connectionInfoField{
-		{"Stream encoding", "Video encoding", d.encoding},
 		{"Connection protocol", "Protocol", d.protocol},
 		{"Connection transport", "Transport", d.transport},
 		{"Receive bitrate", "Bitrate", formatBitrate(s.bitrate)},
 		{"Connection resolution", "Resolution", resolution},
-		{"Connection FPS", "Frame rate", s.frameRateDescription()},
-		{"Picture latency", "Frame latency", d.frameLatency},
-		{"Audio encoding", "Audio encoding", d.audioEncoding},
-		{"Video decoder", "Video decoder", d.videoDecoder},
-		{"Audio decoder", "Audio decoder", d.audioDecoder},
-		{"Hardware decode", "Hardware decode", d.hardwareDecode},
+		{"Connection FPS", "FPS", s.frameRateDescription()},
+		{"Picture latency", "Latency", d.frameLatency},
+		{"Stream encoding", "Video Encoder", d.encoding},
+		{"Audio encoding", "Audio Encoder", d.audioEncoding},
+		{"Video decoder", "Video Decoder", d.videoDecoder},
+		{"Audio decoder", "Audio Decoder", d.audioDecoder},
+		{"Hardware decode", "Hardware Decode", d.hardwareDecode},
 	}
 	if s.conn.Proto == connection.ProtocolVNC {
 		fields = append(fields, connectionInfoField{"VNC video status", "Video status", s.vncVideoStatus(stats)})

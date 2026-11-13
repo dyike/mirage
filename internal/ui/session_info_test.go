@@ -58,8 +58,8 @@ func TestInfoKeepsOnlyRequestedFieldsAndObservedDecoderState(t *testing.T) {
 			values[field.label] = field.value
 		}
 		for label, want := range map[string]string{
-			"Video encoding": "HEVC", "Audio encoding": "AAC-ELD",
-			"Video decoder": "c2.vendor.hevc.decoder", "Audio decoder": "c2.android.aac.decoder", "Hardware decode": hardware.want,
+			"Video Encoder": "HEVC", "Audio Encoder": "AAC-ELD",
+			"Video Decoder": "c2.vendor.hevc.decoder", "Audio Decoder": "c2.android.aac.decoder", "Hardware Decode": hardware.want,
 		} {
 			if values[label] != want {
 				t.Fatalf("%s = %q, want %q", label, values[label], want)
@@ -170,7 +170,7 @@ func TestPhoneInfoShowsAllEssentialMetricsWithoutScrolling(t *testing.T) {
 							t.Fatalf("%s is clipped: %v in %v", name, metric, card)
 						}
 					}
-					for _, text := range []string{"HEVC", "RFB 3.889", "SRTP/UDP · TCP control", "12.34 Mbps", "23 ms · TCP RTT", "c2.exynos.hevc.decoder", "c2.android.aac.decoder"} {
+					for _, text := range []string{"HEVC", "RFB 3.889", "SRTP/UDP · TCP control", "12.34 Mbps", "Unavailable", "c2.exynos.hevc.decoder", "c2.android.aac.decoder"} {
 						if !hasSessionControl(h, text) {
 							t.Fatalf("missing live metric %q", text)
 						}
@@ -245,8 +245,8 @@ func TestInfoShowsFrameLatencyForEveryProtocolAndQuality(t *testing.T) {
 					tapToolbarControl(t, h, "Show toolbar")
 				}
 				card := h.control(t, "Connection information", semantic.Unknown)
-				if !h.control(t, "Picture latency", semantic.Unknown).In(card) || !hasSessionControl(h, "23 ms · TCP RTT") {
-					t.Fatal("measured RTT is missing or clipped")
+				if !h.control(t, "Picture latency", semantic.Unknown).In(card) || !hasSessionControl(h, "Unavailable") {
+					t.Fatal("picture latency availability is missing or clipped")
 				}
 				// Missing samples must clear the old reading, not retain it.
 				s.infoStats = session.ConnectionStats{}
@@ -259,7 +259,7 @@ func TestInfoShowsFrameLatencyForEveryProtocolAndQuality(t *testing.T) {
 	}
 }
 
-func TestFrameLatencyUsesRTTFallbackWithSource(t *testing.T) {
+func TestFrameLatencyDoesNotSubstituteNetworkRTT(t *testing.T) {
 	t.Setenv("MIRAGE_DIAGNOSTICS", "")
 	for _, protocol := range []string{connection.ProtocolMac, connection.ProtocolRDP, connection.ProtocolVNC} {
 		for _, size := range []image.Point{{390, 600}, {640, 160}} {
@@ -275,17 +275,17 @@ func TestFrameLatencyUsesRTTFallbackWithSource(t *testing.T) {
 					tapToolbarControl(t, h, "Show toolbar")
 				}
 				details := s.connectionDetails(s.infoStats)
-				if details.frameLatency != "23 ms · TCP RTT" {
-					t.Fatal("RTT fallback lost its source", details)
+				if details.frameLatency != "Unavailable" {
+					t.Fatal("network RTT was substituted for picture latency", details)
 				}
-				if size.Y >= 300 && !hasSessionControl(h, "23 ms · TCP RTT") {
-					t.Fatal("Frame latency omitted the RTT fallback")
+				if size.Y >= 300 && !hasSessionControl(h, "Unavailable") {
+					t.Fatal("missing picture timing was not identified")
 				}
 				if hasSessionControl(h, "Network RTT") {
 					t.Fatal("RTT still has a separate row")
 				}
 				report := s.connectionInfoText()
-				if !strings.Contains(report, "Frame latency: Unavailable") || strings.Contains(report, "Network RTT:") {
+				if !strings.Contains(report, "Latency: Unavailable") || strings.Contains(report, "Network RTT:") {
 					t.Fatal("copied report conflated partial and complete latency", report)
 				}
 			})
@@ -299,16 +299,16 @@ func TestFrameLatencyPrefersCalibratedPictureOverRTT(t *testing.T) {
 	s.screen.frameDelayKnown = true
 	s.screen.frameDelay = 45 * time.Millisecond
 	s.screen.frameClockError = 3 * time.Millisecond
-	if got := s.connectionDetails(stats).frameLatency; got != "≈45 ±3 ms" {
+	if got := s.connectionDetails(stats).frameLatency; got != "45 ms" {
 		t.Fatal("RTT replaced measured picture latency", got)
 	}
 	s.screen.frameDelayKnown = false
 	s.screen.frameClockUnverified = true
-	if got := s.connectionDetails(stats).frameLatency; got != "23 ms · TCP RTT" {
-		t.Fatal("unverified clock prevented the RTT fallback", got)
+	if got := s.connectionDetails(stats).frameLatency; got != "Unavailable" {
+		t.Fatal("unverified clock produced a numeric delay", got)
 	}
 	stats.RTT = -time.Millisecond
-	if got := s.connectionDetails(stats).frameLatency; got != "Clock unverified" {
+	if got := s.connectionDetails(stats).frameLatency; got != "Unavailable" {
 		t.Fatal("invalid RTT became a latency sample", got)
 	}
 }

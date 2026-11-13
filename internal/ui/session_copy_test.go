@@ -68,7 +68,7 @@ func TestConnectionInformationCopiesOnlyCurrentEssentialFields(t *testing.T) {
 			if !ok {
 				t.Fatal("no local clipboard write")
 			}
-			for _, want := range []string{"1.23 Mbps", "Protocol: Unknown", "Transport: Unknown", "Video encoding: Unknown", "Frame latency: Unavailable", "Audio encoding: Unknown", "Video decoder: Unavailable", "Hardware decode: Unknown", "Resolution: Unknown"} {
+			for _, want := range []string{"1.23 Mbps", "Protocol: Unknown", "Transport: Unknown", "Video Encoder: Unknown", "Latency: Unavailable", "Audio Encoder: Unknown", "Video Decoder: Unavailable", "Hardware Decode: Unknown", "Resolution: Unknown"} {
 				if !strings.Contains(string(data), want) {
 					t.Fatalf("copied report is missing %q: %s", want, data)
 				}

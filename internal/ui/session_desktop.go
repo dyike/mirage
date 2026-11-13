@@ -68,12 +68,9 @@ func (s *sessionView) desktopSession(cx *el.Context) el.Element {
 	if s.showInfo && s.client != nil {
 		s.sampleConnectionStats(cx.Now())
 		cx.Poll(&s.infoStats, time.Second, func() bool { return s.sampleConnectionStats(time.Now()) })
-		info := el.Div().Gap(8).Child(el.Div().Row().Child(
-			el.Text("Connection info").TextSize(14).Bold().Grow(),
-			s.copyButton(cx, "desktop-copy-info", "Copy connection information", s.connectionInfoText),
-		))
+		info := el.Div().Name("Connection information").Gap(3)
 		for _, field := range s.connectionInfoFields(s.infoStats) {
-			info.Child(el.Div().Gap(2).Child(el.Text(field.label).TextSize(11).TextColor(colChromeDim), el.Text(field.value).TextSize(12)))
+			info.Child(connectionInfoRow(field))
 		}
 		panel = info
 	}
@@ -95,7 +92,13 @@ func (s *sessionView) desktopSession(cx *el.Context) el.Element {
 		}
 		pane := sessionPanelSurface("Desktop tools popup").Absolute().Right(8).Top(top).
 			W(el.Dp(min(384, width-16))).MaxH(el.Dp(max(0, height-top-8))).P(12).Gap(8)
-		pane.Child(el.Div().Row().NoShrink().H(el.Dp(36)).Child(el.Text("Session tools").TextSize(12).Grow(), s.tool(cx, "desktop-panel-close", "Close session tools", "close", false, func() {
+		heading := el.Div().Row().NoShrink().H(el.Dp(36)).Gap(6)
+		if s.showInfo && s.client != nil && !s.showHelp {
+			heading.Child(el.Text("Connection info").TextSize(13).Medium().Grow(), s.copyButton(cx, "desktop-copy-info", "Copy connection information", s.connectionInfoText))
+		} else {
+			heading.Child(el.Text("Session tools").TextSize(12).Grow())
+		}
+		pane.Child(heading.Child(s.tool(cx, "desktop-panel-close", "Close session tools", "close", false, func() {
 			s.panel, s.showInfo, s.showHelp = "", false, false
 		})))
 		pane.Child(el.Div().Name("Desktop tools content").MaxH(el.Dp(max(0, height-top-78))).ScrollY().Child(panel))

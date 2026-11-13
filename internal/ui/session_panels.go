@@ -103,12 +103,7 @@ func (s *sessionView) connectionInfo(cx *el.Context, bar toolbarBox) el.Element 
 		return nil
 	}
 	fields := s.connectionInfoFields(s.infoStats)
-	row := func(field connectionInfoField) el.Element {
-		return el.Div().Name(field.name).Row().Gap(8).Child(
-			el.Div().W(el.Dp(96)).NoShrink().Child(el.Text(field.label).TextSize(11).TextColor(colChromeDim)),
-			el.Text(field.value).Grow().TextSize(12),
-		)
-	}
+
 	card := sessionPanelSurface("Connection information").ID("session-info").W(el.Dp(size.X)).
 		MaxH(el.Dp(size.Y)).ScrollY().P(12).Gap(3)
 	if size.Y < 80 {
@@ -122,7 +117,7 @@ func (s *sessionView) connectionInfo(cx *el.Context, bar toolbarBox) el.Element 
 		))
 	}
 	for _, field := range fields {
-		card.Child(row(field))
+		card.Child(connectionInfoRow(field))
 	}
 
 	return el.Div().Absolute().Left(at.X).Top(at.Y).Child(card)
@@ -292,4 +287,12 @@ func (s *sessionView) zoomPanel(cx *el.Context) el.Element {
 func (s *sessionView) panelHeight(cx *el.Context) float32 {
 	_, height := cx.ViewportSize()
 	return max(0, min(sessionPanelMaxHeight, height-100, s.toolbarSpace(cx).Y))
+}
+
+// Share the compact label/value layout across desktop and touch panels.
+func connectionInfoRow(field connectionInfoField) el.Element {
+	return el.Div().Name(field.name).Row().Gap(8).Child(
+		el.Div().W(el.Dp(96)).NoShrink().Child(el.Text(field.label).TextSize(11).TextColor(colChromeDim)),
+		el.Text(field.value).Grow().TextSize(12),
+	)
 }

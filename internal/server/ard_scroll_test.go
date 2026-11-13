@@ -76,6 +76,20 @@ func TestARDScrollConnection(t *testing.T) {
 			t.Fatal("scroll timed out")
 		}
 	}
+	// ARD numbers right/middle buttons differently from ordinary RFB.
+	for _, mask := range []uint8{1, 0, 2, 0, 4, 0, 7, 0} {
+		if err := c.PointerEvent(mask, 160, 20); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case got := <-controls.events:
+			if got.Type != "pointer" || got.Buttons != uint16(mask) || got.X != .8 || got.Y != .2 {
+				t.Fatalf("ARD pointer changed button/position: mask=%d event=%+v", mask, got)
+			}
+		case <-ctx.Done():
+			t.Fatal("pointer timed out")
+		}
+	}
 	// A following key is an ordering barrier: companion messages must neither
 	// add a scroll nor consume bytes from the next input message.
 	if err := c.KeyEvent('a', true); err != nil {

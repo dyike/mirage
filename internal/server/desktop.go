@@ -125,6 +125,11 @@ func (p *rfbPeer) resize() error {
 	return nil
 }
 func (p *rfbPeer) pointer(mask uint16, x, y int) error {
+	if p.ard != nil {
+		// Apple sends right=bit 1 and middle=bit 2. The input controller
+		// uses RFB ordering (middle=bit 1, right=bit 2).
+		mask = mask&^6 | (mask&2)<<1 | (mask&4)>>1
+	}
 	p.state.Lock()
 	d := p.state.presented.clone()
 	p.state.Unlock()

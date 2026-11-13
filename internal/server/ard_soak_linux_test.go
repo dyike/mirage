@@ -36,15 +36,26 @@ func TestARDLocalSoak(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	width, height, fps, bitrate := 3840, 2160, 30, 8000
+	if os.Getenv("MIRAGE_TEST_ARD_5K") == "1" {
+		width, height, fps, bitrate = 4608, 2592, 60, 20000
+	}
+	if value, err := strconv.Atoi(os.Getenv("MIRAGE_TEST_ARD_KBPS")); err == nil && value > 0 {
+		bitrate = value
+	}
+	serverBitrate := bitrate
+	if os.Getenv("MIRAGE_TEST_ARD_5K") == "1" {
+		serverBitrate = 40000
+	}
 	var starts, encoded, bytesSent, maxFrame atomic.Int64
 	var timingMu sync.Mutex
 	var sends, gaps []time.Duration
 	var last time.Time
 	frames := 0
-	srv := RFBServer{TLS: cfg, ARD: true, Username: "probe", Password: "local-test", Width: 3840, Height: 2160, PreferHEVC: true, VideoBitrate: 8000, VideoFPS: 30, DesktopSource: func(ctx context.Context, r CaptureRequest, send func([]byte) error) error {
+	srv := RFBServer{TLS: cfg, ARD: true, Username: "probe", Password: "local-test", Width: width, Height: height, PreferHEVC: true, VideoBitrate: serverBitrate, VideoFPS: fps, DesktopSource: func(ctx context.Context, r CaptureRequest, send func([]byte) error) error {
 		starts.Add(1)
 		output := os.Getenv("MIRAGE_TEST_NATIVE_OUTPUT")
-		return capture.Run(ctx, capture.Options{Test: output == "", Output: output, Codec: r.Codec, Width: 3840, Height: 2160, FPS: 30, Bitrate: r.Bitrate, BindBitrate: r.BindBitrate, BindKeyframe: r.BindKeyframe, RepeatIdle: r.RepeatIdle, MinQP: r.MinQP}, func(f capture.Frame) error {
+		return capture.Run(ctx, capture.Options{Test: output == "", Output: output, Codec: r.Codec, Width: width, Height: height, FPS: fps, Bitrate: r.Bitrate, BindBitrate: r.BindBitrate, BindKeyframe: r.BindKeyframe, RepeatIdle: r.RepeatIdle, MinQP: r.MinQP}, func(f capture.Frame) error {
 			encoded.Add(1)
 			bytesSent.Add(int64(len(f.Data)))
 			for old := maxFrame.Load(); int64(len(f.Data)) > old; old = maxFrame.Load() {
@@ -63,7 +74,7 @@ func TestARDLocalSoak(t *testing.T) {
 	serverDone := make(chan error, 1)
 	go func() { serverDone <- srv.Serve(ctx, listener) }()
 	defer func() { cancel(); <-serverDone }()
-	c, err := rfb.Dial(ctx, listener.Addr().String(), rfb.Config{Apple: true, MediaStream: true, Username: "probe", Password: "local-test", NoAudio: true, Network: rfb.NetworkLocal, Dialer: ardSoakDialer{}, OnVideoFrame: func(f video.Frame) {
+	c, err := rfb.Dial(ctx, listener.Addr().String(), rfb.Config{Apple: true, MediaStream: true, Username: "probe", Password: "local-test", NoAudio: true, Network: rfb.NetworkLocal, MediaMaxBitrate: uint64(bitrate) * 1000, Dialer: ardSoakDialer{}, OnVideoFrame: func(f video.Frame) {
 		now := time.Now()
 		timingMu.Lock()
 		defer timingMu.Unlock()

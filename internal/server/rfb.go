@@ -427,15 +427,23 @@ func (s *RFBServer) handleRFB(ctx context.Context, raw net.Conn, active *rfbClie
 		if media != nil {
 			codec = media.codec
 			rate.current = media.rate()
+			media.configureFrameRate(rate.fps)
 		}
 		minQP := 0
 		if media != nil {
 			minQP = 30
+			if media.rate() <= 3000 {
+				minQP = 34
+			}
+			if media.rate() >= 12000 {
+				minQP = 24
+			}
 		}
 		first := true
 		var setBitrate func(int)
 		var forceKeyframe func() bool
 		var setFPS func(int)
+		captureFPS := rate.fps
 		var feedbackSeen uint64
 		delivery := newClientController(rate.fps)
 		source := func(ctx context.Context, send func([]byte) error) error {
@@ -489,6 +497,10 @@ func (s *RFBServer) handleRFB(ctx context.Context, raw net.Conn, active *rfbClie
 				}
 			}
 			if media != nil {
+				if next := media.fps(); setFPS != nil && next > 0 && next != captureFPS {
+					setFPS(next)
+					captureFPS = next
+				}
 				if next := media.rate(); next != rate.current {
 					rate.current = next
 					if setBitrate != nil {

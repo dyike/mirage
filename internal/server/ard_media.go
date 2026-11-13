@@ -6,10 +6,13 @@ import (
 	"errors"
 	"log"
 	"net"
+	"os"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/dyike/mirage/internal/video"
 	"github.com/pion/rtcp"
 	"github.com/pion/rtp"
 	"github.com/pion/rtp/codecs"
@@ -20,40 +23,46 @@ const ardMediaEncoding uint32 = 1010
 const ardClock = 24000
 
 type ardMedia struct {
-	socket           *net.UDPConn
-	offer            ardOffer
-	tx, rx           *srtp.Context
-	remoteIP         net.IP
-	mu               sync.Mutex // address and receiver feedback; SRTP tx has only the capture writer
-	remote           *net.UDPAddr
-	lastFeedback     time.Time
-	queueBaseline    time.Duration
-	queueSeen        bool
-	lastQueueLog     time.Time
-	lastAdjust       time.Time
-	lastLoss         time.Time
-	bitrate, maximum int
-	echo             uint32
-	echoAt           time.Time
-	keyframe         atomic.Bool
-	closed           atomic.Bool
-	done             chan struct{}
-	codec            string
-	ssrc             uint32
-	sequence         uint16
-	epoch            time.Time
-	packets, octets  uint32
-	lastReport       time.Time
-	lastFrameReport  time.Time
-	reportFrames     uint64
-	reportMaxSend    time.Duration
-	reportMaxBytes   int
-	lastSlowFrame    time.Time
-	lastKeyframe     time.Time
-	payloader        rtp.Payloader
-	pacer            videoPacer
-	peakPacer        videoPacer
-	wireMaximum      int
+	ignoreQueueFeedback   bool // diagnostic override; loss feedback remains active
+	frameRate, maximumFPS int
+	lastFPSAdjust         time.Time
+
+	socket            *net.UDPConn
+	offer             ardOffer
+	tx, rx            *srtp.Context
+	remoteIP          net.IP
+	mu                sync.Mutex // address and receiver feedback; SRTP tx has only the capture writer
+	remote            *net.UDPAddr
+	lastFeedback      time.Time
+	queueBaseline     time.Duration
+	queueSeen         bool
+	lastQueueLog      time.Time
+	lastAdjust        time.Time
+	lastLoss          time.Time
+	bitrate, maximum  int
+	echo              uint32
+	echoAt            time.Time
+	keyframe          atomic.Bool
+	closed            atomic.Bool
+	done              chan struct{}
+	codec             string
+	ssrc              uint32
+	sequence          uint16
+	epoch             time.Time
+	packets, octets   uint32
+	lastReport        time.Time
+	lastFrameReport   time.Time
+	reportFrames      uint64
+	reportMaxSend     time.Duration
+	reportMaxBytes    int
+	lastSlowFrame     time.Time
+	lastKeyframe      time.Time
+	lastKeyframeBytes int
+	keyframePending   bool
+	payloader         rtp.Payloader
+	pacer             videoPacer
+	peakPacer         videoPacer
+	wireMaximum       int
 }
 
 func (p *rfbPeer) openARDPort() (*net.UDPConn, error) {
@@ -98,6 +107,11 @@ func newARDMedia(socket *net.UDPConn, offer ardOffer, remote net.IP, maximum int
 	if offer.bitrate > 0 {
 		maximum = min(maximum, offer.bitrate)
 	}
+	// Explicit local experiment only; normal negotiation always honors the peer cap.
+	if requested, err := strconv.Atoi(os.Getenv("MIRAGE_ARD_TEST_BITRATE")); err == nil && requested > 0 {
+		maximum = min(wireMaximum, requested)
+		log.Printf("ARD diagnostic: overriding peer bitrate with %d kbit/s (server cap %d)", maximum, wireMaximum)
+	}
 	var random [6]byte
 	if _, err = rand.Read(random[:]); err != nil {
 		return nil, err
@@ -106,9 +120,13 @@ func newARDMedia(socket *net.UDPConn, offer ardOffer, remote net.IP, maximum int
 	// can hold a 4K keyframe for hundreds of milliseconds. Receiver feedback
 	// still reduces the encoder and wire rate when the path is congested.
 	m := &ardMedia{socket: socket, offer: offer, tx: tx, rx: rx, remoteIP: remote, maximum: maximum, bitrate: maximum, codec: offer.codec, ssrc: networkOrder.Uint32(random[:]) | 1, sequence: networkOrder.Uint16(random[4:]), epoch: time.Now(), lastAdjust: time.Now(), lastLoss: time.Now(), done: make(chan struct{})}
+	m.ignoreQueueFeedback = os.Getenv("MIRAGE_ARD_IGNORE_QUEUE_FEEDBACK") == "1"
+	if m.ignoreQueueFeedback {
+		log.Print("ARD diagnostic: queue-only bitrate cuts disabled; loss control active")
+	}
 	m.wireMaximum = wireMaximum
 	m.pacer.burst = 500 * time.Millisecond
-	m.peakPacer.burst = 5 * time.Millisecond
+	m.peakPacer.burst = time.Millisecond
 	clear(m.offer.sendKey[:])
 	clear(m.offer.receiveKey[:])
 	if offer.codec == "hevc" {
@@ -183,7 +201,7 @@ func (m *ardMedia) feedback() {
 					}
 					for _, r := range reports {
 						if r.SSRC == m.ssrc {
-							m.adjust(now, r.FractionLost > 2, false)
+							m.observeReceptionReport(r, now)
 						}
 					}
 				}
@@ -197,7 +215,8 @@ func (m *ardMedia) feedback() {
 
 // RCTL reports the longest loss burst, not a loss fraction. One missing
 // datagram needs a keyframe, but is not evidence that bitrate exceeds capacity.
-// RR provides interval loss rate; RCTL supplies bursts and queue growth.
+// Mirage records RCTL gaps before reordering, so even a multi-packet gap can
+// resolve without loss. Only RR supplies interval loss rate; use RCTL for queues.
 func (m *ardMedia) observeRateControl(raw []byte, now time.Time) {
 	if len(raw) != 32 || string(raw[8:12]) != "RCTL" {
 		return
@@ -212,7 +231,16 @@ func (m *ardMedia) observeRateControl(raw []byte, now time.Time) {
 	}
 	growing := queue > 80*time.Millisecond && queue-m.queueBaseline > 20*time.Millisecond
 	previous := m.bitrate
-	m.adjust(now, burst >= 3, growing)
+	if m.maximumFPS > 0 && !m.ignoreQueueFeedback {
+		if m.adjustFrameRate(now, queue, growing) {
+			m.queueBaseline = queue
+		}
+		// Queue delay alone cannot distinguish bandwidth from receiver load.
+		// Reduce capture load; RR still independently controls encoder bitrate.
+		m.adjust(now, false, false)
+	} else {
+		m.adjust(now, false, growing && !m.ignoreQueueFeedback)
+	}
 	if previous != m.bitrate {
 		m.queueBaseline = queue
 	}
@@ -221,6 +249,19 @@ func (m *ardMedia) observeRateControl(raw []byte, now time.Time) {
 		m.lastQueueLog = now
 	}
 }
+
+// Use the interval loss fraction, not a transient sequence gap, for loss cuts.
+func (m *ardMedia) observeReceptionReport(r rtcp.ReceptionReport, now time.Time) {
+	if r.SSRC != m.ssrc {
+		return
+	}
+	previous := m.bitrate
+	m.adjust(now, r.FractionLost > 2, false)
+	if m.bitrate < previous {
+		log.Printf("ARD receiver loss: fraction=%d/256 highest-sequence=%d", r.FractionLost, r.LastSequenceNumber)
+	}
+}
+
 func ardRTCPPackets(b []byte) ([][]byte, error) {
 	var out [][]byte
 	for len(b) > 0 {
@@ -281,13 +322,22 @@ func (m *ardMedia) send(ctx context.Context, data []byte, first bool, forceKeyfr
 		m.keyframe.Store(true)
 		return nil
 	}
-	if !first && m.keyframe.Load() && time.Since(m.lastKeyframe) >= 250*time.Millisecond {
+	isKeyframe := ardKeyframe(m.codec, data)
+	if isKeyframe {
+		m.keyframe.Store(false)
+	}
+	if !first && !isKeyframe && !m.keyframePending && m.keyframe.Load() && time.Since(m.lastKeyframe) >= ardKeyframeInterval(m.lastKeyframeBytes, rate) {
 		m.keyframe.Store(false)
 		if forceKeyframe == nil || !forceKeyframe() {
 			return renegotiate
 		}
 		m.lastKeyframe = time.Now()
+		m.keyframePending = true
 		log.Printf("ARD requested an in-place keyframe; capture remains running")
+	}
+	// Retry if an encoder accepts a request but never produces a keyframe.
+	if m.keyframePending && time.Since(m.lastKeyframe) > 2*time.Second {
+		m.keyframePending = false
 	}
 	if first {
 		m.lastKeyframe = time.Now()
@@ -356,6 +406,12 @@ func (m *ardMedia) send(ctx context.Context, data []byte, first bool, forceKeyfr
 				return err
 			}
 		}
+		if i == 0 {
+			// RCTL compares the first packet arrival of each frame with its RTP
+			// time. Sampling before pacing makes our own rate-limit wait look
+			// like network queue growth and causes a self-reinforcing rate cut.
+			timestamp = uint32(time.Since(m.epoch) * ardClock / time.Second)
+		}
 		packet := rtp.Packet{Header: rtp.Header{Version: 2, PayloadType: 123, SequenceNumber: m.sequence, Timestamp: timestamp, SSRC: m.ssrc, Marker: i == len(payloads)-1}, Payload: payload}
 		if m.codec == "hevc" {
 			packet.PayloadType = 100
@@ -376,5 +432,61 @@ func (m *ardMedia) send(ctx context.Context, data []byte, first bool, forceKeyfr
 		m.packets++
 		m.octets += uint32(len(payload))
 	}
+	if isKeyframe {
+		m.lastKeyframe = time.Now()
+		m.lastKeyframeBytes = len(data)
+		m.keyframePending = false
+		// Do not erase feedback received during this frame: if it was lost,
+		// the pending request must still trigger recovery after the cooldown.
+	}
 	return nil
+}
+
+// Budget repair frames to at most half the sustained bitrate, with bounded
+// recovery delay. A fixed 250ms retry can exceed the entire VPN video budget.
+func ardKeyframeInterval(bytes, rate int) time.Duration {
+	if rate <= 0 {
+		return 250 * time.Millisecond
+	}
+	return min(2*time.Second, max(250*time.Millisecond, time.Duration(int64(bytes)*16)*time.Millisecond/time.Duration(rate)))
+}
+func ardKeyframe(codec string, data []byte) bool {
+	c := video.H264
+	if codec == "hevc" {
+		c = video.HEVC
+	}
+	for _, nal := range video.SplitAnnexB(data) {
+		typ := video.NALType(c, nal)
+		if (c == video.H264 && typ == 5) || (c == video.HEVC && typ >= 16 && typ <= 21) {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *ardMedia) configureFrameRate(fps int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.maximumFPS == 0 {
+		m.maximumFPS, m.frameRate = fps, fps
+		m.lastFPSAdjust = time.Now()
+	}
+}
+func (m *ardMedia) fps() int { m.mu.Lock(); defer m.mu.Unlock(); return m.frameRate }
+
+// Called under mu. Loss control and capture load control are independent.
+func (m *ardMedia) adjustFrameRate(now time.Time, queue time.Duration, growing bool) bool {
+	next := m.frameRate
+	if growing && now.Sub(m.lastFPSAdjust) >= 2*time.Second {
+		next = max(min(15, m.maximumFPS), m.frameRate*3/4)
+	} else if queue < 40*time.Millisecond && now.Sub(m.lastFPSAdjust) >= 10*time.Second {
+		next = min(m.maximumFPS, m.frameRate+5)
+	}
+	if next == m.frameRate {
+		return false
+	}
+	log.Printf("ARD capture rate: %d -> %d fps receiver-queue=%s", m.frameRate, next, queue.Round(time.Millisecond))
+	m.frameRate = next
+	m.lastFPSAdjust = now
+	return true
 }

@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"compress/zlib"
 	"errors"
+	"fmt"
 	"io"
 )
+
+var errARDPlistMissing = errors.New("missing ARD plist key")
 
 var errARDOffer = errors.New("invalid ARD media offer")
 
@@ -14,6 +17,8 @@ type ardOffer struct {
 	peerSSRC            uint32
 	codec               string
 	bitrate             int
+	mode                uint64
+	bandwidthSummary    string
 }
 
 func parseARDOffer(b []byte, preferHEVC bool) (o ardOffer, err error) {
@@ -28,6 +33,26 @@ func parseARDOffer(b []byte, preferHEVC bool) (o ardOffer, err error) {
 	// Offer directions are relative to the viewer: send first, receive second.
 	copy(o.receiveKey[:], b[at:at+46])
 	copy(o.sendKey[:], b[at+46:at+92])
+	o.mode = 7
+	bandwidthBit := uint64(262144) // remote desktop mode 7
+	mode, modeErr := ardPlistValue(b[at+92:], "avcMediaStreamNegotiatorMode", 1)
+	if modeErr != nil && !errors.Is(modeErr, errARDPlistMissing) {
+		return o, modeErr
+	}
+	if modeErr == nil {
+		var value uint64
+		for _, n := range mode {
+			value = value<<8 | uint64(n)
+		}
+		o.mode = value
+		switch value {
+		case 7:
+		case 9:
+			bandwidthBit = 4096
+		default:
+			return o, errARDOffer
+		}
+	}
 	blob, err := ardPlistData(b[at+92:], "avcMediaStreamNegotiatorMediaBlob")
 	if err != nil {
 		return o, err
@@ -74,7 +99,7 @@ func parseARDOffer(b []byte, preferHEVC bool) (o ardOffer, err error) {
 			if e != nil {
 				return o, e
 			}
-			var kind, rate uint64
+			var kind, rate, modes uint64
 			for _, v := range settings {
 				if v.number == 1 {
 					kind = v.value
@@ -82,8 +107,16 @@ func parseARDOffer(b []byte, preferHEVC bool) (o ardOffer, err error) {
 				if v.number == 2 {
 					rate = v.value
 				}
+				if v.number == 3 {
+					modes = v.value
+				}
 			}
-			if kind == 0 && rate > 0 {
+			if kind == 0 && len(o.bandwidthSummary) < 1024 {
+				o.bandwidthSummary += fmt.Sprintf(" mask=%#x:%dkbps", modes, rate/1000)
+			}
+			// Field 3 selects the connection/arbiter mode; unrelated tiers are
+			// alternatives, not additional caps on this video stream.
+			if kind == 0 && rate > 0 && modes&bandwidthBit != 0 {
 				limit := int(min(rate/1000, 1000000))
 				if limit > 0 && (o.bitrate == 0 || limit < o.bitrate) {
 					o.bitrate = limit
@@ -104,9 +137,11 @@ func parseARDOffer(b []byte, preferHEVC bool) (o ardOffer, err error) {
 	return o, nil
 }
 
-// Only the top-level data object is needed. Validate every offset and length
+// Read top-level data and integer settings. Validate every offset and length
 // against the object table; malicious plist integers must never overflow slices.
-func ardPlistData(b []byte, key string) ([]byte, error) {
+func ardPlistData(b []byte, key string) ([]byte, error) { return ardPlistValue(b, key, 4) }
+
+func ardPlistValue(b []byte, key string, want byte) ([]byte, error) {
 	if len(b) < 40 || string(b[:8]) != "bplist00" {
 		return nil, errARDOffer
 	}
@@ -134,7 +169,12 @@ func ardPlistData(b []byte, key string) ([]byte, error) {
 		marker := b[at]
 		at++
 		n := uint64(marker & 15)
-		if n == 15 {
+		if marker>>4 == 1 {
+			if n > 3 {
+				return 0, nil, errARDOffer
+			}
+			n = 1 << n
+		} else if n == 15 {
 			if at >= table || b[at]>>4 != 1 || b[at]&15 > 3 {
 				return 0, nil, errARDOffer
 			}
@@ -169,13 +209,13 @@ func ardPlistData(b []byte, key string) ([]byte, error) {
 		}
 		if kind == 5 && string(k) == key {
 			kind, data, e := object(number(dict[(n+i)*rs : (n+i+1)*rs]))
-			if e != nil || kind != 4 {
+			if e != nil || kind != want {
 				return nil, errARDOffer
 			}
 			return data, nil
 		}
 	}
-	return nil, errARDOffer
+	return nil, errARDPlistMissing
 }
 
 type ardPBField struct {
@@ -247,7 +287,7 @@ func ardPBInt(b []byte, field, value uint64) []byte { return ardVarint(ardVarint
 func ardPBData(b []byte, field uint64, data []byte) []byte {
 	return append(ardVarint(ardVarint(b, field<<3|2), uint64(len(data))), data...)
 }
-func ardAnswer(ssrc uint32, w, h int) []byte {
+func ardAnswer(ssrc uint32, w, h, fps int) []byte {
 	stream := ardPBInt(nil, 1, uint64(ssrc))
 	stream = ardPBInt(stream, 4, uint64(w))
 	stream = ardPBInt(stream, 5, uint64(h))
@@ -260,6 +300,10 @@ func ardAnswer(ssrc uint32, w, h int) []byte {
 	plist := ardMediaPlist(compressed.Bytes())
 	body := make([]byte, 18)
 	networkOrder.PutUint16(body, 2)
+	networkOrder.PutUint16(body[2:], 2)
+	if fps > 30 {
+		networkOrder.PutUint32(body[4:], 1)
+	}
 	networkOrder.PutUint16(body[10:], uint16(len(plist)))
 	return append(body, plist...)
 }

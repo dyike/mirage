@@ -89,8 +89,9 @@ func (p *rfbPeer) announceARD(offers map[uint32]bool) error {
 		return p.ardRefuse()
 	}
 	p.ard.socket = socket
-	body := make([]byte, 26)
+	body := make([]byte, 36)
 	networkOrder.PutUint16(body, 1)
+	networkOrder.PutUint16(body[2:], 1)
 	networkOrder.PutUint16(body[14:], uint16(socket.LocalAddr().(*net.UDPAddr).Port))
 	networkOrder.PutUint32(body[16:], 1)
 	return p.ardReply(body)
@@ -117,6 +118,7 @@ func (p *rfbPeer) ardOffer() error {
 	if err != nil {
 		return p.ardRefuse()
 	}
+	log.Printf("ARD bandwidth offer: mode=%d selected=%d kbit/s tiers:%s", offer.mode, offer.bitrate, offer.bandwidthSummary)
 	defer clear(offer.sendKey[:])
 	defer clear(offer.receiveKey[:])
 	// The existing client renegotiates lower bitrate on the SAME advertised
@@ -148,7 +150,7 @@ func (p *rfbPeer) ardOffer() error {
 	p.state.Lock()
 	size := p.state.desktop.Size
 	p.state.Unlock()
-	if err = p.ardReply(ardAnswer(media.ssrc, size.X, size.Y)); err != nil {
+	if err = p.ardReply(ardAnswer(media.ssrc, size.X, size.Y, p.server.VideoFPS)); err != nil {
 		media.close()
 		return err
 	}

@@ -27,6 +27,7 @@ func TestARDPacedAccessUnitStaysComplete(t *testing.T) {
 	rx, _ := srtp.CreateContext(make([]byte, 32), make([]byte, 14), srtp.ProtectionProfileAes256CmHmacSha1_80)
 	now := time.Now()
 	m := &ardMedia{socket: source, tx: tx, remote: sink.LocalAddr().(*net.UDPAddr), lastFeedback: now, lastReport: now, epoch: now, bitrate: 1000, maximum: 1000, codec: "h264", ssrc: 123, sequence: 1, payloader: &codecs.H264Payloader{}}
+	m.pacer = videoPacer{rate: 1000, next: now.Add(150 * time.Millisecond)}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	// At 1 Mbit/s this takes over the old 150ms cutoff even after burst credit.
@@ -45,6 +46,9 @@ func TestARDPacedAccessUnitStaysComplete(t *testing.T) {
 		var header rtp.Header
 		if _, err = rx.DecryptRTP(nil, buf[:n], &header); err != nil {
 			t.Fatal(err)
+		}
+		if count == 0 && time.Duration(header.Timestamp)*time.Second/ardClock < 90*time.Millisecond {
+			t.Fatal("RTP timestamp includes sender pacing wait as network delay")
 		}
 		if count > 0 && header.SequenceNumber != last+1 {
 			t.Fatal("sender introduced a packet gap")
@@ -80,7 +84,7 @@ func TestARDInitialRateHonorsBothCaps(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := m.rate()
-		if m.pacer.burst != 500*time.Millisecond || m.peakPacer.burst != 5*time.Millisecond || m.wireMaximum < got {
+		if m.pacer.burst != 500*time.Millisecond || m.peakPacer.burst != time.Millisecond || m.wireMaximum < got {
 			m.close()
 			t.Fatal("invalid bounded burst configuration")
 		}
@@ -88,5 +92,22 @@ func TestARDInitialRateHonorsBothCaps(t *testing.T) {
 		if got != tc.want {
 			t.Fatalf("caps %+v: initial rate %d", tc, got)
 		}
+	}
+}
+
+func TestARDDiagnosticBitrateRespectsServerLimit(t *testing.T) {
+	t.Setenv("MIRAGE_ARD_TEST_BITRATE", "20000")
+	socket, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := newARDMedia(socket, ardOffer{codec: "h264", bitrate: 3000}, net.IPv4(127, 0, 0, 1), 12000)
+	if err != nil {
+		socket.Close()
+		t.Fatal(err)
+	}
+	defer m.close()
+	if m.rate() != 12000 {
+		t.Fatalf("diagnostic exceeded server cap: %d", m.rate())
 	}
 }

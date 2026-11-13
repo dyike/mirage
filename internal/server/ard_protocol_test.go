@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/zlib"
 	"github.com/dyike/mirage/internal/vncfeedback"
+	"github.com/pion/rtcp"
 	"testing"
 	"time"
 )
@@ -14,6 +15,7 @@ func ardTestOffer() []byte {
 	stream = ardPBData(stream, 3, codec)
 	bandwidth := ardPBInt(nil, 1, 0)
 	bandwidth = ardPBInt(bandwidth, 2, 1500000)
+	bandwidth = ardPBInt(bandwidth, 3, 262144)
 	pb := ardPBData(nil, 5, stream)
 	pb = ardPBData(pb, 9, bandwidth)
 	var compressed bytes.Buffer
@@ -117,8 +119,8 @@ func TestARDIsolatedLossDoesNotCollapseBitrate(t *testing.T) {
 	}
 	networkOrder.PutUint16(packet[28:], 3<<12)
 	m.observeRateControl(packet, now.Add(9*time.Second))
-	if m.bitrate >= 2000 {
-		t.Fatal("congestion burst did not reduce bitrate")
+	if m.bitrate != 2000 {
+		t.Fatal("transient sequence gap reduced bitrate without interval loss")
 	}
 }
 
@@ -155,5 +157,50 @@ func TestARDStableReceiverDelayDoesNotRepeatedlyCutRate(t *testing.T) {
 	report(160, 10)
 	if m.bitrate >= 4000 {
 		t.Fatal("additional growth not handled")
+	}
+}
+
+func TestARDQueueDiagnosticRetainsLossControl(t *testing.T) {
+	now := time.Now()
+	m := &ardMedia{ignoreQueueFeedback: true, maximum: 3000, bitrate: 3000, lastAdjust: now, lastLoss: now}
+	p := make([]byte, 32)
+	copy(p[8:], "RCTL")
+	m.observeRateControl(p, now)
+	networkOrder.PutUint16(p[26:], 8192)
+	m.observeRateControl(p, now.Add(time.Second))
+	if m.bitrate != 3000 {
+		t.Fatal("queue diagnostic reduced bitrate")
+	}
+	networkOrder.PutUint16(p[28:], 3<<12)
+	m.observeRateControl(p, now.Add(2*time.Second))
+	if m.bitrate != 3000 {
+		t.Fatal("unconfirmed sequence gap reduced bitrate")
+	}
+	m.observeReceptionReport(rtcp.ReceptionReport{SSRC: m.ssrc, FractionLost: 8}, now.Add(3*time.Second))
+	if m.bitrate >= 3000 {
+		t.Fatal("queue diagnostic disabled loss control")
+	}
+}
+
+func TestARDReceiverReportLossEvidence(t *testing.T) {
+	now := time.Now()
+	for _, tc := range []struct {
+		name     string
+		ssrc     uint32
+		fraction uint8
+		reduced  bool
+	}{
+		{"quiet", 42, 0, false},
+		{"below threshold", 42, 2, false},
+		{"interval loss", 42, 3, true},
+		{"other stream", 43, 128, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &ardMedia{ssrc: 42, maximum: 20000, bitrate: 20000, lastAdjust: now, lastLoss: now}
+			m.observeReceptionReport(rtcp.ReceptionReport{SSRC: tc.ssrc, FractionLost: tc.fraction}, now.Add(time.Second))
+			if (m.bitrate < 20000) != tc.reduced {
+				t.Fatalf("rate=%d reduced=%t", m.bitrate, tc.reduced)
+			}
+		})
 	}
 }

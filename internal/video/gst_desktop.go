@@ -14,10 +14,24 @@ import (
 	"sync"
 	"unsafe"
 
+	"github.com/dyike/mirage/internal/frame"
 	"github.com/ebitengine/purego"
 )
 
 var ErrNoParameterSets = errors.New("video: no parameter sets yet")
+
+// Public GStreamer 1.x GstMiniObject/GstBuffer layout on supported 64-bit hosts.
+// PTS is a macro field, not an exported setter; buffers are writable here only
+// before appsrc takes ownership. Output PTS identifies reordered/dropped frames.
+type gstBufferHeader struct {
+	Type                                  uintptr
+	RefCount, LockState                   int32
+	Flags                                 uint32
+	Copy, Dispose, Free                   uintptr
+	PrivateUint                           uint32
+	PrivatePointer, Pool                  uintptr
+	PTS, DTS, Duration, Offset, OffsetEnd uint64
+}
 
 type gstMapInfo struct {
 	Memory         uintptr
@@ -134,6 +148,8 @@ func gstFailure(action string, detail *gstError) error {
 }
 
 type Decoder struct {
+	pts                         uint64
+	timing                      frameTimes
 	codec                       Codec
 	onFrame                     func(Frame)
 	pipeline, source, sink, bus uintptr
@@ -181,9 +197,11 @@ func newGStreamerDecoder(codec Codec, onFrame func(Frame), native bool) (*Decode
 		}
 		gst.objectUnref(available)
 		d := &Decoder{native: native, codec: codec, onFrame: onFrame, stop: make(chan struct{}), exited: make(chan struct{}), status: DecoderStatus{Codec: codec.String(), Backend: "GStreamer / " + candidate.backend, Name: factory}}
-		pipeline := "appsrc name=input is-live=true format=time do-timestamp=true block=false caps=\"video/x-" + name + ",stream-format=(string)byte-stream,alignment=(string)au\" ! " + parser + " ! " + factory + candidate.post + " ! videoconvert ! video/x-raw,format=BGRA ! appsink name=output sync=false max-buffers=2 drop=true"
+		// DecodeTimed supplies a PTS token. appsrc auto-timestamping rewrites it
+		// after startup and disconnects decoded frames from their source timing.
+		pipeline := "appsrc name=input is-live=true format=time do-timestamp=false block=false caps=\"video/x-" + name + ",stream-format=(string)byte-stream,alignment=(string)au\" ! " + parser + " ! " + factory + candidate.post + " ! videoconvert ! video/x-raw,format=BGRA ! appsink name=output sync=false max-buffers=2 drop=true"
 		if native {
-			pipeline = "appsrc name=input is-live=true format=time do-timestamp=true block=false caps=\"video/x-" + name + ",stream-format=(string)byte-stream,alignment=(string)au\" ! " + parser + " ! " + factory + " ! video/x-raw(memory:DMABuf),format=DMA_DRM ! appsink name=output emit-signals=true sync=false max-buffers=2 drop=true"
+			pipeline = "appsrc name=input is-live=true format=time do-timestamp=false block=false caps=\"video/x-" + name + ",stream-format=(string)byte-stream,alignment=(string)au\" ! " + parser + " ! " + factory + " ! video/x-raw(memory:DMABuf),format=DMA_DRM ! appsink name=output emit-signals=true sync=false max-buffers=2 drop=true"
 		}
 		var detail *gstError
 		d.pipeline = gst.parse(pipeline, &detail)
@@ -241,7 +259,8 @@ func (d *Decoder) busError() error {
 	return gstFailure("decode", detail)
 }
 
-func (d *Decoder) Decode(nals [][]byte) error {
+func (d *Decoder) Decode(nals [][]byte) error { return d.DecodeTimed(nals, frame.Timing{}) }
+func (d *Decoder) DecodeTimed(nals [][]byte, timing frame.Timing) error {
 	select {
 	case <-d.stop:
 		return errors.New("video: decoder is closed")
@@ -297,7 +316,12 @@ func (d *Decoder) Decode(nals [][]byte) error {
 		}
 	}
 	runtime.KeepAlive(nals)
+	d.pts += 16_666_667
+	token := d.pts
+	(*gstBufferHeader)(unsafe.Pointer(buffer)).PTS = token
+	d.timing.put(token, timing)
 	if result := gst.push(d.source, buffer); result != 0 {
+		d.timing.take(token)
 		return fmt.Errorf("video: GStreamer input flow %d", result)
 	} // push takes ownership
 	return nil
@@ -370,7 +394,7 @@ func (d *Decoder) picture(sample uintptr) error {
 	d.status.ReadbackFrames++
 	d.mu.Unlock()
 	if d.onFrame != nil {
-		d.onFrame(Frame{W: int(width), H: int(height), Stride: int(stride), Pix: unsafe.Slice(pixels, int(length))})
+		d.onFrame(Frame{Timing: d.timing.take((*gstBufferHeader)(unsafe.Pointer(buffer)).PTS), W: int(width), H: int(height), Stride: int(stride), Pix: unsafe.Slice(pixels, int(length))})
 	}
 	return nil
 }

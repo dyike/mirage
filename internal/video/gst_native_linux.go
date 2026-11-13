@@ -239,7 +239,7 @@ func (d *Decoder) nativePicture(sample uintptr) error {
 	d.status.NativeFrames++
 	d.mu.Unlock()
 	if d.onFrame != nil {
-		d.onFrame(Frame{W: int(width), H: int(height), Buffer: handle, Surface: handle})
+		d.onFrame(Frame{Timing: d.timing.take((*gstBufferHeader)(unsafe.Pointer(buffer)).PTS), W: int(width), H: int(height), Buffer: handle, Surface: handle})
 	}
 	return nil
 }

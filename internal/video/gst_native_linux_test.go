@@ -3,6 +3,7 @@
 package video
 
 import (
+	"github.com/dyike/mirage/internal/frame"
 	"image"
 	"image/color"
 	"os"
@@ -98,7 +99,8 @@ func TestGStreamerZeroCopy(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := d.Decode(SplitAnnexB(data)); err != nil {
+			timing := frame.Timing{Source: time.Now(), ClockSynced: true, ClockError: time.Millisecond}
+			if err := d.DecodeTimed(SplitAnnexB(data), timing); err != nil {
 				t.Fatal(err)
 			}
 			var f Frame
@@ -106,6 +108,9 @@ func TestGStreamerZeroCopy(t *testing.T) {
 			case f = <-frames:
 			case <-time.After(5 * time.Second):
 				t.Fatalf("no native picture: %+v", d.Status())
+			}
+			if f.Timing != timing {
+				t.Fatalf("native picture lost timing: %+v", f.Timing)
 			}
 			defer ReleaseBuffer(f.Buffer)
 			d.Close()

@@ -48,6 +48,7 @@ func TestARDLocalSoak(t *testing.T) {
 		serverBitrate = 40000
 	}
 	var starts, encoded, bytesSent, maxFrame atomic.Int64
+	var timedFrames, timestampedFrames atomic.Int64
 	var timingMu sync.Mutex
 	var sends, gaps []time.Duration
 	var last time.Time
@@ -79,6 +80,12 @@ func TestARDLocalSoak(t *testing.T) {
 	go func() { serverDone <- srv.Serve(ctx, listener) }()
 	defer func() { cancel(); <-serverDone }()
 	c, err := rfb.Dial(ctx, listener.Addr().String(), rfb.Config{Apple: true, MediaStream: true, Username: "probe", Password: "local-test", NoAudio: !audioEnabled, MuteAudio: true, Network: rfb.NetworkLocal, MediaMaxBitrate: uint64(bitrate) * 1000, Dialer: ardSoakDialer{}, OnVideoFrame: func(f video.Frame) {
+		if !f.Timing.Source.IsZero() {
+			timestampedFrames.Add(1)
+		}
+		if f.Timing.ClockSynced && !f.Timing.Source.IsZero() {
+			timedFrames.Add(1)
+		}
 		now := time.Now()
 		timingMu.Lock()
 		defer timingMu.Unlock()
@@ -111,6 +118,10 @@ func TestARDLocalSoak(t *testing.T) {
 		if d.AudioPackets < 100 || d.AudioBad != 0 || d.AudioPort == 0 {
 			t.Fatalf("ARD audio failed: %+v", d)
 		}
+	}
+	t.Logf("calibrated decoded frames=%d timestamped=%d", timedFrames.Load(), timestampedFrames.Load())
+	if timedFrames.Load() < 10 {
+		t.Fatal("decoded frames lost calibrated source timing")
 	}
 	if frames < 120 || starts.Load() > 1 || c.MediaDiagnostics().Fallback != "" {
 		t.Fatalf("4K stream stalls: decoded=%d capture restarts=%d", frames, starts.Load())

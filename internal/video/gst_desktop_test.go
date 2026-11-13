@@ -3,6 +3,7 @@
 package video
 
 import (
+	"github.com/dyike/mirage/internal/frame"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -12,6 +13,9 @@ import (
 )
 
 func TestGStreamerMappingABI(t *testing.T) {
+	if unsafe.Sizeof(gstBufferHeader{}) != 112 || unsafe.Offsetof(gstBufferHeader{}.PTS) != 72 {
+		t.Fatal("GstBuffer ABI mismatch")
+	}
 	var info gstMapInfo
 	if unsafe.Sizeof(info) != 104 || unsafe.Offsetof(info.Data) != 16 || unsafe.Offsetof(info.Size) != 24 {
 		t.Fatal("GstMapInfo ABI mismatch")
@@ -39,8 +43,12 @@ func TestGStreamerHardwareDecode(t *testing.T) {
 		{"HEVC4K", "red_4k.hevc", HEVC, 3840, 2160},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			timing := frame.Timing{Source: time.Now().Add(-50 * time.Millisecond), ClockSynced: true, ClockError: time.Millisecond}
 			arrived := make(chan struct{}, 1)
 			d, err := NewDecoder(tc.codec, func(f Frame) {
+				if f.Timing != timing {
+					t.Errorf("decode lost frame timing: got=%+v want=%+v", f.Timing, timing)
+				}
 				if f.W != tc.width || f.H != tc.height {
 					t.Errorf("unexpected output: %dx%d", f.W, f.H)
 					return
@@ -62,7 +70,7 @@ func TestGStreamerHardwareDecode(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := d.Decode(SplitAnnexB(stream)); err != nil {
+			if err := d.DecodeTimed(SplitAnnexB(stream), timing); err != nil {
 				t.Fatal(err)
 			}
 			select {

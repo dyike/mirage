@@ -20,6 +20,7 @@ import (
 	"math/big"
 	"time"
 
+	"github.com/dyike/mirage/internal/displaymeta"
 	"github.com/dyike/mirage/internal/inputtrace"
 )
 
@@ -66,6 +67,7 @@ const (
 
 // appleMeta are the pseudo-encodings requested in the Apple dialect.
 var appleMeta = []int32{
+	displaymeta.Encoding,
 	EncAppleCursorImage, EncAppleCursorPosition, EncPseudoDesktopSize, EncAppleDisplayInfo, EncAppleDisplayLayout,
 }
 
@@ -88,7 +90,8 @@ const (
 
 // Display is one remote display in a DisplayLayout.
 type Display struct {
-	ID uint32
+	Name string
+	ID   uint32
 	// Scale is the factor the server applies before encoding (1 = none).
 	Scale float64
 	// Logical is the display's area of the desktop in points; Backing is
@@ -99,10 +102,11 @@ type Display struct {
 
 // DisplayLayout is the server's description of its displays.
 type DisplayLayout struct {
-	Desktop     image.Point // whole desktop, in pixels
-	Framebuffer image.Point // what the server sends, after scaling
-	Current     uint32      // shown display; 0xFFFFFFFF = all
-	Displays    []Display
+	SingleDisplayOnly bool
+	Desktop           image.Point // whole desktop, in pixels
+	Framebuffer       image.Point // what the server sends, after scaling
+	Current           uint32      // shown display; 0xFFFFFFFF = all
+	Displays          []Display
 }
 
 // AllDisplays selects the whole desktop in SelectDisplay.
@@ -169,6 +173,14 @@ func parseDisplayLayout(p []byte) (*DisplayLayout, error) {
 			d.Scale = 1
 		}
 		l.Displays = append(l.Displays, d)
+	}
+	m, err := displaymeta.Parse(p[head+n*rec:])
+	if err != nil {
+		return nil, protoErr("invalid Mirage display metadata: %v", err)
+	}
+	l.SingleDisplayOnly = m.SingleDisplayOnly
+	for i := range l.Displays {
+		l.Displays[i].Name = m.Names[l.Displays[i].ID]
 	}
 	return l, nil
 }
@@ -391,6 +403,9 @@ func (c *Client) SelectDisplay(id uint32) error {
 }
 
 func (c *Client) selectDisplay(id uint32) error {
+	if l := c.layout.Load(); l != nil && l.SingleDisplayOnly && id == AllDisplays {
+		return protoErr("server supports individual displays only")
+	}
 	if !c.appleAccepts(msgAppleSetDisplay) {
 		return protoErr("server cannot select displays")
 	}

@@ -373,13 +373,18 @@ func (s *sessionView) displayPanel(cx *el.Context) el.Element {
 			chips.Child(b)
 		}
 		for i, d := range l.Displays {
-			name := fmt.Sprintf("Display %d", i+1)
+			name := d.Name
+			if name == "" {
+				name = fmt.Sprintf("Display %d", i+1)
+			}
 			if d.Main {
-				name = "Main Display"
+				name += " (Primary)"
 			}
 			chip(d.ID, name)
 		}
-		chip(rfb.AllDisplays, "All Displays")
+		if !l.SingleDisplayOnly {
+			chip(rfb.AllDisplays, "All Displays")
+		}
 		panel.Child(el.Div().Gap(6).Child(label("Remote Displays"), chips))
 	}
 	return panel

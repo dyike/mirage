@@ -140,6 +140,10 @@ func (w *wayland) bind(g global, version uint32) (uint32, error) {
 	return id, w.send(2, 0, b, -1)
 }
 func openWayland(outputName, seatName string) (*wayland, error) {
+	return discoverWayland(outputName, seatName, false)
+}
+
+func discoverWayland(outputName, seatName string, readOnly bool) (*wayland, error) {
 	path := os.Getenv("WAYLAND_DISPLAY")
 	if path == "" {
 		return nil, errors.New("WAYLAND_DISPLAY is not set")
@@ -221,7 +225,7 @@ func openWayland(outputName, seatName string) (*wayland, error) {
 			}
 		}
 	}
-	if seat == 0 || pm == 0 || km == 0 {
+	if !readOnly && (seat == 0 || pm == 0 || km == 0) {
 		return nil, errors.New("compositor lacks virtual input protocols")
 	}
 	err = w.roundtrip(func(id uint32, op uint16, b []byte) error {
@@ -232,6 +236,14 @@ func openWayland(outputName, seatName string) (*wayland, error) {
 					w.outputs[i].x, w.outputs[i].y = int(int32(order.Uint32(b))), int(int32(order.Uint32(b[4:])))
 				case 1:
 					w.outputs[i].logicalWidth, w.outputs[i].logicalHeight = int(order.Uint32(b)), int(order.Uint32(b[4:]))
+				}
+			}
+		}
+		if op == 1 && len(b) == 16 && order.Uint32(b)&1 != 0 {
+			for i := range w.outputs {
+				if w.outputs[i].id == id {
+					w.outputs[i].width = int(order.Uint32(b[4:]))
+					w.outputs[i].height = int(order.Uint32(b[8:]))
 				}
 			}
 		}
@@ -261,6 +273,10 @@ func openWayland(outputName, seatName string) (*wayland, error) {
 	})
 	if err != nil {
 		return nil, err
+	}
+	if readOnly {
+		ok = true
+		return w, nil
 	}
 	if seatName != "" {
 		seat = 0

@@ -13,10 +13,14 @@ import (
 )
 
 type Layer struct {
-	Node                    uint32
-	FD, X, Y, Width, Height int
+	Output                    string
+	SourceWidth, SourceHeight int
+	Format                    string
+	Node                      uint32
+	FD, X, Y, Width, Height   int
 }
 type Options struct {
+	ComposeOnly                 bool // internal GL surface output for the DMA render-target bridge
 	MinQP                       int
 	RepeatIdle                  bool // ARD receivers require periodic video even without Wayland damage.
 	FPSNow                      func() int
@@ -132,6 +136,9 @@ func consumeError(e *nativeError) error {
 	return errors.New(s)
 }
 func Pipeline(o Options) (string, error) {
+	if o.ComposeOnly && (len(o.Layers) < 2 || o.Layers[0].Output == "" || o.Codec == "raw") {
+		return "", errors.New("invalid GPU composition request")
+	}
 	if o.MinQP < 0 || o.MinQP > 51 || o.FPS < 1 || o.FPS > 120 || o.Bitrate < 128 || o.Bitrate > 200000 || o.Width < 64 || o.Height < 64 || o.Width > 8192 || o.Height > 8192 || o.Width%2 != 0 || o.Height%2 != 0 {
 		return "", errors.New("invalid capture dimensions, FPS or bitrate")
 	}
@@ -164,13 +171,20 @@ func Pipeline(o Options) (string, error) {
 			return "", errors.New("too many capture layers")
 		}
 		compositor := "vacompositor"
+		nativeLayers := o.Layers[0].Output != ""
+		if nativeLayers {
+			compositor = "glvideomixerelement"
+		}
 		if o.Codec == "raw" {
 			compositor = "compositor"
 		}
 		var layout, inputs strings.Builder
 		fmt.Fprintf(&layout, "%s name=desktop", compositor)
+		if nativeLayers {
+			layout.WriteString(" background=black")
+		}
 		for i, l := range o.Layers {
-			if l.X < 0 || l.Y < 0 || l.Width < 1 || l.Height < 1 || l.X+l.Width > o.Width || l.Y+l.Height > o.Height || (!o.Test && (l.Node == 0 || l.FD < 0)) {
+			if l.X < 0 || l.Y < 0 || l.Width < 1 || l.Height < 1 || l.X+l.Width > o.Width || l.Y+l.Height > o.Height || (!o.Test && l.Output == "" && (l.Node == 0 || l.FD < 0)) {
 				return "", errors.New("invalid capture layer")
 			}
 			fmt.Fprintf(&layout, " sink_%d::xpos=%d sink_%d::ypos=%d sink_%d::width=%d sink_%d::height=%d", i, l.X, i, l.Y, i, l.Width, i, l.Height)
@@ -178,15 +192,39 @@ func Pipeline(o Options) (string, error) {
 			if o.Test {
 				src = fmt.Sprintf("videotestsrc is-live=true pattern=%d ! video/x-raw,width=320,height=240,framerate=%d/1", i%24, o.FPS)
 			}
+			if l.Output != "" {
+				if l.SourceWidth < 1 || l.SourceHeight < 1 || (l.Format != "BGRx" && l.Format != "BGRA") {
+					return "", errors.New("invalid native layer")
+				}
+				src = fmt.Sprintf("appsrc name=desktop_source_%d is-live=true format=time do-timestamp=true block=true max-buffers=2 max-bytes=0 caps=video/x-raw,format=%s,width=%d,height=%d,framerate=%d/1", i, l.Format, l.SourceWidth, l.SourceHeight, o.FPS)
+				if o.Codec != "raw" {
+					drm := "XR24"
+					if l.Format == "BGRA" {
+						drm = "AR24"
+					}
+					src = strings.Replace(src, "video/x-raw,format="+l.Format, "video/x-raw(memory:DMABuf),format=DMA_DRM,drm-format="+drm, 1)
+				}
+			}
 			convert := "vapostproc ! video/x-raw(memory:VAMemory),format=NV12"
 			if o.Codec == "raw" {
 				convert = "videoconvert"
+			}
+			if nativeLayers && o.Codec != "raw" {
+				convert = "glupload ! glcolorconvert ! video/x-raw(memory:GLMemory),format=RGBA"
 			}
 			fmt.Fprintf(&inputs, " %s ! queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream ! %s ! desktop.sink_%d", src, convert, i)
 		}
 		fmt.Fprintf(&layout, " ! video/x-raw(ANY),width=%d,height=%d,framerate=%d/1", o.Width, o.Height, o.FPS)
 		source = layout.String()
+		if nativeLayers && o.Codec != "raw" {
+			if !o.ComposeOnly {
+				return "", errors.New("GPU native layers require a render target bridge")
+			}
+		}
 		branches = inputs.String()
+	}
+	if o.ComposeOnly {
+		return source + " ! identity ! video/x-raw(memory:GLMemory),format=RGBA ! appsink name=encoded sync=false max-buffers=2 drop=true" + branches, nil
 	}
 	if o.Codec == "raw" {
 		return fmt.Sprintf("%s ! videorate drop-only=true ! video/x-raw(ANY),framerate=%d/1 ! queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream ! videoconvertscale ! video/x-raw,format=RGBA,width=%d,height=%d ! appsink name=encoded sync=false max-buffers=2 drop=true", source, o.FPS, o.Width, o.Height) + branches, nil
@@ -206,6 +244,9 @@ func Pipeline(o Options) (string, error) {
 	return fmt.Sprintf("%s ! videorate drop-only=true ! video/x-raw(ANY),framerate=%d/1 ! queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream ! vapostproc ! video/x-raw(memory:VAMemory),format=NV12,width=%d,height=%d ! %s name=video_encoder min-qp=%d rate-control=vbr target-percentage=75 bitrate=%d cpb-size=%d key-int-max=%d b-frames=0 ! %s config-interval=-1 ! %s,stream-format=byte-stream,alignment=au ! appsink name=encoded sync=false max-buffers=1 drop=false", source, o.FPS, o.Width, o.Height, encoder, max(1, o.MinQP), o.Bitrate, max(128, o.Bitrate/4), o.FPS*2, parser, caps) + branches, nil
 }
 func Run(ctx context.Context, o Options, consume func(Frame) error) error {
+	if len(o.Layers) > 0 && o.Layers[0].Output != "" {
+		return runNativeLayers(ctx, o, consume)
+	}
 	if o.Output != "" && !o.Test {
 		return runOutput(ctx, o, consume)
 	}
@@ -225,6 +266,22 @@ type encoderControls struct {
 }
 
 func runPipelineFeed(ctx context.Context, description string, consume func([]byte) error, feed func(context.Context, uintptr) error, bind ...encoderControls) error {
+	return runPipelineSources(ctx, description, consume, []string{"desktop_source"}, []func(context.Context, uintptr) error{feed}, bind...)
+}
+func runPipelineSources(ctx context.Context, description string, consume func([]byte) error, names []string, feeds []func(context.Context, uintptr) error, bind ...encoderControls) error {
+	return runPipelineBuffers(ctx, description, func(buf uintptr) error {
+		var m mapInfo
+		if buf == 0 || !api.mapBuf(buf, &m, 1) {
+			return errors.New("cannot map encoded packet")
+		}
+		defer api.unmap(buf, &m)
+		if m.Data == nil || m.Size == 0 || m.Size > 32<<20 {
+			return errors.New("invalid encoded packet size")
+		}
+		return consume(append([]byte(nil), unsafe.Slice(m.Data, int(m.Size))...))
+	}, names, feeds, bind...)
+}
+func runPipelineBuffers(ctx context.Context, description string, consume func(uintptr) error, names []string, feeds []func(context.Context, uintptr) error, bind ...encoderControls) error {
 	api.once.Do(load)
 	if api.err != nil {
 		return api.err
@@ -275,17 +332,24 @@ func runPipelineFeed(ctx context.Context, description string, consume func([]byt
 	if api.state(p, 4) == 0 {
 		return errors.New("cannot start capture pipeline")
 	}
-	var feedDone chan error
-	if feed != nil {
-		source := api.get(p, "desktop_source")
+	feedDone := make(chan error, len(feeds))
+	feedCtx, cancel := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	defer func() { cancel(); api.state(p, 1); wg.Wait() }()
+	for i, feed := range feeds {
+		if feed == nil {
+			continue
+		}
+		source := api.get(p, names[i])
 		if source == 0 {
 			return errors.New("missing native appsrc")
 		}
-		defer api.unref(source)
-		feedCtx, cancel := context.WithCancel(ctx)
-		feedDone = make(chan error, 1)
-		go func() { feedDone <- feed(feedCtx, source) }()
-		defer func() { cancel(); api.state(p, 1); <-feedDone }()
+		wg.Add(1)
+		go func(feed func(context.Context, uintptr) error, source uintptr) {
+			defer wg.Done()
+			defer api.unref(source)
+			feedDone <- feed(feedCtx, source)
+		}(feed, source)
 	}
 	for ctx.Err() == nil {
 		if feedDone != nil {
@@ -318,15 +382,7 @@ func runPipelineFeed(ctx context.Context, description string, consume func([]byt
 		err := func() error {
 			defer api.miniUnref(sample)
 			buf := api.buffer(sample)
-			var m mapInfo
-			if buf == 0 || !api.mapBuf(buf, &m, 1) {
-				return errors.New("cannot map encoded packet")
-			}
-			defer api.unmap(buf, &m)
-			if m.Data == nil || m.Size == 0 || m.Size > 32<<20 {
-				return errors.New("invalid encoded packet size")
-			}
-			return consume(append([]byte(nil), unsafe.Slice(m.Data, int(m.Size))...))
+			return consume(buf)
 		}()
 		if err != nil {
 			return err

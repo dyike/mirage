@@ -57,10 +57,11 @@ type DMABuffer struct {
 	wl                    uint32
 }
 type DMAPool struct {
-	screen  *ScreenCapture
-	device  uintptr
-	fd      int
-	Buffers []*DMABuffer
+	screen        *ScreenCapture
+	width, height int
+	device        uintptr
+	fd            int
+	Buffers       []*DMABuffer
 }
 
 func renderNode(device uint64) (string, error) {
@@ -145,7 +146,11 @@ func (s *ScreenCapture) NewDMAPool(count int) (*DMAPool, error) {
 	return nil, fmt.Errorf("no allocatable linear XRGB/ARGB DMA format (offered %v)", s.dmaFormats)
 }
 func (p *DMAPool) add(bo uintptr, format uint32) (*DMABuffer, error) {
-	b := &DMABuffer{FD: -1, bo: bo, Width: p.screen.Width, Height: p.screen.Height, Format: format, Modifier: gbm.modifier(bo), Stride: int(gbm.stride(bo))}
+	w, h := p.width, p.height
+	if p.screen != nil {
+		w, h = p.screen.Width, p.screen.Height
+	}
+	b := &DMABuffer{FD: -1, bo: bo, Width: w, Height: h, Format: format, Modifier: gbm.modifier(bo), Stride: int(gbm.stride(bo))}
 	p.Buffers = append(p.Buffers, b)
 	if gbm.planes(bo) != 1 || gbm.offset(bo, 0) != 0 || b.Modifier != 0 || b.Stride < b.Width*4 {
 		return nil, errors.New("unsupported DMA plane layout")
@@ -155,19 +160,22 @@ func (p *DMAPool) add(bo uintptr, format uint32) (*DMABuffer, error) {
 		return nil, errors.New("cannot export DMA fd")
 	}
 	unix.CloseOnExec(b.FD)
-	w := p.screen.w
-	params := w.id()
-	b.wl = w.id()
-	if err := w.send(p.screen.dmabuf, 1, words(params), -1); err != nil {
+	if p.screen == nil {
+		return b, nil
+	}
+	wl := p.screen.w
+	params := wl.id()
+	b.wl = wl.id()
+	if err := wl.send(p.screen.dmabuf, 1, words(params), -1); err != nil {
 		return nil, err
 	}
-	if err := w.send(params, 1, words(0, 0, uint32(b.Stride), uint32(b.Modifier>>32), uint32(b.Modifier)), b.FD); err != nil {
+	if err := wl.send(params, 1, words(0, 0, uint32(b.Stride), uint32(b.Modifier>>32), uint32(b.Modifier)), b.FD); err != nil {
 		return nil, err
 	}
-	if err := w.send(params, 3, words(b.wl, uint32(b.Width), uint32(b.Height), format, 0), -1); err != nil {
+	if err := wl.send(params, 3, words(b.wl, uint32(b.Width), uint32(b.Height), format, 0), -1); err != nil {
 		return nil, err
 	}
-	if err := w.send(params, 0, nil, -1); err != nil {
+	if err := wl.send(params, 0, nil, -1); err != nil {
 		return nil, err
 	}
 	return b, nil
@@ -198,4 +206,46 @@ func (p *DMAPool) Close() {
 		unix.Close(p.fd)
 		p.fd = -1
 	}
+}
+
+// NewRenderPool allocates linear GPU render targets on the capture device.
+// These buffers are never attached to Wayland or mapped into CPU memory.
+func (s *ScreenCapture) NewRenderPool(width, height, count int) (*DMAPool, error) {
+	if width < 64 || height < 64 || width > 8192 || height > 8192 || count < 2 || count > 16 {
+		return nil, errors.New("invalid render pool dimensions")
+	}
+	gbm.once.Do(loadGBM)
+	if gbm.err != nil {
+		return nil, gbm.err
+	}
+	path, err := renderNode(s.device)
+	if err != nil {
+		return nil, err
+	}
+	fd, err := unix.Open(path, unix.O_RDWR|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	p := &DMAPool{fd: fd, device: gbm.createDevice(int32(fd)), width: width, height: height}
+	ok := false
+	defer func() {
+		if !ok {
+			p.Close()
+		}
+	}()
+	if p.device == 0 {
+		return nil, errors.New("cannot create render device")
+	}
+	var mod uint64
+	for range count {
+		bo := gbm.createBO(p.device, uint32(width), uint32(height), 0x34325241, &mod, 1, 4)
+		if bo == 0 {
+			return nil, errors.New("cannot allocate linear GPU render target")
+		}
+		if _, err = p.add(bo, 0x34325241); err != nil {
+			return nil, err
+		}
+	}
+	ok = true
+	return p, nil
 }

@@ -16,8 +16,8 @@ import (
 
 // Selecting text by touch: in direct mode a finger held still presses the
 // left button under it; in trackpad mode three fingers press it at the
-// pointer and move it. A magnifier shows the pixels under the drag, and lifting offers Cut, Copy
-// and Paste, which send the remote's own shortcuts. In direct mode a
+// pointer and move it. A magnifier shows the pixels under the drag, and lifting offers Cut, Copy,
+// Paste and Delete, which send the remote's own editing keys. In direct mode a
 // dragged selection keeps a handle at each end; dragging one selects again
 // from the other end, which every text view understands, so a selection
 // that missed a few characters is fixed without starting over. Trackpad
@@ -38,7 +38,7 @@ const (
 	bubbleLife = 8 * time.Second
 )
 
-// selectionBubble is the Cut, Copy and Paste bar offered after a
+// selectionBubble is the Cut, Copy, Paste and Delete bar offered after a
 // selection, with the selection's ends in remote pixels. The bar points at
 // to, where the selection ended.
 type selectionBubble struct {

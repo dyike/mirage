@@ -9,6 +9,7 @@ import (
 	"net"
 	"sync/atomic"
 
+	"github.com/dyike/mirage/internal/displaymeta"
 	"github.com/dyike/mirage/internal/server/input"
 )
 
@@ -25,7 +26,7 @@ func ardName(name []byte) []byte {
 	header := make([]byte, 22)
 	// Only implemented commands are advertised. Message 23 carries native
 	// scroll events, so Screen Sharing need not synthesize wheel clicks.
-	for _, v := range []byte{0, 2, 3, 4, 5, 6, 8, 9, 10, 16, 18, 23, 28, 33} {
+	for _, v := range []byte{0, 2, 3, 4, 5, 6, 8, 9, 10, 13, 16, 18, 23, 28, 33} {
 		header[6+v/8] |= 0x80 >> (v % 8)
 	}
 	return append(header, name...)
@@ -67,6 +68,7 @@ func (p *rfbPeer) announceARD(offers map[uint32]bool) error {
 			p.watchCursor()
 		}
 	}
+	p.advertised[displaymeta.EncodingWire] = offers[displaymeta.EncodingWire]
 	if offers[1105] {
 		if err := p.ardLayout(); err != nil {
 			return err
@@ -210,14 +212,31 @@ func (p *rfbPeer) ardLayout() error {
 	p.state.Lock()
 	d := p.state.desktop.clone()
 	p.state.Unlock()
-	b := make([]byte, 20+56*len(d.Screens))
-	networkOrder.PutUint16(b[2:], uint16(d.Size.X))
-	networkOrder.PutUint16(b[4:], uint16(d.Size.Y))
+	catalog := d.Screens
+	current := uint32(0xffffffff)
+	desktopSize := d.Size
+	if len(p.server.AvailableScreens) > 0 {
+		catalog = append([]DesktopScreen(nil), p.server.AvailableScreens...)
+		var union image.Rectangle
+		for _, s := range catalog {
+			union = union.Union(s.Bounds)
+		}
+		desktopSize = union.Size()
+		for i := range catalog {
+			catalog[i].Bounds = catalog[i].Bounds.Sub(union.Min)
+		}
+		if len(d.Screens) == 1 {
+			current = d.Screens[0].ID
+		}
+	}
+	b := make([]byte, 20+56*len(catalog))
+	networkOrder.PutUint16(b[2:], uint16(desktopSize.X))
+	networkOrder.PutUint16(b[4:], uint16(desktopSize.Y))
 	networkOrder.PutUint16(b[6:], uint16(d.Size.X))
 	networkOrder.PutUint16(b[8:], uint16(d.Size.Y))
-	networkOrder.PutUint32(b[10:], 0xffffffff)
-	networkOrder.PutUint16(b[18:], uint16(len(d.Screens)))
-	for i, s := range d.Screens {
+	networkOrder.PutUint32(b[10:], current)
+	networkOrder.PutUint16(b[18:], uint16(len(catalog)))
+	for i, s := range catalog {
 		r := b[20+i*56:]
 		networkOrder.PutUint64(r[8:], math.Float64bits(1))
 		networkOrder.PutUint32(r[16:], s.ID)
@@ -229,6 +248,13 @@ func (p *rfbPeer) ardLayout() error {
 		}
 		if i == 0 {
 			networkOrder.PutUint32(r[36:], 1)
+		}
+	}
+	if p.advertised[displaymeta.EncodingWire] {
+		var err error
+		b, err = displaymeta.Append(b, displaymeta.Metadata{Names: p.server.DisplayNames, SingleDisplayOnly: false})
+		if err != nil {
+			return err
 		}
 	}
 	prefix := make([]byte, 2)
@@ -270,17 +296,20 @@ func (p *rfbPeer) readARD(t byte) (bool, error) {
 			return true, err
 		}
 		id := networkOrder.Uint32(b[3:])
-		// The native-output server exposes its configured capture output. Do not
-		// pretend another physical screen was selected.
-		p.state.Lock()
-		screens := p.state.desktop.Screens
-		valid := id == 0 || id == 0xffffffff
-		for _, s := range screens {
-			valid = valid || s.ID == id
-		}
-		p.state.Unlock()
-		if !valid {
-			return true, errors.New("unknown ARD display")
+		if len(p.server.AvailableScreens) > 0 {
+			if err := p.selectNativeDisplay(id); err != nil {
+				return true, err
+			}
+		} else {
+			p.state.Lock()
+			valid := id == 0 || id == 0xffffffff
+			for _, s := range p.state.desktop.Screens {
+				valid = valid || s.ID == id
+			}
+			p.state.Unlock()
+			if !valid {
+				return true, errors.New("unknown ARD display")
+			}
 		}
 		return true, p.ardLayout()
 	case 16:

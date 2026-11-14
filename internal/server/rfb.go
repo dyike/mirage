@@ -54,8 +54,11 @@ type RFBServer struct {
 	Audio                  func(context.Context, AudioFormat, func([]byte) error) error
 	EmbeddedCursor         bool
 	Screens                []DesktopScreen
-	DesktopSource          func(context.Context, CaptureRequest, func([]byte) error) error
-	SetDesktop             func(context.Context, DesktopLayout) error
+	// AvailableScreens lists selectable native outputs; Screens is the initial capture.
+	AvailableScreens []DesktopScreen
+	DisplayNames     map[uint32]string
+	DesktopSource    func(context.Context, CaptureRequest, func([]byte) error) error
+	SetDesktop       func(context.Context, DesktopLayout) error
 	// Source must restart with an independent picture on each invocation.
 	// raw frames are tightly packed RGBA; video frames are Annex-B access units.
 	Source  func(context.Context, string, func([]byte) error) error

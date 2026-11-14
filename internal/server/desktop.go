@@ -95,7 +95,12 @@ func (p *rfbPeer) resize() error {
 		return reject(3)
 	}
 	allowed := map[uint32]bool{}
-	for _, s := range p.server.desktop().Screens {
+	available := p.server.desktop().Screens
+	if len(p.server.AvailableScreens) > 0 {
+		available = p.server.AvailableScreens
+
+	}
+	for _, s := range available {
 		allowed[s.ID] = true
 	}
 	for _, s := range d.Screens {
@@ -145,4 +150,55 @@ func (p *rfbPeer) pointer(mask uint16, x, y int) error {
 		return nil
 	}
 	return p.apply(input.Event{Type: "pointer", Buttons: mask, X: float64(x) / float64(d.Size.X), Y: float64(y) / float64(d.Size.Y)})
+}
+
+// Selection is per connection. The capture revision restarts the encoder with
+// an independent picture; presented geometry follows only when that frame arrives.
+func (p *rfbPeer) selectNativeDisplay(id uint32) error {
+	if id == 0 {
+		id = p.server.AvailableScreens[0].ID
+	}
+	selected := []DesktopScreen{}
+	for _, screen := range p.server.AvailableScreens {
+		if id == 0xffffffff || screen.ID == id {
+			selected = append(selected, screen)
+		}
+	}
+	if len(selected) == 0 {
+		return errors.New("unknown ARD display")
+	}
+	p.state.Lock()
+	p.state.desktop.Size = image.Pt(p.server.Width, p.server.Height)
+	var union image.Rectangle
+	for _, s := range selected {
+		union = union.Union(s.Bounds)
+	}
+	if union.Empty() {
+		union = image.Rectangle{Max: p.state.desktop.Size}
+	}
+	if len(selected) > 1 && !union.Empty() {
+		// Fit the combined desktop inside the configured encoding budget without
+		// stretching two side-by-side screens into a single-screen aspect ratio.
+		size := p.state.desktop.Size
+		if union.Dx()*size.Y > union.Dy()*size.X {
+			size.Y = max(64, (size.X*union.Dy()/union.Dx())&^1)
+		} else {
+			size.X = max(64, (size.Y*union.Dx()/union.Dy())&^1)
+		}
+		p.state.desktop.Size = size
+	}
+	for i := range selected {
+		r := selected[i].Bounds.Sub(union.Min)
+		if len(selected) == 1 {
+			selected[i].Bounds = image.Rectangle{Max: p.state.desktop.Size}
+		} else {
+			selected[i].Bounds = image.Rect(r.Min.X*p.state.desktop.Size.X/union.Dx(), r.Min.Y*p.state.desktop.Size.Y/union.Dy(), r.Max.X*p.state.desktop.Size.X/union.Dx(), r.Max.Y*p.state.desktop.Size.Y/union.Dy())
+		}
+	}
+	p.state.desktop.Screens = selected
+	p.state.revision++
+	p.state.layoutPending = true
+	p.state.Unlock()
+	p.wakeCapture()
+	return nil
 }

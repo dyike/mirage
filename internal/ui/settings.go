@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 
+	"github.com/dyike/mirage"
 	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/internal/store"
 )
@@ -47,6 +48,9 @@ func (a *App) closeSettings() {
 
 func (settings *settings) header(cx *el.Context, name, title string) el.Element {
 	header := el.Div().Name(name).NoShrink().P(24).Pb(18).Row().Items(el.Center).Child(el.Text(title).TextSize(20).Bold().Grow())
+	if name == "Settings header" {
+		header.Child(el.Text("Mirage " + mirage.Version()).ID("app-version").TextSize(12).TextColor(colMuted).Mr(8))
+	}
 	if settings.a.desktop {
 		header.Child(control().ID("close-settings").Name("Close settings").Size(el.Dp(32)).Rounded(8).Center().CursorPointer().
 			OnClick(settings.a.closeSettings).Child(icon(cx, "close", 18, colInk)))

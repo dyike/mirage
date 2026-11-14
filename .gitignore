@@ -15,3 +15,6 @@ internal/ssh/agentassets/*.stamp
 /vendor/
 /go.work
 /go.work.sum
+
+# Local assistant memory; not part of the project.
+/.modu_code/

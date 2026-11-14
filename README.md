@@ -319,6 +319,10 @@ go run --tags purego ./cmd/mirage-server -listen 127.0.0.1:5910 \
 
 `-output MIRAGE` 按 Wayland 输出名称直接采集整屏，无需 Portal、选择框或恢复令牌，同时将键鼠绑定到同一输出；不存在的输出直接报错。此路径要求 compositor 支持 `ext-image-copy-capture-v1`、`ext-output-image-capture-source-v1`，当前只接受单屏。H.264/HEVC 使用 GBM 分配的 DMA-BUF，经 `zwp_linux_dmabuf_v1` 交给 compositor 写入，再由 GStreamer/VA-API 导入；不经 CPU 映射或像素复制。六帧有界池在编码器释放最后一个内存引用后复用缓冲区，缩放和颜色转换在 GPU 上完成。编码路径禁止 CPU 映射，不支持 DMA 导入时明确报错，不自动降级。当前支持同一 DRM 设备的线性 XRGB/ARGB、未旋转输出；其他修饰符或旋转输出会报错。Raw/Tight/ZRLE 像素编码仍使用 `wl_shm` 的 CPU 路径。
 
+`-output auto` 在启动时自动发现 Wayland 命名输出（最多 16 个），按名称排序，默认采集第一个。配合 `-ard`，Mirage 客户端已有的 Remote Displays 面板可以切换屏幕：每个连接独立选择，画面和鼠标映射使用相同的屏幕 ID，不修改物理屏模式。服务模板默认启用此模式；仍可通过 `-output DP-1` 或 `-output MIRAGE` 固定共享目标。
+
+当前自动模式采用嵌入光标，编码尺寸由 `-width/-height` 决定；更新后的客户端显示实际输出名称，并标记默认屏幕；All Displays 按实际逻辑位置拼接全部屏幕，并在编码尺寸上限内保持桌面比例。多屏 H.264/HEVC 使用 DMA-BUF 采集、OpenGL 缩放合成，再在 GPU 内部 blit 到线性 GBM 缓冲交给 VA 编码；全程不进行 CPU 像素映射、回读或上传。采集池和合成目标池按下游释放引用后复用。GPU/EGL 不支持时明确报错，不静默降级为 CPU 合成；Raw 编码仍使用 CPU 路径。名称和单屏限制通过客户端主动请求的 Mirage 布局扩展传输，旧客户端仍显示屏幕编号。自动模式每 500ms 检查输出位置、逻辑尺寸和像素尺寸，连续两次一致后自动重建布局、采集与输入映射；缩放、分辨率变化或插拔屏幕会使现有客户端短暂断开并重连，无需手动重启服务。停用或没有有效逻辑尺寸的输出不进入可选列表；所有屏幕不可用时服务等待输出恢复。此功能尚不提供屏幕类型识别。自动发现会使所有发现的输出对已认证客户端可选。
+
 不传 `-output` 时仍使用 Portal。`-input-output` 必须与 Portal 中所选屏幕对应，省略时不开放键鼠。多屏使用 `-multiple`，并按 Portal 流的顺序填写逗号分隔的输出名称，例如 `-input-output DP-1,HDMI-A-1`；Portal 后端必须支持多选。多屏坐标使用 XDG logical geometry，处理不同桌面缩放；键鼠共用一个虚拟设备，跨屏不重新按下鼠标键。
 
 `-input-seat` 选择 seat；`-keyboard-rules/model/layout/variant/options` 配置 XKB；`-input-transform` 指定捕获图像的 Wayland 变换（0..7）。`-no-clipboard` 和 `-no-audio` 可分别关闭剪贴板和桌面音频。`-max-clients` 默认 4，每个连接独立维护认证、编码、输入和音频状态。
@@ -355,4 +359,4 @@ bash scripts/build-mirage-server.sh /绝对安装前缀
 
 本机 5902 的 Go 服务模板为 `scripts/mirage-server.service`，安装到 `~/.config/systemd/user/` 后使用 `systemctl --user enable --now mirage-server.service` 启动；先停止占用同一端口的旧服务。二进制安装在 `~/.local/bin/mirage-server`，部署前按本机调整输出名称、尺寸和证书路径。5900 的服务独立运行。
 
-`-pam-service system-auth` 使用 `/etc/pam.d/system-auth` 的系统 PAM 账户认证策略，代替 `-password-file`；其他发行版需选择对应的 PAM 策略。证书和私钥分别放在 `~/.config/mirage-server/tls_cert.pem`、`~/.config/mirage-server/tls_key.pem`，私钥权限设为 0600。迁移已有服务时复制原证书和私钥，可保持客户端已保存的证书指纹；客户端仍填写系统账户和密码。模板使用 `-output MIRAGE`，首次启动和重启均直接选择指定整屏，不弹框。使用 Portal 模式时，首次选择整屏；`-restore-token-file` 以 0600 权限保存共享恢复令牌，后端支持时重启无需重新选择。令牌属于本机私密状态，不应提交到仓库；后端拒绝恢复时仍需重新选择屏幕。
+`-pam-service system-auth` 使用 `/etc/pam.d/system-auth` 的系统 PAM 账户认证策略，代替 `-password-file`；其他发行版需选择对应的 PAM 策略。证书和私钥分别放在 `~/.config/mirage-server/tls_cert.pem`、`~/.config/mirage-server/tls_key.pem`，私钥权限设为 0600。迁移已有服务时复制原证书和私钥，可保持客户端已保存的证书指纹；客户端仍填写系统账户和密码。模板使用 `-output auto`，首次启动和重启均直接选择指定整屏，不弹框。使用 Portal 模式时，首次选择整屏；`-restore-token-file` 以 0600 权限保存共享恢复令牌，后端支持时重启无需重新选择。令牌属于本机私密状态，不应提交到仓库；后端拒绝恢复时仍需重新选择屏幕。

@@ -26,39 +26,87 @@ import (
 )
 
 func main() {
-	ard := flag.Bool("ard", false, "enable the existing Mirage Mac/ARD client and SRTP video")
-	ardPort := flag.Int("ard-udp-port", 5902, "first ARD video UDP port (one per client); 0 selects ephemeral ports")
-	output := flag.String("output", "", "capture this Wayland output directly, without a Portal picker")
-	test := flag.Bool("test-source", false, "use synthetic source instead of desktop")
-	codec := flag.String("codec", "hevc", "hevc or h264")
-	width := flag.Int("width", 1920, "encoded width")
-	height := flag.Int("height", 1080, "encoded height")
-	fps := flag.Int("fps", 30, "maximum frames per second")
-	bitrate := flag.Int("bitrate", 8000, "maximum video bitrate in kbit/s (connections start at up to 2000)")
-	frames := flag.Int("probe-frames", 60, "frames to encode for capture verification")
-	listen := flag.String("listen", "", "RFB/VNC listener; empty runs capture verification")
-	cert := flag.String("cert", "", "TLS certificate PEM")
-	key := flag.String("key", "", "TLS private key PEM")
-	pamService := flag.String("pam-service", "", "system PAM service for account authentication")
-	username := flag.String("username", "", "VeNCrypt account; empty uses classic VNC password authentication")
-	passwordPath := flag.String("password-file", "", "password file: 1–8 bytes for VNC, up to 256 with username")
-	restorePath := flag.String("restore-token-file", "", "persist Portal screen selection for service restarts")
-	cursorMode := flag.String("cursor-mode", "auto", "auto, local or embedded cursor")
-	multiple := flag.Bool("multiple", false, "select multiple screens in the desktop portal")
-	resizeOutputMode := flag.Bool("resize-output-mode", false, "apply client desktop resize to compositor output modes (requires allow-resize)")
-	allowResize := flag.Bool("allow-resize", false, "allow RFB clients to resize/rearrange the captured framebuffer")
-	inputOutput := flag.String("input-output", "", "captured Wayland output name; empty disables remote input")
-	maxClients := flag.Int("max-clients", 4, "maximum authenticated clients")
-	noClipboard := flag.Bool("no-clipboard", false, "disable desktop clipboard sharing")
-	noAudio := flag.Bool("no-audio", false, "disable desktop output audio")
-	inputSeat := flag.String("input-seat", "", "Wayland seat name; empty selects the first seat")
-	keyboardRules := flag.String("keyboard-rules", "", "XKB rules")
-	keyboardModel := flag.String("keyboard-model", "", "XKB model")
-	keyboardOptions := flag.String("keyboard-options", "", "XKB options, e.g. grp:alt_shift_toggle")
-	keyboardLayout := flag.String("keyboard-layout", "us", "XKB keyboard layout(s)")
-	keyboardVariant := flag.String("keyboard-variant", "", "XKB keyboard variant(s)")
-	inputTransform := flag.Uint("input-transform", 0, "captured image rotation/flip (Wayland 0..7)")
-	flag.Parse()
+	parent, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	for run(parent) {
+	}
+}
+
+// Rebuild all capture/input state from one immutable output snapshot. A topology
+// change closes the old sessions; clients reconnect to the refreshed catalog.
+func run(parent context.Context) bool {
+	flags := flag.NewFlagSet("mirage-server", flag.ExitOnError)
+	ctx, stop := context.WithCancel(parent)
+	defer stop()
+	var refresh atomic.Bool
+
+	ard := flags.Bool("ard", false, "enable the existing Mirage Mac/ARD client and SRTP video")
+	ardPort := flags.Int("ard-udp-port", 5902, "first ARD video UDP port (one per client); 0 selects ephemeral ports")
+	output := flags.String("output", "", "Wayland output name, or auto to discover selectable outputs")
+	test := flags.Bool("test-source", false, "use synthetic source instead of desktop")
+	codec := flags.String("codec", "hevc", "hevc or h264")
+	width := flags.Int("width", 1920, "encoded width")
+	height := flags.Int("height", 1080, "encoded height")
+	fps := flags.Int("fps", 30, "maximum frames per second")
+	bitrate := flags.Int("bitrate", 8000, "maximum video bitrate in kbit/s (connections start at up to 2000)")
+	frames := flags.Int("probe-frames", 60, "frames to encode for capture verification")
+	listen := flags.String("listen", "", "RFB/VNC listener; empty runs capture verification")
+	cert := flags.String("cert", "", "TLS certificate PEM")
+	key := flags.String("key", "", "TLS private key PEM")
+	pamService := flags.String("pam-service", "", "system PAM service for account authentication")
+	username := flags.String("username", "", "VeNCrypt account; empty uses classic VNC password authentication")
+	passwordPath := flags.String("password-file", "", "password file: 1–8 bytes for VNC, up to 256 with username")
+	restorePath := flags.String("restore-token-file", "", "persist Portal screen selection for service restarts")
+	cursorMode := flags.String("cursor-mode", "auto", "auto, local or embedded cursor")
+	multiple := flags.Bool("multiple", false, "select multiple screens in the desktop portal")
+	resizeOutputMode := flags.Bool("resize-output-mode", false, "apply client desktop resize to compositor output modes (requires allow-resize)")
+	allowResize := flags.Bool("allow-resize", false, "allow RFB clients to resize/rearrange the captured framebuffer")
+	inputOutput := flags.String("input-output", "", "captured Wayland output name; empty disables remote input")
+	maxClients := flags.Int("max-clients", 4, "maximum authenticated clients")
+	noClipboard := flags.Bool("no-clipboard", false, "disable desktop clipboard sharing")
+	noAudio := flags.Bool("no-audio", false, "disable desktop output audio")
+	inputSeat := flags.String("input-seat", "", "Wayland seat name; empty selects the first seat")
+	keyboardRules := flags.String("keyboard-rules", "", "XKB rules")
+	keyboardModel := flags.String("keyboard-model", "", "XKB model")
+	keyboardOptions := flags.String("keyboard-options", "", "XKB options, e.g. grp:alt_shift_toggle")
+	keyboardLayout := flags.String("keyboard-layout", "us", "XKB keyboard layout(s)")
+	keyboardVariant := flags.String("keyboard-variant", "", "XKB keyboard variant(s)")
+	inputTransform := flags.Uint("input-transform", 0, "captured image rotation/flip (Wayland 0..7)")
+	flags.Parse(os.Args[1:])
+	var nativeNames []string
+	var nativeOutputs []input.OutputInfo
+	if *output == "auto" {
+		if *test || *multiple || *resizeOutputMode {
+			log.Fatal("auto output cannot combine with test-source, multiple or resize-output-mode")
+		}
+		if *inputOutput != "" {
+			log.Fatal("auto output manages input-output automatically")
+		}
+		var err error
+		nativeOutputs, err = waitForOutputs(ctx, input.DiscoverOutputs)
+		for _, o := range nativeOutputs {
+			nativeNames = append(nativeNames, o.Name)
+		}
+		if err != nil {
+			if ctx.Err() != nil {
+				return false
+			}
+			log.Fatal(err)
+		}
+		if len(nativeNames) == 0 || len(nativeNames) > 16 {
+			log.Fatal("auto output requires 1..16 named outputs")
+		}
+		*output = nativeNames[0]
+		// Embedded cursors follow the selected capture without a separate cursor source.
+		if *cursorMode == "local" {
+			log.Fatal("auto output currently requires embedded cursors")
+		}
+		*cursorMode = "embedded"
+		log.Printf("Selectable outputs: %s", strings.Join(nativeNames, ", "))
+		for _, o := range nativeOutputs {
+			log.Printf("Output %s: logical=%v pixels=%v", o.Name, o.Bounds, o.Pixels)
+		}
+	}
 	if *ardPort < 0 || *ardPort > 65471 {
 		log.Fatal("ard-udp-port must be 0..65471")
 	}
@@ -84,8 +132,6 @@ func main() {
 	if *frames < 1 {
 		log.Fatal("probe-frames must be positive")
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	if *listen == "" {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, 2*time.Minute)
@@ -114,6 +160,17 @@ func main() {
 	if *output != "" {
 		screen, err := input.OpenScreen(ctx, *output, !localCursor)
 		if err != nil {
+			if len(nativeOutputs) > 0 && *listen != "" {
+				log.Printf("Native output not ready; rediscovering: %v", err)
+				timer := time.NewTimer(time.Second)
+				defer timer.Stop()
+				select {
+				case <-parent.Done():
+					return false
+				case <-timer.C:
+					return true
+				}
+			}
 			log.Fatal(err)
 		}
 		log.Printf("Native output %s: %dx%d (no Portal)", *output, screen.Width, screen.Height)
@@ -215,9 +272,17 @@ func main() {
 		srv.MaxClients = *maxClients
 		srv.RefreshInputOnResize = *resizeOutputMode
 		srv.Screens = screens
+		if len(nativeNames) > 0 {
+			srv.DisplayNames = make(map[uint32]string)
+			for i := range nativeNames {
+				srv.DisplayNames[uint32(i+1)] = nativeNames[i]
+				srv.AvailableScreens = append(srv.AvailableScreens, server.DesktopScreen{ID: uint32(i + 1), Bounds: nativeOutputs[i].Bounds})
+			}
+		}
 		srv.DesktopSource = func(ctx context.Context, request server.CaptureRequest, send func([]byte) error) error {
 			selected := options
 			selected.Codec = request.Codec
+
 			selected.BindBitrate = request.BindBitrate
 			selected.BindKeyframe = request.BindKeyframe
 			selected.RepeatIdle = request.RepeatIdle
@@ -237,6 +302,20 @@ func main() {
 			}
 			selected.Width, selected.Height = request.Desktop.Size.X, request.Desktop.Size.Y
 			selected.Layers = nil
+			if len(nativeNames) > 0 {
+				selected.Output = ""
+				for _, screen := range request.Desktop.Screens {
+					if screen.ID < 1 || int(screen.ID) > len(nativeNames) {
+						return fmt.Errorf("unknown native output")
+					}
+					name := nativeNames[screen.ID-1]
+					if len(request.Desktop.Screens) == 1 {
+						selected.Output = name
+					} else {
+						selected.Layers = append(selected.Layers, capture.Layer{Output: name, X: screen.Bounds.Min.X, Y: screen.Bounds.Min.Y, Width: screen.Bounds.Dx(), Height: screen.Bounds.Dy()})
+					}
+				}
+			}
 			if len(streams) > 1 {
 				for _, screen := range request.Desktop.Screens {
 					if screen.ID < 1 || int(screen.ID) > len(streams) {
@@ -285,17 +364,29 @@ func main() {
 		if *inputOutput != "" {
 			srv.OpenInput = func() (server.InputSession, error) {
 				names := strings.Split(*inputOutput, ",")
+				if len(nativeNames) > 0 {
+					names = nativeNames
+				}
 				if len(streams) > 0 && len(names) != len(streams) {
 					return nil, fmt.Errorf("input-output requires one name per portal stream, in selection order")
 				}
 				return input.OpenOutputs(names, input.Options{Seat: *inputSeat, Rules: *keyboardRules, Model: *keyboardModel, XKBOptions: *keyboardOptions, Layout: *keyboardLayout, Variant: *keyboardVariant, Transform: uint32(*inputTransform)})
 			}
 		}
+		if len(nativeOutputs) > 0 {
+			go func() {
+				if watchOutputChanges(ctx, nativeOutputs, input.DiscoverOutputs) {
+					log.Print("Output layout changed; refreshing capture/input and reconnecting clients")
+					refresh.Store(true)
+					stop()
+				}
+			}()
+		}
 		log.Printf("Mirage RFB listener: %s", listener.Addr())
 		if err := srv.Serve(ctx, listener); err != nil && !errors.Is(err, context.Canceled) {
 			log.Fatal(err)
 		}
-		return
+		return refresh.Load() && parent.Err() == nil
 	}
 	count, bytes := 0, 0
 	done := errors.New("probe complete")
@@ -312,4 +403,5 @@ func main() {
 		log.Fatal(err)
 	}
 	fmt.Printf("codec=%s frames=%d bytes=%d dimensions=%dx%d elapsed=%s hardware_encoder=VA-API\n", *codec, count, bytes, *width, *height, time.Since(start))
+	return false
 }

@@ -11,7 +11,9 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"errors"
+	"fmt"
 	"io"
+	"log"
 	"math/big"
 	"net"
 )
@@ -21,12 +23,18 @@ const ardPrimeHex = "FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD129024E088A6
 
 type ardConn struct {
 	net.Conn
-	key    [16]byte
-	reader *ardRecordReader
-	writer *ardRecordWriter
+	key     [16]byte
+	pending []byte // bounded native SetEncodings received before the rekey
+	reader  *ardRecordReader
+	writer  *ardRecordWriter
 }
 
 func (c *ardConn) Read(b []byte) (int, error) {
+	if len(c.pending) > 0 {
+		n := copy(b, c.pending)
+		c.pending = c.pending[n:]
+		return n, nil
+	}
 	if c.reader != nil {
 		return c.reader.Read(b)
 	}
@@ -133,6 +141,9 @@ func (r *ardRecordReader) Read(b []byte) (int, error) {
 			return 0, err
 		}
 		n := int(networkOrder.Uint16(h))
+		if r.seq == 0 {
+			log.Printf("ARD inbound first record: length=%d", n)
+		}
 		if n < 32 || n > ardRecordMax || n%16 != 0 || r.seq > 0xffffffff {
 			return 0, errors.New("invalid ARD record")
 		}
@@ -197,11 +208,13 @@ func (w *ardRecordWriter) Write(b []byte) (int, error) {
 // Complete the plaintext setup before any capture/clipboard goroutine writes.
 func (c *ardConn) startRecords() error {
 	configured := false
+	encodingsSeen, displaySeen := false, false
 	for messages := 0; messages < 8; messages++ {
 		t, err := readBytes(c.Conn, 1)
 		if err != nil {
 			return err
 		}
+		log.Printf("ARD setup: peer=%s index=%d type=0x%02x configured=%t", c.RemoteAddr(), messages, t[0], configured)
 		switch t[0] {
 		case 0x21: // ViewerInfo, length excludes the first four bytes.
 			h, err := readBytes(c.Conn, 3)
@@ -215,6 +228,59 @@ func (c *ardConn) startRecords() error {
 			if _, err = readBytes(c.Conn, n); err != nil {
 				return err
 			}
+		case 0x1d: // Native High Performance configures the canvas before SetEncodings.
+			if !configured || displaySeen {
+				return errors.New("invalid ARD setup display configuration")
+			}
+			h, err := readBytes(c.Conn, 3)
+			if err != nil {
+				return err
+			}
+			body, err := readBytes(c.Conn, int(networkOrder.Uint16(h[1:])))
+			if err != nil {
+				return err
+			}
+			if _, err = ardRequestedCanvas(body); err != nil {
+				return err
+			}
+			// Replay through the regular dispatcher after the encryption boundary.
+			// No layout replies may overtake the plaintext rekey.
+			c.pending = append(c.pending, 0x1d)
+			c.pending = append(c.pending, h...)
+			c.pending = append(c.pending, body...)
+			displaySeen = true
+		case 0x02:
+			// Native Screen Sharing sends SetEncodings after requesting AES,
+			// before the command-2 acknowledgment. Retain the complete
+			// bounded message for normal dispatch after installing the keys.
+			if !configured {
+				return errors.New("ARD encodings before encryption request")
+			}
+			h, err := readBytes(c.Conn, 3)
+			if err != nil {
+				return err
+			}
+			count := int(networkOrder.Uint16(h[1:]))
+			if h[0] != 0 || count > 4096 {
+				return errors.New("invalid ARD setup encodings")
+			}
+			body, err := readBytes(c.Conn, count*4)
+			if err != nil {
+				return err
+			}
+			if encodingsSeen {
+				return errors.New("duplicate ARD setup encodings")
+			}
+			encodingsSeen = true
+			c.pending = append(c.pending, 2)
+			c.pending = append(c.pending, h...)
+			c.pending = append(c.pending, body...)
+			if err := c.activateRecords(); err != nil {
+				return err
+			}
+			// Native sends the plaintext command-2 acknowledgment after receiving
+			// the rekey. Keep parsing the raw prelude until that explicit boundary.
+			continue
 		case 0x0a:
 			if _, err = readBytes(c.Conn, 3); err != nil {
 				return err
@@ -225,6 +291,7 @@ func (c *ardConn) startRecords() error {
 				return err
 			}
 			kind := networkOrder.Uint16(h[1:])
+			log.Printf("ARD setup encryption: peer=%s command=%d", c.RemoteAddr(), kind)
 			switch kind {
 			case 1:
 				b, err := readBytes(c.Conn, 8)
@@ -243,30 +310,37 @@ func (c *ardConn) startRecords() error {
 				if !configured || networkOrder.Uint16(b) != 1 {
 					return errors.New("invalid ARD record activation")
 				}
-				material := make([]byte, 32)
-				if _, err = rand.Read(material); err != nil {
-					return err
-				}
-				wrap, _ := aes.NewCipher(c.key[:])
-				body := make([]byte, 36)
-				networkOrder.PutUint32(body, 1)
-				wrap.Encrypt(body[4:20], material[:16])
-				wrap.Encrypt(body[20:], material[16:])
-				if err = writeBytes(c.Conn, updateMessage(append(rectHeaderEmpty(1103), body...))); err != nil {
-					return err
-				}
-				copy(c.key[:], material[:16])
-				block, _ := aes.NewCipher(c.key[:])
-				c.reader = &ardRecordReader{source: c.Conn, cbc: cipher.NewCBCDecrypter(block, material[16:])}
-				c.writer = &ardRecordWriter{target: c.Conn, cbc: cipher.NewCBCEncrypter(block, material[16:])}
-				clear(material)
-				return nil
+				if c.reader != nil {
+					return nil
+				} // rekey already sent for native prelude
+				return c.activateRecords()
 			default:
 				return errors.New("unsupported ARD encryption operation")
 			}
 		default:
-			return errors.New("unexpected ARD setup message")
+			return fmt.Errorf("unexpected ARD setup message: type=0x%02x index=%d peer=%s", t[0], messages, c.RemoteAddr())
 		}
 	}
 	return errors.New("ARD setup did not activate records")
+}
+
+func (c *ardConn) activateRecords() error {
+	material := make([]byte, 32)
+	if _, err := rand.Read(material); err != nil {
+		return err
+	}
+	wrap, _ := aes.NewCipher(c.key[:])
+	body := make([]byte, 36)
+	networkOrder.PutUint32(body, 1)
+	wrap.Encrypt(body[4:20], material[:16])
+	wrap.Encrypt(body[20:], material[16:])
+	if err := writeBytes(c.Conn, updateMessage(append(rectHeaderEmpty(1103), body...))); err != nil {
+		return err
+	}
+	copy(c.key[:], material[:16])
+	block, _ := aes.NewCipher(c.key[:])
+	c.reader = &ardRecordReader{source: c.Conn, cbc: cipher.NewCBCDecrypter(block, material[16:])}
+	c.writer = &ardRecordWriter{target: c.Conn, cbc: cipher.NewCBCEncrypter(block, material[16:])}
+	clear(material)
+	return nil
 }

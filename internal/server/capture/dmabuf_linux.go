@@ -232,5 +232,5 @@ func runDMAOutput(ctx context.Context, o Options, consume func(Frame) error) err
 				return fmt.Errorf("output transform changed; DMA capture stopped")
 			}
 		}
-	}, encoderControls{o.BindBitrate, o.BindKeyframe})
+	}, encoderControls{o.BindBitrate, o.BindKeyframe, rawFrameBytes(o)})
 }

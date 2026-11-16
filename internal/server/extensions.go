@@ -62,15 +62,21 @@ func (p *rfbPeer) send(chunks ...[]byte) error {
 func (p *rfbPeer) sendPaced(bitrate int, chunks ...[]byte) (time.Duration, error) {
 	p.write.Lock()
 	defer p.write.Unlock()
+	return p.sendPacedLocked(bitrate, chunks...)
+}
+
+// Caller holds write for a complete protocol transition.
+func (p *rfbPeer) sendPacedLocked(bitrate int, chunks ...[]byte) (time.Duration, error) {
 	var waited time.Duration
 	for _, b := range chunks {
 		for len(b) > 0 {
 			if err := p.ctx.Err(); err != nil {
 				return waited, err
 			}
-			n := len(b)
+			// Bound every write, including unpaced ZRLE frames. The deadline
+			// measures lack of progress rather than the duration of a whole frame.
+			n := min(len(b), 16<<10)
 			if bitrate > 0 {
-				n = min(n, 16<<10)
 				delay, err := p.videoPacer.wait(p.ctx, n, bitrate)
 				waited += delay
 				if err != nil {

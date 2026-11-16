@@ -180,6 +180,9 @@ func Pipeline(o Options) (string, error) {
 		}
 		var layout, inputs strings.Builder
 		fmt.Fprintf(&layout, "%s name=desktop", compositor)
+		if nativeLayers && o.Codec == "raw" {
+			layout.WriteString(" start-time-selection=first")
+		}
 		if nativeLayers {
 			layout.WriteString(" background=black")
 		}
@@ -197,6 +200,12 @@ func Pipeline(o Options) (string, error) {
 					return "", errors.New("invalid native layer")
 				}
 				src = fmt.Sprintf("appsrc name=desktop_source_%d is-live=true format=time do-timestamp=true block=true max-buffers=2 max-bytes=0 caps=video/x-raw,format=%s,width=%d,height=%d,framerate=%d/1", i, l.Format, l.SourceWidth, l.SourceHeight, o.FPS)
+				if o.Codec == "raw" {
+					// Raw layers repeat their last frame. Wait for every pad instead of
+					// allowing live aggregation to emit an empty or half-empty canvas.
+					src = strings.Replace(src, "is-live=true", "is-live=false", 1)
+					src = strings.Replace(src, "do-timestamp=true", "do-timestamp=false", 1)
+				}
 				if o.Codec != "raw" {
 					drm := "XR24"
 					if l.Format == "BGRA" {
@@ -254,7 +263,7 @@ func Run(ctx context.Context, o Options, consume func(Frame) error) error {
 	if err != nil {
 		return err
 	}
-	return runPipelineFeed(ctx, description, func(data []byte) error { return consume(Frame{Data: data, Width: o.Width, Height: o.Height}) }, nil, encoderControls{o.BindBitrate, o.BindKeyframe})
+	return runPipelineFeed(ctx, description, func(data []byte) error { return consume(Frame{Data: data, Width: o.Width, Height: o.Height}) }, nil, encoderControls{o.BindBitrate, o.BindKeyframe, rawFrameBytes(o)})
 }
 func runPipeline(ctx context.Context, description string, consume func([]byte) error) error {
 	return runPipelineFeed(ctx, description, consume, nil)
@@ -263,6 +272,7 @@ func runPipeline(ctx context.Context, description string, consume func([]byte) e
 type encoderControls struct {
 	bitrate  func(func(int))
 	keyframe func(func() bool)
+	rawBytes int
 }
 
 func runPipelineFeed(ctx context.Context, description string, consume func([]byte) error, feed func(context.Context, uintptr) error, bind ...encoderControls) error {
@@ -275,7 +285,11 @@ func runPipelineSources(ctx context.Context, description string, consume func([]
 			return errors.New("cannot map encoded packet")
 		}
 		defer api.unmap(buf, &m)
-		if m.Data == nil || m.Size == 0 || m.Size > 32<<20 {
+		rawBytes := 0
+		if len(bind) > 0 {
+			rawBytes = bind[0].rawBytes
+		}
+		if m.Data == nil || !validCapturePacketSize(uint64(m.Size), rawBytes) {
 			return errors.New("invalid encoded packet size")
 		}
 		return consume(append([]byte(nil), unsafe.Slice(m.Data, int(m.Size))...))
@@ -402,4 +416,18 @@ func Audio(ctx context.Context, format, channels byte, rate uint32, test bool, s
 		source = "audiotestsrc is-live=true wave=sine samplesperbuffer=480"
 	}
 	return runPipeline(ctx, fmt.Sprintf("%s ! audioconvert ! audioresample ! audio/x-raw,format=%s,channels=%d,rate=%d,layout=interleaved ! appsink name=encoded sync=false max-buffers=4 drop=true", source, formats[format], channels, rate), send)
+}
+
+// Raw RGBA frames are dimension-bounded, not compressed-packet-bounded.
+func rawFrameBytes(o Options) int {
+	if o.Codec != "raw" || o.Width < 1 || o.Width > 8192 || o.Height < 1 || o.Height > 8192 {
+		return 0
+	}
+	return o.Width * o.Height * 4
+}
+func validCapturePacketSize(size uint64, rawBytes int) bool {
+	if rawBytes > 0 {
+		return rawBytes <= 8192*8192*4 && size == uint64(rawBytes)
+	}
+	return size > 0 && size <= 32<<20
 }

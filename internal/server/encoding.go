@@ -8,15 +8,19 @@ import (
 	"image"
 )
 
+const encZlib uint32 = 6
 const encTight uint32 = 7
 const encZRLE uint32 = 16
 
 type pixelEncoder struct {
-	zrle, tight *zlib.Writer
-	zbuf, tbuf  bytes.Buffer
+	zrle, tight, plain *zlib.Writer
+	zbuf, tbuf, pbuf   bytes.Buffer
 }
 
 func (e *pixelEncoder) close() {
+	if e.plain != nil {
+		e.plain.Close()
+	}
 	if e.zrle != nil {
 		e.zrle.Close()
 	}
@@ -90,6 +94,9 @@ func (e *pixelEncoder) encode(enc uint32, p rfbFormat, rgba []byte, w, h int) ([
 			return nil, err
 		}
 		return updateMessage(append(rectHeader(image.Rect(0, 0, w, h), 0), data...)), nil
+	}
+	if enc == encZlib {
+		return e.encodeZlib(p, rgba, w, h)
 	}
 	if enc == encZRLE {
 		e.zbuf.Reset()
@@ -187,4 +194,62 @@ func (e *pixelEncoder) encode(enc uint32, p rfbFormat, rgba []byte, w, h int) ([
 		}
 	}
 	return updateMessage(rects...), nil
+}
+
+// RFB Zlib uses packed full pixels (not ZRLE CPIXEL) and one continuous
+// deflate stream per connection. Bound rectangles so viewers can decode and
+// paint incrementally instead of buffering a multi-megapixel rectangle.
+func (e *pixelEncoder) encodeZlib(p rfbFormat, rgba []byte, w, h int) ([]byte, error) {
+	if e.plain == nil {
+		var err error
+		e.plain, err = zlib.NewWriterLevel(&e.pbuf, zlib.BestSpeed)
+		if err != nil {
+			return nil, err
+		}
+	}
+	var rects [][]byte
+	for y := 0; y < h; y += 128 {
+		for x := 0; x < w; x += 256 {
+			tw, th := min(256, w-x), min(128, h-y)
+			tile := make([]byte, 0, tw*th*4)
+			for row := 0; row < th; row++ {
+				start := ((y+row)*w + x) * 4
+				tile = append(tile, rgba[start:start+tw*4]...)
+			}
+			packed, err := p.pack(tile, tw, th)
+			if err != nil {
+				return nil, err
+			}
+			e.pbuf.Reset()
+			if _, err = e.plain.Write(packed); err != nil {
+				return nil, err
+			}
+			if err = e.plain.Flush(); err != nil {
+				return nil, err
+			}
+			r := append(rectHeader(image.Rect(x, y, x+tw, y+th), encZlib), u32(uint32(e.pbuf.Len()))...)
+			r = append(r, e.pbuf.Bytes()...)
+			rects = append(rects, r)
+		}
+	}
+	return updateMessage(rects...), nil
+}
+
+// Serialize the revision check, compression and transmission with layout
+// announcements. A persistent Zlib stream must never encode a discarded frame.
+func (p *rfbPeer) sendPixelFrame(e *pixelEncoder, enc uint32, pf rfbFormat, data []byte, size image.Point, revision uint64) (int, error) {
+	p.write.Lock()
+	defer p.write.Unlock()
+	p.state.Lock()
+	stale := p.state.revision != revision || p.state.encoding != enc || p.state.ardAwaitingRefresh
+	p.state.Unlock()
+	if stale {
+		return 0, renegotiate
+	}
+	message, err := e.encode(enc, pf, data, size.X, size.Y)
+	if err != nil {
+		return 0, err
+	}
+	_, err = p.sendPacedLocked(0, message)
+	return len(message), err
 }

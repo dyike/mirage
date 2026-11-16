@@ -102,7 +102,12 @@ func TestARDClientSelectsNativeDisplay(t *testing.T) {
 		t.Fatal("no layout")
 	}
 	for _, want := range []uint32{2, rfb.AllDisplays, 1} {
-		if err := c.SelectDisplay(want); err != nil {
+		wireID := want
+		if want == rfb.AllDisplays {
+			// Native macOS uses combine=1, id=0, rather than the sentinel.
+			wireID = 0
+		}
+		if err := c.SelectDisplay(wireID); err != nil {
 			t.Fatal(err)
 		}
 	wait:
@@ -170,5 +175,129 @@ func TestAllDisplaysPointerRouting(t *testing.T) {
 	}
 	if controls.id != 1 {
 		t.Fatal("desktop gap generated input")
+	}
+}
+
+func TestDuplicateNativeDisplaySelectionDoesNotRestartCapture(t *testing.T) {
+	s := &RFBServer{Width: 1920, Height: 1080, AvailableScreens: []DesktopScreen{{ID: 1}, {ID: 2}}}
+	p := &rfbPeer{server: s, state: &rfbState{desktop: s.desktop()}, requests: make(chan struct{}, 1)}
+	if err := p.selectNativeDisplay(2); err != nil {
+		t.Fatal(err)
+	}
+	revision := p.state.revision
+	<-p.requests
+	if err := p.selectNativeDisplay(2); err != nil {
+		t.Fatal(err)
+	}
+	if p.state.revision != revision || len(p.requests) != 0 {
+		t.Fatal("duplicate selection restarted capture")
+	}
+}
+
+func TestNativeDesktopNotificationUsesNegotiatedEncoding(t *testing.T) {
+	d := DesktopLayout{Size: image.Pt(3840, 2160), Screens: []DesktopScreen{{ID: 1}}}
+	r := desktopNotification(d, 0xffffff21)
+	if len(r) != 12 || networkOrder.Uint32(r[8:]) != 0xffffff21 || networkOrder.Uint16(r[4:]) != 3840 {
+		t.Fatalf("invalid basic desktop size: %x", r)
+	}
+	r = desktopNotification(d, 0xfffffecc)
+	if len(r) <= 12 || networkOrder.Uint32(r[8:]) != 0xfffffecc {
+		t.Fatal("missing extended layout")
+	}
+	if desktopNotification(d, 0) != nil {
+		t.Fatal("sent unadvertised encoding")
+	}
+}
+
+func TestARDClientSelectsNativeDisplayWhenIdle(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cfg, _ := testTLS(t)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	captured := make(chan uint32, 32)
+	layouts := make(chan rfb.DisplayLayout, 16)
+	srv := RFBServer{OnError: func(err error) { t.Logf("server: %v", err) }, TLS: cfg, ARD: true, Username: "test", Password: "test-password", Width: 64, Height: 64,
+		DisplayNames:     map[uint32]string{1: "DP-2", 2: "HDMI-A-1"},
+		AvailableScreens: []DesktopScreen{{ID: 1, Bounds: image.Rect(0, 0, 64, 64)}, {ID: 2, Bounds: image.Rect(64, 0, 128, 64)}},
+		DesktopSource: func(ctx context.Context, r CaptureRequest, send func([]byte) error) error {
+			select {
+			case captured <- func() uint32 {
+				if len(r.Desktop.Screens) > 1 {
+					return rfb.AllDisplays
+				}
+				return r.Desktop.Screens[0].ID
+			}():
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			for {
+				if err := send(bytes.Repeat([]byte{17, 93, 201, 255}, 64*64)); err != nil {
+					return err
+				}
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+
+				}
+			}
+		}}
+	serverDone := make(chan error, 1)
+	go func() { serverDone <- srv.Serve(ctx, listener) }()
+	defer func() { cancel(); <-serverDone }()
+	c, err := rfb.Dial(ctx, listener.Addr().String(), rfb.Config{Apple: true, Username: "test", Password: "test-password", OnDisplays: func(l rfb.DisplayLayout) { layouts <- l }, Encodings: []int32{rfb.EncRaw}, NoAudio: true, Network: rfb.NetworkLocal})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		err := c.Run()
+		if err != nil {
+			t.Logf("client run: %v", err)
+		}
+		done <- err
+	}()
+	defer func() { c.Close(); <-done }()
+	select {
+	case <-captured:
+	case <-ctx.Done():
+		t.Fatal("no initial capture")
+	}
+	select {
+	case l := <-layouts:
+		if len(l.Displays) != 2 || l.Displays[0].Name != "DP-2" || l.Displays[1].Name != "HDMI-A-1" || !l.Displays[0].Main || l.SingleDisplayOnly {
+			t.Fatalf("wrong metadata: %+v", l)
+		}
+	case <-ctx.Done():
+		t.Fatal("no layout")
+	}
+	for _, want := range []uint32{2, rfb.AllDisplays, 1} {
+		started := time.Now()
+		deadline := time.NewTimer(time.Second)
+		defer deadline.Stop()
+		wireID := want
+		if want == rfb.AllDisplays {
+			// Native macOS uses combine=1, id=0, rather than the sentinel.
+			wireID = 0
+		}
+		if err := c.SelectDisplay(wireID); err != nil {
+			t.Fatal(err)
+		}
+	wait:
+		for {
+			select {
+			case id := <-captured:
+				if id == want {
+					t.Logf("idle capture switched to %d in %s", want, time.Since(started))
+					break wait
+				}
+			case <-deadline.C:
+				t.Fatal("idle capture did not cancel within one second")
+			case <-ctx.Done():
+				t.Fatal("selection did not reach capture")
+			}
+		}
 	}
 }

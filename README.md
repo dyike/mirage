@@ -360,3 +360,19 @@ bash scripts/build-mirage-server.sh /绝对安装前缀
 本机 5902 的 Go 服务模板为 `scripts/mirage-server.service`，安装到 `~/.config/systemd/user/` 后使用 `systemctl --user enable --now mirage-server.service` 启动；先停止占用同一端口的旧服务。二进制安装在 `~/.local/bin/mirage-server`，部署前按本机调整输出名称、尺寸和证书路径。5900 的服务独立运行。
 
 `-pam-service system-auth` 使用 `/etc/pam.d/system-auth` 的系统 PAM 账户认证策略，代替 `-password-file`；其他发行版需选择对应的 PAM 策略。证书和私钥分别放在 `~/.config/mirage-server/tls_cert.pem`、`~/.config/mirage-server/tls_key.pem`，私钥权限设为 0600。迁移已有服务时复制原证书和私钥，可保持客户端已保存的证书指纹；客户端仍填写系统账户和密码。模板使用 `-output auto`，首次启动和重启均直接选择指定整屏，不弹框。使用 Portal 模式时，首次选择整屏；`-restore-token-file` 以 0600 权限保存共享恢复令牌，后端支持时重启无需重新选择。令牌属于本机私密状态，不应提交到仓库；后端拒绝恢复时仍需重新选择屏幕。
+
+### Mac 原生屏幕共享的 SRP 认证
+
+`-ard -srp-file /path/to/srp.json` 启用 Apple Type 36 SRP-6a，严格禁止回退到旧式 Type 30。使用 RFC 5054 的 4096 位组、SHA-512、PBKDF2-HMAC-SHA512 和常量时间模运算。客户端校验服务器的 M2 证明，服务端校验客户端 M1；会话密钥继续保护已有 Apple record layer 和媒体密钥交换。这里的服务器认证基于 SRP 密码凭据，不是 CA 证书、RSA 主机指纹或 Kerberos；未实现 Type 33/35。
+
+先在服务器本机终端登记（输入隐藏，不通过命令行参数或聊天传递密码）：
+
+```sh
+mirage-server -enroll-srp -username "$(id -un)"
+```
+
+默认保存到 `$XDG_CONFIG_HOME/mirage-server/srp.json`（未设置时为 `~/.config/mirage-server/srp.json`），文件权限 0600，原子替换，只保存盐、迭代次数和校验值。可用 `-srp-file` 指定位置。一个文件对应一个账户；这是独立的 Mirage 认证凭据，可以设置为与系统密码相同，但不自动随 PAM 密码变化，也不执行 PAM 账户有效期策略。修改或撤销时重新登记或删除文件，已有会话需重启服务才能立即撤销。
+
+服务启动参数加入 `-srp-file %h/.config/mirage-server/srp.json` 并移除 `-pam-service`。凭据每次连接读取，登记后无需重启；缺失、损坏或权限过宽时拒绝登录，不降级。凭据必须通过本机可信终端登记，不能从旧式远程登录自动学习。Apple Type 36 的真实 macOS 互操作需在目标版本上测试；自动测试覆盖 Mirage 客户端的双向证明、加密画面、错误密码、伪造服务器证明、无效公钥、异常长度与降级拒绝。
+
+SRP 凭据格式 v2 固定使用经过 RFC 5054 摘要校验的 4096 位组。早期 v1 的组常量缺少一个十六进制字符，Mac 原生客户端会在挑战阶段拒绝；该版本凭据不能转换，升级后必须在本机重新运行一次 `mirage-server -enroll-srp`，可以使用相同密码。

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"time"
+	"unsafe"
 
 	"github.com/dyike/mirage/internal/server/input"
 )
@@ -95,7 +96,7 @@ func runNativeLayers(ctx context.Context, o Options, consume func(Frame) error) 
 		if err != nil {
 			return err
 		}
-		return runPipelineSources(ctx, description, func(b []byte) error { return consume(Frame{Data: b, Width: o.Width, Height: o.Height}) }, names, feeds)
+		return runPipelineSources(ctx, description, func(b []byte) error { return consume(Frame{Data: b, Width: o.Width, Height: o.Height}) }, names, feeds, encoderControls{rawBytes: rawFrameBytes(o)})
 	}
 	compose := o
 	compose.ComposeOnly = true
@@ -144,7 +145,7 @@ func runNativeLayers(ctx context.Context, o Options, consume func(Frame) error) 
 			}
 			return nil
 		}, names, feeds)
-	}, encoderControls{o.BindBitrate, o.BindKeyframe})
+	}, encoderControls{o.BindBitrate, o.BindKeyframe, rawFrameBytes(o)})
 }
 
 func feedRawLayer(ctx context.Context, screen *input.ScreenCapture, first []byte, w, h, fps int, fpsNow func() int, source uintptr) error {
@@ -174,6 +175,7 @@ func feedRawLayer(ctx context.Context, screen *input.ScreenCapture, first []byte
 	ticker := time.NewTicker(time.Second / time.Duration(fps))
 	defer ticker.Stop()
 	pixels := first
+	var pts time.Duration
 	for {
 		buffer := api.allocBuffer(0, uintptr(len(pixels)), 0)
 		if buffer == 0 {
@@ -183,6 +185,12 @@ func feedRawLayer(ctx context.Context, screen *input.ScreenCapture, first []byte
 			api.miniUnref(buffer)
 			return fmt.Errorf("cannot copy layer frame")
 		}
+		duration := time.Second / time.Duration(fps)
+		if fpsNow != nil {
+			duration = time.Second / time.Duration(max(1, min(fps, fpsNow())))
+		}
+		timestampRawLayer(buffer, pts, duration)
+		pts += duration
 		if flow := api.pushBuffer(source, buffer); flow != 0 {
 			return fmt.Errorf("raw layer flow %d", flow)
 		}
@@ -203,4 +211,19 @@ func feedRawLayer(ctx context.Context, screen *input.ScreenCapture, first []byte
 			}
 		}
 	}
+}
+
+// Public GstBuffer ABI. Timing must start at zero for every non-live compositor
+// pad, even when the physical outputs deliver their first frames at different times.
+type gstBufferTimingABI struct {
+	Mini               gstMiniObjectABI
+	Pool               uintptr
+	PTS, DTS, Duration uint64
+}
+
+func timestampRawLayer(buffer uintptr, pts, duration time.Duration) {
+	b := (*gstBufferTimingABI)(unsafe.Pointer(buffer))
+	b.PTS = uint64(pts)
+	b.DTS = ^uint64(0)
+	b.Duration = uint64(duration)
 }

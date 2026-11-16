@@ -138,6 +138,9 @@ func newARDMedia(socket *net.UDPConn, offer ardOffer, remote net.IP, maximum int
 	clear(m.offer.audioReceiveKey[:])
 	if offer.codec == "hevc" {
 		m.payloader = &codecs.H265Payloader{}
+		if offer.tiles > 1 {
+			m.payloader = &ardHEVCPayloader{don: 1}
+		}
 	} else {
 		m.payloader = &codecs.H264Payloader{}
 	}
@@ -157,6 +160,14 @@ func (m *ardMedia) rate() int { m.mu.Lock(); defer m.mu.Unlock(); return m.bitra
 func (m *ardMedia) feedback() {
 	defer close(m.done)
 	buf := make([]byte, 2048)
+	// One diagnostic per rejection class, never log packet contents or keys.
+	rejected := map[string]bool{}
+	reject := func(reason string) {
+		if !rejected[reason] {
+			rejected[reason] = true
+			log.Printf("ARD UDP feedback rejected: peer=%s reason=%s", m.remoteIP, reason)
+		}
+	}
 	for {
 		n, addr, err := m.socket.ReadFromUDP(buf)
 		if err != nil {
@@ -167,15 +178,18 @@ func (m *ardMedia) feedback() {
 		}
 		plain, err := m.rx.DecryptRTCP(nil, buf[:n], nil)
 		if err != nil {
+			reject("SRTCP authentication")
 			continue
 		}
 		// Validate the whole compound before learning a NAT mapping. Apple's FIR
 		// is PT 192, unsupported by rtcp.Unmarshal, so split the bounded compound.
 		packets, err := ardRTCPPackets(plain)
 		if err != nil {
+			reject("RTCP framing")
 			continue
 		}
 		if len(packets) == 0 || len(packets[0]) < 8 || networkOrder.Uint32(packets[0][4:]) != m.offer.peerSSRC {
+			reject("sender SSRC")
 			continue
 		}
 		now := time.Now()
@@ -183,6 +197,9 @@ func (m *ardMedia) feedback() {
 		if m.remote != nil && m.remote.String() != addr.String() {
 			m.mu.Unlock()
 			continue
+		}
+		if m.remote == nil {
+			log.Printf("ARD authenticated UDP feedback: peer=%s codec=%s", addr, m.codec)
 		}
 		m.remote = addr
 		m.lastFeedback = now
@@ -425,6 +442,16 @@ func (m *ardMedia) send(ctx context.Context, data []byte, first bool, forceKeyfr
 		packet := rtp.Packet{Header: rtp.Header{Version: 2, PayloadType: 123, SequenceNumber: m.sequence, Timestamp: timestamp, SSRC: m.ssrc, Marker: i == len(payloads)-1}, Payload: payload}
 		if m.codec == "hevc" {
 			packet.PayloadType = 100
+			if apple, ok := m.payloader.(*ardHEVCPayloader); ok {
+				packet.Extension = true
+				packet.ExtensionProfile = 0x9311
+				extension := make([]byte, 4)
+				networkOrder.PutUint16(extension, uint16(len(payloads)))
+				networkOrder.PutUint16(extension[2:], apple.frame)
+				if err := packet.SetExtension(0, extension); err != nil {
+					return err
+				}
+			}
 		}
 		m.sequence++
 		raw, err := packet.Marshal()
@@ -441,6 +468,12 @@ func (m *ardMedia) send(ctx context.Context, data []byte, first bool, forceKeyfr
 		}
 		m.packets++
 		m.octets += uint32(len(payload))
+	}
+	if apple, ok := m.payloader.(*ardHEVCPayloader); ok {
+		if apple.frame == 0 {
+			log.Printf("ARD Apple HEVC first frame sent: peer=%s dimensions=%dx%d packets=%d DON=%d", addr, apple.width, apple.height, len(payloads), apple.don)
+		}
+		apple.frame++
 	}
 	if isKeyframe {
 		m.lastKeyframe = time.Now()

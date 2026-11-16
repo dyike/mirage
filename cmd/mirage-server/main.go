@@ -53,6 +53,8 @@ func run(parent context.Context) bool {
 	listen := flags.String("listen", "", "RFB/VNC listener; empty runs capture verification")
 	cert := flags.String("cert", "", "TLS certificate PEM")
 	key := flags.String("key", "", "TLS private key PEM")
+	srpPath := flags.String("srp-file", "", "Apple SRP verifier file; require mutual SRP authentication, no legacy fallback")
+	enroll := flags.Bool("enroll-srp", false, "register an SRP account using a local terminal, then exit")
 	pamService := flags.String("pam-service", "", "system PAM service for account authentication")
 	username := flags.String("username", "", "VeNCrypt account; empty uses classic VNC password authentication")
 	passwordPath := flags.String("password-file", "", "password file: 1–8 bytes for VNC, up to 256 with username")
@@ -73,6 +75,18 @@ func run(parent context.Context) bool {
 	keyboardVariant := flags.String("keyboard-variant", "", "XKB keyboard variant(s)")
 	inputTransform := flags.Uint("input-transform", 0, "captured image rotation/flip (Wayland 0..7)")
 	flags.Parse(os.Args[1:])
+	if *enroll {
+		if *srpPath == "" {
+			*srpPath = defaultSRPPath()
+		}
+		if err := enrollSRP(*srpPath, *username); err != nil {
+			log.Fatal(err)
+		}
+		return false
+	}
+	if *srpPath != "" && !*ard {
+		log.Fatal("srp-file requires ard")
+	}
 	var nativeNames []string
 	var nativeOutputs []input.OutputInfo
 	if *output == "auto" {
@@ -242,7 +256,9 @@ func run(parent context.Context) bool {
 		}
 		var password []byte
 		var authenticate func(context.Context, string, string) error
-		if *pamService != "" {
+		if *srpPath != "" {
+			log.Printf("Apple SRP-only authentication enabled; credential file=%s (loaded per connection)", *srpPath)
+		} else if *pamService != "" {
 			authenticate, err = auth.PAM(*pamService)
 		} else {
 			password, err = os.ReadFile(*passwordPath)
@@ -269,6 +285,9 @@ func run(parent context.Context) bool {
 		clear(password)
 
 		srv.Authenticate = authenticate
+		if *srpPath != "" {
+			srv.SRPCredential = func() (*server.SRPCredential, error) { return server.LoadSRPCredential(*srpPath) }
+		}
 		srv.MaxClients = *maxClients
 		srv.RefreshInputOnResize = *resizeOutputMode
 		srv.Screens = screens

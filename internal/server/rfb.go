@@ -38,7 +38,8 @@ type RFBServer struct {
 	TLS *tls.Config
 	// ARD enables the existing Mirage Mac client dialect and SRTP video.
 	ARD                    bool
-	ARDUDPPort             int // first video port; zero allocates per-session ephemeral ports
+	SRPCredential          func() (*SRPCredential, error) // When set, require type 36; never offer legacy DH.
+	ARDUDPPort             int                            // first video port; zero allocates per-session ephemeral ports
 	Password               string
 	Authenticate           func(context.Context, string, string) error
 	Username               string
@@ -67,10 +68,13 @@ type RFBServer struct {
 
 func (s *RFBServer) Serve(ctx context.Context, l net.Listener) error {
 	defer l.Close()
-	if s.ARD && (s.ARDUDPPort < 0 || s.ARDUDPPort > 65471 || (s.Authenticate == nil && (s.Username == "" || len(s.Username) > 63 || len(s.Password) > 63))) {
+	if s.SRPCredential != nil && !s.ARD {
+		return errors.New("SRP requires Apple dialect")
+	}
+	if s.ARD && (s.ARDUDPPort < 0 || s.ARDUDPPort > 65471 || (s.SRPCredential == nil && s.Authenticate == nil && (s.Username == "" || len(s.Username) > 63 || len(s.Password) > 63))) {
 		return errors.New("ARD requires an account (credentials <=63 bytes) and UDP base port 0..65471")
 	}
-	if s.TLS == nil || len(s.TLS.Certificates) == 0 || (s.Authenticate == nil && (len(s.Password) < 1 || (s.Username == "" && len(s.Password) > 8) || len(s.Password) > 256 || len(s.Username) > 256)) || (s.Source == nil && s.DesktopSource == nil) || s.Width < 1 || s.Height < 1 || s.Width > 8192 || s.Height > 8192 {
+	if s.TLS == nil || len(s.TLS.Certificates) == 0 || (s.SRPCredential == nil && s.Authenticate == nil && (len(s.Password) < 1 || (s.Username == "" && len(s.Password) > 8) || len(s.Password) > 256 || len(s.Username) > 256)) || (s.Source == nil && s.DesktopSource == nil) || s.Width < 1 || s.Height < 1 || s.Width > 8192 || s.Height > 8192 {
 		return errors.New("RFB requires certificate, password (1–8 bytes for VNC, up to 256 with username), dimensions and source")
 	}
 	ctx, cancel := context.WithCancel(ctx)
@@ -153,6 +157,9 @@ func (s *RFBServer) authenticate(ctx context.Context, c net.Conn) (net.Conn, err
 	b, e := readBytes(c, 12)
 	if e != nil {
 		return nil, e
+	}
+	if s.ARD && s.SRPCredential != nil && (string(b) == "RFB 003.889\n" || string(b) == "RFB 003.008\n") {
+		return s.authenticateSRP(c)
 	}
 	if s.ARD && string(b) == "RFB 003.889\n" {
 		return s.authenticateARD(ctx, c)
@@ -318,20 +325,27 @@ type rfbState struct {
 	feedbackAt       time.Time
 	feedbackSequence uint64
 	sync.Mutex
-	encoding      uint32
-	format        rfbFormat
-	continuous    bool
-	desktop       DesktopLayout
-	revision      uint64
-	layoutPending bool
-	presented     DesktopLayout
-	cursorImage   input.CursorImage
-	cursorActive  bool
+	captureCancel      context.CancelFunc
+	ardReady           chan struct{}
+	ardAwaitingRefresh bool
+	ardLayoutRevision  uint64
+	ardScaleBase       DesktopLayout // unscaled canvas for Apple scale requests and pointer coordinates
+	ardScale           float64
+	resizeEncoding     uint32
+	encoding           uint32
+	format             rfbFormat
+	continuous         bool
+	desktop            DesktopLayout
+	revision           uint64
+	layoutPending      bool
+	presented          DesktopLayout
+	cursorImage        input.CursorImage
+	cursorActive       bool
 }
 
 var renegotiate = errors.New("RFB encoding changed")
 
-func (s *RFBServer) handleRFB(ctx context.Context, raw net.Conn, active *rfbClients) error {
+func (s *RFBServer) handleRFB(ctx context.Context, raw net.Conn, active *rfbClients) (result error) {
 	c, err := s.authenticate(ctx, raw)
 	if err != nil {
 		return err
@@ -400,7 +414,14 @@ func (s *RFBServer) handleRFB(ctx context.Context, raw net.Conn, active *rfbClie
 	}()
 	readerDone := make(chan error, 1)
 	go func() { e := s.readRFB(c, state, requests, peer); readerDone <- e; cancel() }()
-	defer func() { cancel(); raw.Close(); <-readerDone }()
+	defer func() {
+		cancel()
+		raw.Close()
+		readErr := <-readerDone
+		if errors.Is(result, context.Canceled) && readErr != nil {
+			result = readErr
+		}
+	}()
 	linkBudget := videoTransport(raw)
 	rate := newRateController(s.VideoBitrate, s.VideoFPS)
 	pixels := new(pixelEncoder)
@@ -432,6 +453,10 @@ func (s *RFBServer) handleRFB(ctx context.Context, raw net.Conn, active *rfbClie
 			codec = media.codec
 			rate.current = media.rate()
 			media.configureFrameRate(rate.fps)
+			if apple, ok := media.payloader.(*ardHEVCPayloader); ok {
+				apple.width = uint16(desktop.Size.X)
+				apple.height = uint16(desktop.Size.Y)
+			}
 		}
 		minQP := 0
 		if media != nil {
@@ -456,14 +481,29 @@ func (s *RFBServer) handleRFB(ctx context.Context, raw net.Conn, active *rfbClie
 			}
 			return s.Source(ctx, codec, send)
 		}
-		err = source(ctx, func(data []byte) error {
+		captureCtx, cancelCapture := context.WithCancel(ctx)
+		state.Lock()
+		state.captureCancel = cancelCapture
+		if state.revision != revision {
+			cancelCapture()
+		}
+		state.Unlock()
+		err = source(captureCtx, func(data []byte) error {
 			state.Lock()
 			continuous := state.continuous
+			ready := state.ardReady
 			state.Unlock()
+			if first && peer.ard != nil && media == nil && ready != nil {
+				select {
+				case <-captureCtx.Done():
+					return captureCtx.Err()
+				case <-ready:
+				}
+			}
 			if !first && !continuous && media == nil {
 				select {
-				case <-ctx.Done():
-					return ctx.Err()
+				case <-captureCtx.Done():
+					return captureCtx.Err()
 				case <-requests:
 				}
 			}
@@ -471,6 +511,12 @@ func (s *RFBServer) handleRFB(ctx context.Context, raw net.Conn, active *rfbClie
 			current, pf, currentRevision := state.encoding, state.format, state.revision
 			feedback, feedbackAt, feedbackSequence := state.feedback, state.feedbackAt, state.feedbackSequence
 			pending := state.layoutPending
+			resizeEncoding := state.resizeEncoding
+			// Apple DisplayLayout already performs the scale resize. Sending a
+			// second DesktopSize treats it as a new desktop and loses that transform.
+			if peer.ard != nil && state.ardReady != nil {
+				resizeEncoding = 0
+			}
 			if current == enc && currentRevision == revision {
 				state.layoutPending = false
 				if pending {
@@ -486,6 +532,7 @@ func (s *RFBServer) handleRFB(ctx context.Context, raw net.Conn, active *rfbClie
 				}
 			}
 			if current != enc || currentRevision != revision {
+				log.Printf("RFB capture refresh: peer=%s encoding=%d->%d revision=%d->%d", c.RemoteAddr(), enc, current, revision, currentRevision)
 				select {
 				case requests <- struct{}{}:
 				default:
@@ -493,8 +540,10 @@ func (s *RFBServer) handleRFB(ctx context.Context, raw net.Conn, active *rfbClie
 				return renegotiate
 			}
 			if pending {
-				if err := peer.send(updateMessage(desktopRectangle(desktop, 1, 0))); err != nil {
-					return err
+				if rectangle := desktopNotification(desktop, resizeEncoding); rectangle != nil {
+					if err := peer.send(updateMessage(rectangle)); err != nil {
+						return err
+					}
 				}
 				if err := peer.refreshCursor(); err != nil {
 					return err
@@ -537,13 +586,19 @@ func (s *RFBServer) handleRFB(ctx context.Context, raw net.Conn, active *rfbClie
 				}
 				return err
 			}
-			if enc == 0 || enc == encTight || enc == encZRLE {
-				message, e := pixels.encode(enc, pf, data, desktop.Size.X, desktop.Size.Y)
-				if e != nil {
-					return e
+			if enc == 0 || enc == encZlib || enc == encTight || enc == encZRLE {
+				wasFirst := first
+				start := time.Now()
+				sizeBytes, err := peer.sendPixelFrame(pixels, enc, pf, data, desktop.Size, revision)
+				if errors.Is(err, renegotiate) {
+					peer.wakeCapture()
+					return err
 				}
 				first = false
-				return peer.send(message)
+				if wasFirst {
+					log.Printf("RFB first pixel frame: peer=%s encoding=%d dimensions=%dx%d bytes=%d send=%s error=%v", c.RemoteAddr(), enc, desktop.Size.X, desktop.Size.Y, sizeBytes, time.Since(start), err)
+				}
+				return err
 			}
 			if len(data) == 0 || len(data) > 32<<20 {
 				return errors.New("invalid framebuffer packet")
@@ -584,6 +639,16 @@ func (s *RFBServer) handleRFB(ctx context.Context, raw net.Conn, active *rfbClie
 			}
 			return nil
 		})
+		cancelCapture()
+		state.Lock()
+		state.captureCancel = nil
+		changed := state.revision != revision
+		state.Unlock()
+		if changed && ctx.Err() == nil {
+			peer.wakeCapture()
+			continue
+		}
+
 		if errors.Is(err, renegotiate) {
 			continue
 		}
@@ -647,16 +712,26 @@ func (s *RFBServer) readRFB(c net.Conn, state *rfbState, requests chan struct{},
 					enc = v
 					break
 				}
-				if v == rfbH264 || v == encTight || v == encZRLE || v == 0 {
+				if v == rfbH264 || v == encZlib || v == encTight || v == encZRLE || v == 0 {
 					enc = v
 					break
 				}
 			}
+			if offers[ardMediaEncoding] && peer.ard != nil && peer.ard.media.Load() != nil {
+				enc = ardMediaEncoding
+			}
+			log.Printf("RFB encoding selection: peer=%s selected=0x%x offers=%v", c.RemoteAddr(), enc, offers)
 			state.Lock()
 			if state.encoding != enc {
-				state.revision++
+				state.invalidateCaptureLocked()
 			}
 			state.encoding = enc
+			state.resizeEncoding = 0
+			if offers[0xfffffecc] {
+				state.resizeEncoding = 0xfffffecc
+			} else if offers[0xffffff21] {
+				state.resizeEncoding = 0xffffff21
+			}
 			state.Unlock()
 			if err := peer.announce(offers); err != nil {
 				return err
@@ -665,6 +740,14 @@ func (s *RFBServer) readRFB(c net.Conn, state *rfbState, requests chan struct{},
 			b, e := readBytes(c, 9)
 			if e != nil {
 				return e
+			}
+			if peer != nil && peer.ard != nil {
+				state.Lock()
+				armed := state.armARDFrameLocked()
+				state.Unlock()
+				if armed {
+					log.Printf("ARD viewer ready: peer=%s region=%dx%d incremental=%t", c.RemoteAddr(), networkOrder.Uint16(b[5:]), networkOrder.Uint16(b[7:]), b[0] != 0)
+				}
 			}
 			// A non-incremental request must restore a decoder with no references.
 			// Restart the video source so its first packet includes parameter sets,
@@ -676,7 +759,7 @@ func (s *RFBServer) readRFB(c net.Conn, state *rfbState, requests chan struct{},
 						media.keyframe.Store(true)
 					}
 				} else if state.encoding == rfbH264 || state.encoding == rfbHEVC {
-					state.revision++
+					state.invalidateCaptureLocked()
 				}
 				state.Unlock()
 			}

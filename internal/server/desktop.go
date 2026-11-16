@@ -4,6 +4,7 @@ import (
 	"errors"
 	"github.com/dyike/mirage/internal/server/input"
 	"image"
+	"slices"
 )
 
 type DesktopScreen struct {
@@ -120,7 +121,7 @@ func (p *rfbPeer) resize() error {
 	}
 	p.state.Lock()
 	p.state.desktop = d
-	p.state.revision++
+	p.state.invalidateCaptureLocked()
 	p.state.layoutPending = true
 	p.state.Unlock()
 	select {
@@ -137,6 +138,9 @@ func (p *rfbPeer) pointer(mask uint16, x, y int) error {
 	}
 	p.state.Lock()
 	d := p.state.presented.clone()
+	if p.ard != nil && p.state.ardScale > 0 {
+		d = p.state.ardScaleBase.clone()
+	}
 	p.state.Unlock()
 	if router, ok := p.controls.(interface {
 		PointerOnScreen(uint32, float64, float64, uint16) error
@@ -168,6 +172,24 @@ func (p *rfbPeer) selectNativeDisplay(id uint32) error {
 		return errors.New("unknown ARD display")
 	}
 	p.state.Lock()
+	previous := p.state.desktop.clone()
+	if len(previous.Screens) == len(selected) {
+		same := true
+		for i := range selected {
+			if selected[i].ID != previous.Screens[i].ID {
+				same = false
+				break
+			}
+		}
+		if same {
+			p.state.Unlock()
+			return nil
+		}
+	}
+	scale := p.state.ardScale
+	if scale > 0 {
+		scale = float64(previous.Size.X) / float64(p.server.Width)
+	}
 	p.state.desktop.Size = image.Pt(p.server.Width, p.server.Height)
 	var union image.Rectangle
 	for _, s := range selected {
@@ -196,9 +218,45 @@ func (p *rfbPeer) selectNativeDisplay(id uint32) error {
 		}
 	}
 	p.state.desktop.Screens = selected
-	p.state.revision++
+	if scale > 0 || (p.ard != nil && !p.advertised[ardMediaEncoding]) {
+		if scale == 0 {
+			scale = 1
+		}
+		target := scaledARDDesktop(p.state.desktop, scale)
+		base := ardStableDesktop(p.state.desktop, p.server.AvailableScreens, image.Pt(p.server.Width, p.server.Height))
+		p.state.ardScaleBase = base
+		p.state.ardScale = float64(target.Size.X) / float64(base.Size.X)
+		p.state.desktop = target
+	}
+	if previous.Size == p.state.desktop.Size && slices.Equal(previous.Screens, p.state.desktop.Screens) {
+		p.state.Unlock()
+		return nil
+	}
+	p.state.invalidateCaptureLocked()
 	p.state.layoutPending = true
 	p.state.Unlock()
 	p.wakeCapture()
 	return nil
+}
+
+// Never send ExtendedDesktopSize unless the viewer advertised it. Apple's
+// standard viewer advertises DesktopSize instead and rejects unknown encodings.
+func desktopNotification(d DesktopLayout, encoding uint32) []byte {
+	switch encoding {
+	case 0xfffffecc:
+		return desktopRectangle(d, 1, 0)
+	case 0xffffff21:
+		return rectHeader(image.Rectangle{Max: d.Size}, encoding)
+	default:
+		return nil
+	}
+}
+
+// Called with state locked. Cancel idle capture reads immediately on a layout
+// change; waiting for the next damaged frame can otherwise stall indefinitely.
+func (s *rfbState) invalidateCaptureLocked() {
+	s.revision++
+	if s.captureCancel != nil {
+		s.captureCancel()
+	}
 }

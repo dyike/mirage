@@ -24,9 +24,11 @@ type ardPeer struct {
 func rectHeaderEmpty(enc uint32) []byte { return rectHeader(image.Rectangle{}, enc) }
 func ardName(name []byte) []byte {
 	header := make([]byte, 22)
+	// One independently configured encoded canvas per connection (including All Displays).
+	networkOrder.PutUint32(header[2:], 1<<5)
 	// Only implemented commands are advertised. Message 23 carries native
 	// scroll events, so Screen Sharing need not synthesize wheel clicks.
-	for _, v := range []byte{0, 2, 3, 4, 5, 6, 8, 9, 10, 13, 16, 18, 23, 28, 33} {
+	for _, v := range []byte{0, 2, 3, 4, 5, 6, 8, 9, 10, 13, 16, 18, 23, 28, 29, 33} {
 		header[6+v/8] |= 0x80 >> (v % 8)
 	}
 	return append(header, name...)
@@ -54,6 +56,7 @@ func (p *rfbPeer) ardRefuse() error {
 	return p.ardReply(body)
 }
 func (p *rfbPeer) announceARD(offers map[uint32]bool) error {
+	p.advertised[ardMediaEncoding] = offers[ardMediaEncoding]
 	if offers[1104] && !p.advertised[1104] {
 		p.advertised[1104] = true
 		if p.server.OpenCursor != nil {
@@ -136,8 +139,10 @@ func (p *rfbPeer) ardOffer() error {
 	}
 	offer, err := parseARDOffer(message, p.server.PreferHEVC)
 	if err != nil {
+		log.Printf("ARD media offer rejected: peer=%s error=%v", p.conn.RemoteAddr(), err)
 		return p.ardRefuse()
 	}
+	log.Printf("ARD media negotiation: peer=%s codec=%s requested-tiles=%d selected-tiles=1", p.conn.RemoteAddr(), offer.codec, offer.tiles)
 	log.Printf("ARD bandwidth offer: mode=%d selected=%d kbit/s tiers:%s", offer.mode, offer.bitrate, offer.bandwidthSummary)
 	defer clear(offer.sendKey[:])
 	defer clear(offer.receiveKey[:])
@@ -190,13 +195,20 @@ func (p *rfbPeer) ardOffer() error {
 	p.state.Lock()
 	size := p.state.desktop.Size
 	p.state.Unlock()
-	if err = p.ardReply(ardAnswer(media.ssrc, size.X, size.Y, p.server.VideoFPS)); err != nil {
+	if apple, ok := media.payloader.(*ardHEVCPayloader); ok {
+		apple.width = uint16(size.X)
+		apple.height = uint16(size.Y)
+	}
+	if err = p.ardReply(ardAnswerForOffer(media.ssrc, size.X, size.Y, p.server.VideoFPS, offer)); err != nil {
 		media.close()
 		return err
 	}
 	p.ard.media.Store(media)
 	p.state.Lock()
-	p.state.revision++
+	// MediaStream is a pseudo-encoding and may follow Zlib in SetEncodings.
+	// A completed media offer, not that list order, activates GPU capture.
+	p.state.encoding = ardMediaEncoding
+	p.state.invalidateCaptureLocked()
 	p.state.Unlock()
 	p.wakeCapture()
 	log.Printf("ARD SRTP negotiated codec=%s port=%d bitrate=%d kbit/s", media.codec, media.socket.LocalAddr().(*net.UDPAddr).Port, media.rate())
@@ -209,47 +221,31 @@ func (p *rfbPeer) wakeCapture() {
 	}
 }
 func (p *rfbPeer) ardLayout() error {
+	p.write.Lock()
+	defer p.write.Unlock()
+	return p.ardLayoutLocked()
+}
+
+func (p *rfbPeer) ardLayoutLocked() error {
 	p.state.Lock()
 	d := p.state.desktop.clone()
+	base, scale := p.state.ardScaleBase.clone(), p.state.ardScale
+	// Each new layout needs the viewer to re-arm its framebuffer receiver.
+	// Do not push new pixels while native Screen Sharing is rebuilding its canvas.
+	if p.state.ardReady == nil || p.state.ardLayoutRevision != p.state.revision {
+		p.state.ardReady = make(chan struct{})
+		p.state.ardAwaitingRefresh = true
+		p.state.ardLayoutRevision = p.state.revision
+	}
 	p.state.Unlock()
-	catalog := d.Screens
-	current := uint32(0xffffffff)
-	desktopSize := d.Size
-	if len(p.server.AvailableScreens) > 0 {
-		catalog = append([]DesktopScreen(nil), p.server.AvailableScreens...)
-		var union image.Rectangle
-		for _, s := range catalog {
-			union = union.Union(s.Bounds)
-		}
-		desktopSize = union.Size()
-		for i := range catalog {
-			catalog[i].Bounds = catalog[i].Bounds.Sub(union.Min)
-		}
-		if len(d.Screens) == 1 {
-			current = d.Screens[0].ID
+	b := ardLayoutBody(d, p.server.AvailableScreens)
+	if !p.advertised[ardMediaEncoding] {
+		b = ardPixelLayoutBody(d, p.server.AvailableScreens)
+		if scale > 0 && base.Size.X > 0 {
+			b = ardScaledLayoutBody(base, d, p.server.AvailableScreens, scale)
 		}
 	}
-	b := make([]byte, 20+56*len(catalog))
-	networkOrder.PutUint16(b[2:], uint16(desktopSize.X))
-	networkOrder.PutUint16(b[4:], uint16(desktopSize.Y))
-	networkOrder.PutUint16(b[6:], uint16(d.Size.X))
-	networkOrder.PutUint16(b[8:], uint16(d.Size.Y))
-	networkOrder.PutUint32(b[10:], current)
-	networkOrder.PutUint16(b[18:], uint16(len(catalog)))
-	for i, s := range catalog {
-		r := b[20+i*56:]
-		networkOrder.PutUint64(r[8:], math.Float64bits(1))
-		networkOrder.PutUint32(r[16:], s.ID)
-		for _, at := range []int{20, 28} {
-			networkOrder.PutUint16(r[at:], uint16(s.Bounds.Min.Y))
-			networkOrder.PutUint16(r[at+2:], uint16(s.Bounds.Min.X))
-			networkOrder.PutUint16(r[at+4:], uint16(s.Bounds.Max.Y))
-			networkOrder.PutUint16(r[at+6:], uint16(s.Bounds.Max.X))
-		}
-		if i == 0 {
-			networkOrder.PutUint32(r[36:], 1)
-		}
-	}
+	log.Printf("ARD layout: peer=%s current=%d points=%dx%d framebuffer=%dx%d media=%t", p.conn.RemoteAddr(), networkOrder.Uint32(b[10:]), networkOrder.Uint16(b[2:]), networkOrder.Uint16(b[4:]), d.Size.X, d.Size.Y, p.advertised[ardMediaEncoding])
 	if p.advertised[displaymeta.EncodingWire] {
 		var err error
 		b, err = displaymeta.Append(b, displaymeta.Metadata{Names: p.server.DisplayNames, SingleDisplayOnly: false})
@@ -259,7 +255,9 @@ func (p *rfbPeer) ardLayout() error {
 	}
 	prefix := make([]byte, 2)
 	networkOrder.PutUint16(prefix, uint16(len(b)))
-	return p.send(updateMessage(append(append(rectHeaderEmpty(1105), prefix...), b...)))
+	layout := updateMessage(append(append(rectHeader(image.Rectangle{Max: d.Size}, 1105), prefix...), b...))
+	_, err := p.sendPacedLocked(0, layout)
+	return err
 }
 
 // Returns handled=false only for ordinary RFB messages.
@@ -274,17 +272,29 @@ func (p *rfbPeer) readARD(t byte) (bool, error) {
 		if !(scale > 0 && scale <= 1) {
 			return true, errors.New("invalid ARD scale")
 		}
-		// Keep capture resolution fixed in this transport implementation. The
-		// authoritative DisplayLayout prevents incorrect pointer scaling.
-		return true, p.ardLayout()
+		log.Printf("ARD scale request: peer=%s scale=%g", p.conn.RemoteAddr(), scale)
+		p.write.Lock()
+		defer p.write.Unlock()
+		if !p.advertised[ardMediaEncoding] {
+			p.setARDScale(scale)
+		}
+		return true, p.ardLayoutLocked()
 	case 9:
 		b, err := readBytes(p.conn, 15)
 		if err != nil {
 			return true, err
 		}
 		p.state.Lock()
+		awaiting := p.state.ardAwaitingRefresh
 		p.state.continuous = networkOrder.Uint32(b[3:]) != 0xffffffff
+		if p.state.continuous {
+			p.state.armARDFrameLocked()
+		}
+		enabled := p.state.continuous
 		p.state.Unlock()
+		if awaiting {
+			log.Printf("ARD auto update: peer=%s enabled=%t value=%d region=%dx%d", p.conn.RemoteAddr(), enabled, networkOrder.Uint32(b[3:]), networkOrder.Uint16(b[11:]), networkOrder.Uint16(b[13:]))
+		}
 		p.wakeCapture()
 		return true, nil
 	case 10:
@@ -295,11 +305,23 @@ func (p *rfbPeer) readARD(t byte) (bool, error) {
 		if err != nil {
 			return true, err
 		}
-		id := networkOrder.Uint32(b[3:])
+		id := ardSelectedDisplay(b)
+		log.Printf("ARD display selection: peer=%s combine=%t wire-id=%d selected=%d", p.conn.RemoteAddr(), b[0] != 0, networkOrder.Uint32(b[3:]), id)
+		p.write.Lock()
+		defer p.write.Unlock()
 		if len(p.server.AvailableScreens) > 0 {
+			p.state.Lock()
+			revision := p.state.revision
+			p.state.Unlock()
 			if err := p.selectNativeDisplay(id); err != nil {
 				return true, err
 			}
+			p.state.Lock()
+			unchanged := p.state.revision == revision
+			p.state.Unlock()
+			if unchanged {
+				return true, nil
+			} // avoid layout/select feedback loops
 		} else {
 			p.state.Lock()
 			valid := id == 0 || id == 0xffffffff
@@ -311,7 +333,7 @@ func (p *rfbPeer) readARD(t byte) (bool, error) {
 				return true, errors.New("unknown ARD display")
 			}
 		}
-		return true, p.ardLayout()
+		return true, p.ardLayoutLocked()
 	case 16:
 		b, err := readBytes(p.conn, 17)
 		if err != nil {
@@ -341,6 +363,8 @@ func (p *rfbPeer) readARD(t byte) (bool, error) {
 		return true, p.ardEvent()
 	case 28:
 		return true, p.ardOffer()
+	case 29:
+		return true, p.ardConfigureDisplay()
 	}
 	return false, nil
 }

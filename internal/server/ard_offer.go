@@ -13,6 +13,8 @@ var errARDPlistMissing = errors.New("missing ARD plist key")
 var errARDOffer = errors.New("invalid ARD media offer")
 
 type ardOffer struct {
+	videoPayload                  []byte // selected codec descriptor; never contains key material
+	tiles                         uint64
 	audioSendKey, audioReceiveKey [46]byte
 	audioPeerSSRC                 uint32
 	sendKey, receiveKey           [46]byte
@@ -110,6 +112,7 @@ func parseARDOffer(b []byte, preferHEVC bool) (o ardOffer, err error) {
 		return o, err
 	}
 	supported := map[uint64]bool{}
+	payloads := map[uint64][]byte{}
 	for _, f := range fields {
 		if f.number == 5 {
 			stream, e := ardPBFields(f.data)
@@ -120,6 +123,9 @@ func parseARDOffer(b []byte, preferHEVC bool) (o ardOffer, err error) {
 				if v.number == 1 && v.value <= 0xffffffff {
 					o.peerSSRC = uint32(v.value)
 				}
+				if v.number == 6 {
+					o.tiles = v.value
+				}
 				if v.number == 3 {
 					codec, e := ardPBFields(v.data)
 					if e != nil {
@@ -128,6 +134,7 @@ func parseARDOffer(b []byte, preferHEVC bool) (o ardOffer, err error) {
 					for _, c := range codec {
 						if c.number == 1 {
 							supported[c.value] = true
+							payloads[c.value] = append([]byte(nil), v.data...)
 						}
 					}
 				}
@@ -173,6 +180,11 @@ func parseARDOffer(b []byte, preferHEVC bool) (o ardOffer, err error) {
 	if o.peerSSRC == 0 || o.codec == "" {
 		return o, errARDOffer
 	}
+	payloadType := uint64(100)
+	if o.codec == "h264" {
+		payloadType = 123
+	}
+	o.videoPayload = payloads[payloadType]
 	return o, nil
 }
 
@@ -327,16 +339,58 @@ func ardPBData(b []byte, field uint64, data []byte) []byte {
 	return append(ardVarint(ardVarint(b, field<<3|2), uint64(len(data))), data...)
 }
 func ardAnswer(ssrc uint32, w, h, fps int) []byte {
+	return ardAnswerForOffer(ssrc, w, h, fps, ardOffer{codec: "hevc"})
+}
+
+func ardAnswerForOffer(ssrc uint32, w, h, fps int, offer ardOffer) []byte {
 	stream := ardPBInt(nil, 1, uint64(ssrc))
+	stream = ardPBInt(stream, 2, 0)
+	payloadType := uint64(100)
+	if offer.codec == "h264" {
+		payloadType = 123
+	}
+	payload := ardPBInt(nil, 1, payloadType)
+	// Select SDR 4:2:0, supported by the VA-API zero-CPU-copy pipeline.
+	// Preserve codec-specific feature strings/parameter set IDs from the offer.
+	for _, operation := range []uint64{1, 2} {
+		rule := ardPBInt(nil, 1, 1)
+		rule = ardPBInt(rule, 2, operation)
+		rule = ardPBInt(rule, 3, 128)
+		rule = ardPBInt(rule, 4, 0)
+		payload = ardPBData(payload, 2, rule)
+	}
+	fields, _ := ardPBFields(offer.videoPayload)
+	for _, f := range fields {
+		if f.number == 3 {
+			payload = ardPBData(payload, 3, f.data)
+		}
+		if f.number == 4 {
+			payload = ardPBInt(payload, 4, f.value)
+		}
+	}
+	stream = ardPBData(stream, 3, payload)
 	stream = ardPBInt(stream, 4, uint64(w))
 	stream = ardPBInt(stream, 5, uint64(h))
 	stream = ardPBInt(stream, 6, 1)
 	stream = ardPBInt(stream, 7, 0)
 	var compressed bytes.Buffer
 	z := zlib.NewWriter(&compressed)
-	z.Write(ardPBData(nil, 5, stream))
+	blob := ardPBInt(nil, 1, 1)
+	blob = ardPBInt(blob, 2, 1)
+	blob = ardPBData(blob, 5, stream)
+	blob = ardPBData(blob, 6, []byte("Mirage"))
+	blob = ardPBInt(blob, 14, 2)
+	blob = ardPBInt(blob, 16, 0)
+	z.Write(blob)
 	z.Close()
-	plist := ardMediaPlist(compressed.Bytes())
+	// AVConference expects endpoint information alongside the media blob.
+	// Identify this implementation honestly rather than impersonating macOS.
+	endpoint := ardPBInt(nil, 1, uint64(ssrc))
+	endpoint = ardPBInt(endpoint, 2, 1)
+	endpoint = ardPBData(endpoint, 3, []byte("Mirage"))
+	endpoint = ardPBData(endpoint, 4, []byte("1"))
+	endpoint = ardPBData(endpoint, 5, []byte("Linux"))
+	plist := ardMediaEndpointPlist(compressed.Bytes(), endpoint)
 	body := make([]byte, 18)
 	networkOrder.PutUint16(body, 2)
 	networkOrder.PutUint16(body[2:], 2)
@@ -347,27 +401,43 @@ func ardAnswer(ssrc uint32, w, h, fps int) []byte {
 	return append(body, plist...)
 }
 
-// Three-object binary plist: dictionary, key, data. Keep the wire wrapper used
-// by the existing AVConference negotiation, without adding a plist dependency.
-func ardMediaPlist(data []byte) []byte {
-	key := []byte("avcMediaStreamNegotiatorMediaBlob")
+// Keep the single-key wrapper for existing callers and offer fixtures.
+func ardMediaPlist(data []byte) []byte { return ardMediaEndpointPlist(data, nil) }
+
+func ardMediaEndpointPlist(data, endpoint []byte) []byte {
+	keys := []string{"avcMediaStreamNegotiatorMediaBlob"}
+	values := [][]byte{data}
+	if endpoint != nil {
+		keys = append(keys, "avcMediaStreamOptionRemoteEndpointInfo")
+		values = append(values, endpoint)
+	}
 	b := []byte("bplist00")
 	offsets := []int{len(b)}
-	b = append(b, 0xd1, 1, 2)
-	offsets = append(offsets, len(b))
-	b = append(b, 0x5f, 0x10, byte(len(key)))
-	b = append(b, key...)
-	offsets = append(offsets, len(b))
-	b = append(b, 0x4f, 0x12)
-	b = append(b, u32(uint32(len(data)))...)
-	b = append(b, data...)
+	b = append(b, 0xd0|byte(len(keys)))
+	for i := range keys {
+		b = append(b, byte(1+i))
+	}
+	for i := range values {
+		b = append(b, byte(1+len(keys)+i))
+	}
+	for _, key := range keys {
+		offsets = append(offsets, len(b))
+		b = append(b, 0x5f, 0x10, byte(len(key)))
+		b = append(b, key...)
+	}
+	for _, value := range values {
+		offsets = append(offsets, len(b))
+		b = append(b, 0x4f, 0x12)
+		b = append(b, u32(uint32(len(value)))...)
+		b = append(b, value...)
+	}
 	table := len(b)
 	for _, off := range offsets {
 		b = append(b, u32(uint32(off))...)
 	}
 	trailer := make([]byte, 32)
 	trailer[6], trailer[7] = 4, 1
-	networkOrder.PutUint64(trailer[8:], 3)
+	networkOrder.PutUint64(trailer[8:], uint64(len(offsets)))
 	networkOrder.PutUint64(trailer[24:], uint64(table))
 	return append(b, trailer...)
 }

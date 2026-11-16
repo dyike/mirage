@@ -270,3 +270,25 @@ func TestFillKeepsRemoteMenuBarVisible(t *testing.T) {
 		t.Fatal("reselecting Fill must restore the menu bar")
 	}
 }
+
+func TestKeyboardRevealsDirectTouchInput(t *testing.T) {
+	s := touchScreen()
+	s.keyboardPanning = true
+	s.mode = modeTouch
+	s.uiW, s.uiH = 1024, 768
+	s.transform(image.Pt(1024, 768))
+	s.touch.cursor, s.touch.cursorSet = f32.Pt(500, 200), true
+	s.setKeyboard(true)
+	s.keyboardInset = 70
+	s.transform(image.Pt(1024, 400))
+	at := s.localPoint(s.touch.cursor)
+	if at.Y < 24 || at.Y > 306 || s.scale != 1 {
+		t.Fatalf("input hidden after keyboard opened: position=%v scale=%v", at, s.scale)
+	}
+	s.setKeyboard(false)
+	s.keyboardInset = 0
+	s.transform(image.Pt(1024, 768))
+	if s.origin != (f32.Point{}) {
+		t.Fatalf("keyboard close did not restore viewport: %v", s.origin)
+	}
+}

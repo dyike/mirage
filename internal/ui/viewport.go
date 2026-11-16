@@ -101,10 +101,10 @@ func (s *screen) transform(size image.Point) {
 		minimum := min(0, bottom-(s.origin.Y+float32(bounds.Max.Y)*s.scale))
 		if canvas.Y > size.Y && (s.keyboardVisible != size || s.keyboardLastInset != s.keyboardInset) {
 			// The protocol reports a pointer, not the text insertion caret.
-			// Reveal the bottom of the desktop predictably rather than
-			// assuming the last pointer position is the active input field.
+			// Start at the bottom, then reveal the last input point in both
+			// direct-touch and trackpad modes.
 			s.keyboardOffset = minimum
-			if s.mode == modeTrackpad && s.touchPointer && s.touch.cursorSet {
+			if s.touch.cursorSet {
 				// Keep the last input point visible as well. Bottom alignment
 				// alone can scroll a focused text field above the viewport.
 				y := s.origin.Y + s.touch.cursor.Y*s.scale + s.keyboardOffset

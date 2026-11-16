@@ -93,7 +93,7 @@ type sessionView struct {
 	introDismissed    bool
 	showHelp          bool
 	desktopKeys       bool
-	// The RDP desktop follows the view; resizes settle before one is sent.
+	// Dynamic desktops follow the view; resizes settle before one is sent.
 	resizeTimer *time.Timer
 	resizeTo    image.Point
 	reconnect   int // this connection's reconnect attempt; 0 for a fresh one

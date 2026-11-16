@@ -71,19 +71,19 @@ func TestFillViewportAcrossRotationAndRemoteResize(t *testing.T) {
 	}
 }
 
-func TestFitEnlargesOnlyWhenUpscaling(t *testing.T) {
+func TestFitAdaptsToWindow(t *testing.T) {
 	s := newScreen()
 	s.viewMode = displayFit
 	s.uiW, s.uiH = 1280, 720
 	s.transform(image.Pt(2560, 1600))
-	if s.scale != 1 {
-		t.Fatalf("Mac/VNC fit enlarged a small desktop: %v", s.scale)
-	}
-	s.upscale = true
-	s.transform(s.viewSize)
 	if s.scale != 2 || s.origin != f32.Pt(0, 80) {
-		t.Fatalf("desktop/RDP fit: %v %v", s.scale, s.origin)
+		t.Fatalf("fit in large window: %v %v", s.scale, s.origin)
 	}
+	s.transform(image.Pt(640, 480))
+	if s.scale != 0.5 || s.origin != f32.Pt(0, 60) {
+		t.Fatalf("fit in small window: %v %v", s.scale, s.origin)
+	}
+	s.transform(image.Pt(2560, 1600))
 	s.setDisplayMode(displayPixels)
 	if s.scale != 1 || s.origin != f32.Pt(640, 440) {
 		t.Fatalf("actual size enlarged the desktop: %v %v", s.scale, s.origin)

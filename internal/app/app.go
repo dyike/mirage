@@ -54,6 +54,7 @@ func Run() {
 	host := flag.String("host", "", "prefill the host field")
 	user := flag.String("user", "", "prefill the username field")
 	proto := flag.String("proto", "", "prefill the protocol: vnc, mac, rdp or ssh")
+	vncCert := flag.String("vnc-cert", "", "trusted VNC certificate SHA-256 for -host")
 	rdpCert := flag.String("rdp-cert", "", "trusted RDP certificate SHA-256 for -host")
 	connect := flag.Bool("connect", false, "connect to -host on startup without saving (development)")
 	rdpCheckUI := flag.Bool("rdp-check-ui", false, "run credential-free RDP checks after UI startup")
@@ -64,7 +65,7 @@ func Run() {
 	if *rdpCheckUI {
 		prefillHost = ""
 	}
-	options := ui.Options{Host: prefillHost, User: *user, Proto: *proto, RDPCert: *rdpCert, Connect: *connect, Password: os.Getenv("MIRAGE_PASSWORD"), KeyboardCapture: keyboardCapture.setActive, Appearance: setAppearance, SystemBars: setSystemBars, SoftwareKeyboard: setSoftwareKeyboard, SwitchInputSource: switchInputSource, Haptic: haptic, ScanQR: scanQR}
+	options := ui.Options{Host: prefillHost, User: *user, Proto: *proto, RDPCert: *rdpCert, VNCCert: *vncCert, Connect: *connect, Password: os.Getenv("MIRAGE_PASSWORD"), KeyboardCapture: keyboardCapture.setActive, Appearance: setAppearance, SystemBars: setSystemBars, SoftwareKeyboard: setSoftwareKeyboard, SwitchInputSource: switchInputSource, Haptic: haptic, ScanQR: scanQR}
 	if runtime.GOOS == "android" || runtime.GOOS == "ios" {
 		options.KeepAlive = mobilebackground.SetActive
 		options.BackgroundState = mobilebackground.State

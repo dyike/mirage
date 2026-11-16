@@ -197,7 +197,9 @@ type Client struct {
 	Name    string // desktop name from ServerInit
 	Server  PixelFormat
 
-	standardLayout atomic.Pointer[DesktopLayout] // RFB ExtendedDesktopSize, separate from Apple layout
+	dynamicResolution atomic.Bool
+	resizeRequested   image.Point                   // wmu
+	standardLayout    atomic.Pointer[DesktopLayout] // RFB ExtendedDesktopSize, separate from Apple layout
 
 	wmu         sync.Mutex
 	wbuf        [20]byte
@@ -308,7 +310,7 @@ func NewClient(ctx context.Context, conn net.Conn, cfg Config) (*Client, error) 
 	if cfg.OnAudio != nil {
 		cfg.Encodings = append(append([]int32(nil), cfg.Encodings...), EncPseudoQEMUAudio)
 	}
-	cfg.Encodings = append(append([]int32(nil), cfg.Encodings...), vncfeedback.Encoding)
+	cfg.Encodings = append(append([]int32(nil), cfg.Encodings...), vncfeedback.Encoding, dynamicResolutionEncoding)
 	decodeContext, stopDecode := context.WithCancel(context.Background())
 	c := &Client{conn: conn, cfg: cfg, authContext: ctx, decodeContext: decodeContext, stopDecode: stopDecode}
 	c.r = bufio.NewReaderSize(&countingReader{r: conn, n: &c.received, rec: cfg.Record}, 256<<10)
@@ -792,6 +794,9 @@ func (c *Client) framebufferUpdate() error {
 			}
 		}
 		switch enc {
+		case dynamicResolutionEncoding:
+			c.dynamicResolution.Store(true)
+			continue
 		case vncfeedback.Encoding:
 			c.feedback.enabled = true
 			continue

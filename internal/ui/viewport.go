@@ -71,12 +71,8 @@ func (s *screen) transform(size image.Point) {
 	bounds := s.displayBounds()
 	w, h := bounds.Dx(), bounds.Dy()
 	x, y := float32(canvas.X)/float32(w), float32(canvas.Y)/float32(h)
-	base := min(1, x, y)
-	// A selected monitor should fit the viewport even when its transmitted
-	// resolution is smaller than a Retina canvas. Actual Size retains 1:1.
-	if s.upscale || !s.displayCrop.Empty() {
-		base = min(x, y)
-	}
+	// Fit scales both up and down to show the entire desktop in the window.
+	base := min(x, y)
 	switch s.viewMode {
 	case displayFill:
 		base = max(x, y)

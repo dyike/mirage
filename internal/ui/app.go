@@ -86,6 +86,7 @@ type Options struct {
 	// Proto overrides the prefilled protocol (vnc, mac, rdp) and RDPCert
 	// trusts that certificate. Connect dials on startup without saving.
 	Proto, RDPCert  string
+	VNCCert         string
 	Connect         bool
 	KeyboardCapture func(bool)
 	Appearance      func(dark bool)
@@ -119,7 +120,7 @@ func New(options Options, storage *store.Store, vault credentials.Vault) *App {
 		if options.Proto != "" {
 			protocol = options.Proto
 		}
-		c := connection.Profile{Host: options.Host, User: options.User, Proto: protocol, Quality: connection.QualityAuto, Clip: true, RDPCert: options.RDPCert}
+		c := connection.Profile{Host: options.Host, User: options.User, Proto: protocol, Quality: connection.QualityAuto, Clip: true, RDPCert: options.RDPCert, VNCFingerprint: options.VNCCert}
 		if options.Connect {
 			a.autoConnect, a.autoPassword = &c, options.Password
 		} else {
@@ -369,7 +370,6 @@ func (a *App) dial(c connection.Profile, password string) {
 	scr := newScreen()
 	// Desktop Fit uses all available space, including for a smaller Mac
 	// framebuffer. Actual Size still selects a one-to-one pixel scale.
-	scr.upscale = a.desktop
 	scr.keyboardCapture = a.keyboardCapture
 	scr.clipboard = c.Clip
 	scr.haptic = a.haptic
@@ -402,7 +402,6 @@ func (a *App) dial(c connection.Profile, password string) {
 		scr.wheelDistanceFactor = 6 // 24dp per discrete wheel click in ordinary VNC
 	}
 	if c.Proto == connection.ProtocolRDP {
-		scr.upscale = true       // the desktop is sized to this view
 		scr.localMomentum = true // Windows wheel events carry no inertia
 		scr.onCanvas = s.remoteCanvas
 	}
@@ -437,6 +436,10 @@ func (a *App) dial(c connection.Profile, password string) {
 			core.Update(func() {
 				s.desktop = &l
 				s.applyDesktopSelection()
+				if l.DynamicResolution && len(l.Screens) == 1 {
+					scr.onCanvas = s.remoteCanvas
+					s.remoteCanvas(scr.canvas)
+				}
 			})
 		},
 		OnDisplays: func(l rfb.DisplayLayout) {

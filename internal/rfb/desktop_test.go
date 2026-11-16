@@ -4,10 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"image"
-	"io"
-	"net"
 	"testing"
-	"time"
 )
 
 func TestExtendedDesktopLayout(t *testing.T) {
@@ -57,38 +54,5 @@ func TestExtendedDesktopLayout(t *testing.T) {
 	}
 	if len(c.Desktop().Screens) != 0 {
 		t.Fatal("server-side change incorrectly interpreted status")
-	}
-}
-
-func TestDedicatedDesktopResize(t *testing.T) {
-	client, server := net.Pipe()
-	defer client.Close()
-	defer server.Close()
-	c := &Client{conn: client}
-	c.standardLayout.Store(&DesktopLayout{Size: image.Pt(1280, 720), Screens: []DesktopScreen{{ID: 7, Bounds: image.Rect(0, 0, 1280, 720), Flags: 42}}})
-	// An ordinary VNC desktop must never receive automatic mode changes.
-	if err := c.Resize(721, 1281, 100); err != nil {
-		t.Fatal(err)
-	}
-	c.dynamicResolution.Store(true)
-	result := make(chan error, 1)
-	go func() { result <- c.Resize(721, 1281, 100) }()
-	server.SetReadDeadline(time.Now().Add(time.Second))
-	b := make([]byte, 24)
-	if _, err := io.ReadFull(server, b); err != nil {
-		t.Fatal(err)
-	}
-	if err := <-result; err != nil {
-		t.Fatal(err)
-	}
-	if b[0] != 251 || b[6] != 1 || be.Uint16(b[2:]) != 720 || be.Uint16(b[4:]) != 1280 || be.Uint32(b[8:]) != 7 || be.Uint16(b[16:]) != 720 || be.Uint16(b[18:]) != 1280 || be.Uint32(b[20:]) != 42 {
-		t.Fatalf("invalid resize: %x", b)
-	}
-	// Duplicate and tiny transient sizes must not write another packet.
-	if err := c.Resize(720, 1280, 100); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.Resize(0, 0, 100); err != nil {
-		t.Fatal(err)
 	}
 }

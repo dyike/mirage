@@ -99,6 +99,7 @@ type screen struct {
 	scale                float32
 	viewportTracePending bool
 	viewMode             displayMode
+	upscale              bool // Fit may enlarge a remote desktop to fill the view
 	canvas               image.Point
 	onCanvas             func(image.Point) // RDP: the desktop follows the view
 	zoom                 float32
@@ -429,7 +430,8 @@ func (s *screen) cacheRemoteClipboard(content clipcontent.Content) bool {
 }
 
 // Layout draws the framebuffer with the selected viewport transform and
-// handles input. New sessions scale the entire desktop to fit the viewport.
+// handles input. New sessions fit the entire desktop in the viewport and only
+// enlarge a small remote screen when upscale is set.
 func (s *screen) Layout(gtx core.C) core.D {
 	size := gtx.Constraints.Max
 	s.transform(size)

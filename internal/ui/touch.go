@@ -126,6 +126,9 @@ func (s *screen) cancelTouch() {
 // setKeyboard shows or hides the on-screen keyboard at the next layout.
 func (s *screen) setKeyboard(on bool) {
 	inputtrace.Keyboard("UI request show=%v previous=%v pending=%v textEvents=%v", on, s.keyboard, s.kbdPending, s.textEvents)
+	if window := core.CurrentWindow(); window != nil {
+		inputtrace.Keyboard("UI request windowFocused=%v", window.Focused())
+	}
 	if on != s.keyboard {
 		s.cancelTouch()
 	}

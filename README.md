@@ -72,6 +72,13 @@ $env:MIRAGE_TEST_WINDOWS_VIDEO = '1'
 go test ./internal/video -run '^TestMF' -count=1 -v
 ```
 
+## 麦克风回传
+
+Mac 和 Linux 桌面客户端可以在会话的 **Input** 面板开启麦克风共享。Linux 客户端使用 `parec`，Mac 客户端使用 SoX（`brew install sox`），首次采集时需允许麦克风访问。语音格式为 16 kHz 单声道 PCM。点击 **Stop sharing microphone** 或断开会话即可停止；重连后需要重新开启。
+
+- **Linux 远端**：更新 `mirage-server`，在原有启动参数中加入 `-microphone`，并确认服务账户能通过 `pactl` 访问桌面用户的 PipeWire-Pulse。用 VNC 或 Mac/ARD 模式连接后点击 **Share microphone**。在远端应用中选择 **Mirage_Microphone** 录音源。每个共享会话单独创建设备，停止后释放。
+- **Mac 远端**：屏幕共享仍走系统原生服务。启用远端的“远程登录”，安装 SoX 和 [BlackHole 2ch](https://github.com/ExistentialAudio/BlackHole)。在客户端确认系统 SSH 已信任该 Mac 的主机密钥，并能使用连接档案中的账号免交互登录。直连的 Mac 会话选择 **Share microphone via SSH**，在远端应用中选择 **BlackHole 2ch** 作为输入设备。音频使用同一主机的系统 SSH 配置，独立于屏幕共享端口；Mirage 内置 WireGuard 连接暂未接入此 SSH 音频通道。
+
 ## SSH
 
 SSH 顶部的“+”打开新 Tab，可以选择已保存的主机，也可以新建 SSH 连接。不同 host 可以同时连接，同一 host 也可打开多个独立 shell。切换 Tab 保留各自的终端输出、滚动位置和连接；× 和 Disconnect 只关闭对应 Tab。断线或 shell 退出后保留输出，点击 Reconnect 创建新会话。移动端会申请后台执行时间；额度耗尽后不主动关闭 SSH，返回时尽量继续原来的 shell。系统暂停或网络中断仍可能导致连接失效。

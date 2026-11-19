@@ -32,6 +32,8 @@ func (c *Client) enableAudio() error {
 	// enabling capture; never send extension messages before server confirmation.
 	msg := []byte{255, 1, 0, 2, 3, audioChannels, 0, 0, 0, 0, 255, 1, 0, 0}
 	be.PutUint32(msg[6:10], audioRate)
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
 	return c.send(msg)
 }
 

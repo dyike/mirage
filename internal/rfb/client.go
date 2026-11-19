@@ -32,6 +32,7 @@ var be = binary.BigEndian
 // thread, never two at once; they must return quickly and must not call
 // Run.
 type Config struct {
+	Microphone bool
 	// OnAudio receives negotiated S16LE system audio. The buffer is owned by the callback.
 	OnAudio func(rate, channels int, pcm []byte)
 	// ServerName is used for TLS certificate verification (filled by Dial).
@@ -170,6 +171,8 @@ var DefaultEncodings = []int32{
 
 // Client is one RFB connection. Input methods are safe for concurrent use.
 type Client struct {
+	micSupported, micFailed atomic.Bool
+
 	audio            audioState
 	feedback         videoFeedback
 	hevcActive       bool
@@ -304,6 +307,9 @@ func Dial(ctx context.Context, addr string, cfg Config) (*Client, error) {
 func NewClient(ctx context.Context, conn net.Conn, cfg Config) (*Client, error) {
 	if cfg.Encodings == nil {
 		cfg.Encodings = DefaultEncodings
+	}
+	if cfg.Microphone {
+		cfg.Encodings = append(append([]int32(nil), cfg.Encodings...), microphoneEncoding)
 	}
 	if cfg.OnAudio != nil {
 		cfg.Encodings = append(append([]int32(nil), cfg.Encodings...), EncPseudoQEMUAudio)
@@ -792,6 +798,15 @@ func (c *Client) framebufferUpdate() error {
 			}
 		}
 		switch enc {
+		case microphoneEncoding:
+			if c.cfg.Microphone {
+				if r.Min.X == 0 {
+					c.micSupported.Store(true)
+				} else {
+					c.micFailed.Store(true)
+				}
+			}
+			continue
 		case vncfeedback.Encoding:
 			c.feedback.enabled = true
 			continue

@@ -45,6 +45,7 @@ type Callbacks struct {
 }
 
 type Client struct {
+	mic         microphone
 	Name        string
 	ServerScale float64
 	Input       *Input
@@ -103,7 +104,12 @@ func dialRFB(ctx context.Context, profile connection.Profile, password string, c
 	if err != nil {
 		return nil, authenticationError(err)
 	}
-	return &Client{Name: client.Name, ServerScale: config.AppleScale, Input: newInput(client, callbacks.OnClipboardError), client: client, audio: out}, nil
+	session := &Client{Name: client.Name, ServerScale: config.AppleScale, Input: newInput(client, callbacks.OnClipboardError), client: client, audio: out}
+	if profile.Proto == connection.ProtocolMac && callbacks.Tunnel == nil {
+		session.mic.host = macMicrophoneHost(profile.Host, profile.User)
+		session.mic.user = profile.User
+	}
+	return session, nil
 }
 
 func sessionConfig(profile connection.Profile, password string, callbacks Callbacks) rfb.Config {
@@ -123,6 +129,7 @@ func sessionConfig(profile connection.Profile, password string, callbacks Callba
 		}
 	}
 	config := rfb.Config{
+		Microphone:            desktopMicrophone,
 		FramebufferLock:       callbacks.FramebufferLock,
 		Trace:                 traceWriter(),
 		Record:                recordWriter(),
@@ -171,6 +178,7 @@ func sessionConfig(profile connection.Profile, password string, callbacks Callba
 }
 
 func (c *Client) Run() error {
+	defer c.mic.close()
 	defer c.Input.Close()
 	if c.audio != nil {
 		defer c.audio.close()
@@ -179,6 +187,7 @@ func (c *Client) Run() error {
 }
 
 func (c *Client) Close() error {
+	c.mic.close()
 	c.Input.Close()
 	return c.client.Close()
 }

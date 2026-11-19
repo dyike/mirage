@@ -12,6 +12,7 @@
   "main": "./cmd/mirage",
   "macos": {
     "info_plist": {
+      "NSMicrophoneUsageDescription": "Share your microphone with the remote computer when you enable microphone sharing.",
       "NSBonjourServices": [
         "_rfb._tcp",
         "_rdp._tcp"

@@ -10,6 +10,7 @@ import (
 	"github.com/dyike/keel/ui/theme"
 
 	"github.com/dyike/mirage/internal/connection"
+	"github.com/dyike/mirage/internal/session"
 )
 
 const (
@@ -196,6 +197,24 @@ func (s *sessionView) choices(title string, options [][2]string, selected string
 
 func (s *sessionView) inputPanel(cx *el.Context) el.Element {
 	panel := s.toolPanel(cx, "Input mode panel", "Input mode")
+	client := s.client
+	route, active := client.MicrophoneStatus()
+	if route != session.MicrophoneUnavailable {
+		label := "Share microphone"
+		if route == session.MicrophoneSSH {
+			label = "Share microphone via SSH"
+		}
+		if active {
+			label = "Stop sharing microphone"
+		}
+		panel.Child(sessionAction(cx, "session-microphone", label, "", active, 36, 12, 16, func() {
+			if active {
+				client.StopMicrophone()
+				return
+			}
+			client.StartMicrophone(route, func(err error) { s.report("Microphone: " + err.Error()) })
+		}))
+	}
 	for _, option := range []struct {
 		mode               pointerMode
 		id, name, ic, hint string

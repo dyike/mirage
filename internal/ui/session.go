@@ -21,6 +21,7 @@ import (
 // session is one open connection: the remote screen, full bleed, with a
 // floating toolbar, its panels and the special-key bar.
 type sessionView struct {
+	micPoll                bool
 	sshTitle, sshDirectory string
 	sshMetadataAt          time.Time
 	sshMetadataBusy        bool

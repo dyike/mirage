@@ -17,6 +17,8 @@ import (
 
 const desktopMicrophone = runtime.GOOS == "linux" || runtime.GOOS == "darwin"
 
+const rfbMicrophone = desktopMicrophone || runtime.GOOS == "ios"
+
 type microphone struct {
 	sync.Mutex
 	cancel context.CancelFunc
@@ -34,7 +36,7 @@ const (
 )
 
 func (c *Client) MicrophoneStatus() (route MicrophoneRoute, active bool) {
-	if c == nil || !desktopMicrophone {
+	if c == nil || !rfbMicrophone {
 		return MicrophoneUnavailable, false
 	}
 	m := &c.mic
@@ -60,7 +62,7 @@ func (c *Client) StartMicrophone(route MicrophoneRoute, report func(error)) {
 		return
 	}
 	peer, ok := c.client.(*rfb.Client)
-	if !desktopMicrophone || m.closed || !ok {
+	if !rfbMicrophone || m.closed || !ok {
 		return
 	}
 	if !(route == MicrophoneRFB && peer.SupportsMicrophone() || route == MicrophoneSSH && m.host != "") {
@@ -137,28 +139,6 @@ func micCommandError(cmd *exec.Cmd, err error, log *micLog) error {
 		err = io.EOF
 	}
 	return fmt.Errorf("%s: %w %s", cmd.Args[0], err, strings.TrimSpace(log.String()))
-}
-
-func streamMicrophone(ctx context.Context, peer *rfb.Client) error {
-	cmd := captureCommand(ctx)
-	var log micLog
-	cmd.Stderr = &log
-	pipe, err := cmd.StdoutPipe()
-	if err != nil {
-		return err
-	}
-	if err = cmd.Start(); err != nil {
-		return err
-	}
-	err = forwardMicrophone(ctx, peer, pipe)
-	if err != io.EOF && err != io.ErrUnexpectedEOF {
-		cmd.Process.Kill()
-	}
-	waitErr := cmd.Wait()
-	if err == io.EOF || err == io.ErrUnexpectedEOF {
-		return micCommandError(cmd, waitErr, &log)
-	}
-	return err
 }
 
 func forwardMicrophone(ctx context.Context, peer *rfb.Client, pipe io.Reader) error {

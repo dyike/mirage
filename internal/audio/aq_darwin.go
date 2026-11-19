@@ -22,6 +22,7 @@ var aq struct {
 	once sync.Once
 	err  error
 
+	newInput     func(format unsafe.Pointer, cb, user, runLoop, mode uintptr, flags uint32, out *uintptr) int32
 	newOutput    func(format unsafe.Pointer, cb, user, runLoop, mode uintptr, flags uint32, out *uintptr) int32
 	setProperty  func(q uintptr, id uint32, data unsafe.Pointer, size uint32) int32
 	getProperty  func(q uintptr, id uint32, data unsafe.Pointer, size *uint32) int32
@@ -42,6 +43,7 @@ func load() error {
 			aq.err = err
 			return
 		}
+		purego.RegisterLibFunc(&aq.newInput, h, "AudioQueueNewInput")
 		purego.RegisterLibFunc(&aq.newOutput, h, "AudioQueueNewOutput")
 		purego.RegisterLibFunc(&aq.setProperty, h, "AudioQueueSetProperty")
 		purego.RegisterLibFunc(&aq.getProperty, h, "AudioQueueGetProperty")

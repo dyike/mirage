@@ -74,6 +74,8 @@ go test ./internal/video -run '^TestMF' -count=1 -v
 
 ## 麦克风回传
 
+iPad 客户端连接启用了麦克风回传的 Linux `mirage-server` 后，展开悬浮工具栏，在 **Input mode → Share microphone** 点按并允许录音。iPad 切到后台、切换会话或断开连接时会停止共享，返回后需要手动开启。
+
 Mac 和 Linux 桌面客户端可以在会话的 **Input** 面板开启麦克风共享。Linux 客户端使用 `parec`，Mac 客户端使用 SoX（`brew install sox`），首次采集时需允许麦克风访问。语音格式为 16 kHz 单声道 PCM。点击 **Stop sharing microphone** 或断开会话即可停止；重连后需要重新开启。
 
 - **Linux 远端**：更新 `mirage-server`，在原有启动参数中加入 `-microphone`，并确认服务账户能通过 `pactl` 访问桌面用户的 PipeWire-Pulse。用 VNC 或 Mac/ARD 模式连接后点击 **Share microphone**。在远端应用中选择 **Mirage_Microphone** 录音源。每个共享会话单独创建设备，停止后释放。

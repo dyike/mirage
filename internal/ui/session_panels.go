@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/dyike/keel/gio/f32"
+	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/keel/ui/theme"
 
@@ -212,7 +213,16 @@ func (s *sessionView) inputPanel(cx *el.Context) el.Element {
 				client.StopMicrophone()
 				return
 			}
-			client.StartMicrophone(route, func(err error) { s.report("Microphone: " + err.Error()) })
+			client.StartMicrophone(route, func(err error) {
+				core.Update(func() {
+					if s.a.sess == s && s.client == client {
+						if s.panel == "input" {
+							s.panel = ""
+						}
+						s.notice = "Microphone: " + err.Error()
+					}
+				})
+			})
 		}))
 	}
 	for _, option := range []struct {

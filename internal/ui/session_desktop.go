@@ -110,14 +110,7 @@ func (s *sessionView) desktopSession(cx *el.Context) el.Element {
 			s.tool(cx, "desktop-dismiss", "Dismiss session message", "close", false, func() { s.notice = "" }),
 		))
 	}
-	client := s.client
-	route, active := client.MicrophoneStatus()
-	if client != nil && (s.panel == "input" || active) {
-		cx.Poll(&s.micPoll, 300*time.Millisecond, func() bool { next, on := client.MicrophoneStatus(); return next != route || on != active })
-	}
-	if active && s.panel != "input" {
-		root.Child(el.Div().Absolute().Right(12).Bottom(12).Child(sessionAction(cx, "mic-live", "Microphone on · Stop", "", true, 36, 12, 16, client.StopMicrophone)))
-	}
+	s.microphoneControl(cx, root)
 	return root
 }
 

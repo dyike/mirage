@@ -78,7 +78,11 @@ func (a *App) sessionPickerButton() el.Element {
 func (a *App) updateSessionRendering() {
 	for _, s := range a.allSessions() {
 		if s.screen != nil {
-			s.screen.setRendering(s == a.sess && !a.inBackground)
+			visible := s == a.sess && !a.inBackground
+			if !a.desktop && !visible && s.client != nil {
+				s.client.StopMicrophone()
+			}
+			s.screen.setRendering(visible)
 		}
 	}
 }

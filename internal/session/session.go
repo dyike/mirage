@@ -105,7 +105,7 @@ func dialRFB(ctx context.Context, profile connection.Profile, password string, c
 		return nil, authenticationError(err)
 	}
 	session := &Client{Name: client.Name, ServerScale: config.AppleScale, Input: newInput(client, callbacks.OnClipboardError), client: client, audio: out}
-	if profile.Proto == connection.ProtocolMac && callbacks.Tunnel == nil {
+	if desktopMicrophone && profile.Proto == connection.ProtocolMac && callbacks.Tunnel == nil {
 		session.mic.host = macMicrophoneHost(profile.Host, profile.User)
 		session.mic.user = profile.User
 	}
@@ -129,7 +129,7 @@ func sessionConfig(profile connection.Profile, password string, callbacks Callba
 		}
 	}
 	config := rfb.Config{
-		Microphone:            desktopMicrophone,
+		Microphone:            rfbMicrophone,
 		FramebufferLock:       callbacks.FramebufferLock,
 		Trace:                 traceWriter(),
 		Record:                recordWriter(),

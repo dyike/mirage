@@ -11,6 +11,31 @@ import (
 )
 
 var iosActive, iosBackground, iosExpired atomic.Bool
+
+// Each foreground interval has a separate channel. A quick switch back
+// cannot hide a background transition from an in-flight permission request.
+var foregroundMu sync.Mutex
+var foregroundDone = make(chan struct{})
+
+func setIOSBackground(background bool) {
+	foregroundMu.Lock()
+	defer foregroundMu.Unlock()
+	if iosBackground.Swap(background) == background {
+		return
+	}
+	if background {
+		close(foregroundDone)
+	} else {
+		foregroundDone = make(chan struct{})
+	}
+}
+
+func ForegroundDone() <-chan struct{} {
+	foregroundMu.Lock()
+	defer foregroundMu.Unlock()
+	return foregroundDone
+}
+
 var iosLoad sync.Once
 var iosLoadError error
 var iosObserver objc.ID
@@ -77,7 +102,7 @@ func loadIOSKeeper() {
 				registered = true
 			}
 			state := objc.Send[uintptr](iosApplication(), iosSel("applicationState"))
-			iosBackground.Store(state == 2)
+			setIOSBackground(state == 2)
 			iosKeepScreenOn(state == 0) // UIApplicationStateActive
 			if iosActive.Load() && iosBackground.Load() {
 				iosBeginLease()
@@ -91,11 +116,11 @@ func loadIOSKeeper() {
 		}},
 		{Cmd: iosSel("sessionEnteredBackground:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) {
 			iosKeepScreenOn(false)
-			iosBackground.Store(true)
+			setIOSBackground(true)
 			iosBeginLease()
 		}},
 		{Cmd: iosSel("sessionEnteredForeground:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) {
-			iosBackground.Store(false)
+			setIOSBackground(false)
 			iosEndLease()
 			iosExpired.Store(false)
 			iosKeepScreenOn(objc.Send[uintptr](iosApplication(), iosSel("applicationState")) == 0)

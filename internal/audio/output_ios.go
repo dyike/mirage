@@ -16,6 +16,7 @@ var outputOnce sync.Once
 var outputError error
 var outputMu sync.Mutex
 var outputUsers int
+var inputInUse bool
 
 // All queues share the app's audio session. Keep it active until the last
 // player closes, including when another connection is still playing.
@@ -25,12 +26,9 @@ func acquireOutput() (func(), error) {
 	err := withOutputSession(func(session objc.ID) error {
 		sel := objc.RegisterName
 		var nativeError objc.ID
-		if outputUsers == 0 {
-			category := objc.ID(objc.GetClass("NSString")).Send(sel("stringWithUTF8String:"), "AVAudioSessionCategoryPlayback")
-			// MixWithOthers keeps local music playing and lets iOS choose the
-			// current speaker, headphones or Bluetooth route.
-			if !objc.Send[bool](session, sel("setCategory:withOptions:error:"), category, uintptr(1), &nativeError) {
-				return outputSessionError("set playback category", nativeError)
+		if outputUsers == 0 && !inputInUse {
+			if err := setSessionCategory(session, false); err != nil {
+				return err
 			}
 		}
 		if !objc.Send[bool](session, sel("setActive:error:"), true, &nativeError) {
@@ -46,16 +44,69 @@ func acquireOutput() (func(), error) {
 		outputMu.Lock()
 		defer outputMu.Unlock()
 		outputUsers--
-		if outputUsers == 0 {
-			_ = withOutputSession(func(session objc.ID) error {
-				var nativeError objc.ID
-				if !objc.Send[bool](session, objc.RegisterName("setActive:withOptions:error:"), false, uintptr(1), &nativeError) {
-					return outputSessionError("deactivate playback", nativeError)
-				}
-				return nil
-			})
+		if outputUsers == 0 && !inputInUse {
+			_ = withOutputSession(deactivateSession)
 		}
 	}), nil
+}
+
+func setSessionCategory(session objc.ID, record bool) error {
+	name := "AVAudioSessionCategoryPlayback"
+	options := uintptr(1) // MixWithOthers
+	if record {
+		name = "AVAudioSessionCategoryPlayAndRecord"
+		options |= 4 | 8 // AllowBluetooth (HFP), DefaultToSpeaker
+	}
+	category := objc.ID(objc.GetClass("NSString")).Send(objc.RegisterName("stringWithUTF8String:"), name)
+	var nativeError objc.ID
+	if !objc.Send[bool](session, objc.RegisterName("setCategory:withOptions:error:"), category, options, &nativeError) {
+		return outputSessionError("set audio category", nativeError)
+	}
+	return nil
+}
+
+func deactivateSession(session objc.ID) error {
+	var nativeError objc.ID
+	if !objc.Send[bool](session, objc.RegisterName("setActive:withOptions:error:"), false, uintptr(1), &nativeError) {
+		return outputSessionError("deactivate", nativeError)
+	}
+	return nil
+}
+
+func acquireInput() (func(), error) {
+	outputMu.Lock()
+	defer outputMu.Unlock()
+	if inputInUse {
+		return nil, fmt.Errorf("microphone is already in use")
+	}
+	err := withOutputSession(func(session objc.ID) error {
+		if err := setSessionCategory(session, true); err != nil {
+			return err
+		}
+		var nativeError objc.ID
+		if !objc.Send[bool](session, objc.RegisterName("setActive:error:"), true, &nativeError) {
+			_ = setSessionCategory(session, false)
+			return outputSessionError("activate recording", nativeError)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	inputInUse = true
+	return func() {
+		outputMu.Lock()
+		defer outputMu.Unlock()
+		inputInUse = false
+		_ = withOutputSession(func(session objc.ID) error {
+			if outputUsers == 0 {
+				if err := deactivateSession(session); err != nil {
+					return err
+				}
+			}
+			return setSessionCategory(session, false)
+		})
+	}, nil
 }
 
 func resumeOutput() error {

@@ -174,6 +174,7 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 		return s.desktopSession(cx)
 	}
 	root.Child(el.Widget(s.screen).Grow())
+	s.microphoneControl(cx, root)
 	if b := s.selectionBubble(cx); b != nil {
 		root.Child(b)
 	}
@@ -456,4 +457,21 @@ func (s *sessionView) changeDisplayPreferences(change func(*connection.Profile))
 	s.next = &profile
 	s.notice = "Reconnecting with new display settings…"
 	go s.client.Close()
+}
+
+func (s *sessionView) microphoneControl(cx *el.Context, root *el.DivEl) {
+	client := s.client
+	route, active := client.MicrophoneStatus()
+	if client != nil && (s.panel == "input" || active) {
+		cx.Poll(&s.micPoll, 300*time.Millisecond, func() bool { next, on := client.MicrophoneStatus(); return next != route || on != active })
+	}
+	if active && s.panel != "input" {
+		position := el.Div().Absolute().Right(12)
+		if s.a.desktop {
+			position.Bottom(12)
+		} else {
+			position.Top(52)
+		}
+		root.Child(position.Child(sessionAction(cx, "mic-live", "Microphone on · Stop", "", true, 36, 12, 16, client.StopMicrophone)))
+	}
 }

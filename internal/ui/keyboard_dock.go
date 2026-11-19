@@ -243,12 +243,23 @@ func (s *sessionView) keyboardDock(cx *el.Context) el.Element {
 				rendered = keyButton(item.key)
 			}
 			if rendered != nil {
+				if layer == "main" && id == "keyboard" && s.hasMobileMicrophone() {
+					mic := s.mobileMicrophoneButton(cx)
+					if index >= split {
+						trailing = append(trailing, mic)
+					} else {
+						keys.Child(mic)
+					}
+				}
 				if index >= split {
 					trailing = append(trailing, rendered)
 				} else {
 					keys.Child(rendered)
 				}
 			}
+		}
+		if layer == "main" && !slices.Contains(layout, "keyboard") && s.hasMobileMicrophone() {
+			trailing = append(trailing, s.mobileMicrophoneButton(cx))
 		}
 		if layer == "extra" && s.terminalView == nil && s.screen.manualClipboard {
 			keys.Child(control().ID("copy-to-phone").Name("Copy to phone").W(el.Dp(96)).H(el.Dp(36)).NoShrink().Rounded(6).Bg(colChromeKey).Center().OnClick(s.copyRemoteToPhone).Child(el.Text("Copy to phone").TextSize(11)))

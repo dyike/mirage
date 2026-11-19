@@ -198,32 +198,11 @@ func (s *sessionView) choices(title string, options [][2]string, selected string
 
 func (s *sessionView) inputPanel(cx *el.Context) el.Element {
 	panel := s.toolPanel(cx, "Input mode panel", "Input mode")
-	client := s.client
-	route, active := client.MicrophoneStatus()
-	if route != session.MicrophoneUnavailable {
-		label := "Share microphone"
-		if route == session.MicrophoneSSH {
-			label = "Share microphone via SSH"
+	if s.a.desktop {
+		label, active, click := s.microphoneAction()
+		if click != nil {
+			panel.Child(sessionAction(cx, "session-microphone", label, "", active, 36, 12, 16, click))
 		}
-		if active {
-			label = "Stop sharing microphone"
-		}
-		panel.Child(sessionAction(cx, "session-microphone", label, "", active, 36, 12, 16, func() {
-			if active {
-				client.StopMicrophone()
-				return
-			}
-			client.StartMicrophone(route, func(err error) {
-				core.Update(func() {
-					if s.a.sess == s && s.client == client {
-						if s.panel == "input" {
-							s.panel = ""
-						}
-						s.notice = "Microphone: " + err.Error()
-					}
-				})
-			})
-		}))
 	}
 	for _, option := range []struct {
 		mode               pointerMode
@@ -324,4 +303,50 @@ func connectionInfoRow(field connectionInfoField) el.Element {
 		el.Div().W(el.Dp(96)).NoShrink().Child(el.Text(field.label).TextSize(11).TextColor(colChromeDim)),
 		el.Text(field.value).Grow().TextSize(12),
 	)
+}
+
+func (s *sessionView) hasMobileMicrophone() bool {
+	return !s.a.desktop && session.SupportsMicrophoneCapture() && (s.conn.Proto == connection.ProtocolMac || s.conn.Proto == connection.ProtocolVNC)
+}
+
+func (s *sessionView) microphoneAction() (label string, active bool, click func()) {
+	client := s.client
+	route, active := client.MicrophoneStatus()
+	if route == session.MicrophoneUnavailable {
+		return "Microphone unavailable", false, nil
+	}
+	if active {
+		return "Stop sharing microphone", true, client.StopMicrophone
+	}
+	label = "Share microphone"
+	if route == session.MicrophoneSSH {
+		label = "Share microphone via SSH"
+	}
+	return label, false, func() {
+		client.StartMicrophone(route, func(err error) {
+			core.Update(func() {
+				if s.a.sess == s && s.client == client {
+					if s.panel == "input" {
+						s.panel = ""
+					}
+					s.notice = "Microphone: " + err.Error()
+				}
+			})
+		})
+	}
+}
+
+func (s *sessionView) mobileMicrophoneButton(cx *el.Context) el.Element {
+	label, active, click := s.microphoneAction()
+	bg, ink := colChrome, colOnChrome
+	if active {
+		bg, ink = colOnChrome, colChrome
+	} else if click == nil {
+		ink = colChromeDim
+	}
+	b := control().ID("mobile-microphone").Name(label).Focusable(false).NoShrink().Size(el.Dp(44)).Center().Selected(active).Disabled(click == nil)
+	if click != nil {
+		b.CursorPointer().OnClick(click)
+	}
+	return b.Child(el.Div().Size(el.Dp(36)).Rounded(9).Bg(bg).Center().Child(icon(cx, "mic", 20, ink)))
 }

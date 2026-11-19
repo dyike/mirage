@@ -19,6 +19,8 @@ const desktopMicrophone = runtime.GOOS == "linux" || runtime.GOOS == "darwin"
 
 const rfbMicrophone = desktopMicrophone || runtime.GOOS == "ios"
 
+func SupportsMicrophoneCapture() bool { return rfbMicrophone }
+
 type microphone struct {
 	sync.Mutex
 	cancel context.CancelFunc

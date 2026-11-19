@@ -78,6 +78,7 @@ var iconPaths = map[string]string{
 	"hand":                `<path d="M9 11V5a1.5 1.5 0 0 1 3 0v5M12 10V8.5a1.5 1.5 0 0 1 3 0V11M15 10.5a1.5 1.5 0 0 1 3 0V15a6 6 0 0 1-6 6h-.5a6 6 0 0 1-4.6-2.2L4.5 16a1.6 1.6 0 0 1 2.4-2L9 15.5"/>`,
 	"grid":                `<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>`,
 	"clock":               `<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>`,
+	"mic":                 `<rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M9 22h6"/>`,
 	"hidekbd":             `<rect x="2.5" y="3" width="19" height="11" rx="2"/><path d="M6 7h.01M10 7h.01M14 7h.01M18 7h.01M8 10.5h8M9 18l3 3 3-3"/>`,
 	"close":               `<path d="M6 6l12 12M18 6L6 18"/>`,
 	"disconnect":          `<path d="M10 4H4v16h6M10 12h11m-4-4 4 4-4 4"/>`,

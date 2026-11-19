@@ -114,7 +114,11 @@ func (s *sessionView) keyboardButton(cx *el.Context) el.Element {
 	}).Child(el.Div().Name("Keyboard button face").Size(el.Dp(36)).Rounded(10).Center().
 		Bg(colChrome).Border(1, theme.RGB(0x2E3034)).Shadow(theme.ElevationSm).
 		Child(icon(cx, "keyboard", 20, colOnChrome)))
-	return el.Div().Absolute().Right(0).Bottom(0).Child(button)
+	row := el.Div().Absolute().Right(0).Bottom(0).Row()
+	if s.hasMobileMicrophone() {
+		row.Child(s.mobileMicrophoneButton(cx))
+	}
+	return row.Child(button)
 }
 
 func (s *sessionView) toolbarSpace(cx *el.Context) f32.Point {

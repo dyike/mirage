@@ -74,7 +74,7 @@ go test ./internal/video -run '^TestMF' -count=1 -v
 
 ## 麦克风回传
 
-iPad 客户端连接启用了麦克风回传的 Linux `mirage-server` 后，展开悬浮工具栏，在 **Input mode → Share microphone** 点按并允许录音。iPad 切到后台、切换会话或断开连接时会停止共享，返回后需要手动开启。
+iPad 客户端连接启用了麦克风回传的 Linux `mirage-server` 后，点按键盘按钮左侧的麦克风图标，并允许录音。再次点按可停止共享，灰色表示远端尚未提供麦克风通道。iPad 切到后台、切换会话或断开连接时会停止共享，返回后需要手动开启。
 
 Mac 和 Linux 桌面客户端可以在会话的 **Input** 面板开启麦克风共享。Linux 客户端使用 `parec`，Mac 客户端使用 SoX（`brew install sox`），首次采集时需允许麦克风访问。语音格式为 16 kHz 单声道 PCM。点击 **Stop sharing microphone** 或断开会话即可停止；重连后需要重新开启。
 

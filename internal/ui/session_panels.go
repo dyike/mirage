@@ -312,11 +312,18 @@ func (s *sessionView) hasMobileMicrophone() bool {
 func (s *sessionView) microphoneAction() (label string, active bool, click func()) {
 	client := s.client
 	route, active := client.MicrophoneStatus()
-	if route == session.MicrophoneUnavailable {
-		return "Microphone unavailable", false, nil
-	}
 	if active {
 		return "Stop sharing microphone", true, client.StopMicrophone
+	}
+	if s.conn.Proto == connection.ProtocolMac && s.conn.VoiceShortcut != "" {
+		shortcut, err := connection.ParseInputSwitchShortcut(s.conn.VoiceShortcut)
+		if err != nil || client == nil || s.screen == nil || s.screen.input == nil {
+			return "Voice shortcut unavailable", false, nil
+		}
+		return "Remote voice input: " + inputSwitchLabel(s.conn.Proto, shortcut), false, func() { s.screen.switchInput(shortcut) }
+	}
+	if route == session.MicrophoneUnavailable {
+		return "Microphone unavailable", false, nil
 	}
 	label = "Share microphone"
 	if route == session.MicrophoneSSH {

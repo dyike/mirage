@@ -32,6 +32,10 @@ func inputSwitchLabel(proto, value string) string {
 			if proto == connection.ProtocolMac {
 				parts[i] = "Option"
 			}
+		case "right_alt":
+			parts[i] = "Right Option"
+		case "right_super":
+			parts[i] = "Right Cmd"
 		case "caps_lock":
 			parts[i] = "Caps Lock"
 		default:

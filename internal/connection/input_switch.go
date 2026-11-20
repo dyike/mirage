@@ -28,6 +28,10 @@ func ParseInputSwitchShortcut(text string) (string, error) {
 			part = "super"
 		case "shift", "⇧":
 			part = "shift"
+		case "right option", "right alt", "right_alt":
+			part = "right_alt"
+		case "right command", "right cmd", "right_super":
+			part = "right_super"
 		case "space", "spacebar":
 			part = "space"
 		case "caps lock", "capslock", "caps_lock":
@@ -51,7 +55,7 @@ func ParseInputSwitchShortcut(text string) (string, error) {
 				return "", fmt.Errorf("Use Ctrl, Alt, Shift, Win/Cmd, Space, Caps Lock, Tab, Enter, Escape, Backspace, A–Z, 0–9 or F1–F12.")
 			}
 		}
-		modifier := part == "ctrl" || part == "alt" || part == "shift" || part == "super"
+		modifier := part == "ctrl" || part == "alt" || part == "shift" || part == "super" || part == "right_alt" || part == "right_super"
 		if seen[part] || !modifier && i != len(parts)-1 {
 			return "", fmt.Errorf("Put modifiers first, then one key; do not repeat keys.")
 		}

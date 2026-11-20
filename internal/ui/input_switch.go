@@ -35,7 +35,7 @@ func inputSwitchKeys(key string) []uint32 {
 	var keys []uint32
 	for _, token := range connection.InputSwitchChord(key) {
 		sym := map[string]uint32{"ctrl": rfb.XKControlL, "alt": rfb.XKAltL, "shift": rfb.XKShiftL, "super": rfb.XKSuperL,
-			"space": ' ', "caps_lock": rfb.XKCapsLock, "tab": rfb.XKTab, "enter": rfb.XKReturn, "escape": rfb.XKEscape, "backspace": rfb.XKBackSpace}[token]
+			"right_alt": 0xffea, "right_super": 0xffec, "space": ' ', "caps_lock": rfb.XKCapsLock, "tab": rfb.XKTab, "enter": rfb.XKReturn, "escape": rfb.XKEscape, "backspace": rfb.XKBackSpace}[token]
 		if sym == 0 {
 			if len(token) == 1 {
 				sym = uint32(token[0])

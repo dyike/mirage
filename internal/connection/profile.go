@@ -77,8 +77,9 @@ type Profile struct {
 	VideoPreset       string  `json:"video_preset,omitempty"`
 	Group             string  `json:"group,omitempty"`
 	Clip              bool    `json:"clipboard"`
-	NoAudio           bool    `json:"no_audio,omitempty"` // RDP/VNC: disable remote sound playback
-	Shortcut          string  `json:"shortcut,omitempty"` // ShortcutCommand, ShortcutControl or "" for the protocol's
+	NoAudio           bool    `json:"no_audio,omitempty"`       // RDP/VNC: disable remote sound playback
+	Shortcut          string  `json:"shortcut,omitempty"`       // ShortcutCommand, ShortcutControl or "" for the protocol's
+	VoiceShortcut     string  `json:"voice_shortcut,omitempty"` // Mac input method shortcut; empty uses microphone sharing.
 	InputSwitch       string  `json:"input_switch,omitempty"`
 	// Tunnel selects the WireGuard configuration: "" the default one,
 	// TunnelDirect none, otherwise a configuration's ID.

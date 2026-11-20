@@ -129,6 +129,11 @@ func (e *editor) Render(cx *el.Context) el.Element {
 	if e.c.Proto != connection.ProtocolSSH {
 		body.Child(e.group("Keyboard", e.inputSwitch(cx)))
 	}
+	if e.c.Proto == connection.ProtocolMac {
+		body.Child(e.group("Microphone button",
+			field("Voice shortcut", "e.g. Right Option or Ctrl+Shift+V", &e.c.VoiceShortcut, false),
+			el.Text("Enter the shortcut configured for voice input on the Mac. Each tap sends it once. The input method uses the Mac’s selected microphone. Leave blank to share this device’s microphone where supported.").TextSize(12).TextColor(colMuted).Px(16).Pb(12)))
+	}
 	if e.inputSwitchEdit.field != nil {
 		fields = append(fields, editorField{id: "ed-input-switch-custom-text", row: e.inputSwitchEdit.field})
 	}
@@ -285,6 +290,17 @@ func (e *editor) save(connect bool) {
 			return
 		}
 		e.c.InputSwitch = key
+	}
+	if e.c.Proto == connection.ProtocolMac {
+		e.c.VoiceShortcut = strings.TrimSpace(e.c.VoiceShortcut)
+		if e.c.VoiceShortcut != "" {
+			key, err := connection.ParseInputSwitchShortcut(e.c.VoiceShortcut)
+			if err != nil {
+				e.err = "Voice shortcut: " + err.Error()
+				return
+			}
+			e.c.VoiceShortcut = inputSwitchLabel(connection.ProtocolMac, key)
+		}
 	}
 	e.c.Host = strings.TrimSpace(e.c.Host)
 	e.c.Name = strings.TrimSpace(e.c.Name)

@@ -382,8 +382,12 @@ func terminalLabel(value string, size int) material.LabelStyle {
 }
 
 func terminalTypeface(platform string) font.Typeface {
-	if platform == "android" {
-		return "Android System Monospace, Droid Sans Mono, Noto Sans Mono, Roboto Mono, Go Mono, Noto Sans CJK SC, Noto Sans SC, NotoSansSymbols-Regular-Subsetted, NotoSansSymbols-Regular, NotoSansSymbols2-Regular, NotoColorEmoji, " + theme.MonoFace
+	switch platform {
+	case "ios":
+		return "Mirage Mono, " + theme.MonoFace
+	case "android":
+		return "Mirage Mono, Android System Monospace, Droid Sans Mono, Noto Sans Mono, Roboto Mono, Go Mono, Noto Sans CJK SC, Noto Sans SC, NotoSansSymbols-Regular-Subsetted, NotoSansSymbols-Regular, NotoSansSymbols2-Regular, NotoColorEmoji, " + theme.MonoFace
+	default:
+		return "JetBrainsMono Nerd Font, JetBrains Mono, " + theme.MonoFace
 	}
-	return theme.MonoFace
 }

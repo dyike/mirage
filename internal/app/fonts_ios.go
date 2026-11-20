@@ -25,5 +25,6 @@ func init() {
 	if err != nil {
 		panic(fmt.Errorf("mirage: load bundled iOS Chinese font: %w", err))
 	}
+	faces = append(mobileMonoFaces(), faces...)
 	theme.Material.Shaper = mobileShaper(faces)
 }

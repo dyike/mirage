@@ -53,8 +53,9 @@ func init() {
 	if len(faces) == 0 {
 		log.Print("mirage: Android system monospace unavailable; using fallback")
 	}
-	// Reuse Keel's CJK and Go font tables instead of parsing the entire TTC
-	// a second time for terminal tab handling.
+	// Prepend the bundled modern coding monospace face ("Mirage Mono") ahead of
+	// Android's system monospace and fallback tables.
+	faces = append(mobileMonoFaces(), faces...)
 	faces = append(faces, androidTerminalFallbackFaces("/system/fonts")...)
 	faces = append(faces, theme.DefaultFontFaces()...)
 	theme.Material.Shaper = tabAwareShaper(faces)

@@ -23,11 +23,10 @@ var ErrScanCancelled = errors.New("scan cancelled")
 // vault entries that hold their keys.
 func (settings *settings) wireguard(cx *el.Context) el.Element {
 	a := settings.a
-	form := &editor{a: a}
 	var rows []el.Element
 	if a.vault == nil {
 		rows = append(rows, el.Div().P(16).Child(el.Text("WireGuard needs secure key storage, which isn't available on this device.").TextSize(14).TextColor(colMuted)))
-		return form.group("WireGuard", rows...)
+		return formGroup("WireGuard", rows...)
 	}
 	tunnels := a.store.Tunnels()
 	if len(tunnels) > 0 {
@@ -43,7 +42,7 @@ func (settings *settings) wireguard(cx *el.Context) el.Element {
 	actions.Child(kit.Button("Paste Configuration", func() { a.tunnelImport = newTunnelImport(a, "") }).Variant(kit.ButtonSecondary).Appearance(quietButtonAppearance).Render(cx))
 	rows = append(rows, actions)
 	rows = append(rows, el.Div().Px(16).Pb(14).Child(el.Text("The default tunnel carries connections to addresses it routes, except on a network this device is on. Mirage runs the tunnel itself, alongside any VPN app.").TextSize(12).TextColor(colMuted).LineHeight(1.4)))
-	return form.group("WireGuard", rows...)
+	return formGroup("WireGuard", rows...)
 }
 
 func (settings *settings) tunnelChoice(id, name, detail string, on bool) el.Element {

@@ -155,9 +155,6 @@ func (s *sessionView) connectionDetails(stats session.ConnectionStats) connectio
 	if !d.videoActive && stats.Encoding == "" && (s.media.VideoError != "" || s.media.Video.Error != "") {
 		d.videoDecoder = "Unavailable"
 	}
-	if s.conn.Proto == connection.ProtocolVNC {
-		d.audioEncoding, d.audioDecoder = "Not supported", "—"
-	}
 	if s.conn.Proto == connection.ProtocolMac && s.media.AudioEnabled {
 		d.audioEncoding, d.audioDecoder = "AAC-ELD", s.media.Playback.Decoder
 		if d.audioDecoder == "" {

@@ -60,12 +60,13 @@ var gst struct {
 	objectUnref, miniUnref   func(uintptr)
 	errorFree                func(*gstError)
 	free                     func(uintptr)
-	allocate                 func(uintptr, uintptr, uintptr) uintptr
+	allocate                 func(uintptr, uintptr, uintptr) *gstBufferHeader
 	fill                     func(uintptr, uintptr, *byte, uintptr) uintptr
 	push                     func(uintptr, uintptr) int32
 	queued                   func(uintptr) uint64
 	pull                     func(uintptr, uint64) uintptr
-	sampleBuffer, sampleCaps func(uintptr) uintptr
+	sampleBuffer             func(uintptr) *gstBufferHeader
+	sampleCaps               func(uintptr) uintptr
 	structure                func(uintptr, uint32) uintptr
 	getInt                   func(uintptr, string, *int32) bool
 	mapBuffer                func(uintptr, *gstMapInfo, uint32) bool
@@ -296,20 +297,21 @@ func (d *Decoder) DecodeTimed(nals [][]byte, timing frame.Timing) error {
 		return nil
 	}
 	buffer := gst.allocate(0, uintptr(total), 0)
-	if buffer == 0 {
+	if buffer == nil {
 		return errors.New("video: could not allocate GStreamer buffer")
 	}
+	bufPtr := uintptr(unsafe.Pointer(buffer))
 	var start = [4]byte{0, 0, 0, 1}
 	offset := uintptr(0)
 	for _, nal := range nals {
-		if gst.fill(buffer, offset, &start[0], 4) != 4 {
-			gst.miniUnref(buffer)
+		if gst.fill(bufPtr, offset, &start[0], 4) != 4 {
+			gst.miniUnref(bufPtr)
 			return errors.New("video: failed to write NAL start code")
 		}
 		offset += 4
 		if len(nal) > 0 {
-			if gst.fill(buffer, offset, &nal[0], uintptr(len(nal))) != uintptr(len(nal)) {
-				gst.miniUnref(buffer)
+			if gst.fill(bufPtr, offset, &nal[0], uintptr(len(nal))) != uintptr(len(nal)) {
+				gst.miniUnref(bufPtr)
 				return errors.New("video: failed to write NAL unit")
 			}
 			offset += uintptr(len(nal))
@@ -318,9 +320,9 @@ func (d *Decoder) DecodeTimed(nals [][]byte, timing frame.Timing) error {
 	runtime.KeepAlive(nals)
 	d.pts += 16_666_667
 	token := d.pts
-	(*gstBufferHeader)(unsafe.Pointer(buffer)).PTS = token
+	buffer.PTS = token
 	d.timing.put(token, timing)
-	if result := gst.push(d.source, buffer); result != 0 {
+	if result := gst.push(d.source, bufPtr); result != 0 {
 		d.timing.take(token)
 		return fmt.Errorf("video: GStreamer input flow %d", result)
 	} // push takes ownership
@@ -356,9 +358,10 @@ func (d *Decoder) picture(sample uintptr) error {
 		return d.nativePicture(sample)
 	}
 	buffer, caps := gst.sampleBuffer(sample), gst.sampleCaps(sample)
-	if buffer == 0 || caps == 0 {
+	if buffer == nil || caps == 0 {
 		return errors.New("video: missing Linux decoder output")
 	}
+	bufPtr := uintptr(unsafe.Pointer(buffer))
 	structure := gst.structure(caps, 0)
 	var width, height int32
 	if !gst.getInt(structure, "width", &width) || !gst.getInt(structure, "height", &height) || width <= 0 || height <= 0 || width > 16384 || height > 16384 || int64(width)*int64(height) > 64*1024*1024 {
@@ -367,17 +370,17 @@ func (d *Decoder) picture(sample uintptr) error {
 	var info gstMapInfo
 	var pixels *byte
 	stride := width * 4
-	meta := gst.videoMeta(buffer)
+	meta := gst.videoMeta(bufPtr)
 	if meta != nil {
 		if !gst.mapMeta(uintptr(meta), 0, &info, &pixels, &stride, 1) {
 			return errors.New("video: could not map Linux video plane")
 		}
 		defer gst.unmapMeta(uintptr(meta), 0, &info)
 	} else {
-		if !gst.mapBuffer(buffer, &info, 1) {
+		if !gst.mapBuffer(bufPtr, &info, 1) {
 			return errors.New("video: could not map Linux video buffer")
 		}
-		defer gst.unmapBuffer(buffer, &info)
+		defer gst.unmapBuffer(bufPtr, &info)
 		pixels = info.Data
 	}
 	if pixels == nil || info.Data == nil || stride < width*4 {
@@ -394,7 +397,7 @@ func (d *Decoder) picture(sample uintptr) error {
 	d.status.ReadbackFrames++
 	d.mu.Unlock()
 	if d.onFrame != nil {
-		d.onFrame(Frame{Timing: d.timing.take((*gstBufferHeader)(unsafe.Pointer(buffer)).PTS), W: int(width), H: int(height), Stride: int(stride), Pix: unsafe.Slice(pixels, int(length))})
+		d.onFrame(Frame{Timing: d.timing.take(buffer.PTS), W: int(width), H: int(height), Stride: int(stride), Pix: unsafe.Slice(pixels, int(length))})
 	}
 	return nil
 }

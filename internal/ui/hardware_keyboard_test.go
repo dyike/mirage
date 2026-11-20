@@ -42,8 +42,8 @@ func TestNativeWindowsTerminalInterruptAndCommandQuit(t *testing.T) {
 	s.focused, s.windowsKeyboard, s.textEvents = true, true, false
 	a.sess = &sessionView{a: a, screen: s}
 	keys := []rfb.Key{
-		{rfb.XKControlL, true}, {'c', true}, {'c', false}, {rfb.XKControlL, false},
-		{rfb.XKSuperL, true}, {'q', true}, {'q', false}, {rfb.XKSuperL, false},
+		{Keysym: rfb.XKControlL, Down: true}, {Keysym: 'c', Down: true}, {Keysym: 'c', Down: false}, {Keysym: rfb.XKControlL, Down: false},
+		{Keysym: rfb.XKSuperL, Down: true}, {Keysym: 'q', Down: true}, {Keysym: 'q', Down: false}, {Keysym: rfb.XKSuperL, Down: false},
 	}
 	var want []inputEvent
 	for _, k := range keys {

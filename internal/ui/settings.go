@@ -49,13 +49,36 @@ func (a *App) closeSettings() {
 func (settings *settings) header(cx *el.Context, name, title string) el.Element {
 	header := el.Div().Name(name).NoShrink().P(24).Pb(18).Row().Items(el.Center).Child(el.Text(title).TextSize(20).Bold().Grow())
 	if name == "Settings header" {
-		header.Child(el.Text("Mirage " + mirage.Version()).ID("app-version").TextSize(12).TextColor(colMuted).Mr(8))
+		header.Child(el.Text("Mirage "+mirage.Version()).ID("app-version").TextSize(12).TextColor(colMuted).Mr(8))
 	}
 	if settings.a.desktop {
 		header.Child(control().ID("close-settings").Name("Close settings").Size(el.Dp(32)).Rounded(8).Center().CursorPointer().
 			OnClick(settings.a.closeSettings).Child(icon(cx, "close", 18, colInk)))
 	}
 	return header
+}
+
+func (settings *settings) appearanceSection() el.Element {
+	current := settings.prefs.Appearance
+	if current != "dark" {
+		current = "light"
+	}
+	choices := el.Div().Name("Appearance theme").Row().Gap(6)
+	for _, choice := range []struct{ id, label string }{{"light", "Light"}, {"dark", "Dark"}} {
+		on := current == choice.id
+		button := choiceControl(on, false).ID("settings-appearance-" + choice.id).H(el.Dp(36)).MinW(el.Dp(56)).Px(12).Rounded(7).Center().CursorPointer().
+			Name(choice.label + " appearance").OnClick(func() {
+			settings.prefs.Appearance = choice.id
+			applyTheme(choice.id == "dark")
+			saved := settings.a.store.Preferences()
+			saved.Appearance = choice.id
+			if err := settings.a.store.SetPreferences(saved); err != nil {
+				settings.err = "Couldn't save your appearance preference: " + err.Error()
+			}
+		}).Child(el.Text(choice.label).TextSize(14))
+		choices.Child(button)
+	}
+	return formGroup("Appearance", formRow("Theme", choices))
 }
 
 func (settings *settings) Render(cx *el.Context) el.Element {
@@ -66,19 +89,19 @@ func (settings *settings) Render(cx *el.Context) el.Element {
 		return settings.privacyPage(cx)
 	}
 	width, height := cx.ViewportSize()
-	form := &editor{a: settings.a, c: connection.Profile{Quality: settings.prefs.Quality}}
 	defaults := []el.Element{settings.quality()}
 	if settings.prefs.Quality == connection.QualityAuto {
 		defaults = append(defaults, el.Div().P(16).Child(videoPresetPicker("default-video-", settings.prefs.VideoPreset, false, false, func(value string) { settings.prefs.VideoPreset = value })))
 	}
-	defaults = append(defaults, form.row("Share clipboard", settings.clip.Render(cx)))
+	defaults = append(defaults, formRow("Share clipboard", settings.clip.Render(cx)))
 	body := el.Div().ID("settings-content").Name("Settings content").H(el.Dp(0)).Grow().ScrollY().Px(24).Pb(16).Gap(22).Child(
+		settings.appearanceSection(),
 		settings.terminalAppearance(),
-		form.group("Keyboard", control().Name("Keyboard Layout").Row().Items(el.Center).MinH(el.Dp(54)).Px(16).Gap(12).
+		formGroup("Keyboard", control().Name("Keyboard Layout").Row().Items(el.Center).MinH(el.Dp(54)).Px(16).Gap(12).
 			OnClick(func() { settings.keyboard = true }).Child(
 			el.Text("Keyboard Layout").TextSize(16).Grow(), icon(cx, "hide-toolbar-right", 16, colMuted),
 		)),
-		form.group("New Connection Defaults", defaults...),
+		formGroup("New Connection Defaults", defaults...),
 		settings.wireguard(cx),
 		el.Div().Gap(8).Child(el.Text("Supported Connections").TextSize(13).TextColor(colMuted), el.Text("Mac Screen Sharing · VNC · Windows Remote Desktop · SSH").TextSize(15)),
 		el.Div().Gap(8).Child(el.Text("Local Storage").TextSize(13).TextColor(colMuted), el.Text(settings.a.store.Directory()).TextSize(12).Mono(), el.Text("Connections are stored on this device. Enable Remember password to save passwords securely on this device.").TextSize(13).TextColor(colMuted)),

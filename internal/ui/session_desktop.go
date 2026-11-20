@@ -24,7 +24,15 @@ func (s *sessionView) desktopSession(cx *el.Context) el.Element {
 		header.Child(s.tool(cx, "desktop-menu", label, "toolbar", !s.hideBar, s.toggleDesktopMenu))
 	}
 	if width >= 760 || s.hideBar {
-		header.Child(el.Div().Grow().Child(el.Text(s.conn.Title()).TextSize(13).Medium()))
+		titleRow := el.Div().Grow().Row().Items(el.Center).Gap(8).Child(el.Text(s.conn.Title()).TextSize(13).Medium())
+		if s.rate > 0 {
+			hud := fmt.Sprintf("%.0f fps", s.rate)
+			titleRow.Child(control().ID("desktop-hud").Name("Connection metrics").Px(7).Py(2).Rounded(6).Bg(colChromeKey).
+				TextColor(colChromeDim).CursorPointer().OnClick(func() {
+				s.showInfo, s.showHelp, s.panel = !s.showInfo, false, ""
+			}).Child(el.Text(hud).TextSize(11).Mono()))
+		}
+		header.Child(titleRow)
 	}
 	if !s.hideBar {
 		actions := el.Div().Row().Gap(4)
@@ -105,9 +113,17 @@ func (s *sessionView) desktopSession(cx *el.Context) el.Element {
 		root.Child(pane)
 	}
 	if s.notice != "" {
+		if s.noticeAutoHide {
+			rev := s.noticeRevision
+			cx.AfterEnabled("desktop-notice-auto-hide", rev, 5*time.Second, func() {
+				if s.noticeRevision == rev {
+					s.notice, s.noticeAutoHide = "", false
+				}
+			})
+		}
 		root.Child(el.Div().Name("Session message").Row().NoShrink().Bg(colChrome).Px(12).Gap(8).Child(
 			el.Div().Grow().MaxH(el.Dp(64)).ScrollY().Child(el.Text(s.notice).TextSize(12)),
-			s.tool(cx, "desktop-dismiss", "Dismiss session message", "close", false, func() { s.notice = "" }),
+			s.tool(cx, "desktop-dismiss", "Dismiss session message", "close", false, func() { s.notice, s.noticeAutoHide = "", false }),
 		))
 	}
 	s.microphoneControl(cx, root)
@@ -125,7 +141,8 @@ func (s *sessionView) desktopAction(cx *el.Context, id, label, ic string, select
 }
 
 func sessionAction(cx *el.Context, id, label, ic string, selected bool, height, textSize, iconSize float32, fn func()) el.Element {
-	b := control().ID(id).Name(label).Selected(selected).NoShrink().H(el.Dp(height)).Px(10).Rounded(7).Row().Gap(6).CursorPointer().OnClick(fn).
+	b := control().ID(id).Name(label).Selected(selected).NoShrink().H(el.Dp(height)).Px(10).Rounded(7).Row().Gap(6).CursorPointer().
+		Hover(func(style *el.Style) { style.Bg(colChromeKey) }).OnClick(fn).
 		Child(el.Text(label).TextSize(textSize))
 	if ic != "" {
 		b.Child(icon(cx, ic, iconSize, colOnChrome))

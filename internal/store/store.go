@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/image/draw"
@@ -21,15 +22,18 @@ import (
 // config directory (the app's sandbox on iOS), and a small JPEG of each
 // connection's last picture beside it.
 type Store struct {
-	mu      sync.Mutex
-	dir     string
-	conns   []connection.Profile
-	thumb   map[string]image.Image // decoded thumbnails, by connection ID
-	prefs   Preferences
-	tunnels []tunnel.Config // without their keys; see tunnels.go
+	mu           sync.Mutex
+	dir          string
+	conns        []connection.Profile
+	thumb        map[string]image.Image // decoded thumbnails, by connection ID
+	thumbLoading map[string]bool        // thumbnails currently decoding asynchronously
+	prefs        Preferences
+	prefsSnap    atomic.Pointer[Preferences] // immutable snapshot for zero-alloc render reads
+	tunnels      []tunnel.Config             // without their keys; see tunnels.go
 }
 
 type Preferences struct {
+	Appearance            string              `json:"appearance,omitempty"` // "", "light", or "dark"
 	KeyboardLayers        map[string][]string `json:"keyboard_layers,omitempty"`
 	KeyboardLayoutVersion int                 `json:"keyboard_layout_version,omitempty"`
 	KeyboardCustom        bool                `json:"keyboard_custom,omitempty"`
@@ -56,7 +60,7 @@ func Open() *Store {
 }
 
 func OpenAt(dir string) *Store {
-	s := &Store{dir: dir, thumb: map[string]image.Image{}, prefs: Preferences{View: "grid", Quality: connection.QualityAuto, Clipboard: true}}
+	s := &Store{dir: dir, thumb: map[string]image.Image{}, thumbLoading: map[string]bool{}, prefs: Preferences{View: "grid", Quality: connection.QualityAuto, Clipboard: true}}
 	if b, err := os.ReadFile(filepath.Join(s.dir, "connections.json")); err == nil {
 		json.Unmarshal(b, &s.conns)
 	}
@@ -66,10 +70,22 @@ func OpenAt(dir string) *Store {
 	if data, err := os.ReadFile(filepath.Join(s.dir, "tunnels.json")); err == nil {
 		json.Unmarshal(data, &s.tunnels)
 	}
+	snap := s.prefs
+	s.prefsSnap.Store(&snap)
 	return s
 }
 
 func (s *Store) Directory() string { return s.dir }
+
+// PreferencesSnapshot returns a read-only value copy of preferences without
+// locking or cloning keyboard slices/maps. Callers must not mutate KeyboardKeys
+// or KeyboardLayers on the returned value.
+func (s *Store) PreferencesSnapshot() Preferences {
+	if p := s.prefsSnap.Load(); p != nil {
+		return *p
+	}
+	return s.Preferences()
+}
 
 func (s *Store) Preferences() Preferences {
 	s.mu.Lock()
@@ -100,6 +116,8 @@ func (s *Store) SetPreferences(prefs Preferences) error {
 	prefs.KeyboardKeys = slices.Clone(prefs.KeyboardKeys)
 	prefs.KeyboardLayers = cloneKeyboardLayers(prefs.KeyboardLayers)
 	s.prefs = prefs
+	snap := prefs
+	s.prefsSnap.Store(&snap)
 	return nil
 }
 
@@ -156,6 +174,7 @@ func (s *Store) Delete(id string) error {
 		return err
 	}
 	delete(s.thumb, id)
+	delete(s.thumbLoading, id)
 	os.Remove(s.thumbPath(id))
 	return nil
 }
@@ -201,6 +220,44 @@ func (s *Store) Thumbnail(id string) image.Image {
 	return img
 }
 
+// ThumbnailAsync returns a cached thumbnail immediately, or decodes it in the
+// background and invokes onReady once available so UI rendering never stalls on disk I/O.
+func (s *Store) ThumbnailAsync(id string, onReady func()) image.Image {
+	s.mu.Lock()
+	if img, ok := s.thumb[id]; ok {
+		s.mu.Unlock()
+		return img
+	}
+	if s.thumbLoading[id] {
+		s.mu.Unlock()
+		return nil
+	}
+	s.thumbLoading[id] = true
+	path := s.thumbPath(id)
+	s.mu.Unlock()
+
+	go func() {
+		var img image.Image
+		if f, err := os.Open(path); err == nil {
+			img, _ = jpeg.Decode(f)
+			f.Close()
+		}
+		s.mu.Lock()
+		delete(s.thumbLoading, id)
+		// Preserve any thumbnail saved while decoding was in flight.
+		if _, exists := s.thumb[id]; !exists {
+			s.thumb[id] = img
+		} else {
+			img = s.thumb[id]
+		}
+		s.mu.Unlock()
+		if img != nil && onReady != nil {
+			onReady()
+		}
+	}()
+	return nil
+}
+
 // SaveThumbnail scales src down to a card-sized JPEG.
 func (s *Store) SaveThumbnail(id string, src image.Image) {
 	b := src.Bounds()
@@ -220,6 +277,7 @@ func (s *Store) SaveThumbnail(id string, src image.Image) {
 	f.Close()
 	s.mu.Lock()
 	s.thumb[id] = dst
+	delete(s.thumbLoading, id)
 	s.mu.Unlock()
 }
 

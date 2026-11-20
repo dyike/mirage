@@ -20,6 +20,7 @@ import (
 	"github.com/dyike/keel/gio/op"
 	"github.com/dyike/keel/gio/op/clip"
 	"github.com/dyike/keel/gio/op/paint"
+	"github.com/dyike/keel/gio/text"
 	"github.com/dyike/keel/gio/unit"
 	"github.com/dyike/keel/gio/widget/material"
 	"github.com/dyike/keel/ui/core"
@@ -35,6 +36,13 @@ type terminalSession interface {
 	SyncScreen(int, int, int, *session.TerminalFrame) bool
 }
 
+type terminalMetricsKey struct {
+	fontSize int
+	typeface font.Typeface
+	metric   unit.Metric
+	shaper   *text.Shaper
+}
+
 type terminalView struct {
 	pastePending                      bool
 	auxiliaryMods                     uv.KeyMod
@@ -43,6 +51,14 @@ type terminalView struct {
 	session                           *sessionView
 	terminal                          terminalSession
 	cellBaseline                      int
+	metricsKey                        terminalMetricsKey
+	metricsValid                      bool
+	cellW, cellH                      int
+	semanticText                      string
+	semanticValid                     bool
+	semanticCols, semanticRows        int
+	semanticScroll                    int
+	semanticAlt                       bool
 	columns, rows                     int
 	scroll                            int
 	paste, copyScreen, showKeyboard   bool
@@ -153,19 +169,30 @@ func (t *terminalView) Layout(gtx core.C) core.D {
 		t.focusRequested = false
 		gtx.Execute(key.FocusCmd{Tag: t})
 	}
-	// Measure the actual monospace face so CJK glyphs occupy two columns.
-	label := terminalLabel("M", t.fontSize())
-	measure := gtx
-	measure.Constraints.Min = image.Point{}
-	measure.Constraints.Max = image.Pt(1000, 1000)
-	recording := op.Record(gtx.Ops)
-	dim := label.Layout(measure)
-	recording.Stop()
-	cw, ch := max(1, dim.Size.X), max(gtx.Sp(unit.Sp(float32(t.fontSize())*1.4)), dim.Size.Y)
-	t.cellBaseline = 0
-	if runtime.GOOS == "android" || runtime.GOOS == "ios" {
-		cw, ch, t.cellBaseline = terminalGridMetrics(gtx, t.fontSize(), terminalTypeface(runtime.GOOS))
+	// Measure the actual monospace face so CJK glyphs occupy two columns,
+	// caching cell metrics until font size, typeface, DPI or shaper changes.
+	fontSize := t.fontSize()
+	typeface := terminalTypeface(runtime.GOOS)
+	mk := terminalMetricsKey{fontSize: fontSize, typeface: typeface, metric: gtx.Metric, shaper: theme.Material.Shaper}
+	if !t.metricsValid || t.metricsKey != mk {
+		if runtime.GOOS == "android" || runtime.GOOS == "ios" {
+			t.cellW, t.cellH, t.cellBaseline = terminalGridMetrics(gtx, fontSize, typeface)
+		} else {
+			label := terminalLabel("M", fontSize)
+			measure := gtx
+			measure.Constraints.Min = image.Point{}
+			measure.Constraints.Max = image.Pt(1000, 1000)
+			recording := op.Record(gtx.Ops)
+			dim := label.Layout(measure)
+			recording.Stop()
+			t.cellW = max(1, dim.Size.X)
+			t.cellH = max(gtx.Sp(unit.Sp(float32(fontSize)*1.4)), dim.Size.Y)
+			t.cellBaseline = 0
+		}
+		t.metricsKey = mk
+		t.metricsValid = true
 	}
+	cw, ch := t.cellW, t.cellH
 	cols, rows := max(1, size.X/cw), max(1, size.Y/ch)
 	if cols != t.columns || rows != t.rows {
 		if t.terminal.Resize(cols, rows) {
@@ -337,7 +364,12 @@ func (t *terminalView) Layout(gtx core.C) core.D {
 		}
 		t.copyScreen, t.copySelected = false, false
 	}
-	semantic.LabelOp(terminalSelectionText(t.frame.Cells, cols, 0, len(t.frame.Cells)-1)).Add(gtx.Ops)
+	if !t.semanticValid || changed || t.semanticCols != cols || t.semanticRows != rows || t.semanticScroll != t.scroll || t.semanticAlt != t.frame.Alt {
+		t.semanticText = terminalSelectionText(t.frame.Cells, cols, 0, len(t.frame.Cells)-1)
+		t.semanticValid = true
+		t.semanticCols, t.semanticRows, t.semanticScroll, t.semanticAlt = cols, rows, t.scroll, t.frame.Alt
+	}
+	semantic.LabelOp(t.semanticText).Add(gtx.Ops)
 	core.Role("text").Add(gtx.Ops)
 	return core.D{Size: size}
 }

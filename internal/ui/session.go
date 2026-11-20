@@ -89,6 +89,8 @@ type sessionView struct {
 	password          string
 	next              *connection.Profile
 	notice            string
+	noticeAutoHide    bool
+	noticeRevision    uint64
 	copied            string // copy control currently showing feedback
 	copyRevision      uint64
 	introDismissed    bool
@@ -216,12 +218,7 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 	// the usable area whenever the dock is open, as well as in tight windows.
 	pinnedPanel := s.screen.keyboard || s.toolbarSpace(cx).X < 480 || s.toolbarSpace(cx).Y < 300
 	if pinnedPanel && s.panel != "" {
-		root.Child(el.Div().ID("session-panel-anchor").Absolute().Left(12).Top(func() float32 {
-			if s.hasRemoteNavigation() {
-				return 12
-			}
-			return 12
-		}()).Size(el.Dp(0)))
+		root.Child(el.Div().ID("session-panel-anchor").Absolute().Left(12).Top(12).Size(el.Dp(0)))
 	}
 	showPanel := func(id string, content el.Element) {
 		anchor, side, align, gap := "tb-"+id, placement, el.Center, float32(10)
@@ -244,7 +241,8 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 
 // tool shares the compact size of the keyboard's extension keys.
 func (s *sessionView) tool(cx *el.Context, id, name, ic string, on bool, fn func()) el.Element {
-	b := control().ID(id).Size(el.Dp(sessionControlSize)).NoShrink().Rounded(8).Center().CursorPointer().Name(name).Selected(on).OnClick(fn).
+	b := control().ID(id).Size(el.Dp(sessionControlSize)).NoShrink().Rounded(8).Center().CursorPointer().Name(name).Selected(on).
+		Hover(func(style *el.Style) { style.Bg(colChromeKey) }).OnClick(fn).
 		Child(icon(cx, ic, 18, colOnChrome))
 	if on {
 		b.Bg(colChromeHi)
@@ -399,7 +397,7 @@ func (s *sessionView) refresh() {
 	}
 	if s.canRetryMedia() {
 		s.a.resumeSession()
-		s.notice = "Retrying high-performance streaming…"
+		s.setNotice("Retrying high-performance streaming…", true)
 		return
 	}
 	if c := s.client; c != nil {
@@ -417,10 +415,16 @@ func (s *sessionView) canRetryMedia() bool {
 	return s.conn.Proto == connection.ProtocolMac && s.conn.Quality == connection.QualityAuto && s.media.Fallback != "" && s.client != nil && !s.connecting
 }
 
+func (s *sessionView) setNotice(message string, autoHide bool) {
+	s.notice = message
+	s.noticeAutoHide = autoHide && message != ""
+	s.noticeRevision++
+}
+
 func (s *sessionView) report(message string) {
 	core.Update(func() {
 		if s.a.sess == s {
-			s.notice = message
+			s.setNotice(message, false)
 		}
 	})
 }
@@ -461,8 +465,11 @@ func (s *sessionView) changeDisplayPreferences(change func(*connection.Profile))
 
 func (s *sessionView) microphoneControl(cx *el.Context, root *el.DivEl) {
 	client := s.client
+	if client == nil {
+		return
+	}
 	route, active := client.MicrophoneStatus()
-	if client != nil && (s.hasMobileMicrophone() || s.panel == "input" || active) {
+	if s.hasMobileMicrophone() || s.panel == "input" || active {
 		cx.Poll(&s.micPoll, 300*time.Millisecond, func() bool { next, on := client.MicrophoneStatus(); return next != route || on != active })
 	}
 	if s.a.desktop && active && s.panel != "input" {

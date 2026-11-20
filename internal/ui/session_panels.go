@@ -132,6 +132,14 @@ func (s *sessionView) sessionNotice(cx *el.Context, bar toolbarBox) el.Element {
 	if s.notice == "" || s.showInfo || s.showHelp || s.panel != "" {
 		return nil
 	}
+	if s.noticeAutoHide {
+		rev := s.noticeRevision
+		cx.AfterEnabled("session-notice-auto-hide", rev, 5*time.Second, func() {
+			if s.noticeRevision == rev {
+				s.notice, s.noticeAutoHide = "", false
+			}
+		})
+	}
 	at, size := s.informationGeometry(cx, bar)
 	if size.Y < 48 {
 		return nil

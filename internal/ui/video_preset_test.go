@@ -69,6 +69,10 @@ func TestVideoPresetDefaultsAndConnectionEditor(t *testing.T) {
 	a.openSettings()
 	h := &appHarness{root: el.Root(a)}
 	h.frame()
+	settingsBody := h.control(t, "Settings content", semantic.Unknown)
+	h.router.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse,
+		Position: f32.Pt(float32(settingsBody.Min.X+settingsBody.Dx()/2), float32(settingsBody.Min.Y+settingsBody.Dy()/2)), Scroll: f32.Pt(0, 140)})
+	h.frame()
 	h.click(t, "Video profile: Balanced", semantic.Button)
 	h.click(t, "Save", semantic.Button)
 	if a.store.Preferences().VideoPreset != connection.VideoBalanced {

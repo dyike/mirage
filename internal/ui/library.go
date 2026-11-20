@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/keel/ui/kit"
 	"github.com/dyike/keel/ui/motion"
@@ -73,10 +74,15 @@ func (l *library) toggleSidebar(cx *el.Context, width float32) el.Element {
 }
 
 func (l *library) search(cx *el.Context) el.Element {
-	return el.Div().Row().Gap(8).H(el.Dp(40)).Px(12).Rounded(10).Bg(colField).ID("search-box").FocusOnPress("search").Child(
+	box := el.Div().Row().Items(el.Center).Gap(8).H(el.Dp(40)).Px(12).Rounded(10).Bg(colField).ID("search-box").FocusOnPress("search").Child(
 		icon(cx, "search", 16, colMuted),
 		el.Input().ID("search").Name("Search connections").Placeholder("Search connections").Bind(&l.query).Border(0, colField).Bg(colField).Grow(),
 	)
+	if l.query != "" {
+		box.Child(control().ID("clear-search").Name("Clear search").Size(el.Dp(24)).NoShrink().Rounded(6).Center().CursorPointer().
+			OnClick(func() { l.query = "" }).Child(icon(cx, "close", 14, colMuted)))
+	}
+	return box
 }
 
 func (l *library) sidebar(cx *el.Context, conns []connection.Profile) *el.DivEl {
@@ -103,29 +109,34 @@ func (l *library) sidebar(cx *el.Context, conns []connection.Profile) *el.DivEl 
 		}
 		return row
 	}
+	recentCount, favoriteCount := 0, 0
+	groupCounts := make(map[string]int)
+	var groups []string
+	for _, c := range conns {
+		if !c.LastUsed.IsZero() {
+			recentCount++
+		}
+		if c.Favorite {
+			favoriteCount++
+		}
+		if c.Group != "" {
+			if groupCounts[c.Group] == 0 {
+				groups = append(groups, c.Group)
+			}
+			groupCounts[c.Group]++
+		}
+	}
 	nav.Child(el.Div().Gap(2).Child(
 		el.Text("Connections").TextSize(12).Medium().TextColor(colMuted).Px(12).Pb(6),
 		item("all", "All Connections", "grid", len(conns)),
-		item("recent", "Recent", "clock", 0),
-		item("favorites", "Favorites", "star", 0),
+		item("recent", "Recent", "clock", recentCount),
+		item("favorites", "Favorites", "star", favoriteCount),
 	))
-	var groups []string
-	for _, c := range conns {
-		if c.Group != "" && !slices.Contains(groups, c.Group) {
-			groups = append(groups, c.Group)
-		}
-	}
 	slices.Sort(groups)
 	if len(groups) > 0 {
 		g := el.Div().Gap(2).Child(el.Text("Groups").TextSize(12).Medium().TextColor(colMuted).Px(12).Pb(6))
 		for _, name := range groups {
-			n := 0
-			for _, c := range conns {
-				if c.Group == name {
-					n++
-				}
-			}
-			g.Child(item("group:"+name, name, "folder", n))
+			g.Child(item("group:"+name, name, "folder", groupCounts[name]))
 		}
 		nav.Child(g)
 	}
@@ -150,7 +161,7 @@ func (l *library) visible(conns []connection.Profile) []connection.Profile {
 			continue
 		case strings.HasPrefix(l.section, "group:") && c.Group != strings.TrimPrefix(l.section, "group:"):
 			continue
-		case q != "" && !strings.Contains(strings.ToLower(c.Title()+" "+c.Host), q):
+		case q != "" && !strings.Contains(strings.ToLower(c.Title()+" "+c.Host+" "+c.Group+" "+protoLabel[c.Proto]), q):
 			continue
 		}
 		out = append(out, c)
@@ -224,13 +235,13 @@ func (l *library) main(cx *el.Context, conns []connection.Profile, width, sideba
 		}
 	}
 	if s := l.a.status; s != "" {
-		body.Child(el.Div().Row().Gap(10).P(12).Rounded(10).Bg(theme.RGB(0xFBEDE7)).TextColor(theme.RGB(0x8A2E12)).Child(
+		body.Child(el.Div().Row().Gap(10).P(12).Rounded(10).Bg(colStatusBg).TextColor(colStatusInk).Child(
 			el.Text(s).TextSize(14).Grow(),
-			control().ID("dismiss-status").CursorPointer().OnClick(func() { l.a.status = "" }).Name("Dismiss message").Child(icon(cx, "close", 16, theme.RGB(0x8A2E12))),
+			control().ID("dismiss-status").CursorPointer().OnClick(func() { l.a.status = "" }).Name("Dismiss message").Child(icon(cx, "close", 16, colStatusInk)),
 		))
 	}
 	if l.section == "" || l.section == "all" || l.section == "nearby" {
-		body.Child(l.discoverySection(cx, width))
+		body.Child(l.discoverySection(cx, conns, width))
 		if l.section == "nearby" {
 			return page
 		}
@@ -244,10 +255,17 @@ func (l *library) main(cx *el.Context, conns []connection.Profile, width, sideba
 		body.Child(el.Div().Py(80).Center().Child(el.Text(msg).TextSize(15).TextColor(colMuted)))
 		return page
 	}
-	if l.a.store.Preferences().View == "list" {
+	activeSessions := l.a.allSessions()
+	activeIDs := make(map[string]bool, len(activeSessions))
+	for _, s := range activeSessions {
+		if s != nil && s.conn.ID != "" {
+			activeIDs[s.conn.ID] = true
+		}
+	}
+	if l.a.store.PreferencesSnapshot().View == "list" {
 		list := el.Div().Gap(8)
 		for _, profile := range shown {
-			list.Child(l.listCard(cx, profile))
+			list.Child(l.listCard(cx, profile, activeIDs[profile.ID]))
 		}
 		body.Child(list)
 		return page
@@ -256,20 +274,36 @@ func (l *library) main(cx *el.Context, conns []connection.Profile, width, sideba
 	cols := max(1, int((available+18)/258))
 	grid := el.Div().Grid(cols).Gap(18).MaxW(el.Dp(float32(cols*360 + (cols-1)*18)))
 	for _, c := range shown {
-		grid.Child(l.card(cx, c))
+		grid.Child(l.card(cx, c, activeIDs[c.ID]))
 	}
 	body.Child(grid)
 	return page
 }
 
-func (l *library) card(cx *el.Context, c connection.Profile) el.Element {
-	thumb := control().H(el.Dp(158)).Rounded(12).Bg(theme.RGB(0x3E5C6E)).Border(1, theme.RGB(0xD6D3CB)).CursorPointer().Name("Connect to " + c.Title()).OnClick(func() { l.a.connect(c) })
+func (l *library) card(cx *el.Context, c connection.Profile, active bool) el.Element {
+	openCard := func() {
+		if active {
+			l.a.openOrSelectSession(c)
+			return
+		}
+		l.a.connect(c)
+	}
+	thumb := control().H(el.Dp(158)).Rounded(12).Bg(theme.RGB(0x3E5C6E)).Border(1, colLine).
+		Hover(func(s *el.Style) { s.BorderColor(colAccent) }).
+		CursorPointer().Name("Connect to " + c.Title()).OnClick(openCard)
 	if c.Proto == connection.ProtocolSSH {
 		thumb.Bg(theme.RGB(0x19262B)).Child(el.Div().Grow().Center().Gap(8).Child(icon(cx, "terminal", 28, theme.RGB(0x9BD2BC)), el.Text("Open SSH terminal").TextSize(12).TextColor(theme.RGB(0xD0DCE3))))
-	} else if img := l.a.store.Thumbnail(c.ID); img != nil {
+	} else if img := l.a.store.ThumbnailAsync(c.ID, func() { core.Update(func() {}) }); img != nil {
 		thumb.Child(kit.Image(img, "Preview of "+c.Title()).Size(0, 158).Fit(kit.ImageContain).Rounded(12).Render(cx))
 	} else {
 		thumb.Child(el.Div().Grow().Center().Gap(8).Child(icon(cx, "monitor", 28, theme.RGB(0xD0DCE3)), el.Text("Connect to see a preview").TextSize(12).TextColor(theme.RGB(0xD0DCE3))))
+	}
+	if active {
+		thumb.Child(el.Div().Absolute().Left(8).Top(8).Row().Items(el.Center).Gap(5).Px(8).Py(3).Rounded(6).
+			Bg(colOnline).TextColor(colSurface).Child(
+			el.Div().Size(el.Dp(6)).Rounded(3).Bg(colSurface),
+			el.Text("Connected").TextSize(11).Medium(),
+		))
 	}
 	if c.Favorite {
 		thumb.Child(el.Div().Absolute().Top(10).Right(10).Size(el.Dp(28)).Rounded(8).Bg(colSurface).Center().Child(icon(cx, "star", 16, colAccent)))
@@ -285,7 +319,7 @@ func (l *library) card(cx *el.Context, c connection.Profile) el.Element {
 	card := el.Div().ID(id).Gap(10).Name(c.Title()).
 		OnContextMenu(func() { l.menuFor = c.ID }).
 		Child(thumb, el.Div().Row().Items(el.Start).Gap(8).Child(
-			control().Grow().Gap(2).CursorPointer().Name("Connect to "+c.Title()).OnClick(func() { l.a.connect(c) }).Child(
+			control().Grow().Gap(2).CursorPointer().Name("Connect to "+c.Title()).OnClick(openCard).Child(
 				el.Text(c.Title()).TextSize(15).Medium().MaxLines(1),
 				el.Text(c.Host).TextSize(12).Mono().TextColor(colMuted).MaxLines(1),
 			),
@@ -331,9 +365,10 @@ func (l *library) cardMenu(c connection.Profile) el.Element {
 }
 
 func (l *library) viewPicker(cx *el.Context) el.Element {
-	row := el.Div().Name("View layout").Row().W(el.Dp(96)).NoShrink().P(3).Gap(2).Rounded(10).Bg(theme.RGB(0xE3E1DB))
+	row := el.Div().Name("View layout").Row().W(el.Dp(96)).NoShrink().P(3).Gap(2).Rounded(10).Bg(colViewTrack)
+	currentView := l.a.store.PreferencesSnapshot().View
 	for _, view := range []struct{ id, label string }{{"grid", "Grid view"}, {"list", "List view"}} {
-		on := l.a.store.Preferences().View == view.id || l.a.store.Preferences().View == "" && view.id == "grid"
+		on := currentView == view.id || currentView == "" && view.id == "grid"
 		button := control().Selected(on).ID("view-" + view.id).W(el.Dp(44)).H(el.Dp(38)).Rounded(8).Center().CursorPointer().Name(view.label).OnClick(func() {
 			prefs := l.a.store.Preferences()
 			prefs.View = view.id
@@ -365,18 +400,41 @@ func (l *library) compactNavigation(conns []connection.Profile) el.Element {
 	return el.Div().ScrollX().Scrollbars(el.ScrollbarHidden).Child(row)
 }
 
-func (l *library) listCard(cx *el.Context, c connection.Profile) el.Element {
+func (l *library) listCard(cx *el.Context, c connection.Profile, active bool) el.Element {
 	symbol := "monitor"
 	if c.Proto == connection.ProtocolSSH {
 		symbol = "terminal"
 	}
+	openCard := func() {
+		if active {
+			l.a.openOrSelectSession(c)
+			return
+		}
+		l.a.connect(c)
+	}
 	id := "card-" + c.ID
-	card := control().ID(id).Row().Gap(14).P(14).Rounded(12).Bg(colSurface).Border(1, colLine).Name(c.Title()).OnContextMenu(func() { l.menuFor = c.ID }).Child(
-		control().Grow().Row().Gap(14).CursorPointer().Name("Connect to "+c.Title()).OnClick(func() { l.a.connect(c) }).Child(
+	badge := protoBadge[c.Proto]
+	meta := el.Div().Row().Items(el.Center).Gap(8).Child(
+		el.Text(c.Host).TextSize(12).Mono().TextColor(colMuted).MaxLines(1),
+		el.Div().Px(6).Py(1).Rounded(5).Bg(theme.RGB(badge[1])).TextColor(theme.RGB(badge[0])).Child(el.Text(protoLabel[c.Proto]).TextSize(10).Medium()),
+	)
+	if !c.LastUsed.IsZero() {
+		meta.Child(el.Text("· "+sinceText(c.LastUsed)).TextSize(11).TextColor(colMuted).MaxLines(1))
+	}
+	card := control().ID(id).Row().Items(el.Center).Gap(14).P(14).Rounded(12).Bg(colSurface).Border(1, colLine).
+		Hover(func(s *el.Style) { s.BorderColor(colAccent) }).
+		Name(c.Title()).OnContextMenu(func() { l.menuFor = c.ID }).Child(
+		control().Grow().Row().Items(el.Center).Gap(14).CursorPointer().Name("Connect to "+c.Title()).OnClick(openCard).Child(
 			el.Div().Size(el.Dp(44)).Rounded(10).Bg(colGround).Center().Child(icon(cx, symbol, 22, colMuted)),
-			el.Div().Grow().Gap(3).Child(el.Text(c.Title()).TextSize(15).Medium().MaxLines(1), el.Text(c.Host).TextSize(12).Mono().TextColor(colMuted).MaxLines(1)),
+			el.Div().Grow().Gap(3).Child(el.Text(c.Title()).TextSize(15).Medium().MaxLines(1), meta),
 		),
 	)
+	if active {
+		card.Child(el.Div().Row().Items(el.Center).Gap(5).Px(8).Py(3).Rounded(6).Bg(colOnline).TextColor(colSurface).Child(
+			el.Div().Size(el.Dp(6)).Rounded(3).Bg(colSurface),
+			el.Text("Connected").TextSize(11).Medium(),
+		))
+	}
 	if c.Favorite {
 		card.Child(icon(cx, "star", 18, colAccent))
 	}
@@ -387,13 +445,28 @@ func (l *library) listCard(cx *el.Context, c connection.Profile) el.Element {
 	return card
 }
 
+func savedEndpoints(conns []connection.Profile) map[string]connection.Profile {
+	savedByEndpoint := make(map[string]connection.Profile, len(conns))
+	for _, profile := range conns {
+		ep := discoveryEndpoint(profile.Host, profile.Proto)
+		if _, exists := savedByEndpoint[ep]; !exists {
+			savedByEndpoint[ep] = profile
+		}
+	}
+	return savedByEndpoint
+}
+
 func (l *library) discovered() []discovery.Service {
+	return l.discoveredWith(savedEndpoints(l.a.store.List()))
+}
+
+func (l *library) discoveredWith(savedByEndpoint map[string]connection.Profile) []discovery.Service {
 	if l.section == "nearby" {
 		return l.a.found
 	}
 	var found []discovery.Service
 	for _, candidate := range l.a.found {
-		if _, saved := l.savedDiscovery(candidate); !saved {
+		if _, saved := savedByEndpoint[discoveryEndpoint(candidate.Host, candidate.Proto)]; !saved {
 			found = append(found, candidate)
 		}
 	}
@@ -418,47 +491,39 @@ func discoveryEndpoint(host, protocol string) string {
 	return protocolKey + "/" + net.JoinHostPort(strings.TrimSuffix(strings.ToLower(name), "."), port)
 }
 
-func (l *library) savedDiscovery(candidate discovery.Service) (connection.Profile, bool) {
-	endpoint := discoveryEndpoint(candidate.Host, candidate.Proto)
-	for _, profile := range l.a.store.List() {
-		if discoveryEndpoint(profile.Host, profile.Proto) == endpoint {
-			return profile, true
-		}
-	}
-	return connection.Profile{}, false
-}
-
-func (l *library) discoverySection(cx *el.Context, width float32) el.Element {
+func (l *library) discoverySection(cx *el.Context, conns []connection.Profile, width float32) el.Element {
 	label := "Available on your network"
 	if l.a.scanning {
 		label = "Looking for nearby computers…"
 	}
 	section := el.Div().Gap(10).Child(el.Div().Row().Child(el.Text(label).TextSize(13).Medium().TextColor(colMuted).Grow(),
 		control().ID("scan-again").H(el.Dp(36)).Px(10).Center().CursorPointer().Name("Scan again").Disabled(l.a.scanning).OnClick(l.a.scan).Child(icon(cx, "refresh", 16, colMuted))))
+	savedByEndpoint := savedEndpoints(conns)
+	discovered := l.discoveredWith(savedByEndpoint)
 	grid := el.Div().Grid(2).Gap(12)
 	if width < 900 {
 		grid.Grid(1)
 	}
-	for _, candidate := range l.discovered() {
+	for _, candidate := range discovered {
 		name, protocol := candidate.Name, protoLabel[candidate.Proto]
 		actionLabel, actionName := "Add", "Add "+candidate.Name
 		action := func() {
 			prefs := l.a.store.Preferences()
 			l.a.openEditor(connection.Profile{Name: candidate.Name, Host: candidate.Host, Proto: candidate.Proto, Quality: prefs.Quality, Clip: prefs.Clipboard})
 		}
-		if profile, saved := l.savedDiscovery(candidate); saved {
+		if profile, saved := savedByEndpoint[discoveryEndpoint(candidate.Host, candidate.Proto)]; saved {
 			name, protocol = profile.Title(), protoLabel[profile.Proto]+" · Saved"
 			actionLabel, actionName = "Connect", "Connect to "+profile.Title()
 			action = func() { l.a.connect(profile) }
 		}
-		grid.Child(el.Div().Row().Gap(12).P(10).Rounded(12).Bg(colSurface).Border(1, theme.RGB(0xC9C5BB)).BorderDashed(true).Child(
+		grid.Child(el.Div().Row().Gap(12).P(10).Rounded(12).Bg(colSurface).Border(1, colLine).BorderDashed(true).Child(
 			el.Div().Size(el.Dp(36)).Rounded(9).Bg(colGround).Center().Child(icon(cx, "monitor", 18, colMuted)),
 			el.Div().Grow().W(el.Dp(0)).Gap(3).Child(el.Text(name).TextSize(15).Medium().MaxLines(1), el.Text(candidate.Host).TextSize(12).Mono().TextColor(colMuted).MaxLines(1), el.Text(protocol).TextSize(11).TextColor(colMuted).MaxLines(1)),
 			control().ID("add-found-"+candidate.Host).H(el.Dp(36)).Px(14).NoShrink().Rounded(9).Bg(colGround).Border(1, colLine).Center().CursorPointer().Name(actionName).OnClick(action).
 				Child(el.Text(actionLabel).TextSize(14).Medium()),
 		))
 	}
-	if len(l.discovered()) == 0 && !l.a.scanning {
+	if len(discovered) == 0 && !l.a.scanning {
 		message := "No new computers found. You can still add one with New Connection."
 		if l.section == "nearby" {
 			message = "No computers found. Enable remote desktop on the other computer, or add it manually."

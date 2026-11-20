@@ -13,32 +13,118 @@ import (
 	"github.com/dyike/mirage/internal/connection"
 )
 
-// Colours of the design (light library, dark session chrome).
+// Colours of the design (adaptive light/dark library, dark session chrome).
+type uiPalette struct {
+	ground, editor, sidebar, surface       color.NRGBA
+	ink, muted, line, divider, field       color.NRGBA
+	accent, online, offline                color.NRGBA
+	viewTrack, statusBg, statusInk         color.NRGBA
+	protoBadge                             map[string][2]uint32
+}
+
+var lightPalette = uiPalette{
+	ground:    theme.RGB(0xF3F2EE),
+	editor:    theme.RGB(0xF7F6F3),
+	sidebar:   theme.RGB(0xE8E6E0),
+	surface:   theme.RGB(0xFFFFFF),
+	ink:       theme.RGB(0x1A1B1E),
+	muted:     theme.RGB(0x5E6168),
+	line:      theme.RGB(0xDAD7CF),
+	divider:   theme.RGB(0xEEEBE5),
+	field:     theme.RGB(0xDCD9D2),
+	accent:    theme.RGB(0x1F5FBF),
+	online:    theme.RGB(0x2E7D4F),
+	offline:   theme.RGB(0x9A9DA3),
+	viewTrack: theme.RGB(0xE3E1DB),
+	statusBg:  theme.RGB(0xFBEDE7),
+	statusInk: theme.RGB(0x8A2E12),
+	protoBadge: map[string][2]uint32{
+		connection.ProtocolMac: {0x1F4F99, 0xE2EAF6},
+		connection.ProtocolSSH: {0x276058, 0xDDF1EC},
+		connection.ProtocolRDP: {0x8A3F0E, 0xF7E7D9},
+		connection.ProtocolVNC: {0x33373D, 0xE8E7E3},
+	},
+}
+
+var darkPalette = uiPalette{
+	ground:    theme.RGB(0x141619),
+	editor:    theme.RGB(0x181B1F),
+	sidebar:   theme.RGB(0x1B1E23),
+	surface:   theme.RGB(0x20242A),
+	ink:       theme.RGB(0xF1F3F5),
+	muted:     theme.RGB(0x9BA1AB),
+	line:      theme.RGB(0x2E333B),
+	divider:   theme.RGB(0x272B33),
+	field:     theme.RGB(0x272B33),
+	accent:    theme.RGB(0x4C8DFF),
+	online:    theme.RGB(0x3FB971),
+	offline:   theme.RGB(0x6E747E),
+	viewTrack: theme.RGB(0x23272E),
+	statusBg:  theme.RGB(0x3A211B),
+	statusInk: theme.RGB(0xF5B5A2),
+	protoBadge: map[string][2]uint32{
+		connection.ProtocolMac: {0x9EC5FF, 0x1D2D44},
+		connection.ProtocolSSH: {0x8EE0CC, 0x19332D},
+		connection.ProtocolRDP: {0xF7B88B, 0x3B2518},
+		connection.ProtocolVNC: {0xD4D7DD, 0x2B2F36},
+	},
+}
+
 var (
-	colGround    = theme.RGB(0xF3F2EE)
-	colEditor    = theme.RGB(0xF7F6F3)
-	colSidebar   = theme.RGB(0xE8E6E0)
-	colSurface   = theme.RGB(0xFFFFFF)
-	colInk       = theme.RGB(0x1A1B1E)
-	colMuted     = theme.RGB(0x5E6168)
-	colLine      = theme.RGB(0xDAD7CF)
-	colField     = theme.RGB(0xDCD9D2)
-	colAccent    = theme.RGB(0x1F5FBF)
-	colOnline    = theme.RGB(0x2E7D4F)
-	colOffline   = theme.RGB(0x9A9DA3)
-	colChrome    = theme.RGB(0x1B1C1F) // session toolbar and panels
-	colChromeHi  = theme.RGB(0x4A4E57) // pressed tool
-	colChromeKey = theme.RGB(0x2C2E33)
-	colOnChrome  = theme.RGB(0xF2F2F0)
-	colChromeDim = theme.RGB(0xA3A6AD)
+	activeDarkTheme bool
+	colGround       = lightPalette.ground
+	colEditor       = lightPalette.editor
+	colSidebar      = lightPalette.sidebar
+	colSurface      = lightPalette.surface
+	colInk          = lightPalette.ink
+	colMuted        = lightPalette.muted
+	colLine         = lightPalette.line
+	colDivider      = lightPalette.divider
+	colField        = lightPalette.field
+	colAccent       = lightPalette.accent
+	colOnline       = lightPalette.online
+	colOffline      = lightPalette.offline
+	colViewTrack    = lightPalette.viewTrack
+	colStatusBg     = lightPalette.statusBg
+	colStatusInk    = lightPalette.statusInk
+	colChrome       = theme.RGB(0x1B1C1F) // session toolbar and panels
+	colChromeHi     = theme.RGB(0x4A4E57) // pressed tool
+	colChromeKey    = theme.RGB(0x2C2E33)
+	colOnChrome     = theme.RGB(0xF2F2F0)
+	colChromeDim    = theme.RGB(0xA3A6AD)
 )
 
 // Protocol badge colours: ink and background.
-var protoBadge = map[string][2]uint32{
-	connection.ProtocolMac: {0x1F4F99, 0xE2EAF6},
-	connection.ProtocolSSH: {0x276058, 0xDDF1EC},
-	connection.ProtocolRDP: {0x8A3F0E, 0xF7E7D9},
-	connection.ProtocolVNC: {0x33373D, 0xE8E7E3},
+var protoBadge = lightPalette.protoBadge
+
+func applyTheme(dark bool) {
+	if activeDarkTheme == dark {
+		return
+	}
+	activeDarkTheme = dark
+	p := lightPalette
+	if dark {
+		p = darkPalette
+		theme.Apply(theme.Dark())
+	} else {
+		theme.Apply(theme.Light())
+	}
+	colGround = p.ground
+	colEditor = p.editor
+	colSidebar = p.sidebar
+	colSurface = p.surface
+	colInk = p.ink
+	colMuted = p.muted
+	colLine = p.line
+	colDivider = p.divider
+	colField = p.field
+	colAccent = p.accent
+	colOnline = p.online
+	colOffline = p.offline
+	colViewTrack = p.viewTrack
+	colStatusBg = p.statusBg
+	colStatusInk = p.statusInk
+	protoBadge = p.protoBadge
 }
 
 var protoLabel = map[string]string{
@@ -94,9 +180,14 @@ var iconPaths = map[string]string{
 	"settings":            `<circle cx="12" cy="12" r="3"/><path d="m9 3 1-1h4l1 3 3 2 3-.5 1 4-2 2v3l1 2-3 3-3-1-3 1-1 2H7l-1-3-3-2 .5-3L1 13l1-4 3-1 2-3z"/>`,
 }
 
+type iconCacheKey struct {
+	name  string
+	color color.NRGBA
+}
+
 var (
-	iconMu    sync.Mutex
-	iconCache = map[string]*kit.IconView{}
+	iconMu    sync.RWMutex
+	iconCache = map[iconCacheKey]*kit.IconView{}
 )
 
 func noFocusOutline(style *el.Style) {
@@ -108,22 +199,50 @@ func control() *el.DivEl {
 }
 
 func choiceColors(selected, dark bool) (fill, ink, secondary color.NRGBA) {
-	fill, ink, secondary = colField, colInk, colMuted
 	if dark {
 		fill, ink, secondary = colChromeKey, colOnChrome, colChromeDim
+		if selected {
+			fill, ink, secondary = colOnChrome, theme.RGB(0x1A1B1E), theme.RGB(0x5E6168)
+		}
+		return
 	}
+	fill, ink, secondary = colField, colInk, colMuted
 	if selected {
-		fill, ink, secondary = colInk, colSurface, theme.RGB(0xCFD1D6)
-		if dark {
-			fill, ink, secondary = colOnChrome, colInk, colMuted
+		if activeDarkTheme {
+			fill, ink, secondary = colInk, colGround, colMuted
+		} else {
+			fill, ink, secondary = colInk, colSurface, theme.RGB(0xCFD1D6)
 		}
 	}
 	return
 }
 
+func formGroup(title string, rows ...el.Element) el.Element {
+	box := el.Div().Rounded(12).Bg(colSurface).Border(1, colLine)
+	for i, r := range rows {
+		if i > 0 {
+			box.Child(el.Div().H(el.Dp(1)).Ml(16).Bg(colDivider))
+		}
+		box.Child(r)
+	}
+	return el.Div().Gap(8).Child(el.Text(title).TextSize(13).Medium().TextColor(colMuted).Pl(4), box)
+}
+
+func formRow(label string, value el.Element) el.Element {
+	return el.Div().Row().MinH(el.Dp(50)).Px(16).Child(el.Text(label).TextSize(16).Grow(), value)
+}
+
 func choiceControl(selected, dark bool) *el.DivEl {
 	fill, ink, _ := choiceColors(selected, dark)
-	return control().Selected(selected).Bg(fill).TextColor(ink)
+	c := control().Selected(selected).Bg(fill).TextColor(ink)
+	if !selected {
+		hoverBg := colLine
+		if dark {
+			hoverBg = colChromeHi
+		}
+		c.Hover(func(s *el.Style) { s.Bg(hoverBg) })
+	}
+	return c
 }
 
 func quietButtonAppearance(appearance kit.ButtonAppearance) kit.ButtonAppearance {
@@ -134,19 +253,24 @@ func quietButtonAppearance(appearance kit.ButtonAppearance) kit.ButtonAppearance
 // icon renders a design icon at size dp in colour c. Each icon and colour
 // has its own IconView, parsed once.
 func icon(cx *el.Context, name string, size float32, c color.NRGBA) el.Element {
-	key := fmt.Sprintf("%s/%x", name, c)
-	iconMu.Lock()
+	key := iconCacheKey{name: name, color: c}
+	iconMu.RLock()
 	v := iconCache[key]
+	iconMu.RUnlock()
 	if v == nil {
-		src := fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">%s</svg>`, iconPaths[name])
-		var err error
-		if v, err = kit.SVGIcon([]byte(src)); err != nil {
-			log.Printf("icon %s: %v", name, err)
-			v = kit.Icon(kit.IconNone)
+		iconMu.Lock()
+		v = iconCache[key]
+		if v == nil {
+			src := fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">%s</svg>`, iconPaths[name])
+			var err error
+			if v, err = kit.SVGIcon([]byte(src)); err != nil {
+				log.Printf("icon %s: %v", name, err)
+				v = kit.Icon(kit.IconNone)
+			}
+			v.Color(c)
+			iconCache[key] = v
 		}
-		v.Color(c)
-		iconCache[key] = v
+		iconMu.Unlock()
 	}
-	iconMu.Unlock()
 	return v.Size(size).Render(cx)
 }

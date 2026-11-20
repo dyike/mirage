@@ -260,14 +260,34 @@ func (a *App) resumeSessionWith(closeClient func(*session.Client)) {
 	go closeClient(s.client)
 }
 
+func (a *App) isDarkTheme() bool {
+	if a == nil {
+		return false
+	}
+	if a.settings != nil {
+		return a.settings.prefs.Appearance == "dark"
+	}
+	if a.store == nil {
+		return false
+	}
+	return a.store.PreferencesSnapshot().Appearance == "dark"
+}
+
 func (a *App) Render(cx *el.Context) el.Element {
+	applyTheme(a.isDarkTheme())
 	a.pollBackground(cx)
-	if a.desktop && a.editor == nil && a.prompt == nil && a.deleting == nil && a.certificate == nil && a.tunnelImport == nil {
+	noModal := a.editor == nil && a.prompt == nil && a.deleting == nil && a.certificate == nil && a.tunnelImport == nil
+	if a.desktop && noModal {
 		cx.Shortcut("mod+,", func() {
 			if a.settings == nil {
 				a.openSettings()
 			}
 		})
+		if a.sess == nil && a.settings == nil {
+			cx.Shortcut("mod+k", func() {
+				cx.Focus("search")
+			})
+		}
 	}
 	if a.keyboardCapture != nil && (a.sess == nil || a.sess.connecting) {
 		a.keyboardCapture(false)

@@ -25,7 +25,7 @@ func terminalColors(name string) terminalPalette {
 }
 func (t *terminalView) preferences() store.Preferences {
 	if t.session != nil && t.session.a != nil && t.session.a.store != nil {
-		return t.session.a.store.Preferences()
+		return t.session.a.store.PreferencesSnapshot()
 	}
 	return store.Preferences{}
 }
@@ -47,7 +47,6 @@ func (s *settings) terminalAppearance() el.Element {
 	button := func(id, label, text string, on, disabled bool, fn func()) el.Element {
 		return choiceControl(on, false).ID(id).Name(label).Disabled(disabled).H(el.Dp(36)).MinW(el.Dp(36)).Px(10).Rounded(7).Center().CursorPointer().OnClick(fn).Child(el.Text(text).TextSize(14))
 	}
-	form := &editor{a: s.a}
 	font := el.Div().Row().Gap(6).Child(
 		button("settings-ssh-smaller", "Decrease terminal font size", "A−", false, size <= minTerminalFontSize, func() { s.prefs.TerminalFontSize = size - 1 }),
 		button("settings-ssh-reset", "Reset terminal font size", strconv.Itoa(size)+" px", false, false, func() { s.prefs.TerminalFontSize = defaultTerminalFontSize }),
@@ -57,7 +56,7 @@ func (s *settings) terminalAppearance() el.Element {
 		button("settings-ssh-dark", "Dark terminal theme", "Dark", s.prefs.TerminalTheme != "light", false, func() { s.prefs.TerminalTheme = "dark" }),
 		button("settings-ssh-light", "Light terminal theme", "Light", s.prefs.TerminalTheme == "light", false, func() { s.prefs.TerminalTheme = "light" }),
 	)
-	return form.group("SSH Terminal", form.row("Font size", font), form.row("Theme", colors), el.Text("Applies to all SSH tabs. Save to remember on this device. Click the size to reset to 16.").TextSize(12).TextColor(colMuted).P(16))
+	return formGroup("SSH Terminal", formRow("Font size", font), formRow("Terminal colors", colors), el.Text("Applies to all SSH tabs. Save to remember on this device. Click the size to reset to 16.").TextSize(12).TextColor(colMuted).P(16))
 }
 
 func terminalLuminance(c color.NRGBA) float64 {

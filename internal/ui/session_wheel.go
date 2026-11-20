@@ -48,17 +48,18 @@ func (a *App) setSessionWheelIndex(index int) {
 }
 
 func sessionProtocolBadge(cx *el.Context, proto string) el.Element {
-	label, glyph, ink, bg := strings.ToUpper(proto), "monitor", uint32(0xB4C6E5), uint32(0x273347)
+	label, glyph := strings.ToUpper(proto), "monitor"
 	switch proto {
 	case connection.ProtocolSSH:
-		glyph, ink, bg = "terminal", 0x85DFC5, 0x183D36
-	case connection.ProtocolVNC:
-		ink, bg = 0xBCABFF, 0x342B50
-	case connection.ProtocolRDP:
-		ink, bg = 0x93C7FF, 0x203953
+		glyph = "terminal"
 	case connection.ProtocolMac:
-		label, ink, bg = "MAC", 0xFFD394, 0x493A25
+		label = "MAC"
 	}
+	colors, ok := darkPalette.protoBadge[proto]
+	if !ok {
+		colors = [2]uint32{0xB4C6E5, 0x273347}
+	}
+	ink, bg := colors[0], colors[1]
 	return el.Div().Name("Session type: "+label).W(el.Dp(62)).H(el.Dp(52)).NoShrink().Rounded(10).Bg(theme.RGB(bg)).TextColor(theme.RGB(ink)).Center().Gap(3).Child(icon(cx, glyph, 20, theme.RGB(ink)), el.Text(label).TextSize(10).Bold())
 }
 

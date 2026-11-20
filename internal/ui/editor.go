@@ -235,18 +235,11 @@ func (e *editor) protocols() el.Element {
 }
 
 func (e *editor) group(title string, rows ...el.Element) el.Element {
-	box := el.Div().Rounded(12).Bg(colSurface).Border(1, theme.RGB(0xE2DFD8))
-	for i, r := range rows {
-		if i > 0 {
-			box.Child(el.Div().H(el.Dp(1)).Ml(16).Bg(theme.RGB(0xEEEBE5)))
-		}
-		box.Child(r)
-	}
-	return el.Div().Gap(8).Child(el.Text(title).TextSize(13).Medium().TextColor(colMuted).Pl(4), box)
+	return formGroup(title, rows...)
 }
 
 func (e *editor) row(label string, value el.Element) el.Element {
-	return el.Div().Row().MinH(el.Dp(50)).Px(16).Child(el.Text(label).TextSize(16).Grow(), value)
+	return formRow(label, value)
 }
 
 func (e *editor) field(cx *el.Context, label, hint string, v *string, password bool) el.Element {

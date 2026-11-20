@@ -553,8 +553,24 @@ func (s *screen) draw(gtx core.C) bool {
 		s.paintImageClipped(gtx, s.surfOp, s.origin, s.scale, f, image.Pt(s.uiW, s.uiH))
 		return true
 	}
+	var visibleRect image.Rectangle
+	cull := s.viewSize.X > 0 && s.viewSize.Y > 0 && s.scale > 0
+	if cull {
+		minX := int(math.Floor(float64(-s.origin.X/s.scale))) - 1
+		minY := int(math.Floor(float64(-s.origin.Y/s.scale))) - 1
+		maxX := int(math.Ceil(float64((float32(s.viewSize.X)-s.origin.X)/s.scale))) + 1
+		maxY := int(math.Ceil(float64((float32(s.viewSize.Y)-s.origin.Y)/s.scale))) + 1
+		visibleRect = image.Rect(minX, minY, maxX, maxY)
+		if !s.displayCrop.Empty() {
+			visibleRect = visibleRect.Intersect(s.displayBounds())
+		}
+	}
 	for _, t := range s.tiles {
-		if !s.displayCrop.Empty() && !t.img.Rect.Overlaps(s.displayBounds()) {
+		if cull {
+			if !t.img.Rect.Overlaps(visibleRect) {
+				continue
+			}
+		} else if !s.displayCrop.Empty() && !t.img.Rect.Overlaps(s.displayBounds()) {
 			continue
 		}
 		// Each tile includes its neighbours' edge pixels and is drawn

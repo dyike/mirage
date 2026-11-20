@@ -4,6 +4,7 @@ import (
 	"image"
 	"image/color"
 	"runtime"
+	"strings"
 
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/dyike/keel/gio/font"
@@ -68,10 +69,28 @@ func (t *terminalView) paintTerminalRows(gtx core.C, cw, ch int) {
 		offset.Pop()
 	}
 }
+func isSimpleASCII(s string) bool {
+	return len(s) == 1 && s[0] >= 0x21 && s[0] <= 0x7e
+}
+
 func paintTerminalRow(gtx core.C, row []uv.Cell, k terminalRowKey) {
+	n := len(row)
+	if n == 0 {
+		return
+	}
+
+	// Pass 1: coalesce contiguous background spans into single FillShape ops.
 	var lastStyle uv.Style
 	var lastSelected, haveColors bool
 	var fg, bg color.NRGBA
+	bgStart, bgEnd := -1, -1
+	var spanBg color.NRGBA
+	flushBg := func() {
+		if bgStart >= 0 && bgEnd > bgStart {
+			paint.FillShape(gtx.Ops, spanBg, clip.Rect(image.Rect(bgStart*k.cw, 0, bgEnd*k.cw, k.ch)).Op())
+		}
+		bgStart, bgEnd = -1, -1
+	}
 	for x, cell := range row {
 		if cell.Width == 0 {
 			continue
@@ -81,30 +100,118 @@ func paintTerminalRow(gtx core.C, row []uv.Cell, k terminalRowKey) {
 			fg, bg = terminalCellColors(cell, k.palette, selected)
 			lastStyle, lastSelected, haveColors = cell.Style, selected, true
 		}
-		paint.FillShape(gtx.Ops, bg, clip.Rect(image.Rect(x*k.cw, 0, (x+cell.Width)*k.cw, k.ch)).Op())
-		if cell.Content != "" && cell.Content != " " && cell.Style.Attrs&uv.AttrConceal == 0 {
-			offset := op.Offset(image.Pt(x*k.cw, 0)).Push(gtx.Ops)
-			g := gtx
-			g.Constraints.Min = image.Point{}
-			g.Constraints.Max = image.Pt(k.cw*cell.Width+2, k.ch)
-			label := terminalLabel(cell.Content, k.fontSize)
-			label.Color = fg
-			label.Font.Typeface = k.typeface
-			if cell.Style.Attrs&uv.AttrBold != 0 {
-				label.Font.Weight = font.Bold
-			}
-			if cell.Style.Attrs&uv.AttrItalic != 0 {
-				label.Font.Style = font.Italic
-			}
-			if k.baseline > 0 {
-				paintTerminalGlyph(g, label, k.cw*cell.Width, k.ch, k.baseline)
-			} else {
-				label.Layout(g)
-			}
-			offset.Pop()
-		}
-		if cell.Style.Underline != uv.UnderlineNone {
-			paint.FillShape(gtx.Ops, fg, clip.Rect(image.Rect(x*k.cw, k.ch-2, (x+cell.Width)*k.cw, k.ch-1)).Op())
+		end := x + cell.Width
+		if bgStart >= 0 && bg == spanBg && x == bgEnd {
+			bgEnd = end
+		} else {
+			flushBg()
+			bgStart, bgEnd, spanBg = x, end, bg
 		}
 	}
+	flushBg()
+
+	// Pass 2: draw glyphs (batching contiguous ASCII runs on desktop) and coalesce underlines.
+	haveColors = false
+	ulStart, ulEnd := -1, -1
+	var spanUl color.NRGBA
+	flushUl := func() {
+		if ulStart >= 0 && ulEnd > ulStart {
+			paint.FillShape(gtx.Ops, spanUl, clip.Rect(image.Rect(ulStart*k.cw, k.ch-2, ulEnd*k.cw, k.ch-1)).Op())
+		}
+		ulStart, ulEnd = -1, -1
+	}
+
+	var runBuf strings.Builder
+	runStart := -1
+	runLen := 0
+	var runFg color.NRGBA
+	var runBold, runItalic bool
+	flushRun := func() {
+		if runLen == 0 {
+			return
+		}
+		offset := op.Offset(image.Pt(runStart*k.cw, 0)).Push(gtx.Ops)
+		g := gtx
+		g.Constraints.Min = image.Point{}
+		g.Constraints.Max = image.Pt(k.cw*runLen+2, k.ch)
+		label := terminalLabel(runBuf.String(), k.fontSize)
+		label.Color = runFg
+		label.Font.Typeface = k.typeface
+		if runBold {
+			label.Font.Weight = font.Bold
+		}
+		if runItalic {
+			label.Font.Style = font.Italic
+		}
+		label.Layout(g)
+		offset.Pop()
+		runBuf.Reset()
+		runStart, runLen = -1, 0
+	}
+
+	for x, cell := range row {
+		if cell.Width == 0 {
+			continue
+		}
+		selected := k.lo >= 0 && x+cell.Width-1 >= k.lo && x <= k.hi
+		if !haveColors || selected != lastSelected || !cell.Style.Equal(&lastStyle) {
+			fg, bg = terminalCellColors(cell, k.palette, selected)
+			lastStyle, lastSelected, haveColors = cell.Style, selected, true
+		}
+		if cell.Style.Underline != uv.UnderlineNone {
+			end := x + cell.Width
+			if ulStart >= 0 && fg == spanUl && x == ulEnd {
+				ulEnd = end
+			} else {
+				flushUl()
+				ulStart, ulEnd, spanUl = x, end, fg
+			}
+		} else if ulStart >= 0 {
+			flushUl()
+		}
+
+		visible := cell.Content != "" && cell.Content != " " && cell.Style.Attrs&uv.AttrConceal == 0
+		if !visible {
+			flushRun()
+			continue
+		}
+		bold := cell.Style.Attrs&uv.AttrBold != 0
+		italic := cell.Style.Attrs&uv.AttrItalic != 0
+		if k.baseline == 0 && cell.Width == 1 && isSimpleASCII(cell.Content) {
+			if runLen > 0 && x == runStart+runLen && fg == runFg && bold == runBold && italic == runItalic {
+				runBuf.WriteByte(cell.Content[0])
+				runLen++
+				continue
+			}
+			flushRun()
+			runStart = x
+			runLen = 1
+			runFg, runBold, runItalic = fg, bold, italic
+			runBuf.WriteByte(cell.Content[0])
+			continue
+		}
+
+		flushRun()
+		offset := op.Offset(image.Pt(x*k.cw, 0)).Push(gtx.Ops)
+		g := gtx
+		g.Constraints.Min = image.Point{}
+		g.Constraints.Max = image.Pt(k.cw*cell.Width+2, k.ch)
+		label := terminalLabel(cell.Content, k.fontSize)
+		label.Color = fg
+		label.Font.Typeface = k.typeface
+		if bold {
+			label.Font.Weight = font.Bold
+		}
+		if italic {
+			label.Font.Style = font.Italic
+		}
+		if k.baseline > 0 {
+			paintTerminalGlyph(g, label, k.cw*cell.Width, k.ch, k.baseline)
+		} else {
+			label.Layout(g)
+		}
+		offset.Pop()
+	}
+	flushRun()
+	flushUl()
 }

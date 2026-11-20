@@ -177,6 +177,7 @@ func (f *desktopWindowFrame) Render(cx *el.Context) el.Element {
 	var app *App
 	if content, ok := f.content.(*appWindow); ok {
 		app = content.app
+		applyTheme(app.isDarkTheme())
 	}
 	if app != nil && app.sess != nil {
 		f.title.Colors(colChrome, colOnChrome, colChromeKey, colChromeHi)
@@ -307,11 +308,12 @@ func (w *appWindow) Layout(gtx core.C) core.D {
 	content := recording.Stop()
 	w.keepRemoteKeyboard(gtx)
 	w.syncDesktopCapture(gtx)
-	dark := w.app.sess != nil
+	sessionActive := w.app.sess != nil
+	dark := sessionActive || w.app.isDarkTheme()
 	width := float32(gtx.Metric.PxToDp(gtx.Constraints.Max.X))
 	fullForm := width < 600 && (w.app.editor != nil || w.app.settings != nil)
 	bg := colGround
-	if dark {
+	if sessionActive {
 		bg = black
 	}
 	if fullForm {
@@ -321,7 +323,7 @@ func (w *appWindow) Layout(gtx core.C) core.D {
 		}
 	}
 	paint.Fill(gtx.Ops, bg)
-	if sidebar := w.app.lib.sidebarMotion.Get(); !dark && sidebar > 0 {
+	if sidebar := w.app.lib.sidebarMotion.Get(); !sessionActive && sidebar > 0 {
 		// The drawing origin is already shifted into the safe area. Extend
 		// this background strip beyond it on the left, top and bottom; the
 		// framebuffer clips it to the physical screen. Its right edge uses

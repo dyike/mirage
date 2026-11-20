@@ -160,9 +160,10 @@ func parseDRMFormat(value string) (uint32, uint64, error) {
 
 func (d *Decoder) nativePicture(sample uintptr) error {
 	buffer, caps := gst.sampleBuffer(sample), gst.sampleCaps(sample)
-	if buffer == 0 || caps == 0 {
+	if buffer == nil || caps == 0 {
 		return errors.New("video: missing DMA-BUF sample")
 	}
+	bufPtr := uintptr(unsafe.Pointer(buffer))
 	structure := gst.structure(caps, 0)
 	var width, height int32
 	if !gst.getInt(structure, "width", &width) || !gst.getInt(structure, "height", &height) || width <= 0 || height <= 0 || width > 16384 || height > 16384 || int64(width)*int64(height) > 64*1024*1024 {
@@ -175,7 +176,7 @@ func (d *Decoder) nativePicture(sample uintptr) error {
 	if fourcc != 0x3231564e && fourcc != 0x30313050 {
 		return fmt.Errorf("video: unsupported zero-copy DRM format %#x", fourcc)
 	}
-	metaPtr := gst.videoMeta(buffer)
+	metaPtr := gst.videoMeta(bufPtr)
 	if metaPtr == nil {
 		return errors.New("video: DMA-BUF is missing plane metadata")
 	}
@@ -187,10 +188,10 @@ func (d *Decoder) nativePicture(sample uintptr) error {
 	for i := uint32(0); i < meta.Planes; i++ {
 		var index, count uint32
 		var skip uintptr
-		if meta.Stride[i] <= 0 || !gstDMA.findMemory(buffer, meta.Offset[i], 1, &index, &count, &skip) {
+		if meta.Stride[i] <= 0 || !gstDMA.findMemory(bufPtr, meta.Offset[i], 1, &index, &count, &skip) {
 			return errors.New("video: invalid DMA-BUF plane offset")
 		}
-		memory := gstDMA.peekMemory(buffer, index)
+		memory := gstDMA.peekMemory(bufPtr, index)
 		if memory == 0 || !gstDMA.isDMA(memory) {
 			return errors.New("video: decoder output is not DMA-BUF memory")
 		}
@@ -239,7 +240,7 @@ func (d *Decoder) nativePicture(sample uintptr) error {
 	d.status.NativeFrames++
 	d.mu.Unlock()
 	if d.onFrame != nil {
-		d.onFrame(Frame{Timing: d.timing.take((*gstBufferHeader)(unsafe.Pointer(buffer)).PTS), W: int(width), H: int(height), Buffer: handle, Surface: handle})
+		d.onFrame(Frame{Timing: d.timing.take(buffer.PTS), W: int(width), H: int(height), Buffer: handle, Surface: handle})
 	}
 	return nil
 }

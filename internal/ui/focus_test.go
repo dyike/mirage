@@ -36,7 +36,14 @@ func TestSettingsChoiceFillsRemainStableOnFocus(t *testing.T) {
 		harness.router.Queue(key.Event{Name: name, State: key.Press}, key.Event{Name: name, State: key.Release})
 		harness.frame()
 	}
-	// Start at the quality group; terminal appearance controls precede it.
+	// Start at the quality group; appearance and terminal groups precede it.
+	body := harness.control(t, "Settings content", semantic.Unknown)
+	scrollBody := func(dy float32) {
+		at := f32.Pt(float32(body.Min.X+20), float32(body.Min.Y+20))
+		harness.router.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: at, Scroll: f32.Pt(0, dy)})
+		harness.frame()
+	}
+	scrollBody(120)
 	harness.click(t, "Auto", semantic.Button)
 	check("Auto", colInk)
 	next()
@@ -61,11 +68,8 @@ func TestSettingsChoiceFillsRemainStableOnFocus(t *testing.T) {
 	}
 	next()
 	check("Paste Configuration", theme.Subtle)
-	// The added terminal group makes the settings body scrollable.
-	body := harness.control(t, "Settings content", semantic.Unknown)
-	at := f32.Pt(float32(body.Min.X+20), float32(body.Min.Y+20))
-	harness.router.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: at, Scroll: f32.Pt(0, 220)})
-	harness.frame()
+	// The added groups make the settings body scrollable.
+	scrollBody(220)
 	next()
 	check("Privacy Policy", theme.Subtle)
 	next()

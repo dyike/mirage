@@ -30,7 +30,7 @@ func TestWindowsCaptureResumesLocalControlBeforeTerminalShortcut(t *testing.T) {
 			}
 		}
 		control := uint32(rfb.XKControlL) + ctrl - 0xa2
-		want := []rfb.Key{{control, true}, {'c', true}, {'c', true}, {'c', false}, {control, false}}
+		want := []rfb.Key{{Keysym: control, Down: true}, {Keysym: 'c', Down: true}, {Keysym: 'c', Down: true}, {Keysym: 'c', Down: false}, {Keysym: control, Down: false}}
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("Ctrl+C lost modifier/order: got %+v, want %+v", got, want)
 		}
@@ -154,7 +154,7 @@ func TestWindowsPhysicalUSChords(t *testing.T) {
 				}
 				got = append(got, rfb.Key{Keysym: sym, Down: step.down})
 			}
-			want := []rfb.Key{{tc.wantModifier, true}, {tc.wantLetter, true}, {tc.wantLetter, false}, {tc.wantModifier, false}}
+			want := []rfb.Key{{Keysym: tc.wantModifier, Down: true}, {Keysym: tc.wantLetter, Down: true}, {Keysym: tc.wantLetter, Down: false}, {Keysym: tc.wantModifier, Down: false}}
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("got %+v, want %+v", got, want)
 			}

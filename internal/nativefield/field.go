@@ -116,12 +116,11 @@ func frame(nodes []input.SemanticNode, size image.Point) {
 		return
 	}
 	fields.previous = visible
-	for id, b := range fields.bindings {
-		if !slices.ContainsFunc(visible, func(f field) bool { return f.Token == b.field.Token }) {
-			delete(fields.bindings, id)
-		}
-	}
-	if visible == nil {
+	// Only clear bindings when the entire form closes (no visible fields),
+	// not when an individual field scrolls out of the viewport; otherwise
+	// scrolling back in allocates a new token and recreates native views mid-scroll.
+	if len(visible) == 0 {
+		clear(fields.bindings)
 		visible = []field{}
 	}
 	data, err := json.Marshal(visible)

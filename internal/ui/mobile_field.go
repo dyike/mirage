@@ -10,6 +10,9 @@ import (
 
 func (a *App) localField(cx *el.Context, id string, value *string, in *el.InputEl, s nativefield.Style, submit func()) el.Element {
 	in.ID(id).Bind(value).Name(s.Label).Placeholder(s.Hint)
+	if !s.Dark && activeDarkTheme {
+		s.Dark = true
+	}
 	if !s.Disabled && (runtime.GOOS == "android" || runtime.GOOS == "ios") {
 		in.Decorate(func(g core.C, draw func()) {
 			draw()

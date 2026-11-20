@@ -47,21 +47,21 @@ func (e *editor) Render(cx *el.Context) el.Element {
 	if e.c.ID != "" {
 		title = "Edit Connection"
 	}
-	header := el.Div().Row().H(el.Dp(60)).NoShrink().Px(12).Border(0, colLine).Child(
-		el.Div().ID("ed-cancel").W(el.Dp(64)).H(el.Dp(44)).Center().TextColor(colAccent).CursorPointer().Name("Cancel").
-			FocusStyle(noFocusOutline).OnClick(e.a.closeEditor).Child(el.Text("Cancel").TextSize(16)),
+	header := el.Div().Row().Items(el.Center).H(el.Dp(58)).NoShrink().Px(16).Child(
+		el.Div().ID("ed-cancel").W(el.Dp(64)).H(el.Dp(40)).Rounded(8).Center().TextColor(colAccent).CursorPointer().Name("Cancel").
+			FocusStyle(noFocusOutline).OnClick(e.a.closeEditor).Child(el.Text("Cancel").TextSize(15)),
 		el.Div().Grow().Center().Child(el.Text(title).TextSize(17).Bold()),
-		el.Div().ID("ed-save").W(el.Dp(64)).H(el.Dp(44)).Center().TextColor(colAccent).CursorPointer().Name("Save").
-			FocusStyle(noFocusOutline).OnClick(func() { e.save(false) }).Child(el.Text("Save").TextSize(16).Bold()),
+		el.Div().ID("ed-save").W(el.Dp(64)).H(el.Dp(40)).Rounded(8).Center().TextColor(colAccent).CursorPointer().Name("Save").
+			FocusStyle(noFocusOutline).OnClick(func() { e.save(false) }).Child(el.Text("Save").TextSize(15).Bold()),
 	)
-	body := el.Div().ID("editor-body").Name("Connection form").H(el.Dp(0)).Grow().ScrollY().P(24).Pt(20).Gap(22)
+	body := el.Div().ID("editor-body").Name("Connection form").H(el.Dp(0)).Grow().ScrollY().P(20).Pt(18).Gap(18)
 	var fields []editorField
 	field := func(label, hint string, value *string, password bool) el.Element {
 		row := e.field(cx, label, hint, value, password)
 		fields = append(fields, editorField{id: "ed-" + label, row: row})
 		return row
 	}
-	body.Child(e.protocols(), e.group("Computer", field("Name", "Optional, e.g. Studio Mac", &e.c.Name, false),
+	body.Child(e.protocols(cx), e.group("Computer", field("Name", "Optional, e.g. Studio Mac", &e.c.Name, false),
 		field("Host", e.hostHint(), &e.c.Host, false)))
 	login := []el.Element{}
 	{
@@ -143,24 +143,24 @@ func (e *editor) Render(cx *el.Context) el.Element {
 		draw()
 	})
 	if e.err != "" {
-		body.Child(el.Text(e.err).TextSize(14).TextColor(theme.RGB(0xB3261E)))
+		body.Child(el.Div().P(12).Rounded(10).Bg(colStatusBg).TextColor(colStatusInk).Child(el.Text(e.err).TextSize(13).Medium()))
 	}
 	connectAfterSave := e.a.sess == nil || e.a.sess.conn.Proto == connection.ProtocolSSH && e.c.Proto == connection.ProtocolSSH
 	saveLabel := "Save & Connect"
 	if !connectAfterSave {
 		saveLabel = "Save connection"
 	}
-	footer := el.Div().NoShrink().Px(24).Pt(14).Pb(18).Border(0, colLine).Child(
-		el.Div().ID("ed-connect").H(el.Dp(50)).Rounded(12).Bg(colAccent).TextColor(colSurface).Center().
+	footer := el.Div().NoShrink().Px(20).Pt(12).Pb(16).Child(
+		el.Div().ID("ed-connect").H(el.Dp(48)).Rounded(12).Bg(colAccent).TextColor(colSurface).Center().
 			CursorPointer().Name(saveLabel).FocusStyle(noFocusOutline).OnClick(func() { e.save(connectAfterSave) }).
-			Child(el.Text(saveLabel).TextSize(16).Medium()),
+			Child(el.Text(saveLabel).TextSize(15).Medium()),
 	)
 	w, h, radius := min(580, width-32), min(760, height-32), float32(16)
 	if width < 600 {
 		w, h, radius = width, height, 0
 	}
 	return el.Div().ID("connection-editor").Name("Connection editor").W(el.Dp(w)).H(el.Dp(h)).Rounded(radius).Bg(colEditor).TextColor(colInk).
-		Shadow(theme.ElevationLg).Child(header, body, footer)
+		Shadow(theme.ElevationLg).Child(header, el.Div().H(el.Dp(1)).NoShrink().Bg(colDivider), body, el.Div().H(el.Dp(1)).NoShrink().Bg(colDivider), footer)
 }
 
 type editorField struct {
@@ -217,19 +217,28 @@ func (e *editor) hostHint() string {
 	return "mac.local or 192.168.1.10"
 }
 
-func (e *editor) protocols() el.Element {
-	seg := el.Div().Grid(4).Gap(4).P(4).Rounded(12)
-	for _, p := range []struct{ id, label, sub string }{
-		{connection.ProtocolMac, "Mac", "Screen Sharing"},
-		{connection.ProtocolVNC, "Linux", "VNC"},
-		{connection.ProtocolRDP, "Windows", "RDP"},
-		{connection.ProtocolSSH, "SSH", "Terminal"},
+func (e *editor) protocols(cx *el.Context) el.Element {
+	seg := el.Div().Grid(4).Gap(8)
+	for _, p := range []struct{ id, label, sub, ic string }{
+		{connection.ProtocolMac, "Mac", "Screen Sharing", "monitor"},
+		{connection.ProtocolVNC, "Linux", "VNC", "monitor"},
+		{connection.ProtocolRDP, "Windows", "RDP", "monitor"},
+		{connection.ProtocolSSH, "SSH", "Terminal", "terminal"},
 	} {
 		on := e.c.Proto == p.id
-		_, _, captionInk := choiceColors(on, false)
-		b := choiceControl(on, false).ID("proto-" + p.id).H(el.Dp(56)).Rounded(9).Center().Gap(1).Name(p.label)
+		_, ink, captionInk := choiceColors(on, false)
+		b := choiceControl(on, false).ID("proto-" + p.id).H(el.Dp(68)).Rounded(11).Center().Gap(3).Name(p.label)
+		if on {
+			b.Border(1, colAccent)
+		} else {
+			b.Bg(colSurface).Border(1, colLine).Hover(func(s *el.Style) { s.BorderColor(colAccent) })
+		}
 		b.CursorPointer().OnClick(func() { e.c.Proto = p.id })
-		seg.Child(b.Child(el.Text(p.label).TextSize(15).Medium(), el.Text(p.sub).TextSize(11).TextColor(captionInk)))
+		seg.Child(b.Child(
+			icon(cx, p.ic, 18, ink),
+			el.Text(p.label).TextSize(14).Medium(),
+			el.Text(p.sub).TextSize(11).TextColor(captionInk),
+		))
 	}
 	return seg
 }
@@ -243,15 +252,15 @@ func (e *editor) row(label string, value el.Element) el.Element {
 }
 
 func (e *editor) field(cx *el.Context, label, hint string, v *string, password bool) el.Element {
-	in := el.Input().Grow().Border(0, colSurface).Bg(colSurface)
+	in := el.Input().Grow().TextSize(16).H(el.Dp(42)).Px(10).Border(0, colSurface).Bg(colSurface)
 	if password {
-		in.Password().Mono().TextSize(16)
+		in.Password().Mono()
 	}
 	if label == "Host" {
 		in.Mono()
 	}
-	return el.Div().Row().MinH(el.Dp(50)).Px(16).ID("ed-row-"+label).FocusOnPress("ed-"+label).Child(
-		el.Text(label).TextSize(16).W(el.Dp(92)).NoShrink(), e.a.localField(cx, "ed-"+label, v, in, nativefield.Style{Label: label, Hint: hint, Password: password, Mono: password || label == "Host", Size: 16, Padding: 10}, nil))
+	return el.Div().Row().Items(el.Center).MinH(el.Dp(50)).Px(16).Gap(8).ID("ed-row-"+label).FocusOnPress("ed-"+label).Child(
+		el.Text(label).TextSize(15).TextColor(colMuted).W(el.Dp(96)).NoShrink(), e.a.localField(cx, "ed-"+label, v, in, nativefield.Style{Label: label, Hint: hint, Password: password, Mono: password || label == "Host", Size: 16, Padding: 10}, nil))
 }
 
 func (e *editor) quality() el.Element {

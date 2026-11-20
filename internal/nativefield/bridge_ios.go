@@ -183,11 +183,11 @@ func (c *iosControl) style(active bool) {
 	// Keep populated fields native even when unfocused. Switching between
 	// Gio and UIKit text on focus changes the font metrics and visibly jumps.
 	if nativeFieldShowsText(active, objc.Send[bool](c.view, sel("hasText"))) {
-		ink = cls("UIColor").Send(sel("blackColor"))
+		ink = cls("UIColor").Send(sel("colorWithRed:green:blue:alpha:"), float64(0x1A)/255, float64(0x1B)/255, float64(0x1E)/255, float64(1))
 		paper = cls("UIColor").Send(sel("whiteColor"))
 		if c.spec.Dark {
-			ink = cls("UIColor").Send(sel("whiteColor"))
-			paper = cls("UIColor").Send(sel("colorWithWhite:alpha:"), float64(.18), float64(1))
+			ink = cls("UIColor").Send(sel("colorWithRed:green:blue:alpha:"), float64(0xF1)/255, float64(0xF3)/255, float64(0xF5)/255, float64(1))
+			paper = cls("UIColor").Send(sel("colorWithRed:green:blue:alpha:"), float64(0x20)/255, float64(0x24)/255, float64(0x2A)/255, float64(1))
 		}
 	}
 	c.view.Send(sel("setTextColor:"), ink)

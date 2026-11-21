@@ -6,6 +6,8 @@ import (
 	"image"
 	"testing"
 
+	"github.com/dyike/keel/gio/f32"
+	"github.com/dyike/keel/gio/io/pointer"
 	"github.com/dyike/keel/gio/io/semantic"
 	"github.com/dyike/keel/ui/core"
 )
@@ -22,6 +24,15 @@ func TestDesktopUnifiedSessionTitlebar(t *testing.T) {
 	for _, size := range []image.Point{{1280, 840}, {480, 480}} {
 		h.size = size
 		h.frame()
+		// With tools collapsed and pointer away, the titlebar auto-hides so
+		// the remote desktop uses 100% of the window height without black bars.
+		canvas := h.control(t, "Remote desktop canvas", semantic.Unknown)
+		if canvas.Min.Y != 0 || canvas.Dy() != size.Y {
+			t.Fatalf("auto-hide titlebar still reserved canvas space: %v size=%v", canvas, size)
+		}
+		// Hovering the top edge reveals the floating titlebar without resizing the canvas.
+		h.router.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: f32.Pt(float32(size.X/2), 2)})
+		h.frame()
 		name := h.control(t, "Titlebar device name", semantic.Unknown)
 		if name.Dx() > 180 {
 			t.Fatalf("device name exceeded its width limit: %v", name)
@@ -31,9 +42,8 @@ func TestDesktopUnifiedSessionTitlebar(t *testing.T) {
 		if size.X >= 700 && (offset < -2 || offset > 2) {
 			t.Fatalf("session group is not centered: %v", group)
 		}
-		canvas := h.control(t, "Remote desktop canvas", semantic.Unknown)
-		if canvas.Min.Y != 39 {
-			t.Fatalf("second toolbar still reserves canvas: %v", canvas)
+		if revealed := h.control(t, "Remote desktop canvas", semantic.Unknown); revealed != canvas {
+			t.Fatalf("hovering titlebar resized remote canvas: before=%v after=%v", canvas, revealed)
 		}
 		brand := h.control(t, "Mirage brand", semantic.Unknown)
 		toggle := h.control(t, "Show connections", semantic.Button)
@@ -68,6 +78,12 @@ func TestDesktopUnifiedSessionTitlebar(t *testing.T) {
 		h.click(t, "Collapse menu", semantic.Button)
 		if after := h.control(t, "Remote desktop canvas", semantic.Unknown); after != canvas {
 			t.Fatal("tool toggle resized remote canvas")
+		}
+		// Moving the pointer away hides the titlebar again.
+		h.router.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: f32.Pt(float32(size.X/2), 200)})
+		h.frame()
+		if hasSessionControl(h, "Disconnect") {
+			t.Fatal("titlebar did not auto-hide after moving pointer away")
 		}
 	}
 }

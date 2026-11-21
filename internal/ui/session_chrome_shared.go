@@ -9,8 +9,12 @@ import (
 // Terminals keep their tabs; remote desktops retain their full-bleed canvas.
 func (s *sessionView) sessionHeader(cx *el.Context, center el.Element) el.Element {
 	bar := el.Div().Name("Session navigation").Row().NoShrink().H(el.Dp(44)).Px(8).Pl(52).Pr(52).Gap(6).Items(el.Center).Bg(colChrome).TextColor(colOnChrome)
-	if s.a.desktop && !s.a.titleNavigation {
-		bar.Pl(8).Child(s.desktopNavigation(cx))
+	if s.a.desktop {
+		if s.a.titleNavigation {
+			bar.Pl(10).Pr(10)
+		} else {
+			bar.Pl(8).Child(s.desktopNavigation(cx))
+		}
 	}
 	return bar.Child(el.Div().W(el.Dp(0)).Grow().Child(center))
 }

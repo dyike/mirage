@@ -192,9 +192,11 @@ func TestDesktopTitleControlsStayOutsideSessionAndDialogs(t *testing.T) {
 	canvas := s.screen.viewSize
 	tapToolbarControl(t, h, "Hide connections")
 	tapToolbarControl(t, h, "Collapse menu")
-	if !s.hideBar || hasSessionControl(h, "Session connections sidebar") || canvas != s.screen.viewSize {
-		t.Fatal("title toggles did not collapse navigation or resized the canvas")
+	if !s.hideBar || hasSessionControl(h, "Session connections sidebar") || s.screen.viewSize.Y < canvas.Y {
+		t.Fatal("title toggles did not collapse navigation or shrank the canvas")
 	}
+	h.router.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: f32.Pt(float32(h.size.X/2), 2)})
+	h.frame()
 	tapToolbarControl(t, h, "Show connections")
 	tapToolbarControl(t, h, "Expand menu")
 	tapToolbarControl(t, h, labels.Minimize)

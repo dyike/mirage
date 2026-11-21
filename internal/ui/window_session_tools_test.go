@@ -72,8 +72,8 @@ func TestTitleSessionOverflowKeepsEveryActionReachable(t *testing.T) {
 	if hasSessionControl(h, "Desktop tools popup") || !s.hideBar {
 		t.Fatal("collapse did not dismiss tools")
 	}
-	if after := h.control(t, "Remote desktop canvas", semantic.Unknown); after != canvas {
-		t.Fatal("overflow changed the remote canvas size")
+	if after := h.control(t, "Remote desktop canvas", semantic.Unknown); after.Dy() < canvas.Dy() {
+		t.Fatal("overflow shrank the remote canvas size")
 	}
 	if len(s.screen.input.(*recordedInput).q) != 0 {
 		t.Fatal("overflow clicks reached the remote desktop")

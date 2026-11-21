@@ -48,6 +48,10 @@ func TestWindowSidebarDoubleClickNeverChangesWindowSize(t *testing.T) {
 				defer restore()
 				now := time.Unix(1000, 0)
 				h.frameAt(now)
+				if remote {
+					h.router.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: f32.Pt(float32(h.size.X/2), 2*density)})
+					h.frameAt(now)
+				}
 				button := func() image.Rectangle {
 					label := "Hide sidebar"
 					if remote {

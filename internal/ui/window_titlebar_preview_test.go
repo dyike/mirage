@@ -3,6 +3,8 @@
 package ui
 
 import (
+	"github.com/dyike/keel/gio/f32"
+	"github.com/dyike/keel/gio/io/pointer"
 	"github.com/dyike/keel/gio/io/semantic"
 	"github.com/dyike/keel/ui/core"
 	"image"
@@ -22,6 +24,8 @@ func TestDesktopSessionHeaderDensity(t *testing.T) {
 	defer restore()
 	for _, width := range []int{1194, 600} {
 		h.size = image.Pt(width, 180)
+		h.frame()
+		h.router.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: f32.Pt(float32(width/2), 2)})
 		h.frame()
 		brand := h.control(t, "Mirage brand", semantic.Unknown)
 		if brand.Dy() > 20 || brand.Dx() > 70 {

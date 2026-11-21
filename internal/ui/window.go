@@ -87,6 +87,35 @@ type desktopWindowFrame struct {
 	dragArea                  [4]float32
 	centerArea                image.Rectangle
 	navigationArea, toolsArea image.Rectangle
+	titleHovered              bool
+	hoverSensor               struct{}
+}
+
+func (f *desktopWindowFrame) app() *App {
+	if content, ok := f.content.(*appWindow); ok {
+		return content.app
+	}
+	return nil
+}
+
+// autoHideTitlebar lets active remote desktop sessions use the full window
+// height (minimizing letterbox/pillarbox black bars) whenever the sidebar,
+// toolbar menu, panels and dialogs are all closed, revealing the titlebar on
+// top-edge hover.
+func (f *desktopWindowFrame) autoHideTitlebar(app *App) bool {
+	if app == nil || app.sess == nil || app.sess.terminal != nil || app.sess.connecting {
+		return false
+	}
+	if app.sessionPicker || app.editor != nil || app.settings != nil || app.prompt != nil ||
+		app.deleting != nil || app.certificate != nil || app.tunnelImport != nil {
+		return false
+	}
+	s := app.sess
+	return s.hideBar && s.sidebarCollapsed && s.panel == "" && !s.showInfo && !s.showHelp
+}
+
+func (f *desktopWindowFrame) titlebarVisible(app *App) bool {
+	return !f.autoHideTitlebar(app) || f.titleHovered
 }
 
 // Measure the actual control boxes every frame, including during sidebar
@@ -118,6 +147,7 @@ func (w titleAreaWindow) TitleBarArea(x, y, width, height float32) {
 }
 
 func (f *desktopWindowFrame) Layout(gtx core.C) core.D {
+	app := f.app()
 	f.dragArea = [4]float32{}
 	f.centerArea = image.Rectangle{}
 	f.navigationArea, f.toolsArea = image.Rectangle{}, image.Rectangle{}
@@ -127,6 +157,52 @@ func (f *desktopWindowFrame) Layout(gtx core.C) core.D {
 		defer restore()
 	}
 	dims := f.root.Layout(gtx)
+	if gtx.Enabled() {
+		wasHovered := f.titleHovered
+		scale := gtx.Metric.PxPerDp
+		if scale <= 0 {
+			scale = 1
+		}
+		for {
+			ev, ok := gtx.Event(pointer.Filter{
+				Target: &f.hoverSensor,
+				Kinds:  pointer.Move | pointer.Enter | pointer.Leave | pointer.Drag | pointer.Press | pointer.Release,
+			})
+			if !ok {
+				break
+			}
+			pe, ok := ev.(pointer.Event)
+			if !ok {
+				continue
+			}
+			switch pe.Kind {
+			case pointer.Leave:
+				if pe.Source != pointer.Touch {
+					f.titleHovered = false
+				}
+			case pointer.Move, pointer.Enter, pointer.Drag, pointer.Press, pointer.Release:
+				yDp := pe.Position.Y / scale
+				if yDp <= 6 || (yDp <= 44 && (f.titleHovered || !f.autoHideTitlebar(app))) {
+					f.titleHovered = true
+				} else if yDp > 44 {
+					f.titleHovered = false
+				}
+			}
+		}
+		if app == nil || app.sess == nil {
+			f.titleHovered = false
+		}
+		if f.titleHovered != wasHovered {
+			gtx.Execute(op.InvalidateCmd{})
+		}
+	}
+	if app != nil && app.sess != nil && app.sess.terminal == nil && !app.sess.connecting {
+		area := clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops)
+		pass := pointer.PassOp{}.Push(gtx.Ops)
+		event.Op(gtx.Ops, &f.hoverSensor)
+		pass.Pop()
+		area.Pop()
+	}
 	if gtx.Enabled() {
 		scale := gtx.Metric.PxPerDp
 		if scale <= 0 {
@@ -205,6 +281,14 @@ func (f *desktopWindowFrame) Render(cx *el.Context) el.Element {
 					draw()
 				}))
 		}
+	}
+	if f.autoHideTitlebar(app) {
+		root := el.Div().Grow().Child(el.Widget(f.content).Grow())
+		if f.titlebarVisible(app) {
+			header.Absolute().Top(0).Left(0).Right(0).Shadow(theme.ElevationMd)
+			root.Child(header)
+		}
+		return root
 	}
 	return el.Div().Grow().Child(
 		header,

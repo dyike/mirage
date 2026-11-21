@@ -1,6 +1,6 @@
 {
   "tool": "image_gen.imagegen",
-  "reference": "appicon-android.png",
+  "reference": "assets/icons/android.png",
   "prompt": "Use case: ads-marketing. Asset: Google Play feature graphic for Mirage remote desktop app. Input image is a supporting brand reference: preserve the recognizable friendly cream monitor character with glowing cyan face and deep royal blue palette from the reference. Create a premium clean wide banner, 1024:500 aspect ratio, ideally exactly 1024x500 pixels, opaque RGB. Left half has generous breathing room and crisp white typography: exact main text \"Mirage\", exact subtitle \"Remote Desktop\", and exact small line \"Mac · Windows · VNC\". Right half features the same smiling monitor character on a subtle blue reflective surface, faithful to the reference. Background deep royal blue with restrained cyan illumination, elegant and uncluttered. Keep text within 70px safe margins, highly readable. No phones, no screenshots or fake app UI, no store badges, no price, no claims, no watermarks. It is a store banner, not an app icon.",
   "output": "feature-graphic.png",
   "export_size": [

@@ -4,10 +4,11 @@
   "version": "0.1.1",
   "build": 8,
   "binary": "mirage",
-  "icon": "appicon.png",
+  "icon": "assets/icons/app.png",
   "icons": {
-    "android": "appicon-android.png",
-    "windows": "appicon-windows.png"
+    "android": "assets/icons/android.png",
+    "windows": "assets/icons/desktop.png",
+    "linux": "assets/icons/desktop.png"
   },
   "main": "./cmd/mirage",
   "macos": {

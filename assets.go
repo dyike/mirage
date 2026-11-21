@@ -8,7 +8,7 @@ import (
 	"sync"
 )
 
-//go:embed appicon.png
+//go:embed assets/icons/app.png
 var appIconPNG []byte
 
 // AppIcon returns the shared application artwork, embedded on every platform.

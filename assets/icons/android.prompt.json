@@ -1,8 +1,8 @@
 {
   "tool": "built-in image_gen",
   "prompt": "Use case: precise-object-edit. Edit target: this original Mirage cartoon monitor app icon. Make only a COMPOSITION adjustment for Android circular cropping. Preserve the exact original visual design: the same slightly tilted cream monitor, blue happy screen, eyebrows, eye shapes, open smiling mouth, stand, glossy cartoon materials, blue lighting and water ripple reflection. Do not redesign, simplify, restyle or change the expression. Uniformly scale the entire existing monitor-and-reflection composition to 78% of its present size about the image center, then move it DOWN by 3% of the canvas height. Extend the existing blue background naturally to fill newly exposed margins. This places the monitor's important upper corners safely inside Android's circular crop. The complete monitor including stand must fit within the central circular area of radius 30% of the square image. Keep its original tilt and proportions exactly; do not rotate or straighten it. Output a single opaque full-bleed square 1024x1024 icon with no added framing, no outside rounded square, no text, no comparison layout. The result should clearly look like the original artwork, just slightly lower with more mask-safe breathing room.",
-  "source": "appicon.png",
-  "output": "appicon-android.png",
+  "source": "assets/icons/app.png",
+  "output": "assets/icons/android.png",
   "size": "1024x1024",
   "purpose": "Preserve original mascot and water reflection; slightly lower composition with Android circular mask safe margins."
 }

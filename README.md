@@ -29,7 +29,12 @@ internal/
   video/                     硬件视频解码、帧和缓冲区生命周期
   probe/                     诊断命令的共享实现
 keel.json                    打包入口为 ./cmd/mirage
+assets/icons/                应用图标素材，平台映射由 keel.json 管理
 ```
+
+应用图标集中在 `assets/icons/`：`app.png` 用于应用内 Logo 和 macOS/iOS 打包；`android.png` 保留 Android 圆形裁切需要的留白；`desktop.png` 是 Windows/Linux 共用的透明圆角成品。桌面成品由 Keel 按尺寸缩放，不重复裁切。Google Play 的 `docs/google-play/graphics/icon.png` 是 Android 图标的 512×512 商店导出件，不参与应用构建。
+
+用 `go run github.com/dyike/keel/cmd/keel@v0.5.0 icon -o dist/icons` 预览各平台产物。Linux 应通过同版本 CLI 的 `build -target linux` 打包，并运行产物中的 `install.sh` 安装 `.desktop` 文件和 hicolor 图标；单独替换可执行文件不会更新桌面图标。已运行或固定在 Dock 的应用可能需要退出重开，或重新固定启动项以刷新图标。
 
 没有 `backend` 总包，也不建立 `model`、`common`、`utils` 之类的杂物包。存储、凭据、发现和会话不再共享一个包的私有变量或依赖。测试随对应职责包放置。
 

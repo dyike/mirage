@@ -26,9 +26,9 @@ def main():
     # identity and data directory remain unchanged.
     with tempfile.TemporaryDirectory(prefix="mirage-rdp-preview-") as temp:
         stage = Path(temp)
-        for name in ("cmd", "internal"):
+        for name in ("cmd", "internal", "assets"):
             shutil.copytree(root / name, stage / name)
-        for name in ("go.mod", "go.sum", "assets.go", "appicon.png"):
+        for name in ("go.mod", "go.sum", "assets.go"):
             shutil.copy2(root / name, stage / name)
         config = json.loads((root / "keel.json").read_text())
         config.update(name="Mirage RDP", appid="com.dyike.mirage.rdppreview")

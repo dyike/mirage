@@ -227,11 +227,9 @@ func (e *editor) protocols(cx *el.Context) el.Element {
 	} {
 		on := e.c.Proto == p.id
 		_, ink, captionInk := choiceColors(on, false)
-		b := choiceControl(on, false).ID("proto-" + p.id).H(el.Dp(68)).Rounded(11).Center().Gap(3).Name(p.label)
-		if on {
-			b.Border(1, colAccent)
-		} else {
-			b.Bg(colSurface).Border(1, colLine).Hover(func(s *el.Style) { s.BorderColor(colAccent) })
+		b := choiceControl(on, false).ID("proto-"+p.id).H(el.Dp(68)).Rounded(11).Border(1, colLine).Center().Gap(3).Name(p.label)
+		if !on {
+			b.Bg(colSurface)
 		}
 		b.CursorPointer().OnClick(func() { e.c.Proto = p.id })
 		seg.Child(b.Child(

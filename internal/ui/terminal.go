@@ -169,26 +169,13 @@ func (t *terminalView) Layout(gtx core.C) core.D {
 		t.focusRequested = false
 		gtx.Execute(key.FocusCmd{Tag: t})
 	}
-	// Measure the actual monospace face so CJK glyphs occupy two columns,
-	// caching cell metrics until font size, typeface, DPI or shaper changes.
+	// Measure the actual monospace face so CJK glyphs and Latin text share one
+	// baseline on every platform, caching metrics until font/DPI/shaper changes.
 	fontSize := t.fontSize()
 	typeface := terminalTypeface(runtime.GOOS)
 	mk := terminalMetricsKey{fontSize: fontSize, typeface: typeface, metric: gtx.Metric, shaper: theme.Material.Shaper}
 	if !t.metricsValid || t.metricsKey != mk {
-		if runtime.GOOS == "android" || runtime.GOOS == "ios" {
-			t.cellW, t.cellH, t.cellBaseline = terminalGridMetrics(gtx, fontSize, typeface)
-		} else {
-			label := terminalLabel("M", fontSize)
-			measure := gtx
-			measure.Constraints.Min = image.Point{}
-			measure.Constraints.Max = image.Pt(1000, 1000)
-			recording := op.Record(gtx.Ops)
-			dim := label.Layout(measure)
-			recording.Stop()
-			t.cellW = max(1, dim.Size.X)
-			t.cellH = max(gtx.Sp(unit.Sp(float32(fontSize)*1.4)), dim.Size.Y)
-			t.cellBaseline = 0
-		}
+		t.cellW, t.cellH, t.cellBaseline = terminalGridMetrics(gtx, fontSize, typeface)
 		t.metricsKey = mk
 		t.metricsValid = true
 	}
@@ -388,6 +375,6 @@ func terminalTypeface(platform string) font.Typeface {
 	case "android":
 		return "Mirage Mono, Android System Monospace, Droid Sans Mono, Noto Sans Mono, Roboto Mono, Go Mono, Noto Sans CJK SC, Noto Sans SC, NotoSansSymbols-Regular-Subsetted, NotoSansSymbols-Regular, NotoSansSymbols2-Regular, NotoColorEmoji, " + theme.MonoFace
 	default:
-		return "JetBrainsMono Nerd Font, JetBrains Mono, " + theme.MonoFace
+		return "Mirage Mono, JetBrainsMono Nerd Font, JetBrains Mono, " + theme.MonoFace
 	}
 }

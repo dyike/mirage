@@ -133,7 +133,7 @@ func paintTerminalRow(gtx core.C, row []uv.Cell, k terminalRowKey) {
 		offset := op.Offset(image.Pt(runStart*k.cw, 0)).Push(gtx.Ops)
 		g := gtx
 		g.Constraints.Min = image.Point{}
-		g.Constraints.Max = image.Pt(k.cw*runLen+2, k.ch)
+		g.Constraints.Max = image.Pt(10000, 10000)
 		label := terminalLabel(runBuf.String(), k.fontSize)
 		label.Color = runFg
 		label.Font.Typeface = k.typeface
@@ -143,7 +143,19 @@ func paintTerminalRow(gtx core.C, row []uv.Cell, k terminalRowKey) {
 		if runItalic {
 			label.Font.Style = font.Italic
 		}
-		label.Layout(g)
+		if k.baseline > 0 {
+			rec := op.Record(g.Ops)
+			dim := label.Layout(g)
+			call := rec.Stop()
+			box := clip.Rect(image.Rect(0, 0, k.cw*runLen+2, k.ch)).Push(gtx.Ops)
+			yOff := op.Offset(image.Pt(0, k.baseline-(dim.Size.Y-dim.Baseline))).Push(gtx.Ops)
+			call.Add(gtx.Ops)
+			yOff.Pop()
+			box.Pop()
+		} else {
+			g.Constraints.Max = image.Pt(k.cw*runLen+2, k.ch)
+			label.Layout(g)
+		}
 		offset.Pop()
 		runBuf.Reset()
 		runStart, runLen = -1, 0
@@ -177,7 +189,7 @@ func paintTerminalRow(gtx core.C, row []uv.Cell, k terminalRowKey) {
 		}
 		bold := cell.Style.Attrs&uv.AttrBold != 0
 		italic := cell.Style.Attrs&uv.AttrItalic != 0
-		if k.baseline == 0 && cell.Width == 1 && isSimpleASCII(cell.Content) {
+		if cell.Width == 1 && isSimpleASCII(cell.Content) {
 			if runLen > 0 && x == runStart+runLen && fg == runFg && bold == runBold && italic == runItalic {
 				runBuf.WriteByte(cell.Content[0])
 				runLen++
@@ -206,7 +218,17 @@ func paintTerminalRow(gtx core.C, row []uv.Cell, k terminalRowKey) {
 			label.Font.Style = font.Italic
 		}
 		if k.baseline > 0 {
-			paintTerminalGlyph(g, label, k.cw*cell.Width, k.ch, k.baseline)
+			availWidth := k.cw * cell.Width
+			if cell.Width == 1 && x+1 < len(row) {
+				next := row[x+1]
+				if next.Width == 1 && (next.Content == "" || next.Content == " ") {
+					nextSel := k.lo >= 0 && x+1 >= k.lo && x+1 <= k.hi
+					if nextSel == selected {
+						availWidth = k.cw * 2
+					}
+				}
+			}
+			paintTerminalGlyph(g, label, k.cw*cell.Width, availWidth, k.ch, k.baseline)
 		} else {
 			label.Layout(g)
 		}

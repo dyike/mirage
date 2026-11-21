@@ -41,24 +41,46 @@ func terminalGlyphOffset(dim core.D, width, baseline int) image.Point {
 }
 
 // Shape without a narrow label constraint (which can insert an ellipsis),
-// then position the complete cluster inside its one- or two-column cell.
-func paintTerminalGlyph(gtx core.C, label material.LabelStyle, width, height, baseline int) {
-	if paintTerminalEmoji(gtx, label.Text, label.TextSize, width, height) {
+// then position the complete cluster inside its cell. Wide symbol / Nerd Font
+// icons may extend into a trailing blank cell (availWidth > cellWidth) like
+// modern GPU terminals, and scale uniformly if they still exceed availWidth.
+func paintTerminalGlyph(gtx core.C, label material.LabelStyle, cellWidth, availWidth, height, baseline int) {
+	if paintTerminalEmoji(gtx, label.Text, label.TextSize, cellWidth, height) {
 		return
+	}
+	if availWidth < cellWidth {
+		availWidth = cellWidth
 	}
 	gtx.Constraints.Min = image.Point{}
 	gtx.Constraints.Max = image.Pt(10000, 10000)
 	recording := op.Record(gtx.Ops)
 	dim := label.Layout(gtx)
 	call := recording.Stop()
-	cell := clip.Rect(image.Rect(0, 0, width, height)).Push(gtx.Ops)
-	offset := op.Offset(terminalGlyphOffset(dim, width, baseline)).Push(gtx.Ops)
-	// Symbol fallback faces are proportional; fit a wide arrow into its cell.
+	// Nerd Font icons in monospace fonts often report a 1-cell advance
+	// (dim.Size.X == cellWidth) while their glyph ink extends into the trailing
+	// blank cell. Always allow the clip box to span availWidth so the right
+	// side of the icon is never clipped.
+	boxWidth := availWidth
+	cell := clip.Rect(image.Rect(0, 0, boxWidth, height)).Push(gtx.Ops)
 	scale := float32(1)
-	if dim.Size.X > width && width > 0 {
-		scale = float32(width) / float32(dim.Size.X)
+	if dim.Size.X > boxWidth && boxWidth > 0 {
+		scale = float32(boxWidth) / float32(dim.Size.X)
 	}
-	fit := op.Affine(f32.AffineId().Scale(f32.Point{}, f32.Pt(scale, 1))).Push(gtx.Ops)
+	scaledW := int(float32(dim.Size.X) * scale)
+	scaledH := int(float32(dim.Size.Y) * scale)
+	scaledAscent := int(float32(dim.Size.Y-dim.Baseline) * scale)
+	xOff := max(0, (cellWidth-scaledW)/2)
+	if dim.Size.X > cellWidth && availWidth > cellWidth {
+		xOff = 0 // anchor overflowing Nerd Font icons to the cell's left edge
+	}
+	yOff := baseline - scaledAscent
+	if yOff < 0 {
+		yOff = 0
+	} else if yOff+scaledH > height {
+		yOff = max(0, height-scaledH)
+	}
+	offset := op.Offset(image.Pt(xOff, yOff)).Push(gtx.Ops)
+	fit := op.Affine(f32.AffineId().Scale(f32.Point{}, f32.Pt(scale, scale))).Push(gtx.Ops)
 	call.Add(gtx.Ops)
 	fit.Pop()
 	offset.Pop()

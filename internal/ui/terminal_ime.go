@@ -78,7 +78,7 @@ func (t *terminalView) layoutIME(gtx core.C, cw, ch int) {
 		local.Constraints.Min = image.Point{}
 		local.Constraints.Max = image.Pt(width, ch)
 		if t.cellBaseline > 0 {
-			paintTerminalGlyph(local, label, width, ch, t.cellBaseline)
+			paintTerminalGlyph(local, label, width, width, ch, t.cellBaseline)
 		} else {
 			label.Layout(local)
 		}

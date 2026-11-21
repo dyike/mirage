@@ -49,6 +49,11 @@ func Run() {
 		}
 		return
 	}
+	releaseInstance, ok := acquireSingleInstance()
+	if !ok {
+		return
+	}
+	defer releaseInstance()
 	startProfiler()
 	tuneGC()
 	host := flag.String("host", "", "prefill the host field")

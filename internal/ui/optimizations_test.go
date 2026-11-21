@@ -117,3 +117,70 @@ func TestThumbnailAsyncLoadsFromDisk(t *testing.T) {
 		t.Fatal("expected cached thumbnail after async decode completed")
 	}
 }
+
+func TestEditorFieldBaselineAlignment(t *testing.T) {
+	a := testApp(t)
+	a.openEditor(connection.Profile{})
+	h := &appHarness{root: el.Root(a), size: image.Pt(1194, 834)}
+	h.frame()
+	pixels := snapshotHarness(t, h)
+	inkCenterY := func(r image.Rectangle) (float64, bool) {
+		minY, maxY := r.Max.Y, r.Min.Y-1
+		for y := r.Min.Y + 2; y < r.Max.Y-2; y++ {
+			for x := r.Min.X + 2; x < r.Max.X-2; x++ {
+				p := pixels.RGBAAt(x, y)
+				if p.R < 235 || p.G < 235 || p.B < 235 {
+					if y < minY {
+						minY = y
+					}
+					if y > maxY {
+						maxY = y
+					}
+				}
+			}
+		}
+		if maxY < minY {
+			return 0, false
+		}
+		return float64(minY+maxY) / 2, true
+	}
+	for _, name := range []string{"Name", "Host", "Username", "Password"} {
+		lbl := h.control(t, name, semantic.Unknown)
+		ed := h.control(t, name, semantic.Editor)
+		ly, okL := inkCenterY(lbl)
+		ey, okE := inkCenterY(ed)
+		t.Logf("%s: labelRect=%v (inkY=%.1f) editorRect=%v (inkY=%.1f) diff=%.1f", name, lbl, ly, ed, ey, ly-ey)
+		if !okL || !okE {
+			t.Fatalf("%s: missing ink okL=%v okE=%v", name, okL, okE)
+		}
+	}
+}
+
+func TestProtocolTabsHaveNoBlueBorder(t *testing.T) {
+	a := testApp(t)
+	a.openEditor(connection.Profile{})
+	h := &appHarness{root: el.Root(a), size: image.Pt(1194, 834)}
+	h.frame()
+	checkNoBlue := func(phase string, r image.Rectangle) {
+		t.Helper()
+		pixels := snapshotHarness(t, h)
+		for y := max(0, r.Min.Y-2); y < min(pixels.Bounds().Max.Y, r.Max.Y+2); y++ {
+			for x := max(0, r.Min.X-2); x < min(pixels.Bounds().Max.X, r.Max.X+2); x++ {
+				if x > r.Min.X+3 && x < r.Max.X-3 && y > r.Min.Y+3 && y < r.Max.Y-3 {
+					continue
+				}
+				p := pixels.RGBAAt(x, y)
+				if int(p.B) > int(p.R)+30 && int(p.B) > int(p.G)+20 {
+					t.Fatalf("%s: unexpected blue border pixel at (%d,%d) = %v in tab %v", phase, x, y, p, r)
+				}
+			}
+		}
+	}
+	for _, label := range []string{"Mac", "Linux", "Windows", "Terminal"} {
+		bounds := h.control(t, label, semantic.Button)
+		checkNoBlue("resting-"+label, bounds)
+		h.click(t, label, semantic.Button)
+		bounds = h.control(t, label, semantic.Button)
+		checkNoBlue("selected-"+label, bounds)
+	}
+}

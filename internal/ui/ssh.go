@@ -85,7 +85,7 @@ func (s *sessionView) sshSession(cx *el.Context) el.Element {
 	button := func(id, label, ic string, fn func()) el.Element {
 		return sessionAction(cx, id, label, ic, false, 40, 14, 18, fn)
 	}
-	terminal := el.Div().Name("Terminal canvas").Grow().P(8).Child(el.Widget(s.terminalView).Grow())
+	terminal := el.Div().Name("Terminal canvas").Grow().Px(14).Py(10).Child(el.Widget(s.terminalView).Grow())
 	if s.terminalView.selected {
 		terminal.Child(s.sshSelectionBar(cx))
 	}
@@ -97,7 +97,9 @@ func (s *sessionView) sshSession(cx *el.Context) el.Element {
 		root.Child(el.Text(s.notice).TextSize(12).TextColor(colOnChrome).Bg(colChrome).P(8))
 	}
 	if s.keyboardCollapsed && s.sshEnded == "" {
-		root.Child(s.keyboardButton(cx))
+		if !s.a.desktop {
+			root.Child(s.keyboardButton(cx))
+		}
 	} else if s.restingKeyboardRow() {
 		root.Child(el.Div().Absolute().Bottom(0).Left(0).Right(0).Child(s.sshKeyBar(cx)))
 	} else {

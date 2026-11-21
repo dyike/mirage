@@ -289,14 +289,14 @@ func (l *library) card(cx *el.Context, c connection.Profile, active bool) el.Ele
 		l.a.connect(c)
 	}
 	thumb := control().H(el.Dp(158)).Rounded(12).Bg(theme.RGB(0x3E5C6E)).Border(1, colLine).
-		Hover(func(s *el.Style) { s.BorderColor(colAccent) }).
+		Hover(func(s *el.Style) { s.BorderColor(colMuted) }).
 		CursorPointer().Name("Connect to " + c.Title()).OnClick(openCard)
 	if c.Proto == connection.ProtocolSSH {
 		thumb.Bg(theme.RGB(0x19262B)).Child(el.Div().Grow().Center().Gap(8).Child(icon(cx, "terminal", 28, theme.RGB(0x9BD2BC)), el.Text("Open SSH terminal").TextSize(12).TextColor(theme.RGB(0xD0DCE3))))
 	} else if img := l.a.store.ThumbnailAsync(c.ID, func() { core.Update(func() {}) }); img != nil {
 		thumb.Child(kit.Image(img, "Preview of "+c.Title()).Size(0, 158).Fit(kit.ImageContain).Rounded(12).Render(cx))
 	} else {
-		thumb.Child(el.Div().Grow().Center().Gap(8).Child(icon(cx, "monitor", 28, theme.RGB(0xD0DCE3)), el.Text("Connect to see a preview").TextSize(12).TextColor(theme.RGB(0xD0DCE3))))
+		thumb.Child(el.Div().Grow().Center().Gap(8).Child(icon(cx, protoIcon(c.Proto), 28, theme.RGB(0xD0DCE3)), el.Text("Connect to see a preview").TextSize(12).TextColor(theme.RGB(0xD0DCE3))))
 	}
 	if active {
 		thumb.Child(el.Div().Absolute().Left(8).Top(8).Row().Items(el.Center).Gap(5).Px(8).Py(3).Rounded(6).
@@ -401,10 +401,7 @@ func (l *library) compactNavigation(conns []connection.Profile) el.Element {
 }
 
 func (l *library) listCard(cx *el.Context, c connection.Profile, active bool) el.Element {
-	symbol := "monitor"
-	if c.Proto == connection.ProtocolSSH {
-		symbol = "terminal"
-	}
+	symbol := protoIcon(c.Proto)
 	openCard := func() {
 		if active {
 			l.a.openOrSelectSession(c)
@@ -422,7 +419,7 @@ func (l *library) listCard(cx *el.Context, c connection.Profile, active bool) el
 		meta.Child(el.Text("· "+sinceText(c.LastUsed)).TextSize(11).TextColor(colMuted).MaxLines(1))
 	}
 	card := control().ID(id).Row().Items(el.Center).Gap(14).P(14).Rounded(12).Bg(colSurface).Border(1, colLine).
-		Hover(func(s *el.Style) { s.BorderColor(colAccent) }).
+		Hover(func(s *el.Style) { s.BorderColor(colMuted) }).
 		Name(c.Title()).OnContextMenu(func() { l.menuFor = c.ID }).Child(
 		control().Grow().Row().Items(el.Center).Gap(14).CursorPointer().Name("Connect to "+c.Title()).OnClick(openCard).Child(
 			el.Div().Size(el.Dp(44)).Rounded(10).Bg(colGround).Center().Child(icon(cx, symbol, 22, colMuted)),

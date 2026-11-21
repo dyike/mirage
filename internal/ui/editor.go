@@ -220,21 +220,30 @@ func (e *editor) hostHint() string {
 func (e *editor) protocols(cx *el.Context) el.Element {
 	seg := el.Div().Grid(4).Gap(8)
 	for _, p := range []struct{ id, label, sub, ic string }{
-		{connection.ProtocolMac, "Mac", "Screen Sharing", "monitor"},
-		{connection.ProtocolVNC, "Linux", "VNC", "monitor"},
-		{connection.ProtocolRDP, "Windows", "RDP", "monitor"},
-		{connection.ProtocolSSH, "SSH", "Terminal", "terminal"},
+		{connection.ProtocolMac, "Mac", "Screen Sharing", "os-mac"},
+		{connection.ProtocolVNC, "Linux", "VNC", "os-linux"},
+		{connection.ProtocolRDP, "Windows", "RDP", "os-windows"},
+		{connection.ProtocolSSH, "Terminal", "SSH", "terminal"},
 	} {
 		on := e.c.Proto == p.id
 		_, ink, captionInk := choiceColors(on, false)
-		b := choiceControl(on, false).ID("proto-"+p.id).H(el.Dp(68)).Rounded(11).Border(1, colLine).Center().Gap(3).Name(p.label)
-		if !on {
-			b.Bg(colSurface)
+		b := choiceControl(on, false).ID("proto-"+p.id).MinH(el.Dp(78)).Py(11).Px(6).Rounded(12).Center().Gap(4).Name(p.label)
+		if on {
+			b.Border(1, colInk)
+		} else {
+			b.Bg(colSurface).Border(1, colLine).Hover(func(s *el.Style) { s.Bg(colField).BorderColor(colLine) })
 		}
+		b.FocusStyle(func(s *el.Style) {
+			if on {
+				s.BorderColor(colInk)
+			} else {
+				s.BorderColor(colLine)
+			}
+		})
 		b.CursorPointer().OnClick(func() { e.c.Proto = p.id })
 		seg.Child(b.Child(
 			icon(cx, p.ic, 18, ink),
-			el.Text(p.label).TextSize(14).Medium(),
+			el.Text(p.label).TextSize(15).Bold(),
 			el.Text(p.sub).TextSize(11).TextColor(captionInk),
 		))
 	}
@@ -250,15 +259,12 @@ func (e *editor) row(label string, value el.Element) el.Element {
 }
 
 func (e *editor) field(cx *el.Context, label, hint string, v *string, password bool) el.Element {
-	in := el.Input().Grow().TextSize(16).H(el.Dp(42)).Px(10).Border(0, colSurface).Bg(colSurface)
+	in := el.Input().Grow().TextSize(15).H(el.Dp(42)).Px(10).Border(0, colSurface).Bg(colSurface)
 	if password {
-		in.Password().Mono()
-	}
-	if label == "Host" {
-		in.Mono()
+		in.Password()
 	}
 	return el.Div().Row().Items(el.Center).MinH(el.Dp(50)).Px(16).Gap(8).ID("ed-row-"+label).FocusOnPress("ed-"+label).Child(
-		el.Text(label).TextSize(15).TextColor(colMuted).W(el.Dp(96)).NoShrink(), e.a.localField(cx, "ed-"+label, v, in, nativefield.Style{Label: label, Hint: hint, Password: password, Mono: password || label == "Host", Size: 16, Padding: 10}, nil))
+		el.Text(label).TextSize(15).TextColor(colMuted).W(el.Dp(96)).NoShrink(), e.a.localField(cx, "ed-"+label, v, in, nativefield.Style{Label: label, Hint: hint, Password: password, Size: 15, Padding: 10}, nil))
 }
 
 func (e *editor) quality() el.Element {

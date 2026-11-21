@@ -48,11 +48,8 @@ func (a *App) setSessionWheelIndex(index int) {
 }
 
 func sessionProtocolBadge(cx *el.Context, proto string) el.Element {
-	label, glyph := strings.ToUpper(proto), "monitor"
-	switch proto {
-	case connection.ProtocolSSH:
-		glyph = "terminal"
-	case connection.ProtocolMac:
+	label, glyph := strings.ToUpper(proto), protoIcon(proto)
+	if proto == connection.ProtocolMac {
 		label = "MAC"
 	}
 	colors, ok := darkPalette.protoBadge[proto]

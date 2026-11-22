@@ -97,7 +97,7 @@ func (s *sessionView) dockLatched(k dockKey) bool {
 }
 func (s *sessionView) keyboardDock(cx *el.Context) el.Element {
 	width, _ := cx.ViewportSize()
-	prefs := s.a.store.Preferences()
+	prefs := s.a.store.PreferencesSnapshot()
 	renderRow := func(layer string) el.Element {
 		layout := keyboardLayer(prefs, layer)
 		// Keep collapse reachable even when a custom layout omits or moves it.

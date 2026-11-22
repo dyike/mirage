@@ -457,6 +457,13 @@ func (a *App) dial(c connection.Profile, password string) {
 			core.Update(func() {
 				s.desktop = &l
 				s.applyDesktopSelection()
+				if l.DynamicResolution && scr.onCanvas == nil {
+					scr.upscale = true
+					scr.onCanvas = s.remoteCanvas
+					if a.viewPx.X > 0 && a.viewPx.Y > 0 {
+						s.remoteCanvas(a.viewPx)
+					}
+				}
 			})
 		},
 		OnDisplays: func(l rfb.DisplayLayout) {

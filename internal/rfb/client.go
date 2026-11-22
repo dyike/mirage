@@ -121,6 +121,8 @@ type Config struct {
 	// MediaStream asks macOS for its high-performance mode (HEVC over
 	// SRTP) in the Apple dialect. Experimental: negotiation only.
 	MediaStream bool
+	// DynamicResolution requests Mirage's adaptive desktop sizing extension.
+	DynamicResolution bool
 	// MediaRemoteDesktop selects RemoteDesktop video negotiation independently
 	// of link classification. It does not impose a bitrate cap on a local link.
 	MediaRemoteDesktop bool
@@ -165,7 +167,7 @@ type Dialer interface {
 // DefaultEncodings is what the client asks for when Config.Encodings is nil.
 var DefaultEncodings = []int32{
 	EncZRLE, EncCopyRect, EncRaw,
-	EncPseudoExtendedDesktopSize, EncPseudoDesktopSize, EncPseudoLastRect,
+	EncPseudoExtendedDesktopSize, EncPseudoDynamicResolution, EncPseudoDesktopSize, EncPseudoLastRect,
 	EncPseudoCursor, EncPseudoContinuousUpdates,
 }
 
@@ -200,7 +202,10 @@ type Client struct {
 	Name    string // desktop name from ServerInit
 	Server  PixelFormat
 
-	standardLayout atomic.Pointer[DesktopLayout] // RFB ExtendedDesktopSize, separate from Apple layout
+	standardLayout    atomic.Pointer[DesktopLayout] // RFB ExtendedDesktopSize, separate from Apple layout
+	dynamicResolution atomic.Bool                   // server confirmed EncPseudoDynamicResolution
+	resizeMu          sync.Mutex
+	lastResize        [3]uint32
 
 	wmu         sync.Mutex
 	wbuf        [20]byte
@@ -829,6 +834,9 @@ func (c *Client) framebufferUpdate() error {
 				c.resizeFB(r.Dx(), r.Dy())
 				resized = true
 			}
+			continue
+		case EncPseudoDynamicResolution:
+			c.dynamicResolution.Store(true)
 			continue
 		case EncPseudoExtendedDesktopSize:
 			if err := c.readExtendedDesktopSize(r); err != nil {

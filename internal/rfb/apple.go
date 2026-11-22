@@ -317,7 +317,11 @@ func (c *Client) appleFirstMessages() error {
 		c.watchNegotiation(m)
 		encs = append([]int32{EncAppleMediaStream}, encs...)
 	}
-	if err := c.setEncodings(append(encs, appleMeta...)); err != nil {
+	meta := appleMeta
+	if c.cfg.DynamicResolution {
+		meta = append(append([]int32(nil), appleMeta...), EncPseudoExtendedDesktopSize, EncPseudoDynamicResolution)
+	}
+	if err := c.setEncodings(append(encs, meta...)); err != nil {
 		return err
 	}
 	if c.cfg.AppleScale > 0 {

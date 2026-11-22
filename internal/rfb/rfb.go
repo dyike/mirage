@@ -27,6 +27,7 @@ const (
 	EncPseudoLastRect            int32 = -224
 	EncPseudoCursor              int32 = -239
 	EncPseudoExtendedDesktopSize int32 = -308
+	EncPseudoDynamicResolution   int32 = -13054
 	EncPseudoContinuousUpdates   int32 = -313
 	EncPseudoJPEGQuality7        int32 = -25 // Tight JPEG quality hint: -32 + 7
 )

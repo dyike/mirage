@@ -138,6 +138,7 @@ func sessionConfig(profile connection.Profile, password string, callbacks Callba
 		AppleScale:            envFloat("MIRAGE_SCALE"),
 		Apple:                 profile.Proto == connection.ProtocolMac && os.Getenv("MIRAGE_APPLE") != "0",
 		MediaStream:           profile.Proto == connection.ProtocolMac && profile.Quality == connection.QualityAuto && os.Getenv("MIRAGE_MEDIA") != "0",
+		DynamicResolution:     profile.AdaptiveDisplay,
 		Password:              password,
 		OnPixels:              callbacks.OnPixels,
 		OnUpdate:              callbacks.OnUpdate,

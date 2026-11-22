@@ -21,6 +21,7 @@ type editor struct {
 	c               connection.Profile
 	password        string
 	clip            *kit.SwitchView
+	adaptive        *kit.SwitchView // Mac/VNC: match remote resolution to this window
 	sound           *kit.SwitchView // RDP: play the PC's audio here
 	remember        *kit.SwitchView
 	err             string
@@ -38,7 +39,7 @@ func newEditor(a *App, c connection.Profile) *editor {
 			c.Quality = connection.QualityAuto
 		}
 	}
-	return &editor{a: a, c: c, clip: kit.Switch("", c.Clip).Color(colOnline).FocusRing(false), sound: kit.Switch("", !c.NoAudio).Color(colOnline).FocusRing(false), remember: kit.Switch("", c.Remember).Color(colOnline).FocusRing(false)}
+	return &editor{a: a, c: c, clip: kit.Switch("", c.Clip).Color(colOnline).FocusRing(false), adaptive: kit.Switch("", c.AdaptiveDisplay).Color(colOnline).FocusRing(false), sound: kit.Switch("", !c.NoAudio).Color(colOnline).FocusRing(false), remember: kit.Switch("", c.Remember).Color(colOnline).FocusRing(false)}
 }
 
 func (e *editor) Render(cx *el.Context) el.Element {
@@ -115,6 +116,9 @@ func (e *editor) Render(cx *el.Context) el.Element {
 			rows = append(rows, el.Div().P(16).Child(videoPresetPicker("ed-video-", e.c.VideoPreset, false, false, func(value string) { e.c.VideoPreset = value })))
 		}
 		rows = append(rows, e.row("Share clipboard", e.clip.Render(cx)))
+		if e.c.Proto == connection.ProtocolMac || e.c.Proto == connection.ProtocolVNC {
+			rows = append(rows, e.row("Adaptive resolution", e.adaptive.Render(cx)))
+		}
 		if e.c.Proto == connection.ProtocolRDP || e.c.Proto == connection.ProtocolVNC {
 			rows = append(rows, e.row("Play sound", e.sound.Render(cx)))
 		}
@@ -322,6 +326,7 @@ func (e *editor) save(connect bool) {
 		}
 	}
 	e.c.Clip = e.clip.Value()
+	e.c.AdaptiveDisplay = e.adaptive.Value()
 	e.c.NoAudio = !e.sound.Value()
 	e.c.InputSwitch = e.c.InputSwitchKey()
 	switch {

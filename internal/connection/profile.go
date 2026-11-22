@@ -77,7 +77,8 @@ type Profile struct {
 	VideoPreset       string  `json:"video_preset,omitempty"`
 	Group             string  `json:"group,omitempty"`
 	Clip              bool    `json:"clipboard"`
-	NoAudio           bool    `json:"no_audio,omitempty"`       // RDP/VNC: disable remote sound playback
+	AdaptiveDisplay   bool    `json:"adaptive_display,omitempty"` // Mac/VNC: request dynamic server resolution matching client view
+	NoAudio           bool    `json:"no_audio,omitempty"`         // RDP/VNC: disable remote sound playback
 	Shortcut          string  `json:"shortcut,omitempty"`       // ShortcutCommand, ShortcutControl or "" for the protocol's
 	VoiceShortcut     string  `json:"voice_shortcut,omitempty"` // Mac input method shortcut; empty uses microphone sharing.
 	InputSwitch       string  `json:"input_switch,omitempty"`

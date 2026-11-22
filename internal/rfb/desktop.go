@@ -14,8 +14,45 @@ type DesktopScreen struct {
 }
 
 type DesktopLayout struct {
-	Size    image.Point
-	Screens []DesktopScreen
+	Size              image.Point
+	Screens           []DesktopScreen
+	DynamicResolution bool
+}
+
+// Resize requests a dynamic desktop resolution and HiDPI scale (percent, e.g.
+// 100, 150, 200; 0 keeps server default) when the server confirmed dynamic
+// resolution capability.
+func (c *Client) Resize(w, h int, scale uint32) error {
+	if !c.dynamicResolution.Load() {
+		return nil
+	}
+	w = max(200, min(8192, w)) &^ 1
+	h = max(200, min(8192, h)) &^ 1
+	want := [3]uint32{uint32(w), uint32(h), scale}
+	c.resizeMu.Lock()
+	if c.lastResize == want {
+		c.resizeMu.Unlock()
+		return nil
+	}
+	c.lastResize = want
+	c.resizeMu.Unlock()
+	l := c.standardLayout.Load()
+	var screenID uint32 = 1
+	if l != nil && len(l.Screens) > 0 {
+		screenID = l.Screens[0].ID
+	}
+	var msg [24]byte
+	msg[0] = 251 // SetDesktopSize
+	be.PutUint16(msg[2:], uint16(w))
+	be.PutUint16(msg[4:], uint16(h))
+	msg[6] = 1 // one screen
+	be.PutUint32(msg[8:], screenID)
+	be.PutUint16(msg[12:], 0)
+	be.PutUint16(msg[14:], 0)
+	be.PutUint16(msg[16:], uint16(w))
+	be.PutUint16(msg[18:], uint16(h))
+	be.PutUint32(msg[20:], scale)
+	return c.send(msg[:])
 }
 
 // Desktop returns a snapshot of the last accepted ExtendedDesktopSize layout.
@@ -35,7 +72,7 @@ func (c *Client) readExtendedDesktopSize(r image.Rectangle) error {
 	if _, err := io.ReadFull(c.r, h[:]); err != nil {
 		return err
 	}
-	l := &DesktopLayout{Size: r.Size(), Screens: make([]DesktopScreen, int(h[0]))}
+	l := &DesktopLayout{Size: r.Size(), Screens: make([]DesktopScreen, int(h[0])), DynamicResolution: c.dynamicResolution.Load()}
 	for i := range l.Screens {
 		var b [16]byte
 		if _, err := io.ReadFull(c.r, b[:]); err != nil {

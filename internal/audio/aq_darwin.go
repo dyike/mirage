@@ -59,23 +59,24 @@ func load() error {
 }
 
 const (
-	formatAACELD  = 0x61616365 // 'aace'
-	formatLPCM    = 0x6c70636d // 'lpcm'
-	pcmFlags      = 0x4 | 0x8  // kLinearPCMFormatFlagIsSignedInteger | IsPacked
-	pcmBufferSize = 32 << 10   // ~170 ms of 48 kHz stereo; larger pushes are split
-	propCookie    = 0x61716d63 // 'aqmc', kAudioQueueProperty_MagicCookie
-	propRunning   = 0x6171726e // 'aqrn', kAudioQueueProperty_IsRunning
-	bufferCount   = 16
-	bufferSize    = 4096
-	primePackets  = 3 // queued before playback starts: 30 ms at 480 frames
-	idleTimeout   = 500 * time.Millisecond
-	startGrace    = 100 * time.Millisecond // IsRunning can lag AudioQueueStart
-	stallTimeout  = time.Second
-	descSize      = 16
-	offData       = 8  // AudioQueueBuffer.mAudioData
-	offByteSize   = 16 // .mAudioDataByteSize
-	offDescs      = 40 // .mPacketDescriptions
-	offDescsCount = 48 // .mPacketDescriptionCount
+	formatAACELD    = 0x61616365 // 'aace'
+	formatLPCM      = 0x6c70636d // 'lpcm'
+	pcmFlags        = 0x4 | 0x8  // kLinearPCMFormatFlagIsSignedInteger | IsPacked
+	pcmBufferSize   = 32 << 10   // ~170 ms of 48 kHz stereo; larger pushes are split
+	propCookie      = 0x61716d63 // 'aqmc', kAudioQueueProperty_MagicCookie
+	propRunning     = 0x6171726e // 'aqrn', kAudioQueueProperty_IsRunning
+	bufferCount     = 16
+	bufferSize      = 4096
+	primePackets    = 4  // queued before playback starts: 40 ms at 480 frames
+	primePacketsMax = 10 // adaptive ceiling after underruns: 100 ms
+	idleTimeout     = 500 * time.Millisecond
+	startGrace      = 100 * time.Millisecond // IsRunning can lag AudioQueueStart
+	stallTimeout    = time.Second
+	descSize        = 16
+	offData         = 8  // AudioQueueBuffer.mAudioData
+	offByteSize     = 16 // .mAudioDataByteSize
+	offDescs        = 40 // .mPacketDescriptions
+	offDescsCount   = 48 // .mPacketDescriptionCount
 )
 
 // streamDescription is AudioStreamBasicDescription.
@@ -103,6 +104,7 @@ type Player struct {
 	queue                   uintptr
 	free                    chan uintptr // buffers back from the queue
 	queued                  int
+	primeCount              int
 	primeBytes, queuedBytes int
 	primeStep, primeLimit   int
 	underruns               atomic.Int64
@@ -156,7 +158,7 @@ func newPlayer(asbd streamDescription, cookie []byte, pcm bool, size int) (*Play
 	if err != nil {
 		return nil, err
 	}
-	p := &Player{free: make(chan uintptr, bufferCount), pcm: pcm, size: size, releaseOutput: release}
+	p := &Player{free: make(chan uintptr, bufferCount), primeCount: primePackets, pcm: pcm, size: size, releaseOutput: release}
 	playersMu.Lock()
 	nextID++
 	p.id = nextID
@@ -241,10 +243,16 @@ func (p *Player) prepare(now time.Time) error {
 		}
 		stalled = p.enqueued.Load() > p.completed.Load() && now.Sub(p.progressAt) >= stallTimeout
 	}
-	starved := p.pcm && p.primeBytes > 0 && p.started && p.enqueued.Load() == p.completed.Load()
+	starvedPCM := p.pcm && p.primeBytes > 0 && p.started && p.enqueued.Load() == p.completed.Load()
+	starvedELD := !p.pcm && p.started && p.enqueued.Load() == p.completed.Load()
+	starved := starvedPCM || starvedELD
 	if starved {
 		p.underruns.Add(1)
-		p.primeBytes = min(p.primeLimit, p.primeBytes+p.primeStep)
+		if starvedPCM {
+			p.primeBytes = min(p.primeLimit, p.primeBytes+p.primeStep)
+		} else {
+			p.primeCount = min(primePacketsMax, p.primeCount+2)
+		}
 	}
 	if idle || stopped || stalled || starved {
 		// Stop synchronously returns pending buffers and resets the AAC
@@ -259,7 +267,11 @@ func (p *Player) prepare(now time.Time) error {
 }
 
 func (p *Player) startIfReady() error {
-	if p.started || p.queued == 0 || !p.pcm && p.queued < primePackets || p.pcm && p.queuedBytes < p.primeBytes {
+	needPackets := p.primeCount
+	if needPackets <= 0 {
+		needPackets = primePackets
+	}
+	if p.started || p.queued == 0 || !p.pcm && p.queued < needPackets || p.pcm && p.queuedBytes < p.primeBytes {
 		return nil
 	}
 	// The app's audio session may have become inactive since the player
@@ -289,7 +301,24 @@ func (p *Player) push(pkt []byte) error {
 	case b = <-p.free:
 	default:
 		p.dropped.Add(1)
-		return nil
+		if !p.pcm && p.started {
+			// Sender clock ran ahead of the DAC and filled all 16 buffers.
+			// Resetting the queue drains accumulated drift cleanly instead of
+			// staying pinned at 16/16 and corrupting AAC-ELD continuity on
+			// every subsequent dropped packet.
+			if st := aq.stop(p.queue, true); st != 0 {
+				return p.recordError(fmt.Errorf("audio: AudioQueueStop on overflow: %d", st))
+			}
+			p.started, p.queued, p.queuedBytes = false, 0, 0
+			p.running.Store(false)
+			select {
+			case b = <-p.free:
+			default:
+				return nil
+			}
+		} else {
+			return nil
+		}
 	}
 	buf := ptr(b)
 	copy(unsafe.Slice((*byte)(*(*unsafe.Pointer)(unsafe.Add(buf, offData))), p.size), pkt)

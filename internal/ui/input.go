@@ -31,6 +31,19 @@ type keyState struct {
 // Focus changes and IMEs can hide a standalone modifier event on Windows.
 // Reconcile the snapshot on each ordinary key before forwarding its keysym;
 // a keysym alone cannot carry Ctrl (and would type "c" instead of interrupting).
+func (s *screen) mapKeyName(name key.Name) key.Name {
+	if !s.swapAltCommand {
+		return name
+	}
+	switch name {
+	case key.NameAlt:
+		return key.NameCommand
+	case key.NameSuper, key.NameCommand:
+		return key.NameAlt
+	}
+	return name
+}
+
 func (s *screen) syncWindowsModifiers(ev key.Event) {
 	switch ev.Name {
 	case key.NameCtrl, key.NameShift, key.NameAlt, key.NameSuper, key.NameCommand:
@@ -53,7 +66,8 @@ func (s *screen) syncWindowsModifiers(ev key.Event) {
 				name = key.NameCommand
 			}
 		}
-		_, held := s.keys.down[name]
+		mapped := s.mapKeyName(name)
+		_, held := s.keys.down[mapped]
 		down := ev.Modifiers&modifier.mods != 0
 		if held == down {
 			continue
@@ -62,7 +76,7 @@ func (s *screen) syncWindowsModifiers(ev key.Event) {
 		if down {
 			state = key.Press
 		}
-		if sym, ok := s.keys.keysym(key.Event{Name: name, State: state}, down); ok {
+		if sym, ok := s.keys.keysym(key.Event{Name: mapped, State: state}, down); ok {
 			s.input.Key(sym, down)
 		}
 	}

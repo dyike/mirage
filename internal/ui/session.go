@@ -70,6 +70,7 @@ type sessionView struct {
 	// scaleSwitch lives as long as the session: a switch's identity is
 	// its pointer, and a new one each frame never completes a tap.
 	scaleSwitch       *kit.SwitchView
+	swapAltSwitch     *kit.SwitchView
 	scaleRemote       func(float64) error // tests; nil sends to the client
 	hideBar           bool
 	sidebarCollapsed  bool
@@ -172,6 +173,7 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 		s.clipboardFocused = false
 	}
 	if s.a.desktop {
+		s.screen.swapAltCommand = s.conn.Proto == connection.ProtocolMac && s.a.store.PreferencesSnapshot().SwapAltCommand
 		s.screen.keyboardInset, s.screen.keyboardTopInset = 0, 0
 		return s.desktopSession(cx)
 	}

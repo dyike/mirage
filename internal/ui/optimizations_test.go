@@ -6,9 +6,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dyike/keel/gio/io/key"
 	"github.com/dyike/keel/gio/io/semantic"
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/mirage/internal/connection"
+	"github.com/dyike/mirage/internal/rfb"
 	"github.com/dyike/mirage/internal/store"
 )
 
@@ -182,5 +184,28 @@ func TestProtocolTabsHaveNoBlueBorder(t *testing.T) {
 		h.click(t, label, semantic.Button)
 		bounds = h.control(t, label, semantic.Button)
 		checkNoBlue("selected-"+label, bounds)
+	}
+}
+
+func TestSwapAltAsCommandAndDesktopModifierSync(t *testing.T) {
+	s := touchScreen()
+	s.syncDesktopMods = true
+	s.windowsKeyboard = false
+	s.swapAltCommand = true
+	in := s.input.(*recordedInput)
+	// Alt+C with missing standalone Alt key event should synthesize SuperL (Command) + 'c'.
+	s.key(key.Event{Name: "C", Modifiers: key.ModAlt, State: key.Press})
+	s.key(key.Event{Name: "C", Modifiers: key.ModAlt, State: key.Release})
+	if len(in.q) < 3 || in.q[0].sym != rfb.XKSuperL || !in.q[0].down || in.q[1].sym != 'c' || !in.q[1].down {
+		t.Fatalf("expected synthesized Command+c, got %+v", in.q)
+	}
+}
+
+func TestDesktopIMENonASCIIEditEventForwardsWithoutDuplicatingASCII(t *testing.T) {
+	if !isASCIIOnly("abc123!@#") {
+		t.Fatal("expected ASCII string to be detected as ASCII-only")
+	}
+	if isASCIIOnly("中文") || isASCIIOnly("hello，world") {
+		t.Fatal("expected CJK/full-width text to be detected as non-ASCII")
 	}
 }

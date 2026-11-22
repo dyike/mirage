@@ -8,6 +8,7 @@ import (
 	"github.com/dyike/keel/gio/f32"
 	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/el"
+	"github.com/dyike/keel/ui/kit"
 	"github.com/dyike/keel/ui/theme"
 
 	"github.com/dyike/mirage/internal/connection"
@@ -228,6 +229,30 @@ func (s *sessionView) inputPanel(cx *el.Context) el.Element {
 		}).Child(icon(cx, option.ic, 20, ink),
 			el.Div().Grow().Gap(2).Child(el.Text(option.name).TextSize(12).Medium(), el.Text(option.hint).TextSize(11).TextColor(captionInk)))
 		panel.Child(button)
+	}
+	if s.a.desktop && s.conn.Proto == connection.ProtocolMac {
+		on := s.a.store.PreferencesSnapshot().SwapAltCommand
+		if s.swapAltSwitch == nil {
+			s.swapAltSwitch = kit.Switch("", on).Color(colOnline).FocusRing(false)
+		}
+		sw := s.swapAltSwitch
+		sw.SetValue(on)
+		sw.OnChange(func(enabled bool) {
+			s.screen.releaseAll()
+			s.screen.swapAltCommand = enabled
+			prefs := s.a.store.Preferences()
+			prefs.SwapAltCommand = enabled
+			if err := s.a.store.SetPreferences(prefs); err != nil {
+				s.report("Couldn't save Alt/Command mapping: " + err.Error())
+			}
+		})
+		panel.Child(el.Div().Row().Items(el.Center).Gap(8).Child(
+			el.Div().Grow().Gap(2).Child(
+				el.Text("Use Alt as ⌘ Command").TextSize(12).Medium(),
+				el.Text("Maps Alt to Command on Mac so host Super shortcuts stay free.").TextSize(11).TextColor(colChromeDim).LineHeight(1.4),
+			),
+			sw.Render(cx),
+		))
 	}
 	panel.Child(s.choices("Copy and paste keys", [][2]string{{connection.ShortcutCommand, "⌘ Command"}, {connection.ShortcutControl, "Ctrl"}}, s.conn.ShortcutKey(), s.changeShortcut))
 	panel.Child(inputSwitchPicker(s.a, cx, "input-switch-", s.conn.Proto, s.conn.InputSwitchKey(), &s.inputSwitchEdit, true, s.next != nil, s.changeInputSwitch))

@@ -132,6 +132,8 @@ type screen struct {
 	refocusing          bool
 	textEvents          bool
 	windowsKeyboard     bool             // Reconcile modifiers on the Windows fallback key path.
+	syncDesktopMods     bool             // Reconcile modifiers on desktop platforms (Linux/Windows/macOS).
+	swapAltCommand      bool             // Map local Alt to remote Mac Command (and Super to Option).
 	textInput           *remoteTextInput // Editable document for Android IME commits.
 	focused             bool
 	desktopFocusOnly    bool // Desktop capture requires an actual click/focus on the canvas.
@@ -683,6 +685,10 @@ func (s *screen) handleInput(gtx core.C) {
 				s.textInput.edit(ev)
 			} else if s.textEvents {
 				s.typeText(ev.Text)
+			} else if !s.windowsKeyboard && runtime.GOOS == "linux" && s.focused && ev.Text != "" && !isASCIIOnly(ev.Text) {
+				// Forward non-ASCII IME commits (e.g. CJK / full-width punctuation
+				// from Fcitx5/IBus on Linux Wayland) without duplicating ASCII keys.
+				s.typeText(ev.Text)
 			}
 		case key.SelectionEvent:
 			if s.textInput != nil {
@@ -897,8 +903,17 @@ func (s *screen) wheel(gtx core.C, d f32.Point, pos image.Point) {
 	}
 }
 
+func isASCIIOnly(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *screen) key(ev key.Event) {
-	if s.windowsKeyboard {
+	if s.windowsKeyboard || s.syncDesktopMods {
 		s.syncWindowsModifiers(ev)
 	}
 	s.dismissSelection() // typing changes or replaces the selection
@@ -906,7 +921,9 @@ func (s *screen) key(ev key.Event) {
 	if down && ev.Name != key.NameShift && ev.Name != key.NameCtrl && ev.Name != key.NameAlt && ev.Name != key.NameSuper && ev.Name != key.NameCommand {
 		s.resetTextInput()
 	}
-	sym, ok := s.keys.keysym(ev, down)
+	mapped := ev
+	mapped.Name = s.mapKeyName(ev.Name)
+	sym, ok := s.keys.keysym(mapped, down)
 	if ok {
 		s.input.Key(sym, down)
 	}

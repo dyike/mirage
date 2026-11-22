@@ -390,6 +390,7 @@ func (a *App) dial(c connection.Profile, password string) {
 	// Desktop Fit uses all available space, including for a smaller Mac
 	// framebuffer. Actual Size still selects a one-to-one pixel scale.
 	scr.upscale = a.desktop
+	scr.syncDesktopMods = a.desktop && runtime.GOOS == "linux"
 	scr.keyboardCapture = a.keyboardCapture
 	scr.clipboard = c.Clip
 	scr.haptic = a.haptic

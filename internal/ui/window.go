@@ -355,6 +355,8 @@ type appWindow struct {
 	dark                 bool
 	barBackground        color.NRGBA
 	remoteKeyboardActive bool
+	desktopWindowFocused bool
+	desktopSession       *sessionView
 	keyboardViewport     image.Point
 	keyboardPress        struct{}
 	backGesture          backGesture
@@ -507,8 +509,17 @@ func (w *appWindow) keepRemoteKeyboard(gtx core.C) {
 		return
 	}
 	if a.desktop {
+		windowFocused := true
+		if window := core.CurrentWindow(); window != nil {
+			windowFocused = window.Focused()
+		}
+		justActivated := windowFocused && !w.desktopWindowFocused
+		w.desktopWindowFocused = windowFocused
 		if s != nil && !s.connecting {
 			scr := s.screen
+			newSession := w.desktopSession != s
+			w.desktopSession = s
+			noOverlay := a.settings == nil && a.editor == nil && a.prompt == nil && a.deleting == nil && a.certificate == nil && a.tunnelImport == nil && !a.sessionPicker && s.sidebarCollapsed && s.panel == ""
 			if scr.canvasPressed {
 				// Reapply only this real canvas press after el.Root's background
 				// focus clearing; toolbar/side-panel clicks must never do this.
@@ -518,7 +529,13 @@ func (w *appWindow) keepRemoteKeyboard(gtx core.C) {
 				if gtx.Source.Focused(scr) {
 					gtx.Execute(key.FocusCmd{})
 				}
+			} else if windowFocused && noOverlay && (justActivated || newSession) && !gtx.Source.Focused(scr) {
+				// Auto-focus the remote desktop when the window activates or a
+				// session connects so the user doesn't drop their first keystrokes.
+				gtx.Execute(key.FocusCmd{Tag: scr})
 			}
+		} else {
+			w.desktopSession = nil
 		}
 		return
 	}

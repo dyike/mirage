@@ -146,19 +146,16 @@ func rawState() (state int32) {
 	return
 }
 
-func SetPictureInPicture(enabled bool, width, height int) {
+func ConfigurePictureInPicture(width, height int) {
 	_ = withService(func(env, class, context uintptr) error {
-		method := staticMethod(env, class, "setPictureInPicture", "(Landroid/content/Context;ZII)V")
+		method := staticMethod(env, class, "configurePictureInPicture", "(Landroid/content/Context;II)V")
 		if method == 0 {
 			return errors.New("Android PiP configuration unavailable")
 		}
 		var call func(uintptr, uintptr, uintptr, *uint64)
 		table := *(*uintptr)(unsafe.Pointer(env))
 		purego.RegisterFunc(&call, *(*uintptr)(unsafe.Add(unsafe.Pointer(table), 143*unsafe.Sizeof(uintptr(0)))))
-		args := [4]uint64{uint64(context), 0, uint64(uint32(width)), uint64(uint32(height))}
-		if enabled {
-			args[1] = 1
-		}
+		args := [3]uint64{uint64(context), uint64(uint32(width)), uint64(uint32(height))}
 		call(env, class, method, &args[0])
 		return nil
 	})

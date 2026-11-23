@@ -76,7 +76,7 @@ type App struct {
 	scanQR          func(done func(text string, err error))
 	keepAlive       func(bool) error
 	backgroundState func() (background, expired bool)
-	configurePiP    func(enabled bool, width, height int)
+	configurePiP    func(width, height int)
 	enterPiP        func(width, height int) bool
 	inPiPCheck      func() bool
 	pipConfigured   bool
@@ -109,7 +109,7 @@ type Options struct {
 	// reports the native two-minute lease, including early OS expiration.
 	KeepAlive       func(bool) error
 	BackgroundState func() (background, expired bool)
-	ConfigurePiP    func(enabled bool, width, height int)
+	ConfigurePiP    func(width, height int)
 	EnterPiP        func(width, height int) bool
 	InPiP           func() bool
 }
@@ -290,17 +290,20 @@ func (a *App) syncPiP() {
 	if a == nil || a.configurePiP == nil {
 		return
 	}
-	enabled := a.sess != nil && !a.sess.connecting
+	// Only aspect-ratio metadata is published here. Entering PiP is always an
+	// explicit action, so a session that merely keeps running in the background
+	// stays in the ordinary keep-alive path.
+	active := a.sess != nil && !a.sess.connecting
 	var size image.Point
-	if enabled {
+	if active {
 		size = a.sess.size
 		if size.X <= 0 || size.Y <= 0 {
 			size = image.Pt(16, 9)
 		}
 	}
-	if enabled != a.pipConfigured || size != a.pipSize {
-		a.pipConfigured, a.pipSize = enabled, size
-		a.configurePiP(enabled, size.X, size.Y)
+	if active != a.pipConfigured || size != a.pipSize {
+		a.pipConfigured, a.pipSize = active, size
+		a.configurePiP(size.X, size.Y)
 	}
 }
 

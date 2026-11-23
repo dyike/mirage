@@ -215,22 +215,44 @@ func TestMobilePictureInPictureHidesChromeAndConfiguresAspectRatio(t *testing.T)
 	s.a.desktop = false
 	s.size = image.Pt(1920, 1080)
 	inPiP := false
-	var cfgEnabled bool
 	var cfgW, cfgH int
-	var entered bool
-	s.a.configurePiP = func(enabled bool, w, h int) { cfgEnabled, cfgW, cfgH = enabled, w, h }
-	s.a.enterPiP = func(w, h int) bool { entered = true; inPiP = true; return true }
+	enterCalls := 0
+	s.a.configurePiP = func(w, h int) { cfgW, cfgH = w, h }
+	s.a.enterPiP = func(w, h int) bool { enterCalls++; inPiP = true; return true }
 	s.a.inPiPCheck = func() bool { return inPiP }
 	h.frame()
-	if !cfgEnabled || cfgW != 1920 || cfgH != 1080 {
-		t.Fatalf("expected PiP configured to 1920x1080, got enabled=%v %dx%d", cfgEnabled, cfgW, cfgH)
+	if cfgW != 1920 || cfgH != 1080 {
+		t.Fatalf("expected PiP configured to 1920x1080, got %dx%d", cfgW, cfgH)
+	}
+	// Configuration is metadata only: frames never enter PiP by themselves.
+	h.frame()
+	if enterCalls != 0 {
+		t.Fatalf("rendering entered PiP %d times without a user action", enterCalls)
 	}
 	h.click(t, "Picture-in-Picture", semantic.Button)
-	if !entered {
-		t.Fatal("PiP toolbar button did not invoke enterPiP")
+	if enterCalls != 1 {
+		t.Fatalf("PiP toolbar button entered PiP %d times, want 1", enterCalls)
 	}
 	h.frame()
 	if hasSessionControl(h, "Session toolbar") || hasSessionControl(h, "Keyboard") {
 		t.Fatal("PiP mode did not hide mobile session chrome")
+	}
+}
+
+func TestMobilePictureInPictureIsNeverEnteredImplicitly(t *testing.T) {
+	// Backgrounding the app, disconnecting and reconnecting must all leave PiP to
+	// the explicit toolbar action; the keep-alive path owns background sessions.
+	s, h := toolbarHarness(t, 1)
+	s.a.desktop = false
+	s.size = image.Pt(1024, 768)
+	entered := 0
+	s.a.configurePiP = func(int, int) {}
+	s.a.enterPiP = func(int, int) bool { entered++; return true }
+	s.a.inPiPCheck = func() bool { return false }
+	for i := 0; i < 3; i++ {
+		h.frame()
+	}
+	if entered != 0 {
+		t.Fatalf("PiP was entered %d times without a user action", entered)
 	}
 }

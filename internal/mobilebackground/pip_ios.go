@@ -12,11 +12,11 @@ import (
 )
 
 var (
-	iosPiPOnce    sync.Once
-	iosPiPReady   bool
-	iosPiPEnabled atomic.Bool
-	iosInPiP      atomic.Bool
-	iosPiPStart   atomic.Bool
+	iosPiPOnce     sync.Once
+	iosPiPReady    bool
+	iosPiPPrepared atomic.Bool
+	iosInPiP       atomic.Bool
+	iosPiPStart    atomic.Bool
 
 	iosPiPDelegate   objc.ID
 	iosPiPLayer      atomic.Uintptr // AVSampleBufferDisplayLayer
@@ -143,8 +143,8 @@ func iosSyncPiPMain() {
 	if !iosPiPReady {
 		return
 	}
-	enabled := iosPiPEnabled.Load()
-	if enabled && iosPiPController == 0 {
+	prepared := iosPiPPrepared.Load()
+	if prepared && iosPiPController == 0 {
 		win := iosKeyWindow()
 		if win == 0 {
 			return
@@ -169,21 +169,26 @@ func iosSyncPiPMain() {
 		iosPiPController = ctrl
 	}
 	if iosPiPController != 0 {
-		iosPiPController.Send(iosSel("setCanStartPictureInPictureAutomaticallyFromInline:"), enabled)
-		if iosPiPStart.Swap(false) && enabled && !iosInPiP.Load() {
+		// Entering PiP stays an explicit user action; backgrounding the app must
+		// keep the session in the ordinary keep-alive path.
+		iosPiPController.Send(iosSel("setCanStartPictureInPictureAutomaticallyFromInline:"), false)
+		if iosPiPStart.Swap(false) && prepared && !iosInPiP.Load() {
 			iosPiPController.Send(iosSel("startPictureInPicture"))
-		} else if !enabled && iosInPiP.Load() {
+		} else if !prepared && iosInPiP.Load() {
 			iosPiPController.Send(iosSel("stopPictureInPicture"))
 		}
 	}
 }
 
-func SetPictureInPicture(enabled bool, _, _ int) {
+// ConfigurePictureInPicture prepares the PiP layer for a live session and sets
+// nothing more: entry always requires EnterPictureInPicture. A zero size (or no
+// session) tears the layer down and leaves PiP.
+func ConfigurePictureInPicture(width, height int) {
 	iosPiPOnce.Do(initIOSPiP)
 	if !iosPiPReady {
 		return
 	}
-	iosPiPEnabled.Store(enabled)
+	iosPiPPrepared.Store(width != 0 && height != 0)
 	iosPiPDelegate.Send(iosSel("performSelectorOnMainThread:withObject:waitUntilDone:"), iosSel("syncPiP"), objc.ID(0), false)
 }
 
@@ -192,7 +197,7 @@ func EnterPictureInPicture(_, _ int) bool {
 	if !iosPiPReady {
 		return false
 	}
-	iosPiPEnabled.Store(true)
+	iosPiPPrepared.Store(true)
 	iosPiPStart.Store(true)
 	iosPiPDelegate.Send(iosSel("performSelectorOnMainThread:withObject:waitUntilDone:"), iosSel("syncPiP"), objc.ID(0), false)
 	return true
@@ -206,7 +211,7 @@ func InPictureInPicture() bool {
 // iOS AVSampleBufferDisplayLayer so Picture-in-Picture stays live.
 func PushPictureInPictureBuffer(pixelBuffer uintptr) {
 	layerPtr := iosPiPLayer.Load()
-	if pixelBuffer == 0 || !iosPiPReady || !iosPiPEnabled.Load() || layerPtr == 0 {
+	if pixelBuffer == 0 || !iosPiPReady || !iosPiPPrepared.Load() || layerPtr == 0 {
 		return
 	}
 	layer := objc.ID(layerPtr)

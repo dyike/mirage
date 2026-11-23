@@ -35,7 +35,7 @@ import android.provider.Settings;
 public final class SessionService extends Service {
     private static final long GRACE_MS = 120000;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static volatile boolean active, background, expired, pipEnabled;
+    private static volatile boolean active, background, expired;
     private static volatile int pipWidth = 16, pipHeight = 9;
     private static boolean registered;
     private static final Set<Activity> resumed = Collections.newSetFromMap(new WeakHashMap<Activity, Boolean>());
@@ -78,7 +78,7 @@ public final class SessionService extends Service {
                 @Override public void onActivityResumed(Activity a) {
                     resumed.add(a);
                     updateScreen(a, active);
-                    applyPipParams(a, pipEnabled, pipWidth, pipHeight);
+                    applyPipParams(a, pipWidth, pipHeight);
                     background = false;
                     MAIN.removeCallbacks(EXPIRY);
                     releaseWake();
@@ -169,7 +169,7 @@ public final class SessionService extends Service {
         return false;
     }
 
-    private static PictureInPictureParams buildPipParams(boolean autoEnter, int width, int height) {
+    private static PictureInPictureParams buildPipParams(int width, int height) {
         int w = width > 0 ? width : 16;
         int h = height > 0 ? height : 9;
         // Android requires PiP aspect ratio within [1/2.39, 2.39/1].
@@ -179,30 +179,31 @@ public final class SessionService extends Service {
         PictureInPictureParams.Builder b = new PictureInPictureParams.Builder()
             .setAspectRatio(new Rational(w, h));
         if (Build.VERSION.SDK_INT >= 31) {
-            b.setAutoEnterEnabled(autoEnter);
+            // Entering PiP stays an explicit user action: going to the background
+            // must keep the session in the ordinary keep-alive path.
+            b.setAutoEnterEnabled(false);
             b.setSeamlessResizeEnabled(true);
         }
         return b.build();
     }
 
-    private static void applyPipParams(Activity a, boolean autoEnter, int width, int height) {
+    private static void applyPipParams(Activity a, int width, int height) {
         if (a == null || Build.VERSION.SDK_INT < 26) return;
         try {
-            a.setPictureInPictureParams(buildPipParams(autoEnter, width, height));
+            a.setPictureInPictureParams(buildPipParams(width, height));
         } catch (Throwable ignored) {}
     }
 
-    public static void setPictureInPicture(final Context context, final boolean enabled, final int width, final int height) {
+    public static void configurePictureInPicture(final Context context, final int width, final int height) {
         MAIN.post(new Runnable() {
             @Override public void run() {
                 initialize(context);
-                pipEnabled = enabled;
                 if (width > 0 && height > 0) {
                     pipWidth = width;
                     pipHeight = height;
                 }
-                for (Activity a : resumed) applyPipParams(a, enabled, pipWidth, pipHeight);
-                for (Activity a : startedActivities) applyPipParams(a, enabled, pipWidth, pipHeight);
+                for (Activity a : resumed) applyPipParams(a, pipWidth, pipHeight);
+                for (Activity a : startedActivities) applyPipParams(a, pipWidth, pipHeight);
             }
         });
     }
@@ -223,7 +224,7 @@ public final class SessionService extends Service {
                 }
                 if (target == null) return;
                 try {
-                    target.enterPictureInPictureMode(buildPipParams(pipEnabled, pipWidth, pipHeight));
+                    target.enterPictureInPictureMode(buildPipParams(pipWidth, pipHeight));
                 } catch (Throwable ignored) {}
             }
         });

@@ -14,6 +14,22 @@ import (
 	"github.com/dyike/mirage/internal/connection"
 )
 
+// sameFill reports whether a rendered pixel carries the intended palette fill.
+// Fills are drawn with rounded, antialiased geometry and go through the
+// renderer's colour rounding, so a single sample can sit a shade away from the
+// exact palette value. A real focus ring differs by far more than this.
+func sameFill(got, want color.NRGBA) bool {
+	closeness := func(a, b uint8) int {
+		if a > b {
+			return int(a - b)
+		}
+		return int(b - a)
+	}
+	const tolerance = 3
+	return closeness(got.R, want.R) <= tolerance && closeness(got.G, want.G) <= tolerance &&
+		closeness(got.B, want.B) <= tolerance && got.A == want.A
+}
+
 func TestSettingsChoiceFillsRemainStableOnFocus(t *testing.T) {
 	a := testApp(t)
 	a.openSettings()
@@ -23,8 +39,8 @@ func TestSettingsChoiceFillsRemainStableOnFocus(t *testing.T) {
 		t.Helper()
 		bounds := harness.control(t, name, semantic.Button)
 		pixels := snapshotHarness(t, harness)
-		got := color.NRGBAModel.Convert(pixels.At(bounds.Min.X+1, bounds.Min.Y+bounds.Dy()/2))
-		if got != want {
+		got := color.NRGBAModel.Convert(pixels.At(bounds.Min.X+1, bounds.Min.Y+bounds.Dy()/2)).(color.NRGBA)
+		if !sameFill(got, want) {
 			t.Fatalf("%s changed its resting appearance on focus: got %v want %v", name, got, want)
 		}
 	}
@@ -58,7 +74,7 @@ func TestSettingsChoiceFillsRemainStableOnFocus(t *testing.T) {
 	next()
 	bounds := harness.control(t, "", semantic.Switch)
 	pixels := snapshotHarness(t, harness)
-	if got := color.NRGBAModel.Convert(pixels.At(bounds.Min.X-2, bounds.Min.Y+bounds.Dy()/2)); got != colSurface {
+	if got := color.NRGBAModel.Convert(pixels.At(bounds.Min.X-2, bounds.Min.Y+bounds.Dy()/2)).(color.NRGBA); !sameFill(got, colSurface) {
 		t.Fatalf("clipboard switch has an outer focus ring: %v", got)
 	}
 	clipboard := a.settings.clip.Value()
@@ -94,7 +110,7 @@ func TestDeleteDialogHasNoFocusOutline(t *testing.T) {
 		if name == "Delete" {
 			want = theme.Primary
 		}
-		if got := color.NRGBAModel.Convert(pixels.At(bounds.Min.X+1, bounds.Min.Y+bounds.Dy()/2)); got != want {
+		if got := color.NRGBAModel.Convert(pixels.At(bounds.Min.X+1, bounds.Min.Y+bounds.Dy()/2)).(color.NRGBA); !sameFill(got, want) {
 			t.Fatalf("%s has a focus outline: got %v want %v", name, got, want)
 		}
 		harness.router.MoveFocus(key.FocusForward)

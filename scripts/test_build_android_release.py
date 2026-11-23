@@ -70,8 +70,14 @@ class ManifestTests(unittest.TestCase):
             </manifest>''')
             release.configure_manifest(manifest, "1.2.3")
             activities = ET.parse(manifest).getroot().find("application").findall("activity")
-            changes = activities[0].get(release.ANDROID + "configChanges").split("|")
-            self.assertEqual(set(changes), {"screenSize", "orientation", "keyboardHidden", "density"})
+            gio = activities[0]
+            changes = gio.get(release.ANDROID + "configChanges").split("|")
+            # PiP entry and resize must not recreate the activity, so every
+            # geometry handler the mode needs has to be declared.
+            self.assertEqual(set(changes), {"screenSize", "smallestScreenSize", "screenLayout", "orientation", "keyboardHidden", "density"})
+            self.assertEqual(len(changes), len(set(changes)), f"duplicate config handler: {changes}")
+            self.assertEqual(gio.get(release.ANDROID + "supportsPictureInPicture"), "true")
+            self.assertEqual(gio.get(release.ANDROID + "launchMode"), "singleTask")
             self.assertEqual(activities[1].get(release.ANDROID + "configChanges"), "orientation")
 
     def test_release_keeps_legacy_system_back_callback_on_api_36(self):

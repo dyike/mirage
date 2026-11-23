@@ -35,7 +35,7 @@ import android.provider.Settings;
 public final class SessionService extends Service {
     private static final long GRACE_MS = 120000;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static volatile boolean active, background, expired;
+    private static volatile boolean active, background, expired, inPip;
     private static volatile int pipWidth = 16, pipHeight = 9;
     private static boolean registered;
     private static final Set<Activity> resumed = Collections.newSetFromMap(new WeakHashMap<Activity, Boolean>());
@@ -64,12 +64,14 @@ public final class SessionService extends Service {
                     startedActivities.add(a);
                     started++;
                     background = false;
+                    refreshPipState();
                     MAIN.removeCallbacks(EXPIRY);
                     releaseWake();
                 }
                 @Override public void onActivityStopped(Activity a) {
                     startedActivities.remove(a);
                     started = Math.max(0, started - 1);
+                    refreshPipState();
                     if (started != 0 || a.isChangingConfigurations()) return;
                     background = true;
                     backgroundAt = SystemClock.elapsedRealtime();
@@ -78,7 +80,7 @@ public final class SessionService extends Service {
                 @Override public void onActivityResumed(Activity a) {
                     resumed.add(a);
                     updateScreen(a, active);
-                    applyPipParams(a, pipWidth, pipHeight);
+                    refreshPipState();
                     background = false;
                     MAIN.removeCallbacks(EXPIRY);
                     releaseWake();
@@ -86,12 +88,14 @@ public final class SessionService extends Service {
                 @Override public void onActivityCreated(Activity a, Bundle b) {}
                 @Override public void onActivityPaused(Activity a) {
                     resumed.remove(a);
+                    refreshPipState();
                     if (!isActivityInPip(a)) updateScreen(a, false);
                 }
                 @Override public void onActivitySaveInstanceState(Activity a, Bundle b) {}
                 @Override public void onActivityDestroyed(Activity a) {
                     resumed.remove(a);
                     startedActivities.remove(a);
+                    refreshPipState();
                 }
             });
             registered = true;
@@ -158,15 +162,19 @@ public final class SessionService extends Service {
         return a != null && Build.VERSION.SDK_INT >= 26 && a.isInPictureInPictureMode();
     }
 
-    private static boolean anyActivityInPip() {
-        if (Build.VERSION.SDK_INT < 26) return false;
-        for (Activity a : startedActivities) {
-            if (a != null && a.isInPictureInPictureMode()) return true;
+    private static void refreshPipState() {
+        boolean pip = false;
+        if (Build.VERSION.SDK_INT >= 26) {
+            for (Activity a : startedActivities) {
+                if (a != null && a.isInPictureInPictureMode()) { pip = true; break; }
+            }
+            if (!pip) {
+                for (Activity a : resumed) {
+                    if (a != null && a.isInPictureInPictureMode()) { pip = true; break; }
+                }
+            }
         }
-        for (Activity a : resumed) {
-            if (a != null && a.isInPictureInPictureMode()) return true;
-        }
-        return false;
+        inPip = pip;
     }
 
     private static PictureInPictureParams buildPipParams(int width, int height) {
@@ -179,10 +187,11 @@ public final class SessionService extends Service {
         PictureInPictureParams.Builder b = new PictureInPictureParams.Builder()
             .setAspectRatio(new Rational(w, h));
         if (Build.VERSION.SDK_INT >= 31) {
-            // Entering PiP stays an explicit user action: going to the background
-            // must keep the session in the ordinary keep-alive path.
+            // Entering PiP stays an explicit user action, and non-video
+            // SurfaceViews (Gio EGL/Vulkan) should use cross-fade resizing
+            // instead of seamless per-frame surface recreation.
             b.setAutoEnterEnabled(false);
-            b.setSeamlessResizeEnabled(true);
+            b.setSeamlessResizeEnabled(false);
         }
         return b.build();
     }
@@ -202,8 +211,10 @@ public final class SessionService extends Service {
                     pipWidth = width;
                     pipHeight = height;
                 }
-                for (Activity a : resumed) applyPipParams(a, pipWidth, pipHeight);
                 for (Activity a : startedActivities) applyPipParams(a, pipWidth, pipHeight);
+                for (Activity a : resumed) {
+                    if (!startedActivities.contains(a)) applyPipParams(a, pipWidth, pipHeight);
+                }
             }
         });
     }
@@ -224,14 +235,19 @@ public final class SessionService extends Service {
                 }
                 if (target == null) return;
                 try {
-                    target.enterPictureInPictureMode(buildPipParams(pipWidth, pipHeight));
+                    if (target.enterPictureInPictureMode(buildPipParams(pipWidth, pipHeight))) {
+                        inPip = true;
+                        MAIN.postDelayed(new Runnable() {
+                            @Override public void run() { refreshPipState(); }
+                        }, 300);
+                    }
                 } catch (Throwable ignored) {}
             }
         });
     }
 
     public static int state() {
-        boolean pip = anyActivityInPip();
+        boolean pip = inPip;
         boolean bg = background && !pip;
         return (bg ? 1 : 0) | (expired ? 2 : 0) | (pip ? 4 : 0);
     }

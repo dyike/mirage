@@ -127,6 +127,7 @@ def configure_manifest(manifest, version):
     for activity in application.findall("activity"):
         if activity.get(ANDROID + "name") == "org.gioui.GioActivity":
             activity.set(ANDROID + "supportsPictureInPicture", "true")
+            activity.set(ANDROID + "launchMode", "singleTask")
             changes = [item for item in activity.get(ANDROID + "configChanges", "").split("|") if item]
             for needed in ("density", "screenSize", "smallestScreenSize", "screenLayout", "orientation"):
                 if needed not in changes:

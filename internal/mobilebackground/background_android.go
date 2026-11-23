@@ -5,11 +5,20 @@ package mobilebackground
 import (
 	"errors"
 	"runtime"
+	"sync/atomic"
+	"time"
 	"unsafe"
 
 	"github.com/dyike/keel/gio/app"
 	"github.com/ebitengine/purego"
 )
+
+var (
+	cachedState   atomic.Int32
+	cachedStateAt atomic.Int64
+)
+
+const stateCacheTTL = int64(200 * time.Millisecond)
 
 // JNI calls stay on one attached thread and use MethodA's fixed jvalue ABI.
 func withService(fn func(env, class, context uintptr) error) error {
@@ -105,6 +114,7 @@ func staticMethod(env, class uintptr, name, signature string) uintptr {
 }
 
 func SetActive(active bool) error {
+	cachedStateAt.Store(0)
 	return withService(func(env, class, context uintptr) error {
 		method := staticMethod(env, class, "setActive", "(Landroid/content/Context;Z)V")
 		if method == 0 {
@@ -132,6 +142,10 @@ func InPictureInPicture() bool {
 }
 
 func rawState() (state int32) {
+	now := time.Now().UnixNano()
+	if at := cachedStateAt.Load(); at != 0 && now-at < stateCacheTTL {
+		return cachedState.Load()
+	}
 	_ = withService(func(env, class, _ uintptr) error {
 		method := staticMethod(env, class, "state", "()I")
 		if method == 0 {
@@ -143,10 +157,13 @@ func rawState() (state int32) {
 		state = call(env, class, method, 0)
 		return nil
 	})
+	cachedState.Store(state)
+	cachedStateAt.Store(now)
 	return
 }
 
 func ConfigurePictureInPicture(width, height int) {
+	cachedStateAt.Store(0)
 	_ = withService(func(env, class, context uintptr) error {
 		method := staticMethod(env, class, "configurePictureInPicture", "(Landroid/content/Context;II)V")
 		if method == 0 {
@@ -162,6 +179,7 @@ func ConfigurePictureInPicture(width, height int) {
 }
 
 func EnterPictureInPicture(width, height int) bool {
+	cachedStateAt.Store(0)
 	err := withService(func(env, class, context uintptr) error {
 		method := staticMethod(env, class, "enterPictureInPicture", "(Landroid/content/Context;II)V")
 		if method == 0 {

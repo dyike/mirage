@@ -1,4 +1,5 @@
-Smaller mobile keyboard and toolbar controls with clearer selection states.
-Improved Back gestures and grid/list button spacing.
-Connection details show protocol, transport, encoding, receive bitrate and input/output FPS. End-to-end picture latency is marked as not measured.
-Faster Android video color conversion for high-resolution desktops.
+Improved connection setup with OS icons, a more compact editor, and adaptive dark mode.
+Added a bundled Nerd Font for clearer SSH terminal text and symbols.
+Improved mobile keyboard startup and touch input visibility.
+Improved Mac screen sharing authentication, video playback, audio, and display selection.
+Added an optional setting to match the remote desktop resolution to the window.

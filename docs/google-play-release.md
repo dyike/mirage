@@ -1,6 +1,33 @@
 # Mirage Google Play 发布
 
-应用按一次性付费 US$1.99 准备，包名 `com.dyike.mirage`，首版 `0.1.0`，当前 versionCode `4`。2026-10-26 已在 YuanFeng 个人账号创建应用，Play Console 应用 ID 为 `4975311765549701777`，分类 Productivity，公开支持邮箱 `i@ityike.com`，无广告声明已保存。付费价格仍需完成商家账号后配置；正式发布权限还要求至少 12 名测试者连续参加 14 天封闭测试。
+
+包名 `com.dyike.mirage`，Google Play 应用 ID 为 `4975311765549701777`，开发者账号 YuanFeng。2026-11-22 核对控制台，正式轨道已于 11 月 12 日发布 `0.1.0 (8)`，覆盖 173 个国家/地区。本轮将 `0.1.1 (9)` 提交至正式轨道；下面的早期账号设置和封闭测试记录仅供历史参考。
+
+## 0.1.1 (9) 正式版更新
+
+2026-11-22（北京时间）已提交 `0.1.1 (9) - Production`。控制台显示 `1 change sent for review`，`Changes in review` 列出本次正式版更新。提交时快速检查正在运行，页面估计最多还需 14 分钟，通过后自动进入审核。管理式发布关闭，审核通过后向现有 173 个国家/地区全量分发；提交时线上版本仍为 `0.1.0 (8)`。旧的 Alpha build 7 草稿未提交。
+
+本版改进连接编辑界面和深色主题，SSH 终端内置 Nerd Font，改进移动端键盘启动、触摸输入区域、Mac 屏幕共享认证及音视频和显示器选择，并提供远程分辨率跟随窗口的可选设置。中英文更新说明已随版本提交。
+
+构建基于提交 `388ceb09020068f0c60637a13ccfb90e4686ed34`，使用 Go Modules 中的 Keel `v0.5.1`，未使用 `replace` 或 `vendor/`。将 `keel.json` 的 build 从 8 增至 9，版本为 0.1.1。签名证书与上次发布一致。AAB 签名、bundletool 结构、arm64/x86_64 ELF 16 KB 对齐及生成 APK 的签名和 16 KB zipalign 检查通过；最低 API 24、目标 API 36。权限与 build 7 相同：网络、网络状态修改、前台连接服务、保持唤醒与振动，没有新增相机或麦克风权限。
+
+发布脚本 10 项测试和 `go vet ./...` 通过。`go test ./...` 有两项既有 macOS 标题栏测试失败：`TestMacSessionTitlebarKeepsNameCenteredAndExpandsLeft` 和 `TestMacSidebarChromeReachesTopAndMatchesPage` 仍假定标题栏始终可见，与提交 `bee96cf` 新增的自动隐藏行为不符；其余包通过，排除这两项后的 UI 测试也通过。本轮未修改这些测试或运行时代码。
+
+从同一 AAB 生成 APK，在独立 Android 16 / API 36 arm64 模拟器安装成功，冷启动返回 `Status: ok`，随后确认进程仍在运行且崩溃日志为空。该模拟器为 4 KB 页，16 KB 兼容性仅完成静态检查；没有连接的真机，未测试远程桌面会话、音视频及输入。Google Play 校验没有阻断错误，设备覆盖未缩小，仍提示缺少混淆映射和原生调试符号。
+
+产物、源码版本补丁、验证报告和送审状态保存在 `dist/google-play/2026-11-22/build-9/`。AAB SHA-256：`f399701a02e8e0a315b80505ff3bfe60649073703e571d42ca4b7cd78faf79bf`。后续状态以 [Publishing overview](https://play.google.com/console/u/0/developers/5426740125234560033/app/4975311765549701777/publishing) 为准。
+
+本机签名文件已迁移至 `~/.config/android_sign/`，Android SDK 已迁移至 `~/Library/Android/sdk`。脚本仍保留原默认签名路径，当前构建应显式指定：
+
+```sh
+python3 scripts/build-android-release.py \
+  --sdk "$HOME/Library/Android/sdk" \
+  --keystore "$HOME/.config/android_sign/upload.jks" \
+  --password-file "$HOME/.config/android_sign/password" \
+  --out dist/google-play/2026-11-22/build-9
+```
+
+该命令仅记录本次构建参数，已有 AAB 时脚本会拒绝覆盖；下次发布先递增 build，并使用新的输出目录。
 
 ## 0.1.0 (4) 封闭测试更新
 

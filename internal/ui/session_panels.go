@@ -386,12 +386,7 @@ func (s *sessionView) mobileMicrophoneButton(cx *el.Context) el.Element {
 	}
 	b := control().ID("mobile-microphone").Name(label).Focusable(false).NoShrink().Size(el.Dp(44)).Center().Selected(active).Disabled(click == nil)
 	if click != nil {
-		b.CursorPointer().OnClick(func() {
-			if s.kbdButtonDrag.active && s.kbdButtonDrag.moved {
-				return
-			}
-			click()
-		})
+		b.CursorPointer().OnClick(click)
 	}
 	return b.Child(el.Div().Disabled(true).Size(el.Dp(36)).Rounded(9).Bg(bg).Center().Child(icon(cx, "mic", 20, ink)))
 }

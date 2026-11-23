@@ -144,11 +144,31 @@ func TestKeyboardLauncherCanBeDraggedOutOfTheWay(t *testing.T) {
 	h.router.Queue(pointer.Event{Kind: pointer.Release, Source: pointer.Touch, PointerID: 1, Position: end})
 	h.frame()
 	after := h.control(t, "Keyboard", semantic.Button)
-	if after == before || !s.kbdButtonPlaced {
+	if after == before || !s.kbdFab.placed {
 		t.Fatalf("keyboard launcher did not move on drag: before=%v after=%v", before, after)
 	}
 	if s.screen.keyboard {
 		t.Fatal("dragging the keyboard launcher should not open the keyboard")
+	}
+	// Dragging to the left edge tucks the button into a compact edge handle.
+	dragTo := func(from, to f32.Point) {
+		h.router.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Touch, PointerID: 2, Position: from})
+		h.frame()
+		h.router.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Touch, PointerID: 2, Position: to})
+		h.frame()
+		h.router.Queue(pointer.Event{Kind: pointer.Release, Source: pointer.Touch, PointerID: 2, Position: to})
+		h.frame()
+	}
+	cur := f32.Pt(float32(after.Min.X+after.Dx()/2), float32(after.Min.Y+after.Dy()/2))
+	dragTo(cur, f32.Pt(4, 260))
+	tucked := h.control(t, "Keyboard", semantic.Button)
+	if s.kbdFab.tucked != -1 || tucked.Min.X != 0 || tucked.Dx() != fabTuckedW {
+		t.Fatalf("keyboard launcher did not tuck to left edge: tucked=%d bounds=%v", s.kbdFab.tucked, tucked)
+	}
+	// Tapping a tucked handle untucks it cleanly first without opening the keyboard.
+	tapToolbarControl(t, h, "Keyboard")
+	if s.kbdFab.tucked != 0 || s.screen.keyboard {
+		t.Fatalf("tapping tucked handle should untuck first: tucked=%d keyboard=%v", s.kbdFab.tucked, s.screen.keyboard)
 	}
 	// Rotating/shrinking viewport clamps the dragged launcher inside bounds.
 	h.size = image.Pt(300, 200)
@@ -157,7 +177,7 @@ func TestKeyboardLauncherCanBeDraggedOutOfTheWay(t *testing.T) {
 	if !clamped.In(image.Rectangle{Max: h.size}) {
 		t.Fatalf("dragged launcher escaped resized viewport: %v in %v", clamped, h.size)
 	}
-	// Tapping after moving still opens the keyboard normally.
+	// Tapping after untucking opens the keyboard normally.
 	tapToolbarControl(t, h, "Keyboard")
 	if !s.screen.keyboard {
 		t.Fatal("tapping dragged keyboard launcher did not open keyboard")

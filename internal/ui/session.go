@@ -81,9 +81,8 @@ type sessionView struct {
 	barEdge           toolbarEdge
 	barPlaced         bool
 	barDrag           toolbarDrag
-	kbdButtonPos      f32.Point // top-left of floating keyboard/mic launcher, in dp
-	kbdButtonPlaced   bool
-	kbdButtonDrag     toolbarDrag
+	kbdFab            floatingFabState
+	micFab            floatingFabState
 	showFn            bool
 	showNumbers       bool
 	showSymbols       bool
@@ -212,6 +211,9 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 	if s.keyBarVisible() {
 		root.Child(el.Div().Absolute().Bottom(0).Left(0).Right(0).Child(s.keyBar(cx)))
 	} else {
+		if mic := s.microphoneLauncher(cx); mic != nil {
+			root.Child(mic)
+		}
 		root.Child(s.keyboardButton(cx))
 	}
 	if notice := s.sessionNotice(cx, bar); notice != nil {

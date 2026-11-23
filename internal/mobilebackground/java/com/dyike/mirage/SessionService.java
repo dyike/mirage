@@ -6,12 +6,14 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.app.PictureInPictureParams;
 import android.app.Service;
 import android.content.Context;
 import android.content.ContentProvider;
 import android.content.ContentValues;
 import android.database.Cursor;
 import android.net.Uri;
+import android.util.Rational;
 import android.view.WindowManager;
 import java.util.Collections;
 import java.util.Set;
@@ -33,9 +35,11 @@ import android.provider.Settings;
 public final class SessionService extends Service {
     private static final long GRACE_MS = 120000;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static volatile boolean active, background, expired;
+    private static volatile boolean active, background, expired, pipEnabled;
+    private static volatile int pipWidth = 16, pipHeight = 9;
     private static boolean registered;
     private static final Set<Activity> resumed = Collections.newSetFromMap(new WeakHashMap<Activity, Boolean>());
+    private static final Set<Activity> startedActivities = Collections.newSetFromMap(new WeakHashMap<Activity, Boolean>());
     private static int started;
     private static long backgroundAt;
     private static Context application;
@@ -57,12 +61,14 @@ public final class SessionService extends Service {
         if (!registered) {
             ((Application) application).registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
                 @Override public void onActivityStarted(Activity a) {
+                    startedActivities.add(a);
                     started++;
                     background = false;
                     MAIN.removeCallbacks(EXPIRY);
                     releaseWake();
                 }
                 @Override public void onActivityStopped(Activity a) {
+                    startedActivities.remove(a);
                     started = Math.max(0, started - 1);
                     if (started != 0 || a.isChangingConfigurations()) return;
                     background = true;
@@ -72,6 +78,7 @@ public final class SessionService extends Service {
                 @Override public void onActivityResumed(Activity a) {
                     resumed.add(a);
                     updateScreen(a, active);
+                    applyPipParams(a, pipEnabled, pipWidth, pipHeight);
                     background = false;
                     MAIN.removeCallbacks(EXPIRY);
                     releaseWake();
@@ -79,11 +86,12 @@ public final class SessionService extends Service {
                 @Override public void onActivityCreated(Activity a, Bundle b) {}
                 @Override public void onActivityPaused(Activity a) {
                     resumed.remove(a);
-                    updateScreen(a, false);
+                    if (!isActivityInPip(a)) updateScreen(a, false);
                 }
                 @Override public void onActivitySaveInstanceState(Activity a, Bundle b) {}
                 @Override public void onActivityDestroyed(Activity a) {
                     resumed.remove(a);
+                    startedActivities.remove(a);
                 }
             });
             registered = true;
@@ -146,7 +154,86 @@ public final class SessionService extends Service {
         });
     }
 
-    public static int state() { return (background ? 1 : 0) | (expired ? 2 : 0); }
+    private static boolean isActivityInPip(Activity a) {
+        return a != null && Build.VERSION.SDK_INT >= 26 && a.isInPictureInPictureMode();
+    }
+
+    private static boolean anyActivityInPip() {
+        if (Build.VERSION.SDK_INT < 26) return false;
+        for (Activity a : startedActivities) {
+            if (a != null && a.isInPictureInPictureMode()) return true;
+        }
+        for (Activity a : resumed) {
+            if (a != null && a.isInPictureInPictureMode()) return true;
+        }
+        return false;
+    }
+
+    private static PictureInPictureParams buildPipParams(boolean autoEnter, int width, int height) {
+        int w = width > 0 ? width : 16;
+        int h = height > 0 ? height : 9;
+        // Android requires PiP aspect ratio within [1/2.39, 2.39/1].
+        double ratio = (double) w / (double) h;
+        if (ratio < 0.42) { w = 42; h = 100; }
+        else if (ratio > 2.38) { w = 238; h = 100; }
+        PictureInPictureParams.Builder b = new PictureInPictureParams.Builder()
+            .setAspectRatio(new Rational(w, h));
+        if (Build.VERSION.SDK_INT >= 31) {
+            b.setAutoEnterEnabled(autoEnter);
+            b.setSeamlessResizeEnabled(true);
+        }
+        return b.build();
+    }
+
+    private static void applyPipParams(Activity a, boolean autoEnter, int width, int height) {
+        if (a == null || Build.VERSION.SDK_INT < 26) return;
+        try {
+            a.setPictureInPictureParams(buildPipParams(autoEnter, width, height));
+        } catch (Throwable ignored) {}
+    }
+
+    public static void setPictureInPicture(final Context context, final boolean enabled, final int width, final int height) {
+        MAIN.post(new Runnable() {
+            @Override public void run() {
+                initialize(context);
+                pipEnabled = enabled;
+                if (width > 0 && height > 0) {
+                    pipWidth = width;
+                    pipHeight = height;
+                }
+                for (Activity a : resumed) applyPipParams(a, enabled, pipWidth, pipHeight);
+                for (Activity a : startedActivities) applyPipParams(a, enabled, pipWidth, pipHeight);
+            }
+        });
+    }
+
+    public static void enterPictureInPicture(final Context context, final int width, final int height) {
+        MAIN.post(new Runnable() {
+            @Override public void run() {
+                initialize(context);
+                if (Build.VERSION.SDK_INT < 26) return;
+                if (width > 0 && height > 0) {
+                    pipWidth = width;
+                    pipHeight = height;
+                }
+                Activity target = null;
+                for (Activity a : resumed) { target = a; break; }
+                if (target == null) {
+                    for (Activity a : startedActivities) { target = a; break; }
+                }
+                if (target == null) return;
+                try {
+                    target.enterPictureInPictureMode(buildPipParams(pipEnabled, pipWidth, pipHeight));
+                } catch (Throwable ignored) {}
+            }
+        });
+    }
+
+    public static int state() {
+        boolean pip = anyActivityInPip();
+        boolean bg = background && !pip;
+        return (bg ? 1 : 0) | (expired ? 2 : 0) | (pip ? 4 : 0);
+    }
 
     private static void scheduleExpiry() {
         if (!active || expired) return;

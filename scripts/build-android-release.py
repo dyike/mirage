@@ -126,9 +126,11 @@ def configure_manifest(manifest, version):
     # waiting for a Go window and the whole app black (including chrome).
     for activity in application.findall("activity"):
         if activity.get(ANDROID + "name") == "org.gioui.GioActivity":
+            activity.set(ANDROID + "supportsPictureInPicture", "true")
             changes = [item for item in activity.get(ANDROID + "configChanges", "").split("|") if item]
-            if "density" not in changes:
-                changes.append("density")
+            for needed in ("density", "screenSize", "smallestScreenSize", "screenLayout", "orientation"):
+                if needed not in changes:
+                    changes.append(needed)
             activity.set(ANDROID + "configChanges", "|".join(changes))
     tree.write(manifest, encoding="utf-8", xml_declaration=True)
     return tree

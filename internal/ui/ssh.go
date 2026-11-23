@@ -85,6 +85,9 @@ func (s *sessionView) sshSession(cx *el.Context) el.Element {
 	button := func(id, label, ic string, fn func()) el.Element {
 		return sessionAction(cx, id, label, ic, false, 40, 14, 18, fn)
 	}
+	if s.a.inPiP() {
+		return el.Div().Grow().Bg(s.terminalView.palette().background).P(4).Child(el.Widget(s.terminalView).Grow())
+	}
 	terminal := el.Div().Name("Terminal canvas").Grow().Px(14).Py(10).Child(el.Widget(s.terminalView).Grow())
 	if s.terminalView.selected {
 		terminal.Child(s.sshSelectionBar(cx))

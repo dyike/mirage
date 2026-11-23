@@ -175,19 +175,45 @@ func (s *screen) applyKeyboard(gtx core.C) {
 	gtx.Execute(key.SoftKeyboardCmd{Show: s.keyboard && s.textEvents})
 }
 
-func (s *screen) latched(sym uint32) bool { return s.latch[sym] }
+const modifierDoubleTapWindow = 400 * time.Millisecond
 
-// toggleLatch presses a modifier until the next key, or releases it.
+func (s *screen) latched(sym uint32) bool { return s.latch[sym] }
+func (s *screen) locked(sym uint32) bool  { return s.latchLocked[sym] }
+
+// toggleLatch implements 3-state modifier ergonomics:
+//   - Single tap: latch for the next key.
+//   - Double tap (within 400ms): lock across multiple keys.
+//   - Tap again (after window or while locked): release.
 func (s *screen) toggleLatch(sym uint32) {
 	if s.latch == nil {
 		s.latch = map[uint32]bool{}
 	}
-	if s.latch[sym] {
+	if s.latchLocked == nil {
+		s.latchLocked = map[uint32]bool{}
+	}
+	if s.latchLastTap == nil {
+		s.latchLastTap = map[uint32]time.Time{}
+	}
+	now := time.Now()
+	if s.latchLocked[sym] {
+		delete(s.latchLocked, sym)
 		delete(s.latch, sym)
+		delete(s.latchLastTap, sym)
+		s.input.Key(sym, false)
+		return
+	}
+	if s.latch[sym] {
+		if prev := s.latchLastTap[sym]; !prev.IsZero() && now.Sub(prev) <= modifierDoubleTapWindow {
+			s.latchLocked[sym] = true
+			return
+		}
+		delete(s.latch, sym)
+		delete(s.latchLastTap, sym)
 		s.input.Key(sym, false)
 		return
 	}
 	s.latch[sym] = true
+	s.latchLastTap[sym] = now
 	s.input.Key(sym, true)
 }
 
@@ -196,20 +222,26 @@ func (s *screen) releaseLatched() {
 		s.input.Key(sym, false)
 	}
 	clear(s.latch)
+	clear(s.latchLocked)
+	clear(s.latchLastTap)
 }
 
-// tap presses and releases a key, then the latched modifiers.
+// tap presses and releases a key, then any non-locked latched modifiers.
 func (s *screen) tap(sym uint32) {
 	keys := []rfb.Key{{Keysym: sym, Down: true}, {Keysym: sym}}
 	s.sendTypedKeys(keys)
 }
 
-// Include latched modifier releases in the same ordered input batch.
+// Include non-locked latched modifier releases in the same ordered input batch.
 func (s *screen) sendTypedKeys(keys []rfb.Key) {
 	for sym := range s.latch {
+		if s.latchLocked[sym] {
+			continue
+		}
 		keys = append(keys, rfb.Key{Keysym: sym})
+		delete(s.latch, sym)
+		delete(s.latchLastTap, sym)
 	}
-	clear(s.latch)
 	s.input.Keys(keys)
 }
 
@@ -239,9 +271,13 @@ func (s *screen) typeText(text string) {
 		}
 		if r == '\n' || r == '\r' || r == '\t' {
 			for sym := range s.latch {
+				if s.latchLocked[sym] {
+					continue
+				}
 				keys = append(keys, rfb.Key{Keysym: sym})
+				delete(s.latch, sym)
+				delete(s.latchLastTap, sym)
 			}
-			clear(s.latch)
 		}
 	}
 	s.sendTypedKeys(keys)

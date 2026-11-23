@@ -123,6 +123,15 @@ func SetActive(active bool) error {
 }
 
 func State() (background, expired bool) {
+	s := rawState()
+	return s&1 != 0, s&2 != 0
+}
+
+func InPictureInPicture() bool {
+	return rawState()&4 != 0
+}
+
+func rawState() (state int32) {
 	_ = withService(func(env, class, _ uintptr) error {
 		method := staticMethod(env, class, "state", "()I")
 		if method == 0 {
@@ -131,12 +140,47 @@ func State() (background, expired bool) {
 		var call func(uintptr, uintptr, uintptr, uintptr) int32
 		table := *(*uintptr)(unsafe.Pointer(env))
 		purego.RegisterFunc(&call, *(*uintptr)(unsafe.Add(unsafe.Pointer(table), 131*unsafe.Sizeof(uintptr(0)))))
-		state := call(env, class, method, 0)
-		background, expired = state&1 != 0, state&2 != 0
+		state = call(env, class, method, 0)
 		return nil
 	})
 	return
 }
+
+func SetPictureInPicture(enabled bool, width, height int) {
+	_ = withService(func(env, class, context uintptr) error {
+		method := staticMethod(env, class, "setPictureInPicture", "(Landroid/content/Context;ZII)V")
+		if method == 0 {
+			return errors.New("Android PiP configuration unavailable")
+		}
+		var call func(uintptr, uintptr, uintptr, *uint64)
+		table := *(*uintptr)(unsafe.Pointer(env))
+		purego.RegisterFunc(&call, *(*uintptr)(unsafe.Add(unsafe.Pointer(table), 143*unsafe.Sizeof(uintptr(0)))))
+		args := [4]uint64{uint64(context), 0, uint64(uint32(width)), uint64(uint32(height))}
+		if enabled {
+			args[1] = 1
+		}
+		call(env, class, method, &args[0])
+		return nil
+	})
+}
+
+func EnterPictureInPicture(width, height int) bool {
+	err := withService(func(env, class, context uintptr) error {
+		method := staticMethod(env, class, "enterPictureInPicture", "(Landroid/content/Context;II)V")
+		if method == 0 {
+			return errors.New("Android PiP entry unavailable")
+		}
+		var call func(uintptr, uintptr, uintptr, *uint64)
+		table := *(*uintptr)(unsafe.Pointer(env))
+		purego.RegisterFunc(&call, *(*uintptr)(unsafe.Add(unsafe.Pointer(table), 143*unsafe.Sizeof(uintptr(0)))))
+		args := [3]uint64{uint64(context), uint64(uint32(width)), uint64(uint32(height))}
+		call(env, class, method, &args[0])
+		return nil
+	})
+	return err == nil
+}
+
+func PushPictureInPictureBuffer(uintptr) {}
 
 // SelectionHaptic plays a short native tick. Missing runtime support is optional.
 func SelectionHaptic() {

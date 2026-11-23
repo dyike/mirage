@@ -162,6 +162,7 @@ var iconPaths = map[string]string{
 	"info":                `<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/>`,
 	"help":                `<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 0 1 5 0c0 2-2.5 2-2.5 4M12 17h.01"/>`,
 	"pin":                 `<path d="m16 3 5 5-4 1-4 4v4l-6-6h4l4-4zM9 15l-6 6"/>`,
+	"pip":                 `<rect x="2.5" y="4" width="19" height="16" rx="2"/><rect x="11.5" y="11.5" width="7.5" height="5.5" rx="1" fill="#000" stroke="none"/>`,
 	"zoom":                `<circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5M7 10.5h7M10.5 7v7"/>`,
 	"grip":                `<circle cx="8" cy="5" r="1"/><circle cx="16" cy="5" r="1"/><circle cx="8" cy="12" r="1"/><circle cx="16" cy="12" r="1"/><circle cx="8" cy="19" r="1"/><circle cx="16" cy="19" r="1"/>`,
 	"toolbar":             `<circle cx="8" cy="8" r="1.5"/><circle cx="16" cy="8" r="1.5"/><circle cx="8" cy="16" r="1.5"/><circle cx="16" cy="16" r="1.5"/>`,

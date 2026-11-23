@@ -31,12 +31,12 @@ func TestExpandedKeysAndInformationToolbarUseCompactSizes(t *testing.T) {
 					t.Helper()
 					for _, label := range labels {
 						bounds := h.control(t, label, semantic.Button)
-						if bounds.Dy() != 36*density || bounds.Dx() < 24*density || bounds.Dx() > 36*density {
+						if bounds.Dy() != 36*density || bounds.Dx() < 24*density || bounds.Dx() > 44*density {
 							t.Fatalf("%s retained oversized geometry: %v", label, bounds)
 						}
 					}
 				}
-				check("Escape", "Tab", "Control", "Keyboard extensions toggle", "Input source", "Hide keyboard")
+				check("Escape", "Tab", "Control", "Keyboard extensions toggle", "Hide keyboard")
 				check("Hide toolbar", "Show connection information", "Controls and gestures", "Input mode", "Display settings", "Zoom", "Refresh screen")
 				if dock := h.control(t, "Keyboard extensions", semantic.Unknown); dock.Dy() != 2*44*density {
 					t.Fatalf("expanded dock kept the old row heights: %v", dock)
@@ -188,12 +188,12 @@ func TestKeyboardExtensionRowsShareGeometryAndKeepDigitsReachable(t *testing.T) 
 					if s.showNumbers {
 						numbers := h.control(t, "Keyboard layer numbers", semantic.Unknown)
 						for _, ch := range "1234567890" {
-							if button := h.control(t, string(ch), semantic.Button); !button.In(numbers) || button.Size() != image.Pt(36, 36).Mul(density) {
+							if button := h.control(t, string(ch), semantic.Button); !button.In(numbers) || button.Dx() < 36*density || button.Dy() != 36*density {
 								t.Fatalf("digit %c is unreachable or too small: button=%v row=%v", ch, button, numbers)
 							}
 						}
 					}
-					for _, label := range []string{"Keyboard extensions toggle", "Input source", "Hide keyboard"} {
+					for _, label := range []string{"Keyboard extensions toggle", "Hide keyboard"} {
 						if button := h.control(t, label, semantic.Button); !button.In(dock) {
 							t.Fatalf("pinned control %s outside dock: %v in %v", label, button, dock)
 						}

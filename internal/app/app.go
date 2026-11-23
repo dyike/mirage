@@ -73,6 +73,9 @@ func Run() {
 	if runtime.GOOS == "android" || runtime.GOOS == "ios" {
 		options.KeepAlive = mobilebackground.SetActive
 		options.BackgroundState = mobilebackground.State
+		options.ConfigurePiP = mobilebackground.SetPictureInPicture
+		options.EnterPiP = mobilebackground.EnterPictureInPicture
+		options.InPiP = mobilebackground.InPictureInPicture
 	}
 	a := ui.New(options, store.Open(), credentials.New())
 	if keyboardCapture.start != nil {

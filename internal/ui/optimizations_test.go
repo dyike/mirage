@@ -209,3 +209,28 @@ func TestDesktopIMENonASCIIEditEventForwardsWithoutDuplicatingASCII(t *testing.T
 		t.Fatal("expected CJK/full-width text to be detected as non-ASCII")
 	}
 }
+
+func TestMobilePictureInPictureHidesChromeAndConfiguresAspectRatio(t *testing.T) {
+	s, h := toolbarHarness(t, 1)
+	s.a.desktop = false
+	s.size = image.Pt(1920, 1080)
+	inPiP := false
+	var cfgEnabled bool
+	var cfgW, cfgH int
+	var entered bool
+	s.a.configurePiP = func(enabled bool, w, h int) { cfgEnabled, cfgW, cfgH = enabled, w, h }
+	s.a.enterPiP = func(w, h int) bool { entered = true; inPiP = true; return true }
+	s.a.inPiPCheck = func() bool { return inPiP }
+	h.frame()
+	if !cfgEnabled || cfgW != 1920 || cfgH != 1080 {
+		t.Fatalf("expected PiP configured to 1920x1080, got enabled=%v %dx%d", cfgEnabled, cfgW, cfgH)
+	}
+	h.click(t, "Picture-in-Picture", semantic.Button)
+	if !entered {
+		t.Fatal("PiP toolbar button did not invoke enterPiP")
+	}
+	h.frame()
+	if hasSessionControl(h, "Session toolbar") || hasSessionControl(h, "Keyboard") {
+		t.Fatal("PiP mode did not hide mobile session chrome")
+	}
+}

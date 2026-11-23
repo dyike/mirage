@@ -85,8 +85,14 @@ type sessionView struct {
 	showNumbers       bool
 	showSymbols       bool
 	showMore          bool
+	showShortcuts     bool
 	keyboardCollapsed bool
 	showExtra         bool
+	dockPressedID     string
+	dockPressPos      f32.Point
+	dockRepeatFired   bool
+	dockRepeatStop    func()
+	dockPressTags     map[string]*byte
 	password          string
 	next              *connection.Profile
 	notice            string
@@ -176,6 +182,9 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 		s.screen.swapAltCommand = s.conn.Proto == connection.ProtocolMac && s.a.store.PreferencesSnapshot().SwapAltCommand
 		s.screen.keyboardInset, s.screen.keyboardTopInset = 0, 0
 		return s.desktopSession(cx)
+	}
+	if s.a.inPiP() {
+		return root.Child(el.Widget(s.screen).Grow())
 	}
 	root.Child(el.Widget(s.screen).Grow())
 	s.microphoneControl(cx, root)
@@ -268,6 +277,16 @@ func (s *sessionView) toolbar(cx *el.Context, box toolbarBox) el.Element {
 		s.tool(cx, "tb-zoom", "Zoom", "zoom", s.panel == "zoom", func() { s.toggle("zoom") }),
 		s.tool(cx, "tb-refresh", "Refresh screen", "refresh", false, s.refresh),
 		s.tool(cx, "tb-close", "Disconnect", "disconnect", false, s.a.disconnect),
+	}
+	if !s.a.desktop && s.a.enterPiP != nil {
+		actions = append(actions[:len(actions)-1], s.tool(cx, "tb-pip", "Picture-in-Picture", "pip", false, func() {
+			s.panel, s.showInfo, s.showHelp = "", false, false
+			size := s.size
+			if size.X <= 0 || size.Y <= 0 {
+				size = image.Pt(16, 9)
+			}
+			s.a.enterPiP(size.X, size.Y)
+		}), actions[len(actions)-1])
 	}
 	if s.hasRemoteNavigation() {
 		actions = actions[1 : len(actions)-1]

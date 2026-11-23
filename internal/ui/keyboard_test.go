@@ -208,7 +208,7 @@ func TestMacModifierIconsKeepKeyMappingAndFocus(t *testing.T) {
 				revealDockKey(t, h, test.label)
 			}
 			bounds := h.control(t, test.label, semantic.Button)
-			if bounds.Size() != image.Pt(36, 36) {
+			if bounds.Dx() < 36 || bounds.Dy() != 36 {
 				t.Fatalf("modifier touch target became too small: %v", bounds)
 			}
 			h.click(t, test.label, semantic.Button)
@@ -231,8 +231,12 @@ func TestMacModifierIconsKeepKeyMappingAndFocus(t *testing.T) {
 			}
 			h.click(t, test.label, semantic.Button)
 			h.click(t, test.label, semantic.Button)
-			if screen.latched(test.sym) {
-				t.Fatal("tapping the modifier again did not release it")
+			if !screen.locked(test.sym) {
+				t.Fatal("double-tapping the modifier did not lock it")
+			}
+			h.click(t, test.label, semantic.Button)
+			if screen.latched(test.sym) || screen.locked(test.sym) {
+				t.Fatal("third tap did not release locked modifier")
 			}
 		})
 	}

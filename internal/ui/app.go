@@ -76,6 +76,11 @@ type App struct {
 	scanQR          func(done func(text string, err error))
 	keepAlive       func(bool) error
 	backgroundState func() (background, expired bool)
+	configurePiP    func(enabled bool, width, height int)
+	enterPiP        func(width, height int) bool
+	inPiPCheck      func() bool
+	pipConfigured   bool
+	pipSize         image.Point
 	keepAliveActive bool
 	inBackground    bool
 	parked          *sessionView
@@ -104,12 +109,16 @@ type Options struct {
 	// reports the native two-minute lease, including early OS expiration.
 	KeepAlive       func(bool) error
 	BackgroundState func() (background, expired bool)
+	ConfigurePiP    func(enabled bool, width, height int)
+	EnterPiP        func(width, height int) bool
+	InPiP           func() bool
 }
 
 func New(options Options, storage *store.Store, vault credentials.Vault) *App {
 	a := &App{store: storage, vault: vault, keyboardCapture: options.KeyboardCapture, switchInputSource: options.SwitchInputSource, appearance: options.Appearance, systemBars: options.SystemBars, softwareKeyboard: options.SoftwareKeyboard, haptic: options.Haptic, scanQR: options.ScanQR}
 	a.desktop = runtime.GOOS != "ios" && runtime.GOOS != "android"
 	a.keepAlive, a.backgroundState = options.KeepAlive, options.BackgroundState
+	a.configurePiP, a.enterPiP, a.inPiPCheck = options.ConfigurePiP, options.EnterPiP, options.InPiP
 	a.lib = &library{a: a}
 	if options.Host != "" || options.User != "" {
 		protocol := connection.ProtocolVNC
@@ -273,9 +282,32 @@ func (a *App) isDarkTheme() bool {
 	return a.store.PreferencesSnapshot().Appearance == "dark"
 }
 
+func (a *App) inPiP() bool {
+	return a != nil && a.inPiPCheck != nil && a.inPiPCheck()
+}
+
+func (a *App) syncPiP() {
+	if a == nil || a.configurePiP == nil {
+		return
+	}
+	enabled := a.sess != nil && !a.sess.connecting
+	var size image.Point
+	if enabled {
+		size = a.sess.size
+		if size.X <= 0 || size.Y <= 0 {
+			size = image.Pt(16, 9)
+		}
+	}
+	if enabled != a.pipConfigured || size != a.pipSize {
+		a.pipConfigured, a.pipSize = enabled, size
+		a.configurePiP(enabled, size.X, size.Y)
+	}
+}
+
 func (a *App) Render(cx *el.Context) el.Element {
 	applyTheme(a.isDarkTheme())
 	a.pollBackground(cx)
+	a.syncPiP()
 	noModal := a.editor == nil && a.prompt == nil && a.deleting == nil && a.certificate == nil && a.tunnelImport == nil
 	if a.desktop && noModal {
 		cx.Shortcut("mod+,", func() {
@@ -295,6 +327,9 @@ func (a *App) Render(cx *el.Context) el.Element {
 	var root el.Element
 	if a.sess != nil {
 		root = a.sess.Render(cx)
+		if a.inPiP() {
+			return root
+		}
 		if a.sess.conn.Proto == connection.ProtocolSSH {
 			width, _ := cx.ViewportSize()
 			extent := a.lib.sessionSidebarExtent(cx, width)

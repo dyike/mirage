@@ -101,7 +101,7 @@ func TestSSHSoftwareKeyboardExtensions(t *testing.T) {
 	if term.rows >= dockRows {
 		t.Fatal("symbols did not reserve an upper row")
 	}
-	for _, label := range []string{"/", "{"} {
+	for _, label := range []string{"=", "{"} {
 		if h.control(t, label, semantic.Button).Max.Y > h.control(t, "Escape", semantic.Button).Min.Y {
 			t.Fatal("symbols replaced common keys")
 		}

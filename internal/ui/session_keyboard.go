@@ -33,7 +33,7 @@ func (s *sessionView) keyBarHeight() float32 {
 	if s.showExtra {
 		rows++
 	}
-	if s.showNumbers || s.showSymbols || s.showFn || s.showMore {
+	if s.showShortcuts || s.showNumbers || s.showSymbols || s.showFn || s.showMore {
 		rows++
 	}
 	return float32(rows) * keyRowHeight
@@ -67,7 +67,7 @@ func (s *sessionView) keyBar(cx *el.Context) el.Element { return s.keyboardDock(
 // The resting mobile row floats over the canvas. Editing and expanded pages
 // reserve space so the current input remains above the controls.
 func (s *sessionView) restingKeyboardRow() bool {
-	if s.a.desktop || s.showExtra || s.showNumbers || s.showSymbols || s.showFn || s.showMore {
+	if s.a.desktop || s.showExtra || s.showNumbers || s.showSymbols || s.showFn || s.showMore || s.showShortcuts {
 		return false
 	}
 	if s.terminalView != nil {
@@ -77,10 +77,13 @@ func (s *sessionView) restingKeyboardRow() bool {
 }
 
 func (s *sessionView) collapseKeyboardDock() {
+	s.stopDockRepeat()
+	s.dockPressedID = ""
 	s.keyboardCollapsed = true
-	s.showExtra, s.showNumbers, s.showSymbols, s.showFn, s.showMore = false, false, false, false, false
+	s.showExtra, s.showNumbers, s.showSymbols, s.showFn, s.showMore, s.showShortcuts = false, false, false, false, false, false
 	if t := s.terminalView; t != nil {
-		t.ctrl, t.auxiliaryMods = false, 0
+		t.ctrl, t.auxiliaryMods, t.lockedMods = false, 0, 0
+		clear(t.modLastTap)
 		t.hideKeyboard = true
 	} else {
 		s.screen.releaseLatched()

@@ -46,6 +46,8 @@ type terminalMetricsKey struct {
 type terminalView struct {
 	pastePending                      bool
 	auxiliaryMods                     uv.KeyMod
+	lockedMods                        uv.KeyMod
+	modLastTap                        map[uv.KeyMod]time.Time
 	focusRequested                    bool
 	keyboard, hideKeyboard, ctrl      bool
 	session                           *sessionView

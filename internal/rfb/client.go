@@ -746,6 +746,21 @@ func (c *Client) readMessage() (byte, error) {
 		err = c.readAudio()
 	case 150:
 		err = c.endOfContinuousUpdates()
+	case 0xfe:
+		var lenBuf [2]byte
+		if _, rerr := io.ReadFull(c.r, lenBuf[:]); rerr != nil {
+			err = &DisconnectError{Reason: "disconnected by server"}
+			break
+		}
+		n := int(be.Uint16(lenBuf[:]))
+		reason := ""
+		if n > 0 && n <= 1024 {
+			buf := make([]byte, n)
+			if _, rerr := io.ReadFull(c.r, buf); rerr == nil {
+				reason = string(buf)
+			}
+		}
+		err = &DisconnectError{Reason: reason}
 	default:
 		if c.apple {
 			var ok bool

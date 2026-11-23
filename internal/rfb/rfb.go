@@ -107,6 +107,17 @@ func protoErr(format string, args ...any) error {
 	return &ProtocolError{Msg: fmt.Sprintf(format, args...)}
 }
 
+// DisconnectError reports an intentional server-side disconnect (for example,
+// when another connection replaces this session).
+type DisconnectError struct{ Reason string }
+
+func (e *DisconnectError) Error() string {
+	if e.Reason == "" {
+		return "disconnected by server"
+	}
+	return e.Reason
+}
+
 // AuthError reports that the server rejected the credentials.
 type AuthError struct{ Reason string }
 

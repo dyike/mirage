@@ -57,11 +57,15 @@ func (s *sessionView) updateChromeLayout(cx *el.Context) {
 func (s *sessionView) toolbarGeometry(cx *el.Context) toolbarBox {
 	width, _ := cx.ViewportSize()
 	available := s.toolbarSpace(cx)
-	// The toggle and eight actions share the keyboard's compact sizing.
+	// The toggle and actions share the keyboard's compact sizing.
 	columns := 9
 	length := float32(toolbarLength)
+	if !s.a.desktop && s.a.enterPiP != nil {
+		columns++
+		length += sessionControlSize
+	}
 	if s.hasRemoteNavigation() {
-		columns = 7
+		columns -= 2
 		length -= 2 * sessionControlSize
 	}
 	size := f32.Pt(length, toolbarThickness)

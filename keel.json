@@ -32,7 +32,10 @@
       ],
       "NSLocalNetworkUsageDescription": "Mirage connects to computers on your local network so you can view and control their desktops.",
       "NSMicrophoneUsageDescription": "Share your microphone with the remote computer when you enable microphone sharing.",
-      "NSCameraUsageDescription": "Mirage uses the camera to scan WireGuard configuration QR codes."
+      "NSCameraUsageDescription": "Mirage uses the camera to scan WireGuard configuration QR codes.",
+      "UIBackgroundModes": [
+        "audio"
+      ]
     }
   },
   "android": {

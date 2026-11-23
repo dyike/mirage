@@ -29,6 +29,7 @@ import (
 	clipcontent "github.com/dyike/mirage/internal/clip"
 	"github.com/dyike/mirage/internal/frame"
 	"github.com/dyike/mirage/internal/inputtrace"
+	"github.com/dyike/mirage/internal/mobilebackground"
 	"github.com/dyike/mirage/internal/rfb"
 	"github.com/dyike/mirage/internal/session"
 	"github.com/dyike/mirage/internal/video"
@@ -192,6 +193,9 @@ func newScreen() *screen {
 
 // videoFrame runs on the decoder's thread for each media picture.
 func (s *screen) videoFrame(f video.Frame) {
+	if runtime.GOOS == "ios" && f.Buffer != 0 {
+		mobilebackground.PushPictureInPictureBuffer(f.Buffer)
+	}
 	video.RetainBuffer(f.Buffer)
 	s.mu.Lock()
 	old := s.pendingVideo.Buffer

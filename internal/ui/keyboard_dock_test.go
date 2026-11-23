@@ -2,25 +2,43 @@ package ui
 
 import (
 	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/dyike/keel/gio/f32"
 	"github.com/dyike/keel/gio/io/key"
+	"github.com/dyike/keel/gio/io/pointer"
 	"github.com/dyike/keel/gio/io/semantic"
 	"github.com/dyike/keel/ui/el"
+	"github.com/dyike/mirage/internal/connection"
+	"github.com/dyike/mirage/internal/rfb"
 	"image"
+	"reflect"
 	"testing"
 )
+
+func scrollDockRow(t *testing.T, h *appHarness, rowName string, dx float32) {
+	t.Helper()
+	row := h.control(t, rowName, semantic.Unknown)
+	h.router.Queue(pointer.Event{
+		Kind:     pointer.Scroll,
+		Source:   pointer.Mouse,
+		Position: f32.Pt(float32(row.Min.X+20), float32(row.Min.Y+row.Dy()/2)),
+		Scroll:   f32.Pt(dx, 0),
+	})
+	h.frame()
+}
 
 func TestSSHCommonModifiersAndLocalInput(t *testing.T) {
 	a := testApp(t)
 	s, m, _ := sshTabModel(t, a, "Shell", "host")
 	h := &appHarness{root: el.Root(a), size: image.Pt(390, 600)}
 	h.frame()
-	for _, label := range []string{"Escape", "Tab", "Control", "Shift", "Alt", "Input source", "Left arrow", "Down arrow", "Up arrow", "Right arrow", "Keyboard extensions toggle", "Keyboard"} {
+	for _, label := range []string{"Escape", "Tab", "Control", "Left arrow", "Up arrow", "Keyboard extensions toggle", "Keyboard"} {
 		if b := h.control(t, label, semantic.Button); !b.In(image.Rectangle{Max: h.size}) {
 			t.Fatalf("%s hidden: %v", label, b)
 		}
 	}
 	h.click(t, "Keyboard", semantic.Button)
 	h.click(t, "Control", semantic.Button)
+	scrollDockRow(t, h, "Common keys", 500)
 	h.click(t, "Shift", semantic.Button)
 	h.router.Queue(key.EditEvent{Text: "c"})
 	h.frame()
@@ -39,14 +57,19 @@ func TestSSHCommonModifiersAndLocalInput(t *testing.T) {
 	switched := 0
 	a.switchInputSource = func(done func(error)) { switched++; done(nil) }
 	count := len(m.keys)
+	scrollDockRow(t, h, "Common keys", 500)
 	h.click(t, "Input source", semantic.Button)
 	if switched != 1 || len(m.keys) != count {
 		t.Fatal("local input switch sent remote key")
 	}
 	h.click(t, "Alt", semantic.Button)
 	h.click(t, "Alt", semantic.Button)
+	if !s.terminalView.dockModifierLocked(uv.ModAlt) {
+		t.Fatal("double tap did not lock modifier")
+	}
+	h.click(t, "Alt", semantic.Button)
 	if s.terminalView.dockModifiers() != 0 {
-		t.Fatal("second tap did not cancel modifier")
+		t.Fatal("third tap did not release locked modifier")
 	}
 }
 func TestTerminalShiftedSymbols(t *testing.T) {
@@ -54,5 +77,90 @@ func TestTerminalShiftedSymbols(t *testing.T) {
 		if got := terminalDockEvent(tc.in, uv.ModShift); got.Code != tc.out {
 			t.Fatalf("%c -> %c, want %c", tc.in, got.Code, tc.out)
 		}
+	}
+}
+
+func TestKeyboardDockOverhaulShortcutsLockAndSizing(t *testing.T) {
+	// 1. SSH: comfortable 42dp keys, SSH symbols in main row, and ^C shortcut.
+	a := testApp(t)
+	s, m, _ := sshTabModel(t, a, "Shell", "host")
+	h := &appHarness{root: el.Root(a), size: image.Pt(390, 600)}
+	h.frame()
+	if esc := h.control(t, "Escape", semantic.Button); esc.Dx() != dockKeyWidth || esc.Dy() != 36 {
+		t.Fatalf("Escape should use comfortable 42x36 target, got %v", esc)
+	}
+	h.click(t, "Keyboard extensions toggle", semantic.Button)
+	h.click(t, "Shortcuts", semantic.Button)
+	h.click(t, "Ctrl+C", semantic.Button)
+	if len(m.keys) != 1 || m.keys[0].Code != 'c' || m.keys[0].Mod != uv.ModCtrl {
+		t.Fatalf("SSH Ctrl+C shortcut = %+v", m.keys)
+	}
+	// Double-tap Ctrl locks across two keys and unlocks on third tap.
+	h.click(t, "Control", semantic.Button)
+	h.click(t, "Control", semantic.Button)
+	if !s.terminalView.dockModifierLocked(uv.ModCtrl) {
+		t.Fatal("double-tap Ctrl did not lock")
+	}
+	h.router.Queue(key.EditEvent{Text: "a"})
+	h.frame()
+	h.router.Queue(key.EditEvent{Text: "e"})
+	h.frame()
+	if len(m.keys) != 3 || m.keys[1].Code != 'a' || m.keys[1].Mod != uv.ModCtrl || m.keys[2].Code != 'e' || m.keys[2].Mod != uv.ModCtrl {
+		t.Fatalf("locked Ctrl did not persist across two keys: %+v", m.keys)
+	}
+	h.click(t, "Control", semantic.Button)
+	if s.terminalView.dockModifiers() != 0 {
+		t.Fatal("third tap did not unlock Ctrl")
+	}
+
+	// 2. Mac: ⌘Space shortcut and double-tap ⌘ lock across two Tabs.
+	scr, mh := keyboardHarness(t)
+	mh.click(t, "Keyboard extensions toggle", semantic.Button)
+	mh.click(t, "Shortcuts", semantic.Button)
+	scrollDockRow(t, mh, "Keyboard layer shortcuts", 200)
+	mh.click(t, "⌘Space", semantic.Button)
+	want := []inputEvent{
+		{isKey: true, sym: rfb.XKSuperL, down: true},
+		{isKey: true, sym: ' ', down: true},
+		{isKey: true, sym: ' '},
+		{isKey: true, sym: rfb.XKSuperL},
+	}
+	if got := scr.input.(*recordedInput).q; !reflect.DeepEqual(got, want) {
+		t.Fatalf("Mac ⌘Space shortcut = %+v", got)
+	}
+	scr.input.(*recordedInput).q = nil
+	mh.click(t, "⌘", semantic.Button)
+	mh.click(t, "⌘", semantic.Button)
+	mh.click(t, "Tab", semantic.Button)
+	mh.click(t, "Tab", semantic.Button)
+	if !scr.locked(rfb.XKSuperL) {
+		t.Fatal("locked ⌘ released after Tab")
+	}
+	mh.click(t, "⌘", semantic.Button)
+	if scr.latched(rfb.XKSuperL) || scr.locked(rfb.XKSuperL) {
+		t.Fatal("third tap did not release locked ⌘")
+	}
+
+	// 3. Windows/RDP: Ctrl+Alt+Del shortcut.
+	wa := testApp(t)
+	wscr := touchScreen()
+	wscr.keyboard = true
+	wa.sess = &sessionView{a: wa, conn: connection.Profile{Proto: connection.ProtocolRDP}, screen: wscr}
+	wh := &appHarness{root: el.Root(wa), size: image.Pt(600, 600)}
+	wh.frame()
+	wh.click(t, "Keyboard extensions toggle", semantic.Button)
+	wh.click(t, "Shortcuts", semantic.Button)
+	scrollDockRow(t, wh, "Keyboard layer shortcuts", 400)
+	wh.click(t, "Ctrl+Alt+Del", semantic.Button)
+	wantCAD := []inputEvent{
+		{isKey: true, sym: rfb.XKControlL, down: true},
+		{isKey: true, sym: rfb.XKAltL, down: true},
+		{isKey: true, sym: rfb.XKDelete, down: true},
+		{isKey: true, sym: rfb.XKDelete},
+		{isKey: true, sym: rfb.XKAltL},
+		{isKey: true, sym: rfb.XKControlL},
+	}
+	if got := wscr.input.(*recordedInput).q; !reflect.DeepEqual(got, wantCAD) {
+		t.Fatalf("Windows Ctrl+Alt+Del shortcut = %+v", got)
 	}
 }

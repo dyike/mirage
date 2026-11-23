@@ -47,13 +47,13 @@ func (t *terminalView) flushIME() {
 		if chars := []rune(text); t.dockModifiers() != 0 && len(chars) == 1 {
 			ok = t.terminal.Key(terminalDockEvent(chars[0], t.dockModifiers()))
 			if ok {
-				t.ctrl, t.auxiliaryMods = false, 0
+				t.clearTransientDockModifiers()
 			}
 		} else {
 			ok = t.terminal.Text(text, false)
 		}
 		if ok {
-			t.ctrl, t.auxiliaryMods = false, 0
+			t.clearTransientDockModifiers()
 		}
 		t.send(ok)
 		return ok

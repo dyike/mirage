@@ -142,6 +142,8 @@ type screen struct {
 	keyboardCapture     func(bool)
 	nativeKeys          map[uint32]bool
 	latch               map[uint32]bool
+	latchLocked         map[uint32]bool
+	latchLastTap        map[uint32]time.Time
 
 	// Keep the desktop at its original scale while the software keyboard or
 	// extra key rows cover it; local panning reveals obscured content.

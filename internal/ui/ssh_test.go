@@ -124,7 +124,7 @@ func TestSSHCompactDisconnectRemainsVisible(t *testing.T) {
 			t.Fatalf("Disconnect clipped at %v: %v", size, bounds)
 		}
 		var baseline int
-		for i, label := range []string{"Escape", "Tab", "Control", "Shift", "Input source", "Keyboard extensions toggle"} {
+		for i, label := range []string{"Escape", "Tab", "Control", "Keyboard extensions toggle"} {
 			keyBounds := h.control(t, label, semantic.Button)
 			if !keyBounds.In(image.Rectangle{Max: size}) {
 				t.Fatalf("%s clipped at %v: %v", label, size, keyBounds)
@@ -137,7 +137,7 @@ func TestSSHCompactDisconnectRemainsVisible(t *testing.T) {
 		}
 		h.router.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: f32.Pt(20, float32(baseline+10)), Scroll: f32.Pt(1000, 0)})
 		h.frame()
-		for _, label := range []string{"Up arrow", "Right arrow"} {
+		for _, label := range []string{"Shift", "Input source"} {
 			b := h.control(t, label, semantic.Button)
 			if !b.In(image.Rectangle{Max: size}) || b.Min.Y != baseline {
 				t.Fatalf("%s inaccessible after horizontal scroll: %v", label, b)

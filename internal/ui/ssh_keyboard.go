@@ -5,8 +5,58 @@ import (
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/keel/ui/theme"
 	"strings"
+	"time"
 	"unicode"
 )
+
+func (t *terminalView) toggleDockModifier(mod uv.KeyMod) {
+	if mod == 0 {
+		return
+	}
+	if t.modLastTap == nil {
+		t.modLastTap = map[uv.KeyMod]time.Time{}
+	}
+	now := time.Now()
+	if t.lockedMods&mod != 0 {
+		t.lockedMods &^= mod
+		if mod == uv.ModCtrl {
+			t.ctrl = false
+		} else {
+			t.auxiliaryMods &^= mod
+		}
+		delete(t.modLastTap, mod)
+		return
+	}
+	latched := t.dockModifiers()&mod != 0
+	if latched {
+		if prev := t.modLastTap[mod]; !prev.IsZero() && now.Sub(prev) <= modifierDoubleTapWindow {
+			t.lockedMods |= mod
+			return
+		}
+		if mod == uv.ModCtrl {
+			t.ctrl = false
+		} else {
+			t.auxiliaryMods &^= mod
+		}
+		delete(t.modLastTap, mod)
+		return
+	}
+	if mod == uv.ModCtrl {
+		t.ctrl = true
+	} else {
+		t.auxiliaryMods |= mod
+	}
+	t.modLastTap[mod] = now
+}
+
+func (t *terminalView) dockModifierLocked(mod uv.KeyMod) bool {
+	return mod != 0 && t.lockedMods&mod != 0
+}
+
+func (t *terminalView) clearTransientDockModifiers() {
+	t.ctrl = t.lockedMods&uv.ModCtrl != 0
+	t.auxiliaryMods = t.lockedMods &^ uv.ModCtrl
+}
 
 func (s *sessionView) sshKeyBar(cx *el.Context) el.Element {
 	if s.sshEnded != "" {
@@ -26,7 +76,7 @@ func (t *terminalView) sendAuxiliaryKey(code rune) {
 	ev := terminalDockEvent(code, t.dockModifiers())
 	ok := t.terminal.Key(ev)
 	if ok {
-		t.ctrl, t.auxiliaryMods = false, 0
+		t.clearTransientDockModifiers()
 		t.scroll = 0
 		t.selected = false
 	}

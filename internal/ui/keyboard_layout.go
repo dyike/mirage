@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/internal/rfb"
 	"github.com/dyike/mirage/internal/store"
 	"slices"
@@ -36,7 +37,18 @@ var keyboardItems = func() []keyboardItem {
 		name := fmt.Sprintf("F%d", i+1)
 		items = append(items, keyboardItem{id: fmt.Sprintf("f%d", i+1), label: name, key: dockKey{name, name, uv.KeyF1 + rune(i), rfb.XKF1 + uint32(i), false}})
 	}
-	for _, p := range []struct{ id, label string }{{"collapse", "Collapse key bar"}, {"extensions", "Expand / collapse extra keys"}, {"keyboard", "Show / hide keyboard"}, {"numbers", "123"}, {"symbols", "#+="}, {"fn", "Fn"}, {"more", "Navigation"}, {"paste", "Paste"}, {"pin", "Keep key bar open"}} {
+	for _, p := range []struct{ id, label string }{
+		{"collapse", "Collapse key bar"},
+		{"extensions", "Expand / collapse extra keys"},
+		{"keyboard", "Show / hide keyboard"},
+		{"shortcuts", "Keys"},
+		{"numbers", "123"},
+		{"symbols", "#+="},
+		{"fn", "Fn"},
+		{"more", "Navigation"},
+		{"paste", "Paste"},
+		{"pin", "Keep key bar open"},
+	} {
 		items = append(items, keyboardItem{id: p.id, label: p.label, action: p.id})
 	}
 	for _, ch := range "1234567890" + commonKeyboardSymbols + moreKeyboardSymbols + " " {
@@ -48,7 +60,18 @@ var keyboardItems = func() []keyboardItem {
 	}
 	return items
 }()
-var defaultKeyboardKeys = []string{"escape", "tab", "ctrl", "shift", "primary-modifier", "input-source", "left", "down", "up", "right", "extensions", "collapse", "keyboard"}
+var defaultKeyboardKeys = []string{"escape", "tab", "ctrl", "primary-modifier", "shift", "left", "up", "down", "right", "input-source", "extensions", "collapse", "keyboard"}
+var defaultSSHKeyboardKeys = []string{"escape", "tab", "ctrl", "left", "up", "down", "right", "char-7c", "char-2f", "char-2d", "char-7e", "shift", "primary-modifier", "input-source", "extensions", "collapse", "keyboard"}
+
+func keyboardLayoutFor(p store.Preferences, proto string, isSSH bool) []string {
+	if p.KeyboardCustom {
+		return keyboardLayout(p)
+	}
+	if isSSH || proto == connection.ProtocolSSH {
+		return slices.Clone(defaultSSHKeyboardKeys)
+	}
+	return slices.Clone(defaultKeyboardKeys)
+}
 
 func keyboardItemByID(id string) (keyboardItem, bool) {
 	for _, item := range keyboardItems {
@@ -87,7 +110,7 @@ var keyboardLayerChoices = []struct{ id, label string }{
 func defaultKeyboardLayer(id string) []string {
 	switch id {
 	case "extra":
-		return []string{"numbers", "symbols", "fn", "more", "enter", "backspace", "paste", "command"}
+		return []string{"shortcuts", "numbers", "symbols", "fn", "more", "enter", "backspace", "paste", "command"}
 	case "numbers", "symbols":
 		chars := "1234567890"
 		if id == "symbols" {

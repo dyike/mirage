@@ -1,14 +1,26 @@
 package ui
 
 import (
+	"image/color"
+	"math"
+	"slices"
+	"time"
+
 	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/dyike/keel/gio/io/event"
+	"github.com/dyike/keel/gio/io/pointer"
+	"github.com/dyike/keel/gio/op/clip"
 	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/internal/rfb"
 	"github.com/dyike/mirage/internal/systemclipboard"
-	"image/color"
-	"slices"
+)
+
+const (
+	dockKeyWidth        = 42
+	dockRepeatDelay     = 360 * time.Millisecond
+	dockRepeatInterval  = 65 * time.Millisecond
 )
 
 // One layout and expansion state for SSH and remote desktops. Only input
@@ -18,6 +30,14 @@ type dockKey struct {
 	terminal   rune
 	remote     uint32
 	modifier   bool
+}
+
+type dockShortcut struct {
+	id, name, face string
+	termRune       rune
+	termMods       uv.KeyMod
+	remoteMods     []uint32
+	remoteKey      uint32
 }
 
 var dockCommon = []dockKey{
@@ -40,6 +60,165 @@ var dockNavigation = []dockKey{
 	{"Delete", "Del", uv.KeyDelete, rfb.XKDelete, false},
 }
 
+var sshShortcuts = []dockShortcut{
+	{id: "ctrl-c", name: "Ctrl+C", face: "^C", termRune: 'c', termMods: uv.ModCtrl},
+	{id: "ctrl-d", name: "Ctrl+D", face: "^D", termRune: 'd', termMods: uv.ModCtrl},
+	{id: "ctrl-z", name: "Ctrl+Z", face: "^Z", termRune: 'z', termMods: uv.ModCtrl},
+	{id: "ctrl-l", name: "Ctrl+L", face: "^L", termRune: 'l', termMods: uv.ModCtrl},
+	{id: "ctrl-r", name: "Ctrl+R", face: "^R", termRune: 'r', termMods: uv.ModCtrl},
+	{id: "ctrl-a", name: "Ctrl+A", face: "^A", termRune: 'a', termMods: uv.ModCtrl},
+	{id: "ctrl-e", name: "Ctrl+E", face: "^E", termRune: 'e', termMods: uv.ModCtrl},
+	{id: "ctrl-w", name: "Ctrl+W", face: "^W", termRune: 'w', termMods: uv.ModCtrl},
+	{id: "ctrl-u", name: "Ctrl+U", face: "^U", termRune: 'u', termMods: uv.ModCtrl},
+}
+
+var macShortcuts = []dockShortcut{
+	{id: "cmd-c", name: "⌘C", face: "⌘C", remoteMods: []uint32{rfb.XKSuperL}, remoteKey: 'c'},
+	{id: "cmd-v", name: "⌘V", face: "⌘V", remoteMods: []uint32{rfb.XKSuperL}, remoteKey: 'v'},
+	{id: "cmd-x", name: "⌘X", face: "⌘X", remoteMods: []uint32{rfb.XKSuperL}, remoteKey: 'x'},
+	{id: "cmd-z", name: "⌘Z", face: "⌘Z", remoteMods: []uint32{rfb.XKSuperL}, remoteKey: 'z'},
+	{id: "cmd-a", name: "⌘A", face: "⌘A", remoteMods: []uint32{rfb.XKSuperL}, remoteKey: 'a'},
+	{id: "cmd-space", name: "⌘Space", face: "⌘Space", remoteMods: []uint32{rfb.XKSuperL}, remoteKey: ' '},
+	{id: "cmd-tab", name: "⌘Tab", face: "⌘Tab", remoteMods: []uint32{rfb.XKSuperL}, remoteKey: rfb.XKTab},
+	{id: "cmd-w", name: "⌘W", face: "⌘W", remoteMods: []uint32{rfb.XKSuperL}, remoteKey: 'w'},
+}
+
+var pcShortcuts = []dockShortcut{
+	{id: "ctrl-c", name: "Ctrl+C", face: "Ctrl+C", remoteMods: []uint32{rfb.XKControlL}, remoteKey: 'c'},
+	{id: "ctrl-v", name: "Ctrl+V", face: "Ctrl+V", remoteMods: []uint32{rfb.XKControlL}, remoteKey: 'v'},
+	{id: "ctrl-x", name: "Ctrl+X", face: "Ctrl+X", remoteMods: []uint32{rfb.XKControlL}, remoteKey: 'x'},
+	{id: "ctrl-z", name: "Ctrl+Z", face: "Ctrl+Z", remoteMods: []uint32{rfb.XKControlL}, remoteKey: 'z'},
+	{id: "ctrl-a", name: "Ctrl+A", face: "Ctrl+A", remoteMods: []uint32{rfb.XKControlL}, remoteKey: 'a'},
+	{id: "alt-tab", name: "Alt+Tab", face: "Alt+Tab", remoteMods: []uint32{rfb.XKAltL}, remoteKey: rfb.XKTab},
+	{id: "win", name: "Win", face: "Win", remoteKey: rfb.XKSuperL},
+	{id: "ctrl-alt-del", name: "Ctrl+Alt+Del", face: "Ctrl+Alt+Del", remoteMods: []uint32{rfb.XKControlL, rfb.XKAltL}, remoteKey: rfb.XKDelete},
+}
+
+func dockKeyRepeatable(k dockKey) bool {
+	if k.modifier {
+		return false
+	}
+	switch k.remote {
+	case rfb.XKLeft, rfb.XKRight, rfb.XKUp, rfb.XKDown,
+		rfb.XKBackSpace, rfb.XKDelete, rfb.XKPageUp, rfb.XKPageDown, rfb.XKTab:
+		return true
+	}
+	return false
+}
+
+func (s *sessionView) dockPressTag(id string) *byte {
+	if s.dockPressTags == nil {
+		s.dockPressTags = map[string]*byte{}
+	}
+	tag := s.dockPressTags[id]
+	if tag == nil {
+		tag = new(byte)
+		s.dockPressTags[id] = tag
+	}
+	return tag
+}
+
+func (s *sessionView) triggerDockHaptic() {
+	if s.screen != nil && s.screen.haptic != nil {
+		s.screen.haptic()
+	}
+}
+
+func (s *sessionView) stopDockRepeat() {
+	if s.dockRepeatStop != nil {
+		s.dockRepeatStop()
+		s.dockRepeatStop = nil
+	}
+}
+
+func (s *sessionView) startDockRepeat(id string, fire func()) {
+	s.stopDockRepeat()
+	done := make(chan struct{})
+	var stopped bool
+	s.dockRepeatStop = func() {
+		if !stopped {
+			stopped = true
+			close(done)
+		}
+	}
+	go func() {
+		timer := time.NewTimer(dockRepeatDelay)
+		defer timer.Stop()
+		select {
+		case <-done:
+			return
+		case <-timer.C:
+		}
+		core.Update(func() {
+			if s.dockPressedID == id {
+				s.dockRepeatFired = true
+				s.focusDock()
+				fire()
+			}
+		})
+		ticker := time.NewTicker(dockRepeatInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ticker.C:
+				core.Update(func() {
+					if s.dockPressedID == id {
+						s.dockRepeatFired = true
+						s.focusDock()
+						fire()
+					}
+				})
+			}
+		}
+	}()
+}
+
+func (s *sessionView) observeDockPress(gtx core.C, id string, repeatable bool, onRepeat func()) {
+	tag := s.dockPressTag(id)
+	defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
+	defer pointer.PassOp{}.Push(gtx.Ops).Pop()
+	event.Op(gtx.Ops, tag)
+	for {
+		ev, ok := gtx.Event(pointer.Filter{
+			Target: tag,
+			Kinds:  pointer.Press | pointer.Drag | pointer.Move | pointer.Release | pointer.Cancel,
+		})
+		if !ok {
+			break
+		}
+		pe, ok := ev.(pointer.Event)
+		if !ok {
+			continue
+		}
+		switch pe.Kind {
+		case pointer.Press:
+			s.dockPressedID = id
+			s.dockPressPos = pe.Position
+			s.dockRepeatFired = false
+			s.triggerDockHaptic()
+			if repeatable && onRepeat != nil {
+				s.startDockRepeat(id, onRepeat)
+			}
+		case pointer.Drag, pointer.Move:
+			if s.dockPressedID == id {
+				dx := float64(pe.Position.X - s.dockPressPos.X)
+				dy := float64(pe.Position.Y - s.dockPressPos.Y)
+				if math.Hypot(dx, dy) > float64(gtx.Dp(10)) {
+					s.dockPressedID = ""
+					s.stopDockRepeat()
+				}
+			}
+		case pointer.Release, pointer.Cancel:
+			if s.dockPressedID == id {
+				s.dockPressedID = ""
+				s.stopDockRepeat()
+			}
+		}
+	}
+}
+
 func (s *sessionView) focusDock() {
 	if s.terminalView != nil {
 		s.terminalView.focusRequested = true
@@ -47,11 +226,20 @@ func (s *sessionView) focusDock() {
 		s.screen.focusKeyboard()
 	}
 }
+
 func (s *sessionView) toggleDockPage(page string) {
-	on := map[string]bool{"numbers": s.showNumbers, "symbols": s.showSymbols, "fn": s.showFn, "more": s.showMore}[page]
-	s.showNumbers, s.showSymbols, s.showFn, s.showMore = false, false, false, false
+	on := map[string]bool{
+		"shortcuts": s.showShortcuts,
+		"numbers":   s.showNumbers,
+		"symbols":   s.showSymbols,
+		"fn":        s.showFn,
+		"more":      s.showMore,
+	}[page]
+	s.showShortcuts, s.showNumbers, s.showSymbols, s.showFn, s.showMore = false, false, false, false, false
 	if !on {
 		switch page {
+		case "shortcuts":
+			s.showShortcuts = true
 		case "numbers":
 			s.showNumbers = true
 		case "symbols":
@@ -65,15 +253,12 @@ func (s *sessionView) toggleDockPage(page string) {
 	s.showExtra = true
 	s.focusDock()
 }
+
 func (s *sessionView) sendDockKey(k dockKey) {
 	s.focusDock()
 	if t := s.terminalView; t != nil {
 		if k.modifier {
-			if k.remote == rfb.XKControlL {
-				t.ctrl = !t.ctrl
-			} else {
-				t.auxiliaryMods ^= dockModifier(k.remote)
-			}
+			t.toggleDockModifier(dockModifier(k.remote))
 		} else {
 			t.sendAuxiliaryKey(k.terminal)
 		}
@@ -86,6 +271,40 @@ func (s *sessionView) sendDockKey(k dockKey) {
 		s.screen.tap(k.remote)
 	}
 }
+
+func (s *sessionView) sendDockShortcut(sc dockShortcut) {
+	s.focusDock()
+	if t := s.terminalView; t != nil {
+		if s.sshEnded != "" {
+			return
+		}
+		t.flushIME()
+		if len(t.ime.text) != 0 || t.ime.composing {
+			return
+		}
+		ev := terminalDockEvent(sc.termRune, sc.termMods|t.dockModifiers())
+		ok := t.terminal.Key(ev)
+		if ok {
+			t.clearTransientDockModifiers()
+			t.scroll = 0
+			t.selected = false
+		}
+		t.send(ok)
+		return
+	}
+	s.screen.resetTextInput()
+	s.screen.dismissSelection()
+	keys := make([]rfb.Key, 0, len(sc.remoteMods)*2+2)
+	for _, mod := range sc.remoteMods {
+		keys = append(keys, rfb.Key{Keysym: mod, Down: true})
+	}
+	keys = append(keys, rfb.Key{Keysym: sc.remoteKey, Down: true}, rfb.Key{Keysym: sc.remoteKey})
+	for i := len(sc.remoteMods) - 1; i >= 0; i-- {
+		keys = append(keys, rfb.Key{Keysym: sc.remoteMods[i]})
+	}
+	s.screen.sendTypedKeys(keys)
+}
+
 func (s *sessionView) dockLatched(k dockKey) bool {
 	if !k.modifier {
 		return false
@@ -95,24 +314,98 @@ func (s *sessionView) dockLatched(k dockKey) bool {
 	}
 	return s.screen.latched(k.remote)
 }
+
+func (s *sessionView) dockLocked(k dockKey) bool {
+	if !k.modifier {
+		return false
+	}
+	if s.terminalView != nil {
+		return s.terminalView.dockModifierLocked(dockModifier(k.remote))
+	}
+	return s.screen.locked(k.remote)
+}
+
 func (s *sessionView) keyboardDock(cx *el.Context) el.Element {
 	width, _ := cx.ViewportSize()
 	prefs := s.a.store.PreferencesSnapshot()
+
+	renderKey := func(layer, name, face, glyph string, w float32, on, locked, repeatable bool, fn func()) el.Element {
+		id := "dock-" + layer + "-" + name
+		pressed := s.dockPressedID == id
+		bg, fg := colChromeKey, colOnChrome
+		if pressed && !on {
+			bg = colChromeHi
+		}
+		if on {
+			bg, fg = colOnChrome, colChrome
+		}
+		var content el.Element = el.Text(face).TextSize(12).Medium()
+		if glyph != "" {
+			content = icon(cx, glyph, 16, fg)
+		}
+		if name == "Keyboard" || name == "Hide keyboard" {
+			content = el.Div().Name("Keyboard button face").W(el.Dp(w)).H(el.Dp(36)).Center().Child(content)
+		}
+		btn := control().ID(id).Name(name).H(el.Dp(36)).NoShrink().Rounded(8).Bg(bg).TextColor(fg).Center().Selected(on).OnClick(func() {
+			if s.dockRepeatFired {
+				s.dockRepeatFired = false
+				return
+			}
+			s.focusDock()
+			fn()
+		})
+		if w > 0 {
+			btn.W(el.Dp(w))
+		} else {
+			btn.MinW(el.Dp(dockKeyWidth)).Px(10)
+		}
+		btn.Child(content)
+		if locked {
+			// Crisp bottom indicator bar shows the modifier is double-tap locked.
+			btn.Child(el.Div().Absolute().Bottom(3).Left(10).Right(10).H(el.Dp(2.5)).Rounded(2).Bg(colOnline))
+		}
+		btn.Decorate(func(gtx core.C, draw func()) {
+			draw()
+			s.observeDockPress(gtx, id, repeatable, fn)
+		})
+		return btn
+	}
+
+	renderShortcutsRow := func() el.Element {
+		list := pcShortcuts
+		if s.terminalView != nil {
+			list = sshShortcuts
+		} else if s.conn.Proto == connection.ProtocolMac {
+			list = macShortcuts
+		}
+		keys := el.Div().Row().Items(el.Center).Gap(4)
+		for _, sc := range list {
+			sc := sc
+			keys.Child(renderKey("shortcuts", sc.name, sc.face, "", 0, false, false, false, func() {
+				s.sendDockShortcut(sc)
+			}))
+		}
+		return sessionDockRow("Keyboard layer shortcuts", keys)
+	}
+
 	renderRow := func(layer string) el.Element {
-		layout := keyboardLayer(prefs, layer)
-		// Keep collapse reachable even when a custom layout omits or moves it.
+		if layer == "shortcuts" {
+			return renderShortcutsRow()
+		}
+		var layout []string
 		if layer == "main" {
+			layout = keyboardLayoutFor(prefs, s.conn.Proto, s.terminalView != nil)
+			// Keep collapse reachable even when a custom layout omits or moves it.
 			layout = slices.DeleteFunc(layout, func(id string) bool { return id == "collapse" })
 			at := len(layout)
 			if at > 0 && layout[at-1] == "keyboard" {
 				at--
 			}
 			layout = slices.Insert(layout, at, "collapse")
+		} else {
+			layout = keyboardLayer(prefs, layer)
 		}
-		keyWidth := float32(36)
-		if layer == "main" && !prefs.KeyboardCustom {
-			keyWidth = min(float32(36), max(float32(24), (width-32)/float32(len(defaultKeyboardKeys))))
-		}
+		keyWidth := float32(dockKeyWidth)
 		if layer == "numbers" && len(layout) == 10 {
 			digits := true
 			for _, id := range layout {
@@ -120,22 +413,8 @@ func (s *sessionView) keyboardDock(cx *el.Context) el.Element {
 				digits = digits && item.character >= '0' && item.character <= '9'
 			}
 			if digits {
-				keyWidth = min(float32(36), max(float32(24), (width-26)/10))
+				keyWidth = min(float32(dockKeyWidth), max(float32(sessionControlSize), (width-64)/10))
 			}
-		}
-		button := func(name, face, glyph string, on bool, fn func()) el.Element {
-			bg, fg := colChromeKey, colOnChrome
-			if on {
-				bg, fg = colOnChrome, colChrome
-			}
-			var content el.Element = el.Text(face).TextSize(11).Medium()
-			if glyph != "" {
-				content = icon(cx, glyph, 16, fg)
-			}
-			if name == "Keyboard" || name == "Hide keyboard" {
-				content = el.Div().Name("Keyboard button face").W(el.Dp(keyWidth)).H(el.Dp(36)).Center().Child(content)
-			}
-			return control().ID("dock-" + layer + "-" + name).Name(name).W(el.Dp(keyWidth)).H(el.Dp(36)).NoShrink().Rounded(6).Bg(bg).TextColor(fg).Center().Selected(on).OnClick(func() { s.focusDock(); fn() }).Child(content)
 		}
 		keyButton := func(k dockKey) el.Element {
 			glyph := ""
@@ -159,9 +438,9 @@ func (s *sessionView) keyboardDock(cx *el.Context) el.Element {
 					glyph = "key-control"
 				}
 			}
-			return button(k.name, k.face, glyph, s.dockLatched(k), func() { s.sendDockKey(k) })
+			return renderKey(layer, k.name, k.face, glyph, keyWidth, s.dockLatched(k), s.dockLocked(k), dockKeyRepeatable(k), func() { s.sendDockKey(k) })
 		}
-		keys := el.Div().Row().Items(el.Center).Gap(2)
+		keys := el.Div().Row().Items(el.Center).Gap(4)
 		split := len(layout)
 		if layer == "main" {
 			for split > 0 && (layout[split-1] == "extensions" || layout[split-1] == "keyboard" || layout[split-1] == "collapse") {
@@ -175,15 +454,20 @@ func (s *sessionView) keyboardDock(cx *el.Context) el.Element {
 			switch {
 			case item.character != 0:
 				face := item.label
+				w := keyWidth
+				repeatable := false
 				if item.character == ' ' {
 					face = "Space"
+					w = 0
+					repeatable = true
 				}
-				rendered = button(item.label, face, "", false, func() {
+				ch := item.character
+				rendered = renderKey(layer, item.label, face, "", w, false, false, repeatable, func() {
 					if t := s.terminalView; t != nil {
-						t.sendAuxiliaryKey(item.character)
+						t.sendAuxiliaryKey(ch)
 					} else {
 						s.screen.resetTextInput()
-						s.screen.typeText(string(item.character))
+						s.screen.typeText(string(ch))
 					}
 				})
 			case item.action == "primary":
@@ -193,22 +477,22 @@ func (s *sessionView) keyboardDock(cx *el.Context) el.Element {
 				}
 				rendered = keyButton(modifier)
 			case item.action == "input":
-				rendered = button("Input source", "中/英", "", false, s.switchDockInput)
+				rendered = renderKey(layer, "Input source", "中/英", "", keyWidth, false, false, false, s.switchDockInput)
 			case item.action == "paste":
-				rendered = button("Paste", "Paste", "", false, s.pasteDock)
+				rendered = renderKey(layer, "Paste", "Paste", "", 0, false, false, false, s.pasteDock)
 			case item.action == "pin":
 				if s.terminalView == nil {
-					rendered = button("Keep key bar open", "", "pin", s.screen.keyBarPinned, func() { s.setKeyBarPinned(!s.screen.keyBarPinned) })
+					rendered = renderKey(layer, "Keep key bar open", "", "pin", sessionControlSize, s.screen.keyBarPinned, false, false, func() { s.setKeyBarPinned(!s.screen.keyBarPinned) })
 				}
 			case item.action == "extensions":
-				rendered = button("Keyboard extensions toggle", "", "more", s.showExtra, func() {
+				rendered = renderKey(layer, "Keyboard extensions toggle", "", "more", sessionControlSize, s.showExtra, false, false, func() {
 					s.showExtra = !s.showExtra
 					if !s.showExtra {
-						s.showNumbers, s.showSymbols, s.showFn, s.showMore = false, false, false, false
+						s.showShortcuts, s.showNumbers, s.showSymbols, s.showFn, s.showMore = false, false, false, false, false
 					}
 				})
 			case item.action == "collapse":
-				rendered = button("Collapse key bar", "", "hide-toolbar-bottom", false, s.collapseKeyboardDock)
+				rendered = renderKey(layer, "Collapse key bar", "", "hide-toolbar-bottom", sessionControlSize, false, false, false, s.collapseKeyboardDock)
 			case item.action == "keyboard":
 				if !s.a.desktop {
 					open := s.screen.keyboard
@@ -219,7 +503,7 @@ func (s *sessionView) keyboardDock(cx *el.Context) el.Element {
 					if open {
 						name, glyph = "Hide keyboard", "hidekbd"
 					}
-					rendered = button(name, "", glyph, open, func() {
+					rendered = renderKey(layer, name, "", glyph, sessionControlSize, open, false, false, func() {
 						if t := s.terminalView; t != nil {
 							if open {
 								t.hideKeyboard = true
@@ -232,13 +516,26 @@ func (s *sessionView) keyboardDock(cx *el.Context) el.Element {
 					})
 				}
 			case item.action != "":
-				name := map[string]string{"numbers": "Numbers", "symbols": "Symbols", "fn": "Function keys", "more": "More keys"}[item.action]
-				on := map[string]bool{"numbers": s.showNumbers, "symbols": s.showSymbols, "fn": s.showFn, "more": s.showMore}[item.action]
+				name := map[string]string{
+					"shortcuts": "Shortcuts",
+					"numbers":   "Numbers",
+					"symbols":   "Symbols",
+					"fn":        "Function keys",
+					"more":      "More keys",
+				}[item.action]
+				on := map[string]bool{
+					"shortcuts": s.showShortcuts,
+					"numbers":   s.showNumbers,
+					"symbols":   s.showSymbols,
+					"fn":        s.showFn,
+					"more":      s.showMore,
+				}[item.action]
 				face := item.label
 				if item.action == "more" {
 					face = "Nav"
 				}
-				rendered = button(name, face, "", on, func() { s.toggleDockPage(item.action) })
+				action := item.action
+				rendered = renderKey(layer, name, face, "", 0, on, false, false, func() { s.toggleDockPage(action) })
 			default:
 				rendered = keyButton(item.key)
 			}
@@ -262,7 +559,7 @@ func (s *sessionView) keyboardDock(cx *el.Context) el.Element {
 			trailing = append(trailing, s.mobileMicrophoneButton(cx))
 		}
 		if layer == "extra" && s.terminalView == nil && s.screen.manualClipboard {
-			keys.Child(control().ID("copy-to-phone").Name("Copy to phone").W(el.Dp(96)).H(el.Dp(36)).NoShrink().Rounded(6).Bg(colChromeKey).Center().OnClick(s.copyRemoteToPhone).Child(el.Text("Copy to phone").TextSize(11)))
+			keys.Child(control().ID("copy-to-phone").Name("Copy to phone").W(el.Dp(96)).H(el.Dp(36)).NoShrink().Rounded(8).Bg(colChromeKey).Center().OnClick(s.copyRemoteToPhone).Child(el.Text("Copy to phone").TextSize(12)))
 		}
 		name := "Common keys"
 		if layer != "main" {
@@ -279,6 +576,8 @@ func (s *sessionView) keyboardDock(cx *el.Context) el.Element {
 		extra := el.Div()
 		active := ""
 		switch {
+		case s.showShortcuts:
+			active = "shortcuts"
 		case s.showNumbers:
 			active = "numbers"
 		case s.showSymbols:
@@ -313,7 +612,7 @@ func dockModifier(sym uint32) uv.KeyMod {
 	return 0
 }
 func (t *terminalView) dockModifiers() uv.KeyMod {
-	mods := t.auxiliaryMods
+	mods := t.auxiliaryMods | t.lockedMods
 	if t.ctrl {
 		mods |= uv.ModCtrl
 	}

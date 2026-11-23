@@ -85,8 +85,14 @@ type sessionView struct {
 	showNumbers       bool
 	showSymbols       bool
 	showMore          bool
+	showShortcuts     bool
 	keyboardCollapsed bool
 	showExtra         bool
+	dockPressedID     string
+	dockPressPos      f32.Point
+	dockRepeatFired   bool
+	dockRepeatStop    func()
+	dockPressTags     map[string]*byte
 	password          string
 	next              *connection.Profile
 	notice            string

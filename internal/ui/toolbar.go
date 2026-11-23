@@ -129,22 +129,27 @@ func (s *sessionView) fabViewport(cx *el.Context, avoidKeyBar bool) (width, heig
 	return width, height
 }
 
-func (s *sessionView) fabGeometry(cx *el.Context, f *floatingFabState, defaultRightOffset float32, avoidKeyBar bool) (at, size f32.Point) {
+func (s *sessionView) fabGeometry(cx *el.Context, f *floatingFabState, defaultBottomOffset float32, avoidKeyBar bool) (at, size f32.Point, tucked int) {
 	width, height := s.fabViewport(cx, avoidKeyBar)
-	if f.tucked != 0 {
+	tucked = f.tucked
+	if !f.placed {
+		// Default: tucked cleanly to the right edge, stacked vertically.
+		tucked = 1
+	}
+	if tucked != 0 {
 		size = f32.Pt(fabTuckedW, fabSize)
-		y := max(0, min(max(0, height-size.Y), f.pos.Y))
-		if f.tucked < 0 {
-			return f32.Pt(0, y), size
+		y := max(0, height-size.Y-defaultBottomOffset)
+		if f.placed {
+			y = max(0, min(max(0, height-size.Y), f.pos.Y))
 		}
-		return f32.Pt(max(0, width-size.X), y), size
+		if tucked < 0 {
+			return f32.Pt(0, y), size, tucked
+		}
+		return f32.Pt(max(0, width-size.X), y), size, tucked
 	}
 	size = f32.Pt(fabSize, fabSize)
 	maxX, maxY := max(0, width-size.X), max(0, height-size.Y)
-	if !f.placed {
-		return f32.Pt(max(0, width-defaultRightOffset), maxY), size
-	}
-	return f32.Pt(max(0, min(maxX, f.pos.X)), max(0, min(maxY, f.pos.Y))), size
+	return f32.Pt(max(0, min(maxX, f.pos.X)), max(0, min(maxY, f.pos.Y))), size, 0
 }
 
 func (s *sessionView) dragFab(cx *el.Context, f *floatingFabState, at, size f32.Point, avoidKeyBar bool) func(el.DragEvent) {
@@ -153,7 +158,7 @@ func (s *sessionView) dragFab(cx *el.Context, f *floatingFabState, at, size f32.
 		switch ev.Kind {
 		case el.DragStart:
 			f.drag = toolbarDrag{active: true, grab: p}
-			f.pos, f.placed = at, true
+			f.pos = at
 			s.screen.cancelTouch()
 		case el.DragMove, el.DragEnd:
 			if !f.drag.active {
@@ -186,8 +191,8 @@ func (s *sessionView) dragFab(cx *el.Context, f *floatingFabState, at, size f32.
 	}
 }
 
-func (s *sessionView) fabElement(cx *el.Context, f *floatingFabState, id, name, glyph string, active, disabled bool, defaultRightOffset float32, avoidKeyBar bool, faceName string, onClick func()) el.Element {
-	at, size := s.fabGeometry(cx, f, defaultRightOffset, avoidKeyBar)
+func (s *sessionView) fabElement(cx *el.Context, f *floatingFabState, id, name, glyph string, active, disabled bool, defaultBottomOffset float32, avoidKeyBar bool, faceName string, onClick func()) el.Element {
+	at, size, tucked := s.fabGeometry(cx, f, defaultBottomOffset, avoidKeyBar)
 	drag := s.dragFab(cx, f, at, size, avoidKeyBar)
 	bg, ink := colChrome, colOnChrome
 	if active {
@@ -196,7 +201,7 @@ func (s *sessionView) fabElement(cx *el.Context, f *floatingFabState, id, name, 
 		ink = colChromeDim
 	}
 	var face *el.DivEl
-	if f.tucked != 0 {
+	if tucked != 0 {
 		// Compact translucent edge handle that stays out of the way until tapped or dragged.
 		tuckBg := color.NRGBA{R: bg.R, G: bg.G, B: bg.B, A: 195}
 		if active {
@@ -218,37 +223,26 @@ func (s *sessionView) fabElement(cx *el.Context, f *floatingFabState, id, name, 
 		if f.drag.active && f.drag.moved {
 			return
 		}
-		if f.tucked != 0 {
-			width, _ := s.fabViewport(cx, avoidKeyBar)
-			if f.tucked < 0 {
-				f.pos.X = 0
-			} else {
-				f.pos.X = max(0, width-fabSize)
-			}
-			f.tucked = 0
-			f.placed = true
-			return
-		}
 		if !disabled && onClick != nil {
 			onClick()
 		}
 	}).Child(face)
 
 	wrap := el.Div().Absolute()
-	if f.placed || f.tucked != 0 {
+	if f.placed {
 		wrap.Left(at.X).Top(at.Y)
 	} else {
-		bottom := float32(0)
+		bottom := defaultBottomOffset
 		if avoidKeyBar && s.keyBarVisible() {
-			bottom = s.keyboardDockHeight(cx) + 4
+			bottom = s.keyboardDockHeight(cx) + 8
 		}
-		wrap.Right(defaultRightOffset - fabSize).Bottom(bottom)
+		wrap.Right(0).Bottom(bottom)
 	}
 	return wrap.Child(btn)
 }
 
 func (s *sessionView) keyboardButton(cx *el.Context) el.Element {
-	return s.fabElement(cx, &s.kbdFab, "session-keyboard", "Keyboard", "keyboard", false, false, fabSize, false, "Keyboard button face", func() {
+	return s.fabElement(cx, &s.kbdFab, "session-keyboard", "Keyboard", "keyboard", false, false, 0, false, "Keyboard button face", func() {
 		s.panel = ""
 		s.introDismissed = true
 		s.keyboardCollapsed = false
@@ -265,7 +259,8 @@ func (s *sessionView) microphoneLauncher(cx *el.Context) el.Element {
 		return nil
 	}
 	label, active, click := s.microphoneAction()
-	return s.fabElement(cx, &s.micFab, "mobile-microphone", label, "mic", active, click == nil, fabSize*2, true, "", click)
+	// Stacked vertically directly above the right-edge keyboard handle by default.
+	return s.fabElement(cx, &s.micFab, "mobile-microphone", label, "mic", active, click == nil, fabSize+8, true, "", click)
 }
 
 func (s *sessionView) toolbarSpace(cx *el.Context) f32.Point {

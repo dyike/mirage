@@ -21,13 +21,13 @@ func TestKeyboardButtonStaysOutsideToolbarAcrossViewportChanges(t *testing.T) {
 					s.hideBar = hidden
 					h.frame()
 					button := h.control(t, "Keyboard", semantic.Button)
-					want := image.Rect(size.X-44, size.Y-44, size.X, size.Y)
+					want := image.Rect(size.X-fabTuckedW, size.Y-fabSize, size.X, size.Y)
 					want.Min, want.Max = want.Min.Mul(density), want.Max.Mul(density)
 					if button != want {
 						t.Fatalf("hidden=%v: keyboard button moved: got=%v want=%v", hidden, button, want)
 					}
 					face := h.control(t, "Keyboard button face", semantic.Unknown)
-					if face.Size() != image.Pt(36, 36).Mul(density) || !face.In(button) {
+					if face.Size() != image.Pt(fabTuckedW, 36).Mul(density) || !face.In(button) {
 						t.Fatalf("keyboard face is not compact inside its touch target: %v in %v", face, button)
 					}
 					name, class := "Session toolbar", semantic.Unknown
@@ -74,8 +74,8 @@ func TestIndependentKeyboardButtonTogglesWhileToolbarHidden(t *testing.T) {
 			}
 			tapToolbarControl(t, h, "Keyboard")
 			assertRemoteKeyboardOpen(t, s, h)
-			if expanded := h.control(t, "Keyboard button face", semantic.Unknown); expanded != face {
-				t.Fatalf("expanding moved the keyboard button: %v -> %v", face, expanded)
+			if expanded := h.control(t, "Keyboard button face", semantic.Unknown); expanded.Size() != image.Pt(36, 36).Mul(density) {
+				t.Fatalf("expanded keyboard button face has unexpected size: %v (collapsed was %v)", expanded, face)
 			}
 			if !s.hideBar || !s.a.softwareKeyboardActive {
 				t.Fatal("independent button did not restore keyboard while toolbar remained hidden")
@@ -165,21 +165,17 @@ func TestKeyboardLauncherCanBeDraggedOutOfTheWay(t *testing.T) {
 	if s.kbdFab.tucked != -1 || tucked.Min.X != 0 || tucked.Dx() != fabTuckedW {
 		t.Fatalf("keyboard launcher did not tuck to left edge: tucked=%d bounds=%v", s.kbdFab.tucked, tucked)
 	}
-	// Tapping a tucked handle untucks it cleanly first without opening the keyboard.
+	// Tapping a tucked handle opens the keyboard in one tap.
 	tapToolbarControl(t, h, "Keyboard")
-	if s.kbdFab.tucked != 0 || s.screen.keyboard {
-		t.Fatalf("tapping tucked handle should untuck first: tucked=%d keyboard=%v", s.kbdFab.tucked, s.screen.keyboard)
+	if !s.screen.keyboard {
+		t.Fatal("tapping tucked keyboard handle did not open keyboard")
 	}
+	tapToolbarControl(t, h, "Hide keyboard")
 	// Rotating/shrinking viewport clamps the dragged launcher inside bounds.
 	h.size = image.Pt(300, 200)
 	h.frame()
 	clamped := h.control(t, "Keyboard", semantic.Button)
 	if !clamped.In(image.Rectangle{Max: h.size}) {
 		t.Fatalf("dragged launcher escaped resized viewport: %v in %v", clamped, h.size)
-	}
-	// Tapping after untucking opens the keyboard normally.
-	tapToolbarControl(t, h, "Keyboard")
-	if !s.screen.keyboard {
-		t.Fatal("tapping dragged keyboard launcher did not open keyboard")
 	}
 }

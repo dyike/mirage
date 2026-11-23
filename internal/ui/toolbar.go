@@ -104,9 +104,62 @@ func (s *sessionView) toolbarGeometry(cx *el.Context) toolbarBox {
 
 // When collapsed, the key bar leaves just its keyboard launcher at the
 // bottom-right. The expanded key bar owns the single collapse control.
+func (s *sessionView) keyboardButtonGeometry(cx *el.Context) (at, size f32.Point) {
+	width, height := cx.ViewportSize()
+	if s.terminalView != nil {
+		height = max(0, height-44) // SSH tab header sits above the session root
+	}
+	rowW := float32(44)
+	if s.hasMobileMicrophone() {
+		rowW += 44
+	}
+	size = f32.Pt(rowW, 44)
+	maxX, maxY := max(0, width-size.X), max(0, height-size.Y)
+	if !s.kbdButtonPlaced {
+		return f32.Pt(maxX, maxY), size
+	}
+	return f32.Pt(max(0, min(maxX, s.kbdButtonPos.X)), max(0, min(maxY, s.kbdButtonPos.Y))), size
+}
+
+func (s *sessionView) dragKeyboardButton(cx *el.Context, at, size f32.Point) func(el.DragEvent) {
+	return func(ev el.DragEvent) {
+		p := f32.Pt(ev.X, ev.Y)
+		switch ev.Kind {
+		case el.DragStart:
+			s.kbdButtonDrag = toolbarDrag{active: true, grab: p}
+			s.kbdButtonPos, s.kbdButtonPlaced = at, true
+			s.screen.cancelTouch()
+		case el.DragMove, el.DragEnd:
+			if !s.kbdButtonDrag.active {
+				return
+			}
+			delta := p.Sub(s.kbdButtonDrag.grab)
+			if !ev.Canceled && (s.kbdButtonDrag.moved || delta.X*delta.X+delta.Y*delta.Y > 36) {
+				s.kbdButtonDrag.moved = true
+				width, height := cx.ViewportSize()
+				if s.terminalView != nil {
+					height = max(0, height-44)
+				}
+				maxX, maxY := max(0, width-size.X), max(0, height-size.Y)
+				next := at.Add(delta)
+				s.kbdButtonPos = f32.Pt(max(0, min(maxX, next.X)), max(0, min(maxY, next.Y)))
+				s.kbdButtonPlaced = true
+			}
+			if ev.Kind == el.DragEnd {
+				s.kbdButtonDrag.active = false
+			}
+		}
+	}
+}
+
 func (s *sessionView) keyboardButton(cx *el.Context) el.Element {
+	at, size := s.keyboardButtonGeometry(cx)
+	drag := s.dragKeyboardButton(cx, at, size)
 	button := control().ID("session-keyboard").Name("Keyboard").Size(el.Dp(44)).Center().
-		CursorPointer().OnClick(func() {
+		CursorPointer().DragAccept(acceptToolbarDrag).OnDrag(drag).OnClick(func() {
+		if s.kbdButtonDrag.active && s.kbdButtonDrag.moved {
+			return
+		}
 		s.panel = ""
 		s.introDismissed = true
 		s.keyboardCollapsed = false
@@ -115,12 +168,21 @@ func (s *sessionView) keyboardButton(cx *el.Context) el.Element {
 		} else {
 			s.screen.setKeyboard(true)
 		}
-	}).Child(el.Div().Name("Keyboard button face").Size(el.Dp(36)).Rounded(10).Center().
+	}).Child(el.Div().Disabled(true).Name("Keyboard button face").Size(el.Dp(36)).Rounded(10).Center().
 		Bg(colChrome).Border(1, theme.RGB(0x2E3034)).Shadow(theme.ElevationSm).
 		Child(icon(cx, "keyboard", 20, colOnChrome)))
-	row := el.Div().Absolute().Right(0).Bottom(0).Row()
+	row := el.Div().Absolute().Row()
+	if s.kbdButtonPlaced {
+		row.Left(at.X).Top(at.Y)
+	} else {
+		row.Right(0).Bottom(0)
+	}
 	if s.hasMobileMicrophone() {
-		row.Child(s.mobileMicrophoneButton(cx))
+		mic := s.mobileMicrophoneButton(cx)
+		if d, ok := mic.(*el.DivEl); ok {
+			d.DragAccept(acceptToolbarDrag).OnDrag(drag)
+		}
+		row.Child(mic)
 	}
 	return row.Child(button)
 }

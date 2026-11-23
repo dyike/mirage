@@ -81,6 +81,9 @@ type sessionView struct {
 	barEdge           toolbarEdge
 	barPlaced         bool
 	barDrag           toolbarDrag
+	kbdButtonPos      f32.Point // top-left of floating keyboard/mic launcher, in dp
+	kbdButtonPlaced   bool
+	kbdButtonDrag     toolbarDrag
 	showFn            bool
 	showNumbers       bool
 	showSymbols       bool

@@ -7,6 +7,7 @@ import (
 
 	"github.com/dyike/keel/gio/f32"
 	"github.com/dyike/keel/gio/io/key"
+	"github.com/dyike/keel/gio/io/pointer"
 	"github.com/dyike/keel/gio/io/semantic"
 )
 
@@ -126,5 +127,39 @@ func TestExpandedKeyboardDockKeepsSingleHideControlVisible(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+func TestKeyboardLauncherCanBeDraggedOutOfTheWay(t *testing.T) {
+	s, h := toolbarHarness(t, 1)
+	h.size = image.Pt(390, 600)
+	h.frame()
+	before := h.control(t, "Keyboard", semantic.Button)
+	start := f32.Pt(float32(before.Min.X+before.Dx()/2), float32(before.Min.Y+before.Dy()/2))
+	end := f32.Pt(80, 260)
+	h.router.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Touch, PointerID: 1, Position: start})
+	h.frame()
+	h.router.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Touch, PointerID: 1, Position: end})
+	h.frame()
+	h.router.Queue(pointer.Event{Kind: pointer.Release, Source: pointer.Touch, PointerID: 1, Position: end})
+	h.frame()
+	after := h.control(t, "Keyboard", semantic.Button)
+	if after == before || !s.kbdButtonPlaced {
+		t.Fatalf("keyboard launcher did not move on drag: before=%v after=%v", before, after)
+	}
+	if s.screen.keyboard {
+		t.Fatal("dragging the keyboard launcher should not open the keyboard")
+	}
+	// Rotating/shrinking viewport clamps the dragged launcher inside bounds.
+	h.size = image.Pt(300, 200)
+	h.frame()
+	clamped := h.control(t, "Keyboard", semantic.Button)
+	if !clamped.In(image.Rectangle{Max: h.size}) {
+		t.Fatalf("dragged launcher escaped resized viewport: %v in %v", clamped, h.size)
+	}
+	// Tapping after moving still opens the keyboard normally.
+	tapToolbarControl(t, h, "Keyboard")
+	if !s.screen.keyboard {
+		t.Fatal("tapping dragged keyboard launcher did not open keyboard")
 	}
 }

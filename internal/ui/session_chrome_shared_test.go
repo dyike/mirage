@@ -81,7 +81,7 @@ func TestMobileSessionChrome(t *testing.T) {
 // Follow the same two-step navigation a user uses for less frequent keys.
 func openDockMore(t *testing.T, h *appHarness) {
 	t.Helper()
-	if hasSessionControl(h, "Home") {
+	if hasSessionControl(h, "Keyboard layer more") {
 		return
 	}
 	tapToolbarControl(t, h, "More keys")

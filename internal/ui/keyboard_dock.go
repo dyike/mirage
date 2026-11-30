@@ -333,8 +333,6 @@ func (s *sessionView) keyboardRow(cx *el.Context, prefs store.Preferences, layer
 	if width < 600 {
 		keyGap, sideInset = 6, 3
 		keyWidth = float32(math.Floor(float64((width - 2*sideInset - 9*keyGap) / 10)))
-	} else {
-		keyWidth = max(buttonSize, min(72, (width-56)/13))
 	}
 
 	renderKey := func(layer, name, face, glyph string, w float32, on, locked, repeatable bool, fn func()) el.Element {
@@ -410,6 +408,10 @@ func (s *sessionView) keyboardRow(cx *el.Context, prefs store.Preferences, layer
 		var layout []string
 		if layer == "main" {
 			layout = keyboardLayoutFor(prefs, s.conn.Proto, s.terminalView != nil)
+			if !s.a.desktop && !prefs.KeyboardCustom && width >= 600 {
+				capacity := int((width - 2*sideInset + keyGap) / (keyWidth + keyGap))
+				layout = keyboardWideLayout(layout, capacity)
+			}
 			// Keep collapse reachable even when a custom layout omits or moves it.
 			layout = slices.DeleteFunc(layout, func(id string) bool { return id == "collapse" })
 			at := len(layout)
@@ -486,17 +488,17 @@ func (s *sessionView) keyboardRow(cx *el.Context, prefs store.Preferences, layer
 				rendered = renderKey(layer, "Paste", "Paste", "", 0, false, false, false, s.pasteDock)
 			case item.action == "pin":
 				if s.terminalView == nil {
-					rendered = renderKey(layer, "Keep key bar open", "", "pin", buttonSize, s.screen.keyBarPinned, false, false, func() { s.setKeyBarPinned(!s.screen.keyBarPinned) })
+					rendered = renderKey(layer, "Keep key bar open", "", "pin", keyWidth, s.screen.keyBarPinned, false, false, func() { s.setKeyBarPinned(!s.screen.keyBarPinned) })
 				}
 			case item.action == "extensions":
-				rendered = renderKey(layer, "Keyboard extensions toggle", "", "more", buttonSize, s.showExtra, false, false, func() {
+				rendered = renderKey(layer, "Keyboard extensions toggle", "", "more", keyWidth, s.showExtra, false, false, func() {
 					s.showExtra = !s.showExtra
 					if !s.showExtra {
 						s.showShortcuts, s.showNumbers, s.showSymbols, s.showFn, s.showMore = false, false, false, false, false
 					}
 				})
 			case item.action == "collapse":
-				rendered = renderKey(layer, "Collapse key bar", "", "hide-toolbar-bottom", buttonSize, false, false, false, s.collapseKeyboardDock)
+				rendered = renderKey(layer, "Collapse key bar", "", "hide-toolbar-bottom", keyWidth, false, false, false, s.collapseKeyboardDock)
 			case item.action == "keyboard":
 				if !s.a.desktop {
 					open := s.screen.keyboard
@@ -507,7 +509,7 @@ func (s *sessionView) keyboardRow(cx *el.Context, prefs store.Preferences, layer
 					if open {
 						name, glyph = "Hide keyboard", "hidekbd"
 					}
-					rendered = renderKey(layer, name, "", glyph, buttonSize, open, false, false, func() {
+					rendered = renderKey(layer, name, "", glyph, keyWidth, open, false, false, func() {
 						if t := s.terminalView; t != nil {
 							if open {
 								t.hideKeyboard = true
@@ -539,7 +541,7 @@ func (s *sessionView) keyboardRow(cx *el.Context, prefs store.Preferences, layer
 					face = "Nav"
 				}
 				action := item.action
-				rendered = renderKey(layer, name, face, "", 0, on, false, false, func() { s.toggleDockPage(action) })
+				rendered = renderKey(layer, name, face, "", keyWidth, on, false, false, func() { s.toggleDockPage(action) })
 			default:
 				rendered = keyButton(item.key)
 			}
@@ -558,8 +560,8 @@ func (s *sessionView) keyboardRow(cx *el.Context, prefs store.Preferences, layer
 		if layer != "main" {
 			name = "Keyboard layer " + layer
 		}
-		if width >= 600 && float32(len(layout))*(max(keyWidth, 80)+4) <= width-8 {
-			keys.MinW(el.Dp(max(0, width-8-float32(len(trailing))*(buttonSize+4)))).Justify(el.Center)
+		if layer != "main" && width >= 600 && float32(len(layout))*(max(keyWidth, 80)+4) <= width-8 {
+			keys.MinW(el.Dp(max(0, width-8-float32(len(trailing))*(keyWidth+4)))).Justify(el.Center)
 		}
 		row := sessionDockRow(name, keys, trailing...).H(el.Dp(rowHeight)).Px(sideInset).Gap(keyGap)
 		if !preview && layer == "main" && s.restingKeyboardRow() {

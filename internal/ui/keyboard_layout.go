@@ -148,3 +148,25 @@ func keyboardLayer(p store.Preferences, id string) []string {
 	}
 	return result
 }
+
+// Fill spare slots in the default wide row with immediately useful keys.
+// Keep the three dock controls together at the end, and never save this
+// viewport-dependent projection back into the user's preferences.
+func keyboardWideLayout(layout []string, capacity int) []string {
+	at := len(layout)
+	for at > 0 && (layout[at-1] == "extensions" || layout[at-1] == "collapse" || layout[at-1] == "keyboard") {
+		at--
+	}
+	result := slices.Clone(layout)
+	for _, id := range []string{"enter", "backspace", "home", "end", "delete", "page-up", "page-down", "alt", "fn", "numbers", "symbols"} {
+		if len(result) >= capacity {
+			break
+		}
+		if slices.Contains(result, id) {
+			continue
+		}
+		result = slices.Insert(result, at, id)
+		at++
+	}
+	return result
+}

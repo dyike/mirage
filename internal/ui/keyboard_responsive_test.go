@@ -3,11 +3,13 @@ package ui
 import (
 	"fmt"
 	"image"
+	"reflect"
 	"testing"
 
 	"github.com/dyike/keel/gio/io/semantic"
 	"github.com/dyike/keel/gio/unit"
 	"github.com/dyike/keel/ui/el"
+	"github.com/dyike/mirage/internal/rfb"
 )
 
 func TestKeyboardSettingsFitPhoneAndTablet(t *testing.T) {
@@ -114,12 +116,78 @@ func TestKeyboardPreviewPinsControlsWithoutSendingInput(t *testing.T) {
 	preview := h.control(t, "Keyboard layout preview", semantic.Unknown)
 	for _, name := range []string{"Keyboard extensions toggle", "Collapse key bar", "Keyboard"} {
 		button := h.control(t, "Preview "+name, semantic.Unknown)
-		if !button.In(preview) || button.Dx() < 42*3 || button.Dy() != 42*3 {
+		if !button.In(preview) || button.Size() != h.control(t, "Preview Escape", semantic.Unknown).Size() {
 			t.Fatalf("preview hid a pinned control: %s %v in %v", name, button, preview)
 		}
 		h.click(t, "Preview "+name, semantic.Unknown)
 	}
 	if s.screen.keyboard || s.a.settings == nil || len(s.screen.input.(*recordedInput).q) != 0 {
 		t.Fatal("preview changed the live connection")
+	}
+}
+
+func TestDockControlsMatchOrdinaryKeys(t *testing.T) {
+	for _, width := range []int{320, 390, 834, 1194} {
+		for _, density := range []int{1, 3} {
+			t.Run(fmt.Sprintf("%d@%d", width, density), func(t *testing.T) {
+				_, h := retentionHarness(t, density)
+				h.size = image.Pt(width, 500).Mul(density)
+				h.frame()
+				row := h.control(t, "Common keys", semantic.Unknown)
+				ordinary := h.control(t, "Escape", semantic.Button)
+				for _, name := range []string{"Keyboard extensions toggle", "Collapse key bar", "Hide keyboard"} {
+					button := h.control(t, name, semantic.Button)
+					if button.Size() != ordinary.Size() || !button.In(row) {
+						t.Fatalf("%s differs from ordinary keys or is clipped: %v vs %v", name, button, ordinary)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestWideDockExposesUsefulKeysWithoutChangingCustomLayouts(t *testing.T) {
+	s, h := retentionHarness(t, 2)
+	before := s.a.store.PreferencesSnapshot()
+	for _, width := range []int{834, 1194} {
+		h.size = image.Pt(width, 600).Mul(2)
+		h.frame()
+		row := h.control(t, "Common keys", semantic.Unknown)
+		labels := []string{"Enter", "Backspace", "Home", "End"}
+		if width == 1194 {
+			labels = append(labels, "Delete", "Page up", "Page down", "Function keys", "Numbers", "Symbols")
+		}
+		for _, label := range labels {
+			button := h.control(t, label, semantic.Button)
+			if !button.In(row) || button.Dx() != 44*2 {
+				t.Fatalf("%s not visible at %d without expanding: %v in %v", label, width, button, row)
+			}
+		}
+		if s.showExtra || s.showMore || s.showFn || s.showNumbers {
+			t.Fatal("wide layout unnecessarily opened extra rows")
+		}
+	}
+	s.screen.input.(*recordedInput).q = nil
+	tapToolbarControl(t, h, "Enter")
+	want := []inputEvent{{isKey: true, down: true, sym: rfb.XKReturn}, {isKey: true, sym: rfb.XKReturn}}
+	if got := s.screen.input.(*recordedInput).q; !reflect.DeepEqual(got, want) {
+		t.Fatalf("wide Enter did not send exactly one key: %+v", got)
+	}
+	assertRemoteKeyboardOpen(t, s, h)
+	h.size = image.Pt(390, 600).Mul(2)
+	h.frame()
+	if hasSessionControl(h, "Enter") || !reflect.DeepEqual(before, s.a.store.PreferencesSnapshot()) {
+		t.Fatal("wide additions leaked into phone layout or saved preferences")
+	}
+	prefs := s.a.store.Preferences()
+	prefs.KeyboardCustom, prefs.KeyboardLayoutVersion = true, 1
+	prefs.KeyboardKeys = []string{"escape", "tab", "extensions", "collapse", "keyboard"}
+	if err := s.a.store.SetPreferences(prefs); err != nil {
+		t.Fatal(err)
+	}
+	h.size = image.Pt(1194, 600).Mul(2)
+	h.frame()
+	if hasSessionControl(h, "Enter") || hasSessionControl(h, "Home") {
+		t.Fatal("wide layout added keys to a custom layout")
 	}
 }

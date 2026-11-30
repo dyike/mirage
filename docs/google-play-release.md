@@ -1,7 +1,19 @@
 # Mirage Google Play 发布
 
 
-包名 `com.dyike.mirage`，Google Play 应用 ID 为 `4975311765549701777`，开发者账号 YuanFeng。2026-11-22 核对控制台，正式轨道已于 11 月 12 日发布 `0.1.0 (8)`，覆盖 173 个国家/地区。本轮将 `0.1.1 (9)` 提交至正式轨道；下面的早期账号设置和封闭测试记录仅供历史参考。
+包名 `com.dyike.mirage`，Google Play 应用 ID 为 `4975311765549701777`，开发者账号 YuanFeng。2026-11-25 核对控制台，正式轨道线上版本为 `0.1.1 (9)`，已于 11 月 22 日发布，覆盖 173 个国家/地区。本轮已提交 `0.1.2 (10)` 至正式轨道；下方历史记录保留各次提交时的状态。
+
+## 0.1.2 (10) 正式版更新
+
+2026-11-25（北京时间）已提交 `0.1.2 (10) - Production`。控制台显示 `1 change sent for review`，`Changes in review` 仅列出本次正式版更新。提交时快速检查仍在运行，预计最多还需 14 分钟，通过后自动进入审核。管理式发布关闭，审核通过后向现有 173 个国家/地区全量分发；提交时线上仍为 `0.1.1 (9)`。旧 Alpha build 7 未提交。
+
+本版重新设计移动端键盘停靠栏，键盘和麦克风悬浮按钮可拖动并收起到屏幕边缘；新增主动进入画中画的操作，改善 Android 画中画切换，并显示服务端断开原因。中英文更新说明已提交。
+
+构建基于 `1b5d17215f1af40f9c199774456cf025aaaf9f38`，仅递增版本至 0.1.2、build 至 10，使用发布的 Keel `v0.5.2`，无本地 replace 或 vendor。上传证书与 build 9 一致。AAB 签名、bundletool 校验、arm64/x86_64 ELF 16 KB 对齐，以及同一 AAB 生成 APK 的签名和 16 KB zipalign 检查均通过。最低 API 24、目标 API 36，权限未增加，Play 支持设备范围未缩小。控制台仅提示缺少混淆映射和原生调试符号。
+
+发布脚本 10 项测试和 `go vet ./...` 通过。全量测试仍在两项既有 macOS 标题栏测试失败：`TestMacSessionTitlebarKeepsNameCenteredAndExpandsLeft`、`TestMacSidebarChromeReachesTopAndMatchesPage`；排除这两项后 UI 测试通过，其余包通过。同一 AAB 生成的 APK 在 API 36 arm64 模拟器安装、冷启动成功，随后进程仍在运行，崩溃日志为空。未完成真机、远程会话及 16 KB 页设备运行验证。
+
+产物、验证报告和送审状态位于 `dist/google-play/2026-11-25/build-10/`。AAB SHA-256：`15007119a00b7a80f60e566d78d0684a171c5db075af65302954d54d1f7973c1`。后续状态以 [Publishing overview](https://play.google.com/console/u/0/developers/5426740125234560033/app/4975311765549701777/publishing) 为准。
 
 ## 0.1.1 (9) 正式版更新
 

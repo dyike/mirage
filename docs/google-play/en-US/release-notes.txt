@@ -1,5 +1,4 @@
-Improved connection setup with OS icons, a more compact editor, and adaptive dark mode.
-Added a bundled Nerd Font for clearer SSH terminal text and symbols.
-Improved mobile keyboard startup and touch input visibility.
-Improved Mac screen sharing authentication, video playback, audio, and display selection.
-Added an optional setting to match the remote desktop resolution to the window.
+Redesigned the mobile keyboard dock for easier remote typing.
+Move and tuck keyboard and microphone controls along the screen edge to keep your desktop visible.
+Added picture-in-picture with an explicit action and improved Android transitions.
+Show server-provided disconnect reasons and improve connection stability.

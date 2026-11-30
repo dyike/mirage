@@ -235,7 +235,7 @@ func TestMixedKeyboardLayersInBothProtocols(t *testing.T) {
 			h := &appHarness{root: el.Root(a), size: image.Pt(390, 844)}
 			h.frame()
 			h.click(t, "Keyboard extensions toggle", semantic.Button)
-			if s.keyBarHeight() != 88 {
+			if s.keyBarHeight() != 2*keyRowHeight {
 				t.Fatal("second row missing")
 			}
 			one := h.control(t, "1", semantic.Button)
@@ -245,7 +245,7 @@ func TestMixedKeyboardLayersInBothProtocols(t *testing.T) {
 				t.Fatal("mixed second row order ignored")
 			}
 			h.click(t, "Numbers", semantic.Button)
-			if s.keyBarHeight() != 132 {
+			if s.keyBarHeight() != 3*keyRowHeight {
 				t.Fatal("third row missing")
 			}
 			two := h.control(t, "2", semantic.Button)
@@ -253,11 +253,11 @@ func TestMixedKeyboardLayersInBothProtocols(t *testing.T) {
 				t.Fatal("third layer not above second")
 			}
 			h.click(t, "Symbols", semantic.Button)
-			if !s.showSymbols || s.showNumbers || s.keyBarHeight() != 132 {
+			if !s.showSymbols || s.showNumbers || s.keyBarHeight() != 3*keyRowHeight {
 				t.Fatal("page switch added another layer")
 			}
 			h.click(t, "Keyboard extensions toggle", semantic.Button)
-			if s.keyBarHeight() != 44 || s.showExtra || s.showSymbols {
+			if s.keyBarHeight() != keyRowHeight || s.showExtra || s.showSymbols {
 				t.Fatal("collapse left a layer visible")
 			}
 		})

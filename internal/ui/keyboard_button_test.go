@@ -74,7 +74,7 @@ func TestIndependentKeyboardButtonTogglesWhileToolbarHidden(t *testing.T) {
 			}
 			tapToolbarControl(t, h, "Keyboard")
 			assertRemoteKeyboardOpen(t, s, h)
-			if expanded := h.control(t, "Keyboard button face", semantic.Unknown); expanded.Size() != image.Pt(36, 36).Mul(density) {
+			if expanded := h.control(t, "Keyboard button face", semantic.Unknown); expanded.Size() != image.Pt(dockTouchSize, dockTouchSize).Mul(density) {
 				t.Fatalf("expanded keyboard button face has unexpected size: %v (collapsed was %v)", expanded, face)
 			}
 			if !s.hideBar || !s.a.softwareKeyboardActive {
@@ -112,9 +112,10 @@ func TestExpandedKeyboardDockKeepsSingleHideControlVisible(t *testing.T) {
 						t.Fatal("expanded keyboard still shows its collapsed launcher")
 					}
 					hide := h.control(t, "Hide keyboard", semantic.Button)
-					row := image.Rect(0, size.Y-44, size.X, size.Y)
+					buttonSize, rowHeight := keyboardDockMetrics(float32(size.X))
+					row := image.Rect(0, size.Y-int(rowHeight), size.X, size.Y)
 					row.Min, row.Max = row.Min.Mul(density), row.Max.Mul(density)
-					if !hide.In(row) || hide.Dy() != 36*density || hide.Dx() < 24*density || hide.Max.X < (size.X-12)*density {
+					if !hide.In(row) || hide.Dy() != int(buttonSize)*density || hide.Dx() < 24*density || hide.Max.X < (size.X-12)*density {
 						t.Fatalf("collapse button scrolled off the right edge: hide=%v row=%v", hide, row)
 					}
 					tapToolbarControl(t, h, "Hide keyboard")

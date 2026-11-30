@@ -27,30 +27,32 @@ func TestExpandedKeysAndInformationToolbarUseCompactSizes(t *testing.T) {
 				if hasSessionControl(h, "Show toolbar") {
 					tapToolbarControl(t, h, "Show toolbar")
 				}
-				check := func(labels ...string) {
+				buttonSize, rowHeight := keyboardDockMetrics(float32(size.X))
+				check := func(height, maxWidth int, labels ...string) {
 					t.Helper()
 					for _, label := range labels {
 						bounds := h.control(t, label, semantic.Button)
-						if bounds.Dy() != 36*density || bounds.Dx() < 24*density || bounds.Dx() > 44*density {
+						if bounds.Dy() != height*density || bounds.Dx() < 24*density || bounds.Dx() > maxWidth*density {
 							t.Fatalf("%s retained oversized geometry: %v", label, bounds)
 						}
 					}
 				}
-				check("Escape", "Tab", "Control", "Keyboard extensions toggle", "Hide keyboard")
-				check("Hide toolbar", "Show connection information", "Controls and gestures", "Input mode", "Display settings", "Zoom", "Refresh screen")
-				if dock := h.control(t, "Keyboard extensions", semantic.Unknown); dock.Dy() != 2*44*density {
+				check(int(buttonSize), 80, "Escape", "Tab", "Control", "Keyboard extensions toggle", "Hide keyboard")
+				check(sessionControlSize, 44, "Hide toolbar", "Show connection information", "Controls and gestures", "Input mode", "Display settings", "Zoom", "Refresh screen")
+				wantRows := 2
+				if dock := h.control(t, "Keyboard extensions", semantic.Unknown); dock.Dy() != wantRows*int(rowHeight)*density {
 					t.Fatalf("expanded dock kept the old row heights: %v", dock)
 				}
-				check("1", "2", "3")
+				check(int(buttonSize), 100, "1", "2", "3")
 				tapToolbarControl(t, h, "Function keys")
-				check("F1", "F2", "F3")
+				check(int(buttonSize), 80, "F1", "F2", "F3")
 				tapToolbarControl(t, h, "Symbols")
 				revealDockKey(t, h, "(")
 				for _, label := range []string{"(", ")", "["} {
 					if label != "Symbols" {
 						revealDockKey(t, h, label)
 					}
-					check(label)
+					check(int(buttonSize), 80, label)
 				}
 				assertRemoteKeyboardOpen(t, s, h)
 				if q := s.screen.input.(*recordedInput).q; len(q) != 0 {
@@ -188,7 +190,7 @@ func TestKeyboardExtensionRowsShareGeometryAndKeepDigitsReachable(t *testing.T) 
 					if s.showNumbers {
 						numbers := h.control(t, "Keyboard layer numbers", semantic.Unknown)
 						for _, ch := range "1234567890" {
-							if button := h.control(t, string(ch), semantic.Button); !button.In(numbers) || button.Dx() < 36*density || button.Dy() != 36*density {
+							if button := h.control(t, string(ch), semantic.Button); !button.In(numbers) || button.Dx() < dockTouchSize*density || button.Dy() != dockTouchSize*density {
 								t.Fatalf("digit %c is unreachable or too small: button=%v row=%v", ch, button, numbers)
 							}
 						}

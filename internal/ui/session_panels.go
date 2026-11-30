@@ -120,7 +120,16 @@ func (s *sessionView) connectionInfo(cx *el.Context, bar toolbarBox) el.Element 
 		))
 	}
 	for _, field := range fields {
-		card.Child(connectionInfoRow(field))
+		if size.X < 200 {
+			// A short keyboard viewport can leave only a narrow free region.
+			// Stack the value instead of squeezing it beside a fixed label.
+			card.Child(el.Div().Name(field.name).Gap(2).Child(
+				el.Text(field.label).TextSize(11).TextColor(colChromeDim),
+				el.Text(field.value).TextSize(12),
+			))
+		} else {
+			card.Child(connectionInfoRow(field))
+		}
 	}
 
 	return el.Div().Absolute().Left(at.X).Top(at.Y).Child(card)

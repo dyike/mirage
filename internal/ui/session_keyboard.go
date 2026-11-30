@@ -7,7 +7,7 @@ import (
 
 const (
 	sessionControlSize    = 36
-	keyRowHeight          = 44
+	keyRowHeight          = 52
 	commonKeyboardSymbols = "/\\-_|~.,:;=+"
 	moreKeyboardSymbols   = "()[]{}<>\"'`!@#$%^&*?"
 )
@@ -39,12 +39,23 @@ func (s *sessionView) keyBarHeight() float32 {
 	return float32(rows) * keyRowHeight
 }
 
+// Phone keys follow the proportions of a ten-column system keyboard.
+// Wider windows retain tablet sizing.
+func keyboardDockMetrics(width float32) (button, row float32) {
+	if width < 600 {
+		return 42, 50
+	}
+	return dockTouchSize, keyRowHeight
+}
+
 // Leave room for the remote desktop after the native IME resizes the window.
 // Keep the primary row pinned; optional rows scroll in the remaining space.
 func (s *sessionView) keyboardDockHeight(cx *el.Context) float32 {
-	_, height := cx.ViewportSize()
-	rows := max(1, int((height-72)/keyRowHeight))
-	return min(s.keyBarHeight(), float32(rows*keyRowHeight))
+	width, height := cx.ViewportSize()
+	_, rowHeight := keyboardDockMetrics(width)
+	rows := max(1, int((height-64)/rowHeight))
+	wanted := s.keyBarHeight() / keyRowHeight * rowHeight
+	return min(wanted, float32(rows)*rowHeight)
 }
 
 // Shared by remote desktop and SSH keyboard docks.

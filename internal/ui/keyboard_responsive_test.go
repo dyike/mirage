@@ -1,0 +1,125 @@
+package ui
+
+import (
+	"fmt"
+	"image"
+	"testing"
+
+	"github.com/dyike/keel/gio/io/semantic"
+	"github.com/dyike/keel/gio/unit"
+	"github.com/dyike/keel/ui/el"
+)
+
+func TestKeyboardSettingsFitPhoneAndTablet(t *testing.T) {
+	for _, size := range []image.Point{{320, 568}, {390, 844}, {844, 390}, {834, 1194}, {1194, 834}, {375, 1024}} {
+		for _, font := range []float32{1, 1.4} {
+			t.Run(fmt.Sprintf("%v/text%.1f", size, font), func(t *testing.T) {
+				a := testApp(t)
+				a.openSettings()
+				a.settings.keyboard = true
+				h := &appHarness{root: el.Root(a), size: size.Mul(3), metric: unit.Metric{PxPerDp: 3, PxPerSp: 3 * font}}
+				h.frame()
+				panel := h.control(t, "Keyboard layout settings", semantic.Unknown)
+				body := h.control(t, "Keyboard layout content", semantic.Unknown)
+				if !panel.In(image.Rectangle{Max: h.size}) || body.Dy() < panel.Dy()/2 {
+					t.Fatalf("editing space squeezed by fixed chrome: panel=%v body=%v", panel, body)
+				}
+				minimum := 44
+				if size.X < 600 || size.Y < 500 {
+					minimum = 36
+				}
+				for _, name := range []string{"Save", "Back to Settings", "Edit keyboard layer main"} {
+					b := h.control(t, name, semantic.Button)
+					if !b.In(panel) || b.Dx() < minimum*3 || b.Dy() < minimum*3 {
+						t.Fatalf("%s clipped or too small: %v", name, b)
+					}
+				}
+				main := h.control(t, "Edit keyboard layer main", semantic.Button)
+				if label := h.control(t, "Main row", semantic.Unknown); !label.In(main) {
+					t.Fatalf("large text escapes its category: %v in %v", label, main)
+				}
+				if size.X < 600 && font == 1 {
+					escape := h.control(t, "Layout key escape", semantic.Unknown)
+					tab := h.control(t, "Layout key tab", semantic.Unknown)
+					control := h.control(t, "Layout key ctrl", semantic.Unknown)
+					if escape.Min.Y != tab.Min.Y || escape.Dy() > 44*3 || !control.In(body) {
+						t.Fatalf("phone editor became oversized: escape=%v tab=%v control=%v", escape, tab, control)
+					}
+				}
+				if size.Y < 500 && font == 1 {
+					if first := h.control(t, "Layout key escape", semantic.Unknown); !first.In(body) {
+						t.Fatalf("landscape cannot show even one complete key: %v in %v", first, body)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestNumericDockFitsOneRowAndSendsDigits(t *testing.T) {
+	for _, size := range []image.Point{{320, 480}, {390, 500}, {375, 600}, {834, 600}, {1194, 430}} {
+		for _, density := range []int{1, 3} {
+			t.Run(fmt.Sprintf("%v@%d", size, density), func(t *testing.T) {
+				s, h := retentionHarness(t, density)
+				h.size = size.Mul(density)
+				h.frame()
+				tapToolbarControl(t, h, "Numbers")
+				row := h.control(t, "Keyboard layer numbers", semantic.Unknown)
+				rowHeight, keyHeight, minWidth := 52, 44, 44
+				if size.X < 600 {
+					rowHeight, keyHeight, minWidth = 50, 42, 26
+				}
+				dock := h.control(t, "Keyboard extensions", semantic.Unknown)
+				if dock.Dy() != 3*rowHeight*density || row.Dy() != rowHeight*density {
+					t.Fatalf("digits added unnecessary rows: dock=%v numbers=%v", dock, row)
+				}
+				if !row.In(image.Rectangle{Max: h.size}) {
+					t.Fatalf("numeric row leaves the viewport: %v", row)
+				}
+				for _, digit := range "1234567890" {
+					b := h.control(t, string(digit), semantic.Button)
+					if !b.In(row) || b.Dx() < minWidth*density || b.Dy() != keyHeight*density {
+						t.Fatalf("digit %c clipped or too small: %v in %v", digit, b, row)
+					}
+				}
+				if size.X < 600 {
+					// Ordinary keys and digits should use the same ten-column pitch.
+					escape := h.control(t, "Escape", semantic.Button)
+					one := h.control(t, "1", semantic.Button)
+					two := h.control(t, "2", semantic.Button)
+					if escape.Size() != one.Size() || two.Min.X-one.Max.X != 6*density {
+						t.Fatalf("phone keys differ from the digit row: escape=%v one=%v two=%v", escape, one, two)
+					}
+				}
+				tapToolbarControl(t, h, "0")
+				assertRemoteKeyboardOpen(t, s, h)
+				sent := false
+				for _, event := range s.screen.input.(*recordedInput).q {
+					sent = sent || event.isKey && event.down && event.sym == '0'
+				}
+				if !sent {
+					t.Fatal("visible digit did not reach the remote")
+				}
+			})
+		}
+	}
+}
+
+func TestKeyboardPreviewPinsControlsWithoutSendingInput(t *testing.T) {
+	s, h := toolbarHarness(t, 3)
+	h.size = image.Pt(390, 844).Mul(3)
+	s.a.openSettings()
+	s.a.settings.keyboard = true
+	h.frame()
+	preview := h.control(t, "Keyboard layout preview", semantic.Unknown)
+	for _, name := range []string{"Keyboard extensions toggle", "Collapse key bar", "Keyboard"} {
+		button := h.control(t, "Preview "+name, semantic.Unknown)
+		if !button.In(preview) || button.Dx() < 42*3 || button.Dy() != 42*3 {
+			t.Fatalf("preview hid a pinned control: %s %v in %v", name, button, preview)
+		}
+		h.click(t, "Preview "+name, semantic.Unknown)
+	}
+	if s.screen.keyboard || s.a.settings == nil || len(s.screen.input.(*recordedInput).q) != 0 {
+		t.Fatal("preview changed the live connection")
+	}
+}

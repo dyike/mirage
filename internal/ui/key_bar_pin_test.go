@@ -25,9 +25,10 @@ func TestPinnedKeyBarWorksWithoutOpeningSystemKeyboard(t *testing.T) {
 	for _, size := range []image.Point{{1194, 834}, {834, 1194}, {390, 600}, {600, 280}} {
 		h.size = size
 		h.frame()
+		buttonSize, _ := keyboardDockMetrics(float32(size.X))
 		dock := h.control(t, "Keyboard extensions", semantic.Unknown)
 		for _, label := range []string{"Keyboard", "Keyboard extensions toggle"} {
-			if button := h.control(t, label, semantic.Button); !button.In(dock) || button.Dx() < 24 || button.Dy() != 36 {
+			if button := h.control(t, label, semantic.Button); !button.In(dock) || button.Dx() < 24 || button.Dy() != int(buttonSize) {
 				t.Fatalf("%s is unreachable in %v: %v in %v", label, size, button, dock)
 			}
 		}

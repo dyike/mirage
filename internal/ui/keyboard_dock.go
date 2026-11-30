@@ -14,11 +14,13 @@ import (
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/internal/store"
 	"github.com/dyike/mirage/internal/systemclipboard"
 )
 
 const (
-	dockKeyWidth       = 42
+	dockKeyWidth       = 44
+	dockTouchSize      = 44
 	dockRepeatDelay    = 360 * time.Millisecond
 	dockRepeatInterval = 65 * time.Millisecond
 )
@@ -325,9 +327,15 @@ func (s *sessionView) dockLocked(k dockKey) bool {
 	return s.screen.locked(k.remote)
 }
 
-func (s *sessionView) keyboardDock(cx *el.Context) el.Element {
-	width, _ := cx.ViewportSize()
-	prefs := s.a.store.PreferencesSnapshot()
+func (s *sessionView) keyboardRow(cx *el.Context, prefs store.Preferences, layer string, width float32, preview bool) el.Element {
+	buttonSize, rowHeight := keyboardDockMetrics(width)
+	keyWidth, keyGap, sideInset := float32(dockKeyWidth), float32(4), float32(4)
+	if width < 600 {
+		keyGap, sideInset = 6, 3
+		keyWidth = float32(math.Floor(float64((width - 2*sideInset - 9*keyGap) / 10)))
+	} else {
+		keyWidth = max(buttonSize, min(72, (width-56)/13))
+	}
 
 	renderKey := func(layer, name, face, glyph string, w float32, on, locked, repeatable bool, fn func()) el.Element {
 		id := "dock-" + layer + "-" + name
@@ -344,30 +352,37 @@ func (s *sessionView) keyboardDock(cx *el.Context) el.Element {
 			content = icon(cx, glyph, 16, fg)
 		}
 		if name == "Keyboard" || name == "Hide keyboard" {
-			content = el.Div().Name("Keyboard button face").W(el.Dp(w)).H(el.Dp(36)).Center().Child(content)
+			content = el.Div().Name("Keyboard button face").W(el.Dp(w)).H(el.Dp(buttonSize)).Center().Child(content)
 		}
-		btn := control().ID(id).Name(name).H(el.Dp(36)).NoShrink().Rounded(8).Bg(bg).TextColor(fg).Center().Selected(on).OnClick(func() {
-			if s.dockRepeatFired {
-				s.dockRepeatFired = false
-				return
-			}
-			s.focusDock()
-			fn()
-		})
+		btn := control().ID(id).Name(name).H(el.Dp(buttonSize)).NoShrink().Rounded(8).Bg(bg).TextColor(fg).Center().Selected(on)
+		if preview {
+			btn.ID("preview-" + id).Name("Preview " + name)
+		} else {
+			btn.OnClick(func() {
+				if s.dockRepeatFired {
+					s.dockRepeatFired = false
+					return
+				}
+				s.focusDock()
+				fn()
+			})
+		}
 		if w > 0 {
 			btn.W(el.Dp(w))
 		} else {
-			btn.MinW(el.Dp(dockKeyWidth)).Px(10)
+			btn.MinW(el.Dp(keyWidth)).Px(10)
 		}
 		btn.Child(content)
 		if locked {
 			// Crisp bottom indicator bar shows the modifier is double-tap locked.
 			btn.Child(el.Div().Absolute().Bottom(3).Left(10).Right(10).H(el.Dp(2.5)).Rounded(2).Bg(colOnline))
 		}
-		btn.Decorate(func(gtx core.C, draw func()) {
-			draw()
-			s.observeDockPress(gtx, id, repeatable, fn)
-		})
+		if !preview {
+			btn.Decorate(func(gtx core.C, draw func()) {
+				draw()
+				s.observeDockPress(gtx, id, repeatable, fn)
+			})
+		}
 		return btn
 	}
 
@@ -378,14 +393,14 @@ func (s *sessionView) keyboardDock(cx *el.Context) el.Element {
 		} else if s.conn.Proto == connection.ProtocolMac {
 			list = macShortcuts
 		}
-		keys := el.Div().Row().Items(el.Center).Gap(4)
+		keys := el.Div().Row().Items(el.Center).Gap(keyGap)
 		for _, sc := range list {
 			sc := sc
 			keys.Child(renderKey("shortcuts", sc.name, sc.face, "", 0, false, false, false, func() {
 				s.sendDockShortcut(sc)
 			}))
 		}
-		return sessionDockRow("Keyboard layer shortcuts", keys)
+		return sessionDockRow("Keyboard layer shortcuts", keys).H(el.Dp(rowHeight)).Px(sideInset).Gap(keyGap)
 	}
 
 	renderRow := func(layer string) el.Element {
@@ -404,17 +419,6 @@ func (s *sessionView) keyboardDock(cx *el.Context) el.Element {
 			layout = slices.Insert(layout, at, "collapse")
 		} else {
 			layout = keyboardLayer(prefs, layer)
-		}
-		keyWidth := float32(dockKeyWidth)
-		if layer == "numbers" && len(layout) == 10 {
-			digits := true
-			for _, id := range layout {
-				item, _ := keyboardItemByID(id)
-				digits = digits && item.character >= '0' && item.character <= '9'
-			}
-			if digits {
-				keyWidth = min(float32(dockKeyWidth), max(float32(sessionControlSize), (width-64)/10))
-			}
 		}
 		keyButton := func(k dockKey) el.Element {
 			glyph := ""
@@ -440,7 +444,7 @@ func (s *sessionView) keyboardDock(cx *el.Context) el.Element {
 			}
 			return renderKey(layer, k.name, k.face, glyph, keyWidth, s.dockLatched(k), s.dockLocked(k), dockKeyRepeatable(k), func() { s.sendDockKey(k) })
 		}
-		keys := el.Div().Row().Items(el.Center).Gap(4)
+		keys := el.Div().Row().Items(el.Center).Gap(keyGap)
 		split := len(layout)
 		if layer == "main" {
 			for split > 0 && (layout[split-1] == "extensions" || layout[split-1] == "keyboard" || layout[split-1] == "collapse") {
@@ -482,17 +486,17 @@ func (s *sessionView) keyboardDock(cx *el.Context) el.Element {
 				rendered = renderKey(layer, "Paste", "Paste", "", 0, false, false, false, s.pasteDock)
 			case item.action == "pin":
 				if s.terminalView == nil {
-					rendered = renderKey(layer, "Keep key bar open", "", "pin", sessionControlSize, s.screen.keyBarPinned, false, false, func() { s.setKeyBarPinned(!s.screen.keyBarPinned) })
+					rendered = renderKey(layer, "Keep key bar open", "", "pin", buttonSize, s.screen.keyBarPinned, false, false, func() { s.setKeyBarPinned(!s.screen.keyBarPinned) })
 				}
 			case item.action == "extensions":
-				rendered = renderKey(layer, "Keyboard extensions toggle", "", "more", sessionControlSize, s.showExtra, false, false, func() {
+				rendered = renderKey(layer, "Keyboard extensions toggle", "", "more", buttonSize, s.showExtra, false, false, func() {
 					s.showExtra = !s.showExtra
 					if !s.showExtra {
 						s.showShortcuts, s.showNumbers, s.showSymbols, s.showFn, s.showMore = false, false, false, false, false
 					}
 				})
 			case item.action == "collapse":
-				rendered = renderKey(layer, "Collapse key bar", "", "hide-toolbar-bottom", sessionControlSize, false, false, false, s.collapseKeyboardDock)
+				rendered = renderKey(layer, "Collapse key bar", "", "hide-toolbar-bottom", buttonSize, false, false, false, s.collapseKeyboardDock)
 			case item.action == "keyboard":
 				if !s.a.desktop {
 					open := s.screen.keyboard
@@ -503,7 +507,7 @@ func (s *sessionView) keyboardDock(cx *el.Context) el.Element {
 					if open {
 						name, glyph = "Hide keyboard", "hidekbd"
 					}
-					rendered = renderKey(layer, name, "", glyph, sessionControlSize, open, false, false, func() {
+					rendered = renderKey(layer, name, "", glyph, buttonSize, open, false, false, func() {
 						if t := s.terminalView; t != nil {
 							if open {
 								t.hideKeyboard = true
@@ -548,20 +552,31 @@ func (s *sessionView) keyboardDock(cx *el.Context) el.Element {
 			}
 		}
 		if layer == "extra" && s.terminalView == nil && s.screen.manualClipboard {
-			keys.Child(control().ID("copy-to-phone").Name("Copy to phone").W(el.Dp(96)).H(el.Dp(36)).NoShrink().Rounded(8).Bg(colChromeKey).Center().OnClick(s.copyRemoteToPhone).Child(el.Text("Copy to phone").TextSize(12)))
+			keys.Child(control().ID("copy-to-phone").Name("Copy to phone").W(el.Dp(96)).H(el.Dp(buttonSize)).NoShrink().Rounded(8).Bg(colChromeKey).Center().OnClick(s.copyRemoteToPhone).Child(el.Text("Copy to phone").TextSize(12)))
 		}
 		name := "Common keys"
 		if layer != "main" {
 			name = "Keyboard layer " + layer
 		}
-		row := sessionDockRow(name, keys, trailing...)
-		if layer == "main" && s.restingKeyboardRow() {
+		if width >= 600 && float32(len(layout))*(max(keyWidth, 80)+4) <= width-8 {
+			keys.MinW(el.Dp(max(0, width-8-float32(len(trailing))*(buttonSize+4)))).Justify(el.Center)
+		}
+		row := sessionDockRow(name, keys, trailing...).H(el.Dp(rowHeight)).Px(sideInset).Gap(keyGap)
+		if !preview && layer == "main" && s.restingKeyboardRow() {
 			row.Bg(color.NRGBA{})
 		}
 		return row
 	}
+	return renderRow(layer)
+}
+
+func (s *sessionView) keyboardDock(cx *el.Context) el.Element {
+	width, _ := cx.ViewportSize()
+	prefs := s.a.store.PreferencesSnapshot()
+	renderRow := func(layer string) el.Element { return s.keyboardRow(cx, prefs, layer, width, false) }
 	column := el.Div().Name("Keyboard extensions").NoShrink()
-	if extraHeight := s.keyboardDockHeight(cx) - keyRowHeight; extraHeight > 0 {
+	_, rowHeight := keyboardDockMetrics(width)
+	if extraHeight := s.keyboardDockHeight(cx) - rowHeight; extraHeight > 0 {
 		extra := el.Div()
 		active := ""
 		switch {

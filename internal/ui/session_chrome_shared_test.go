@@ -127,14 +127,14 @@ func revealDockKey(t *testing.T, h *appHarness, name string) {
 	if viewport == (image.Point{}) {
 		viewport = image.Pt(1194, 834)
 	}
-	for attempt := 0; attempt < 12; attempt++ {
+	for attempt := 0; attempt < 24; attempt++ {
 		var bounds image.Rectangle
 		var visit func(input.SemanticNode, image.Rectangle)
 		visit = func(n input.SemanticNode, parent image.Rectangle) {
 			if strings.HasPrefix(n.Desc.Label, "Keyboard layer ") {
 				parent = n.Desc.Bounds
 			}
-			if n.Desc.Label == name && n.Desc.Class == semantic.Button {
+			if n.Desc.Label == name && n.Desc.Class == semantic.Button && parent == row {
 				bounds = n.Desc.Bounds
 			}
 			for _, c := range n.Children {
@@ -148,7 +148,11 @@ func revealDockKey(t *testing.T, h *appHarness, name string) {
 			return
 		}
 		dx := float32(140)
-		if !bounds.Empty() && bounds.Min.X < row.Min.X {
+		if bounds.Empty() && attempt == 0 {
+			// Fully clipped keys may be absent from the semantic tree. Start
+			// from the left before searching a row that was already scrolled.
+			dx = -10000
+		} else if !bounds.Empty() && bounds.Min.X < row.Min.X {
 			dx = -140
 		}
 		h.router.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: f32.Pt(float32(row.Min.X)+70*max(1, h.metric.PxPerDp), float32(row.Min.Y)+20*max(1, h.metric.PxPerDp)), Scroll: f32.Pt(dx, 0)})

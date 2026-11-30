@@ -102,6 +102,7 @@ func TestSSHSoftwareKeyboardExtensions(t *testing.T) {
 		t.Fatal("symbols did not reserve an upper row")
 	}
 	for _, label := range []string{"=", "{"} {
+		revealDockKey(t, h, label)
 		if h.control(t, label, semantic.Button).Max.Y > h.control(t, "Escape", semantic.Button).Min.Y {
 			t.Fatal("symbols replaced common keys")
 		}
@@ -109,10 +110,12 @@ func TestSSHSoftwareKeyboardExtensions(t *testing.T) {
 	if s.showFn || !s.showSymbols || s.showNumbers {
 		t.Fatal("extension row toggles incorrect")
 	}
+	revealDockKey(t, h, "/")
 	h.click(t, "/", semantic.Button)
 	if got := model.keys[len(model.keys)-1]; got.Code != '/' || got.Text != "/" {
 		t.Fatalf("slash key: %+v", got)
 	}
+	revealDockKey(t, h, "{")
 	h.click(t, "{", semantic.Button)
 	if got := model.keys[len(model.keys)-1]; got.Code != '{' || got.Text != "{" {
 		t.Fatalf("symbol key: %+v", got)

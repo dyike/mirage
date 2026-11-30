@@ -208,7 +208,7 @@ func TestMacModifierIconsKeepKeyMappingAndFocus(t *testing.T) {
 				revealDockKey(t, h, test.label)
 			}
 			bounds := h.control(t, test.label, semantic.Button)
-			if bounds.Dx() < 36 || bounds.Dy() != 36 {
+			if bounds.Dx() < dockTouchSize || bounds.Dy() != dockTouchSize {
 				t.Fatalf("modifier touch target became too small: %v", bounds)
 			}
 			h.click(t, test.label, semantic.Button)
@@ -255,7 +255,7 @@ func TestIPadKeyboardLayoutScrollsInsteadOfRescaling(t *testing.T) {
 	h.click(t, "Keyboard", semantic.Button)
 	h.size.Y = 400
 	h.frame()
-	if screen.scale != before || screen.origin.Y != -424 {
+	if screen.scale != before || screen.origin.Y != float32(400-768-keyRowHeight-12) {
 		t.Fatalf("layout shrank the remote image: scale=%v before=%v origin=%v", screen.scale, before, screen.origin)
 	}
 	h.click(t, "Hide keyboard", semantic.Button)

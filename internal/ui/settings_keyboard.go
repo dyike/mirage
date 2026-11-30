@@ -3,7 +3,8 @@ package ui
 import (
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/keel/ui/kit"
-	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/internal/connection"
+	"math"
 	"slices"
 )
 
@@ -31,53 +32,59 @@ func (s *settings) moveKeyboardKey(id string, delta int) {
 }
 func (s *settings) keyboardPage(cx *el.Context) el.Element {
 	width, height := cx.ViewportSize()
-	w, h, radius := min(580, width-32), min(760, height-32), float32(16)
-	if width < 600 {
+	w, h, radius := min(760, width-32), min(900, height-32), float32(16)
+	if width < 600 || height < 500 {
 		w, h, radius = width, height, 0
 	}
 	keys := keyboardLayer(s.prefs, s.keyboardLayer)
-	chooser := el.Div().Grid(3).Gap(4)
+	textScale := max(float32(1), cx.TextScale())
+	chooserColumns := max(1, min(3, int((w-32)/(110*textScale))))
+	chooser := el.Div().Grid(chooserColumns).Gap(6)
+	compact := width < 600 || height < 500
+	controlHeight, itemWidth, baseCellHeight, cellPadding, removeSize, spacing := float32(44), float32(150), float32(64), float32(12), float32(44), float32(12)
+	if compact {
+		controlHeight, itemWidth, baseCellHeight, cellPadding, removeSize, spacing = 36, 140, 44, 8, 32, 8
+	}
+	if compact {
+		chooser.Row()
+	}
 	for _, layer := range keyboardLayerChoices {
 		selected := s.keyboardLayer == layer.id || (s.keyboardLayer == "" && layer.id == "main")
-		chooser.Child(choiceControl(selected, false).Name("Edit keyboard layer " + layer.id).H(el.Dp(36)).Px(8).Rounded(7).Center().OnClick(func() { s.keyboardLayer = layer.id }).Child(el.Text(layer.label).TextSize(12)))
+		choice := choiceControl(selected, false).Name("Edit keyboard layer " + layer.id).MinH(el.Dp(controlHeight)).Py(6).Px(8).Rounded(7).Center().OnClick(func() { s.keyboardLayer = layer.id }).Child(el.Text(keyboardLayerTitle(layer.id)).TextSize(13))
+		if compact {
+			choice.NoShrink().MinW(el.Dp(88 * textScale))
+		}
+		chooser.Child(choice)
 	}
-	preview := el.Div().Row().Gap(4).P(6)
-	for _, id := range keys {
-		item, _ := keyboardItemByID(id)
-		label := item.label
-		if item.character == ' ' {
-			label = "Space"
-		}
-		if item.key.face != "" {
-			label = item.key.face
-		}
-		if id == "primary-modifier" {
-			label = "Alt/Cmd"
-		}
-		var face el.Element = el.Text(label).TextSize(12)
-		glyph := map[uint32]string{rfb.XKShiftL: "key-shift", rfb.XKSuperL: "key-command", rfb.XKReturn: "key-enter", rfb.XKBackSpace: "key-backspace"}[item.key.remote]
-		if id == "extensions" {
-			glyph = "more"
-		}
-		if id == "collapse" {
-			glyph = "hide-toolbar-bottom"
-		}
-		if id == "keyboard" {
-			glyph = "hidekbd"
-		}
-		if glyph != "" {
-			face = icon(cx, glyph, 16, colOnChrome)
-		}
-		preview.Child(el.Div().Name("Preview " + id).NoShrink().MinW(el.Dp(36)).H(el.Dp(36)).Px(6).Rounded(6).Bg(colChromeKey).TextColor(colOnChrome).Center().Child(face))
+	var categories el.Element = chooser
+	var guidance el.Element
+	if compact {
+		categories = el.Div().NoShrink().ScrollX().Child(chooser)
+	} else {
+		guidance = el.Text("Choose a row, then arrange its keys. Extra keys and pages open above the main row.").TextSize(12).TextColor(colMuted)
 	}
-	panel := el.Div().Name("Keyboard layout preview").NoShrink().Bg(colChrome).Rounded(8).Row().Items(el.Center).Child(
-		el.Div().W(el.Dp(0)).Grow().ScrollX().Child(preview),
-	)
-	columns := max(3, int((w-32)/100))
+	// Render the selected layer using the same sizing and pinned controls as a
+	// connection. Preview controls have no input or navigation handlers.
+	proto := connection.ProtocolMac
+	if s.a.sess != nil {
+		proto = s.a.sess.conn.Proto
+	}
+	preview := &sessionView{a: s.a, conn: connection.Profile{Proto: proto}, screen: &screen{}}
+	if proto == connection.ProtocolSSH {
+		preview.terminalView = &terminalView{}
+	}
+	layer := s.keyboardLayer
+	if layer == "" {
+		layer = "main"
+	}
+	panel := el.Div().Name("Keyboard layout preview").NoShrink().Bg(colChrome).Rounded(8).
+		Child(preview.keyboardRow(cx, s.prefs, layer, w-32, true))
+	columns := max(1, int((w-32)/(itemWidth*textScale)))
+	cellHeight := float32(math.Ceil(float64(max(baseCellHeight, 44*textScale))))
 	cellWidth := (w - 32 - float32(columns-1)*6) / float32(columns)
 	list := el.Div().Name("Keyboard arrangement grid").Grid(columns).Gap(6).
 		DragAccept(func(float32, float32) bool { return true }).OnDrag(func(ev el.DragEvent) {
-		col, row := int(ev.X/(cellWidth+6)), int(ev.Y/62)
+		col, row := int(ev.X/(cellWidth+6)), int(ev.Y/(cellHeight+6))
 		target := row*columns + col
 		switch ev.Kind {
 		case el.DragStart:
@@ -103,12 +110,12 @@ func (s *settings) keyboardPage(cx *el.Context) el.Element {
 	})
 	for i, id := range keys {
 		item, _ := keyboardItemByID(id)
-		cell := el.Div().ID("layout-" + id).Name("Layout key " + id).H(el.Dp(56)).Rounded(8).Bg(colSurface).Center().P(4)
+		cell := el.Div().ID("layout-" + id).Name("Layout key " + id).H(el.Dp(cellHeight)).Rounded(8).Bg(colSurface).Row().Items(el.Center).Pl(cellPadding).Pr(2).Gap(2)
 		if s.keyboardDragging && (i == s.keyboardDrag || i == s.keyboardTarget) {
 			cell.Bg(colChromeHi).Border(2, colAccent)
 		}
-		cell.Child(el.Text(item.label).TextSize(12))
-		cell.Child(control().Name("Remove " + id).Absolute().Right(0).Top(0).Size(el.Dp(24)).Center().OnClick(func() {
+		cell.Child(el.Text(keyboardItemTitle(item)).TextSize(13).Grow())
+		cell.Child(control().Name("Remove " + id).Size(el.Dp(removeSize)).NoShrink().Center().OnClick(func() {
 			current := keyboardLayer(s.prefs, s.keyboardLayer)
 			if n := slices.Index(current, id); n >= 0 {
 				s.setKeyboardLayout(slices.Delete(current, n, n+1))
@@ -119,7 +126,7 @@ func (s *settings) keyboardPage(cx *el.Context) el.Element {
 	if len(keys) == 0 {
 		list.Child(el.Text("This layer is empty. Add keys below.").TextSize(13).TextColor(colMuted))
 	}
-	presets := el.Div().Grid(3).Gap(6)
+	presets := el.Div().Grid(chooserColumns).Gap(6)
 	for _, preset := range []struct{ id, label string }{{"numbers", "Add 0–9"}, {"symbols", "Add symbols"}, {"fn", "Add F1–F12"}} {
 		presets.Child(kit.Button(preset.label, func() {
 			keys := keyboardLayer(s.prefs, s.keyboardLayer)
@@ -129,26 +136,23 @@ func (s *settings) keyboardPage(cx *el.Context) el.Element {
 				}
 			}
 			s.setKeyboardLayout(keys)
-		}).Variant(kit.ButtonSecondary).Appearance(quietButtonAppearance).Render(cx))
+		}).Size(controlHeight).Variant(kit.ButtonSecondary).Appearance(quietButtonAppearance).Render(cx))
 	}
-	availableColumns := 2
-	if w >= 520 {
-		availableColumns = 3
-	}
+	availableColumns := max(1, min(3, int((w-32)/(itemWidth*textScale))))
 	available := el.Div().Grid(availableColumns).Gap(6)
 	for _, item := range keyboardItems {
 		if slices.Contains(keys, item.id) {
 			continue
 		}
-		available.Child(control().Name("Add " + item.id).MinH(el.Dp(40)).Px(10).Rounded(8).Bg(colSurface).Center().OnClick(func() {
+		available.Child(control().Name("Add " + item.id).MinH(el.Dp(controlHeight)).Py(6).Px(10).Rounded(8).Bg(colSurface).Center().OnClick(func() {
 			current := keyboardLayer(s.prefs, s.keyboardLayer)
 			s.setKeyboardLayout(append(current, item.id))
-		}).Child(el.Text("+ " + item.label).TextSize(13)))
+		}).Child(el.Text("+ " + keyboardItemTitle(item)).TextSize(13)))
 	}
 	return el.Div().Name("Keyboard layout settings").W(el.Dp(w)).H(el.Dp(h)).Rounded(radius).Bg(colGround).TextColor(colInk).Child(
-		s.header(cx, "Keyboard layout header", "Keyboard Layout"),
-		el.Div().Px(16).Pb(10).NoShrink().Gap(8).Child(chooser, panel, el.Text("Mix keys and page buttons in every layer. More opens layer 2; page buttons open layer 3 above it.").TextSize(12).TextColor(colMuted)),
-		el.Div().Name("Keyboard layout content").H(el.Dp(0)).Grow().ScrollY().Px(16).Gap(12).Child(
+		el.Div().Name("Keyboard layout header").NoShrink().Px(16).Py(12).Child(el.Text("Keyboard Layout").TextSize(20).Bold()),
+		el.Div().Name("Keyboard layout content").H(el.Dp(0)).Grow().ScrollY().Px(16).Pb(16).Gap(spacing).Child(
+			categories, panel, guidance,
 			el.Text("Keys in this layer · first to last").TextSize(14).Medium(), list,
 			el.Text("Drag keys between grid cells to reorder. Tap × to remove a key.").TextSize(12).TextColor(colMuted),
 			el.Text("Add keys").TextSize(14).Medium(), presets, available,
@@ -159,12 +163,42 @@ func (s *settings) keyboardPage(cx *el.Context) el.Element {
 				} else {
 					delete(s.prefs.KeyboardLayers, s.keyboardLayer)
 				}
-			}).Variant(kit.ButtonSecondary).Appearance(quietButtonAppearance).Render(cx),
+			}).Size(controlHeight).Variant(kit.ButtonSecondary).Appearance(quietButtonAppearance).Render(cx),
 			el.Text(s.err).TextSize(13),
 		),
-		el.Div().NoShrink().P(16).Row().Justify(el.End).Gap(10).Child(
-			kit.Button("Back to Settings", func() { s.keyboard = false }).Variant(kit.ButtonSecondary).Appearance(quietButtonAppearance).Render(cx),
-			kit.Button("Save", s.save).Appearance(quietButtonAppearance).Render(cx),
+		el.Div().NoShrink().Px(16).Py(spacing).Row().Justify(el.End).Gap(10).Child(
+			kit.Button("Back to Settings", func() { s.keyboard = false }).Size(controlHeight).Variant(kit.ButtonSecondary).Appearance(quietButtonAppearance).Render(cx),
+			kit.Button("Save", s.save).Size(controlHeight).Appearance(quietButtonAppearance).Render(cx),
 		),
 	)
+}
+
+func keyboardLayerTitle(id string) string {
+	switch id {
+	case "main":
+		return "Main row"
+	case "extra":
+		return "Extra keys"
+	case "numbers":
+		return "Numbers"
+	case "symbols":
+		return "Symbols"
+	case "fn":
+		return "Function keys"
+	case "more":
+		return "Navigation"
+	}
+	return id
+}
+
+func keyboardItemTitle(item keyboardItem) string {
+	switch item.id {
+	case "extensions":
+		return "Extra keys"
+	case "collapse":
+		return "Hide key bar"
+	case "keyboard":
+		return "Keyboard"
+	}
+	return item.label
 }

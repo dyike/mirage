@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"image"
 	"sync"
 	"testing"
 
@@ -10,6 +11,17 @@ import (
 	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/internal/rfb"
 )
+
+func TestMacAdaptiveDesktopUsesClientViewport(t *testing.T) {
+	clearSessionEnvironment(t)
+	cb := Callbacks{DisplaySize: image.Pt(2389, 1668), DisplayScale: 2}
+	for _, enabled := range []bool{false, true} {
+		cfg := sessionConfig(connection.Profile{Proto: connection.ProtocolMac, AdaptiveDisplay: enabled}, "", cb)
+		if cfg.DynamicResolution != enabled || cfg.DesktopSize != image.Pt(2388, 1668) || cfg.DesktopScale != 200 {
+			t.Fatalf("adaptive=%v: size=%v scale=%d enabled=%v", enabled, cfg.DesktopSize, cfg.DesktopScale, cfg.DynamicResolution)
+		}
+	}
+}
 
 func clearSessionEnvironment(t *testing.T) {
 	t.Setenv("MIRAGE_VNC_HEVC", "")

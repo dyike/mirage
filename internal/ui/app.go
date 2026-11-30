@@ -465,6 +465,10 @@ func (a *App) dial(c connection.Profile, password string) {
 		scr.localMomentum = true // Windows wheel events carry no inertia
 		scr.onCanvas = s.remoteCanvas
 	}
+	if c.Proto == connection.ProtocolMac && c.AdaptiveDisplay {
+		scr.upscale = true
+		scr.onCanvas = s.remoteCanvas
+	}
 	callbacks := session.Callbacks{
 		OnAudioError:     func(err error) { s.report("Audio playback failed: " + err.Error()) },
 		OnClipboardError: func(err error) { s.report("Couldn't paste clipboard: " + err.Error()) },
@@ -494,9 +498,12 @@ func (a *App) dial(c connection.Profile, password string) {
 		OnResize: func(w, h int) { core.Update(func() { s.size = image.Pt(w, h) }) },
 		OnDesktop: func(l rfb.DesktopLayout) {
 			core.Update(func() {
+				if a.sess != s {
+					return
+				}
 				s.desktop = &l
 				s.applyDesktopSelection()
-				if l.DynamicResolution && scr.onCanvas == nil {
+				if c.AdaptiveDisplay && l.DynamicResolution && scr.onCanvas == nil {
 					scr.upscale = true
 					scr.onCanvas = s.remoteCanvas
 					if a.viewPx.X > 0 && a.viewPx.Y > 0 {
@@ -564,6 +571,9 @@ func (a *App) dial(c connection.Profile, password string) {
 			scr.attach(cl)
 			a.store.Touch(c.ID)
 			s.client, s.name, s.connecting = cl, cl.Name, false
+			if scr.onCanvas != nil && scr.canvas.X > 0 && scr.canvas.Y > 0 {
+				s.remoteCanvas(scr.canvas)
+			}
 			s.serverScale = cl.ServerScale > 0 && cl.ServerScale < 1
 			s.started, s.rateAt = time.Now(), time.Now()
 			s.rateFrames, s.rateBytes = scr.stats(), cl.ReceivedBytes()

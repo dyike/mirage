@@ -36,6 +36,11 @@ func (s *screen) setDisplayMode(mode displayMode) {
 }
 
 func (s *screen) transform(size image.Point) {
+	if s.onCanvas != nil {
+		// Adaptation controls the base fit; magnification and panning remain
+		// local and must not change the requested remote resolution.
+		s.viewMode = displayFit
+	}
 	previousScale := s.scale
 	s.viewSize = size
 	s.scale = 0

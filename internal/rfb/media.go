@@ -22,6 +22,7 @@ import (
 type mediaState struct {
 	offer        *mediaOffer
 	restarting   atomic.Bool // a goroutine renegotiates the stream
+	ready        atomic.Bool // the media offer was answered; display changes may proceed
 	portVideo    uint16
 	portAudio    uint16
 	video        *mediaLeg
@@ -78,6 +79,9 @@ func (c *Client) stopMedia(why string, resume bool) {
 				c.rearmAutoUpdate()
 			}
 		}
+		if err := c.flushAppleDesktop(); err != nil {
+			c.trace("adaptive desktop after media fallback: %v", err)
+		}
 	})
 }
 
@@ -113,7 +117,12 @@ func (c *Client) restartMedia(old *mediaState, audioPort, videoPort uint16, audi
 	m.offer.maxBitrate = maxBitrate
 	m.opened.Store(true)
 	m.restarting.Store(true)
-	defer m.restarting.Store(false)
+	defer func() {
+		m.restarting.Store(false)
+		if err := c.flushAppleDesktop(); err != nil {
+			c.trace("adaptive desktop after media restart: %v", err)
+		}
+	}()
 	old.once.Do(old.closeLegs)
 	m.firstPictureBy = old.firstPictureBy
 	m.hadPicture = old.hadPicture || old.units.Load() > 0
@@ -426,15 +435,21 @@ func (c *Client) mediaReply() error {
 		})
 		return c.offerMedia(m)
 	case 2:
+		accepted := false
 		if a, err := parseMediaAnswer(body); err != nil {
 			c.trace("media answer: %v", err)
 		} else {
+			accepted = true
 			// LTRP acknowledgments only apply when frames come in several
 			// bands; this offer asks for one.
 			c.trace("media answer: video %dx%d, %d band(s), LTRP %v, SSRC %#x", a.width, a.height, a.tiles, a.ltrp, a.ssrc)
 		}
 		if c.cfg.OnMediaAnswer != nil {
 			c.cfg.OnMediaAnswer(body)
+		}
+		if accepted {
+			m.ready.Store(true)
+			return c.flushAppleDesktop()
 		}
 	case 3:
 		why := "refused"

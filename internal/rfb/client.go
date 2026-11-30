@@ -121,8 +121,11 @@ type Config struct {
 	// MediaStream asks macOS for its high-performance mode (HEVC over
 	// SRTP) in the Apple dialect. Experimental: negotiation only.
 	MediaStream bool
-	// DynamicResolution requests Mirage's adaptive desktop sizing extension.
+	// DynamicResolution enables Apple's virtual display configuration or
+	// Mirage's adaptive desktop sizing extension, when offered by the server.
 	DynamicResolution bool
+	DesktopSize       image.Point // initial viewport in pixels
+	DesktopScale      uint32      // initial pixel density as a percentage
 	// MediaRemoteDesktop selects RemoteDesktop video negotiation independently
 	// of link classification. It does not impose a bitrate cap on a local link.
 	MediaRemoteDesktop bool
@@ -206,6 +209,8 @@ type Client struct {
 	dynamicResolution atomic.Bool                   // server confirmed EncPseudoDynamicResolution
 	resizeMu          sync.Mutex
 	lastResize        [3]uint32
+	appleDesktopReady bool      // resizeMu; initial configuration has run
+	pendingDesktop    [3]uint32 // resizeMu; latest unsent Apple configuration
 
 	wmu         sync.Mutex
 	wbuf        [20]byte
@@ -852,6 +857,14 @@ func (c *Client) framebufferUpdate() error {
 			continue
 		case EncPseudoDynamicResolution:
 			c.dynamicResolution.Store(true)
+			// Capabilities may follow the layout in the same update.
+			if l := c.Desktop(); l != nil {
+				l.DynamicResolution = true
+				c.standardLayout.Store(l)
+				if c.cfg.OnDesktop != nil {
+					c.cfg.OnDesktop(*l)
+				}
+			}
 			continue
 		case EncPseudoExtendedDesktopSize:
 			if err := c.readExtendedDesktopSize(r); err != nil {

@@ -35,8 +35,8 @@ type Callbacks struct {
 	OnAudioError       func(error)
 	OnCertificate      func(context.Context, string) bool
 	// DisplaySize is the local viewport in pixels and DisplayScale its
-	// pixels per point. RDP sizes the remote desktop to match; zero keeps
-	// the protocol default.
+	// pixels per point. RDP and adaptive Mac sessions size the desktop to
+	// match; zero keeps the protocol default.
 	DisplaySize  image.Point
 	DisplayScale float32
 	// Tunnel, when set, carries the session instead of the system's
@@ -113,6 +113,7 @@ func dialRFB(ctx context.Context, profile connection.Profile, password string, c
 }
 
 func sessionConfig(profile connection.Profile, password string, callbacks Callbacks) rfb.Config {
+	size, scale := rdpDesktop(callbacks.DisplaySize, callbacks.DisplayScale, 0)
 	encodings := encodingsOverride()
 	if encodings == nil && profile.Quality != connection.QualityClear {
 		if profile.Proto == connection.ProtocolMac {
@@ -139,6 +140,8 @@ func sessionConfig(profile connection.Profile, password string, callbacks Callba
 		Apple:                 profile.Proto == connection.ProtocolMac && os.Getenv("MIRAGE_APPLE") != "0",
 		MediaStream:           profile.Proto == connection.ProtocolMac && profile.Quality == connection.QualityAuto && os.Getenv("MIRAGE_MEDIA") != "0",
 		DynamicResolution:     profile.AdaptiveDisplay,
+		DesktopSize:           size,
+		DesktopScale:          scale,
 		Password:              password,
 		OnPixels:              callbacks.OnPixels,
 		OnUpdate:              callbacks.OnUpdate,

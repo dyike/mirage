@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"image"
 	"testing"
 	"time"
 
@@ -11,6 +12,37 @@ import (
 	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/internal/session"
 )
+
+func TestMacAdaptiveDisplayPreservesSavedChoice(t *testing.T) {
+	a := testApp(t)
+	e := newEditor(a, connection.Profile{})
+	if e.c.Proto != connection.ProtocolMac || !e.adaptive.Value() {
+		t.Fatal("new Mac connection should adapt its desktop")
+	}
+	for _, enabled := range []bool{false, true} {
+		e = newEditor(a, connection.Profile{ID: "saved", Proto: connection.ProtocolMac, AdaptiveDisplay: enabled})
+		if e.adaptive.Value() != enabled {
+			t.Fatal("editing overwrote the saved adaptive display choice")
+		}
+	}
+}
+
+func TestAdaptiveCanvasIgnoresKeyboardAndFollowsRotation(t *testing.T) {
+	s := &screen{uiW: 1600, uiH: 1000, zoom: 1}
+	var requests []image.Point
+	s.onCanvas = func(size image.Point) { requests = append(requests, size) }
+	s.transform(image.Pt(1600, 1000))
+	s.keyboard = true
+	s.keyboardView = image.Pt(1600, 1000)
+	s.transform(image.Pt(1600, 600))
+	if len(requests) != 1 {
+		t.Fatal("keyboard opening changed the remote resolution")
+	}
+	s.transform(image.Pt(1000, 1600))
+	if len(requests) != 2 || requests[1] != image.Pt(1000, 1600) {
+		t.Fatal("rotation did not update the remote viewport", requests)
+	}
+}
 
 // The half-resolution switch is rebuilt by every frame of the display
 // panel; a tap spans frames and must still turn it on, then off.

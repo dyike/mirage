@@ -303,6 +303,9 @@ func (c *Client) appleFirstMessages() error {
 	if err := c.setPixelFormat(rgbaFormat); err != nil {
 		return err
 	}
+	if err := c.startAppleDesktop(); err != nil {
+		return err
+	}
 	var encs []int32
 	for _, e := range c.cfg.Encodings {
 		if e >= 0 { // picture encodings; the pseudo ones are Apple's own here

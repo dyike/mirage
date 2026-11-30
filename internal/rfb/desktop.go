@@ -23,6 +23,12 @@ type DesktopLayout struct {
 // 100, 150, 200; 0 keeps server default) when the server confirmed dynamic
 // resolution capability.
 func (c *Client) Resize(w, h int, scale uint32) error {
+	if !c.cfg.DynamicResolution || w < 200 || h < 200 {
+		return nil
+	}
+	if c.appleAdaptiveDesktop() {
+		return c.resizeAppleDesktop(w, h, scale)
+	}
 	if !c.dynamicResolution.Load() {
 		return nil
 	}
@@ -30,12 +36,10 @@ func (c *Client) Resize(w, h int, scale uint32) error {
 	h = max(200, min(8192, h)) &^ 1
 	want := [3]uint32{uint32(w), uint32(h), scale}
 	c.resizeMu.Lock()
+	defer c.resizeMu.Unlock()
 	if c.lastResize == want {
-		c.resizeMu.Unlock()
 		return nil
 	}
-	c.lastResize = want
-	c.resizeMu.Unlock()
 	l := c.standardLayout.Load()
 	var screenID uint32 = 1
 	if l != nil && len(l.Screens) > 0 {
@@ -52,7 +56,13 @@ func (c *Client) Resize(w, h int, scale uint32) error {
 	be.PutUint16(msg[16:], uint16(w))
 	be.PutUint16(msg[18:], uint16(h))
 	be.PutUint32(msg[20:], scale)
-	return c.send(msg[:])
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
+	if err := c.send(msg[:]); err != nil {
+		return err
+	}
+	c.lastResize = want
+	return nil
 }
 
 // Desktop returns a snapshot of the last accepted ExtendedDesktopSize layout.

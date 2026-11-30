@@ -35,6 +35,7 @@ func newEditor(a *App, c connection.Profile) *editor {
 		prefs := a.store.Preferences()
 		c.Proto, c.Quality, c.Clip = connection.ProtocolMac, prefs.Quality, prefs.Clipboard
 		c.VideoPreset = prefs.VideoPreset
+		c.AdaptiveDisplay = true
 		if c.Quality == "" {
 			c.Quality = connection.QualityAuto
 		}
@@ -118,6 +119,9 @@ func (e *editor) Render(cx *el.Context) el.Element {
 		rows = append(rows, e.row("Share clipboard", e.clip.Render(cx)))
 		if e.c.Proto == connection.ProtocolMac || e.c.Proto == connection.ProtocolVNC {
 			rows = append(rows, e.row("Adaptive resolution", e.adaptive.Render(cx)))
+			if e.c.Proto == connection.ProtocolMac {
+				rows = append(rows, el.Text("Match this window using a virtual display when supported by the Mac.").TextSize(12).TextColor(colMuted).Px(16).Pb(12))
+			}
 		}
 		if e.c.Proto == connection.ProtocolRDP || e.c.Proto == connection.ProtocolVNC {
 			rows = append(rows, e.row("Play sound", e.sound.Render(cx)))
@@ -231,7 +235,7 @@ func (e *editor) protocols(cx *el.Context) el.Element {
 	} {
 		on := e.c.Proto == p.id
 		_, ink, captionInk := choiceColors(on, false)
-		b := choiceControl(on, false).ID("proto-"+p.id).MinH(el.Dp(78)).Py(11).Px(6).Rounded(12).Center().Gap(4).Name(p.label)
+		b := choiceControl(on, false).ID("proto-" + p.id).MinH(el.Dp(78)).Py(11).Px(6).Rounded(12).Center().Gap(4).Name(p.label)
 		if on {
 			b.Border(1, colInk)
 		} else {

@@ -105,7 +105,7 @@ type sessionView struct {
 	introDismissed    bool
 	showHelp          bool
 	desktopKeys       bool
-	// The RDP desktop follows the view; resizes settle before one is sent.
+	// Adaptive desktops follow the view; resizes settle before one is sent.
 	resizeTimer *time.Timer
 	resizeTo    image.Point
 	reconnect   int // this connection's reconnect attempt; 0 for a fresh one
@@ -127,7 +127,11 @@ func (s *sessionView) resizeRemote() {
 		return
 	}
 	client, size, scale := s.client, s.resizeTo, s.a.pxPerDp
-	go client.Resize(size, scale) // a busy socket must not stall the UI
+	go func() { // a busy socket must not stall the UI
+		if err := client.Resize(size, scale); err != nil {
+			s.report("Couldn't adapt the remote resolution: " + err.Error())
+		}
+	}()
 }
 
 func (s *sessionView) Render(cx *el.Context) el.Element {

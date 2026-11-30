@@ -305,8 +305,13 @@ func (s *sessionView) zoomPanel(cx *el.Context) el.Element {
 		return control().ID(id).Name(name).H(el.Dp(sessionControlSize)).MinW(el.Dp(sessionControlSize)).Px(10).Rounded(8).Center().
 			Bg(colChromeKey).CursorPointer().Disabled(disabled).OnClick(fn).Child(el.Text(label).TextSize(12))
 	}
-	return s.toolPanel(cx, "Zoom panel", "Zoom").Child(
-		s.choices("Scaling", [][2]string{{"0", "Fit"}, {"1", "Fill"}, {"2", "Actual Size"}}, fmt.Sprint(s.screen.viewMode), func(value string) {
+	var scaling el.Element
+	percentage := s.screen.scale * 100
+	if s.screen.onCanvas != nil {
+		scaling = el.Text("Resolution adapts automatically. Zoom adjusts magnification.").TextSize(12)
+		percentage = zoom * 100
+	} else {
+		scaling = s.choices("Scaling", [][2]string{{"0", "Fit"}, {"1", "Fill"}, {"2", "Actual Size"}}, fmt.Sprint(s.screen.viewMode), func(value string) {
 			mode := displayFit
 			if value == "1" {
 				mode = displayFill
@@ -314,10 +319,13 @@ func (s *sessionView) zoomPanel(cx *el.Context) el.Element {
 				mode = displayPixels
 			}
 			s.screen.setDisplayMode(mode)
-		}),
+		})
+	}
+	return s.toolPanel(cx, "Zoom panel", "Zoom").Child(
+		scaling,
 		el.Div().Row().Gap(6).Child(
 			button("zoom-out", "Zoom out", "−", zoom <= 0.5, func() { adjust(zoom - 0.25) }),
-			el.Div().Grow().Center().Child(el.Text(fmt.Sprintf("%.0f%%", s.screen.scale*100)).TextSize(14).Mono()),
+			el.Div().Grow().Center().Child(el.Text(fmt.Sprintf("%.0f%%", percentage)).TextSize(14).Mono()),
 			button("zoom-in", "Zoom in", "+", zoom >= 4, func() { adjust(zoom + 0.25) }),
 			button("zoom-reset", "Reset zoom", "Reset", zoom == 1, func() { adjust(1) }),
 		),

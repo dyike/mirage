@@ -108,4 +108,10 @@ func (p *pcmPlayer) Status() PlaybackStatus {
 	return s
 }
 
+func (p *pcmPlayer) bufferNetworkPCM(_, _ int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.stream.configureNetworkBuffer()
+}
+
 func (p *pcmPlayer) Dropped() int64 { return p.stream.status().Dropped }

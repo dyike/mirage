@@ -171,3 +171,64 @@ func TestPCMStreamConcurrentReadWriteClose(t *testing.T) {
 	wg.Go(func() { s.close() })
 	wg.Wait()
 }
+
+func TestPCMNetworkBufferPrerollAndDeclickRamps(t *testing.T) {
+	s := &pcmStream{}
+	s.configureNetworkBuffer()
+
+	// Constant loud waveform (+20000 on both channels) exposes any step-pop immediately.
+	loudBlock := make([]byte, pcmBlockBytes)
+	for i := 0; i < len(loudBlock); i += 4 {
+		binary.LittleEndian.PutUint16(loudBlock[i:], uint16(int16(20000)))
+		binary.LittleEndian.PutUint16(loudBlock[i+2:], uint16(int16(20000)))
+	}
+
+	// Push 2 blocks (40ms < 60ms preroll): Read must stay silent until primed.
+	s.push(loudBlock)
+	s.push(loudBlock)
+	out := make([]byte, pcmBlockBytes)
+	if _, err := s.Read(out); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(out, make([]byte, pcmBlockBytes)) {
+		t.Fatal("network stream played before reaching initial preroll")
+	}
+
+	// Push 3rd block (60ms): now primed, first block must fade in smoothly from 0.
+	s.push(loudBlock)
+	if _, err := s.Read(out); err != nil {
+		t.Fatal(err)
+	}
+	firstSample := int16(binary.LittleEndian.Uint16(out[0:]))
+	lastSample := int16(binary.LittleEndian.Uint16(out[len(out)-4:]))
+	if firstSample != 0 || lastSample != 20000 {
+		t.Fatalf("fade-in did not ramp smoothly: first=%d last=%d", firstSample, lastSample)
+	}
+	// Drain remaining 2 blocks cleanly.
+	_, _ = s.Read(out)
+	_, _ = s.Read(out)
+
+	// Next Read hits underrun: must ramp smoothly from 20000 -> 0 (no vertical step cliff)
+	// and record an underrun + increase adaptive preroll.
+	if _, err := s.Read(out); err != nil {
+		t.Fatal(err)
+	}
+	if status := s.status(); status.Underruns != 1 {
+		t.Fatalf("expected 1 underrun, got %+v", status)
+	}
+	prev := int32(20000)
+	for i := 0; i < len(out); i += 4 {
+		cur := int32(int16(binary.LittleEndian.Uint16(out[i:])))
+		diff := prev - cur
+		if diff < 0 {
+			diff = -diff
+		}
+		if diff > 300 {
+			t.Fatalf("audible step discontinuity on underrun at frame %d: prev=%d cur=%d", i/4, prev, cur)
+		}
+		prev = cur
+	}
+	if prev != 0 {
+		t.Fatalf("underrun fade-out did not reach zero: end=%d", prev)
+	}
+}

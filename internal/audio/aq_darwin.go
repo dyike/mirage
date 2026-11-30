@@ -3,6 +3,7 @@
 package audio
 
 import (
+	"encoding/binary"
 	"fmt"
 	"io"
 	"math"
@@ -134,6 +135,9 @@ type Player struct {
 	volumeKnown             atomic.Bool
 	lastError               atomic.Pointer[string]
 	pcm                     bool // constant bit rate: no packet descriptions
+	pcmChannels             int
+	pcmRate                 int
+	pcmNeedFadeIn           bool
 	size                    int  // bytes per buffer
 	releaseOutput           func()
 	lastPacket              time.Time
@@ -173,7 +177,7 @@ func newPlayer(asbd streamDescription, cookie []byte, pcm bool, size int) (*Play
 	if err != nil {
 		return nil, err
 	}
-	p := &Player{free: make(chan uintptr, bufferCount), primeCount: primePackets, framesPerPacket: int(asbd.FramesPerPacket), pcm: pcm, size: size, releaseOutput: release}
+	p := &Player{free: make(chan uintptr, bufferCount), primeCount: primePackets, framesPerPacket: int(asbd.FramesPerPacket), pcm: pcm, pcmChannels: int(asbd.ChannelsPerFrame), pcmRate: int(asbd.SampleRate), size: size, releaseOutput: release}
 	playersMu.Lock()
 	nextID++
 	p.id = nextID
@@ -288,6 +292,9 @@ func (p *Player) prepare(now time.Time) error {
 			return fmt.Errorf("audio: AudioQueueStop for recovery: %d", st)
 		}
 		p.started, p.queued, p.queuedBytes, p.startedPackets = false, 0, 0, 0
+		if p.pcm && p.primeBytes > 0 {
+			p.pcmNeedFadeIn = true
+		}
 		p.running.Store(false)
 	}
 	return nil
@@ -344,11 +351,27 @@ func (p *Player) push(pkt []byte) error {
 				return nil
 			}
 		} else {
+			if p.pcm && p.primeBytes > 0 {
+				p.pcmNeedFadeIn = true
+			}
 			return nil
 		}
 	}
 	buf := ptr(b)
-	copy(unsafe.Slice((*byte)(*(*unsafe.Pointer)(unsafe.Add(buf, offData))), p.size), pkt)
+	dst := unsafe.Slice((*byte)(*(*unsafe.Pointer)(unsafe.Add(buf, offData))), p.size)
+	copy(dst, pkt)
+	if p.pcm && p.pcmNeedFadeIn && p.pcmChannels > 0 && p.pcmRate > 0 {
+		frameBytes := p.pcmChannels * 2
+		fadeFrames := min(len(pkt)/frameBytes, max(1, p.pcmRate*3/1000))
+		for i := range fadeFrames {
+			for ch := range p.pcmChannels {
+				off := i*frameBytes + ch*2
+				v := int32(int16(binary.LittleEndian.Uint16(dst[off:]))) * int32(i) / int32(fadeFrames)
+				binary.LittleEndian.PutUint16(dst[off:], uint16(int16(v)))
+			}
+		}
+		p.pcmNeedFadeIn = false
+	}
 	*(*uint32)(unsafe.Add(buf, offByteSize)) = uint32(len(pkt))
 	if !p.pcm {
 		desc := *(*unsafe.Pointer)(unsafe.Add(buf, offDescs))
@@ -431,7 +454,8 @@ func bufferDone(user, _, buf uintptr) {
 }
 
 func (p *Player) bufferNetworkPCM(rate, channels int) {
-	p.primeBytes = rate * channels * 2 * 60 / 1000
+	p.primeBytes = rate * channels * 2 * 80 / 1000
 	p.primeStep = rate * channels * 2 * 40 / 1000
-	p.primeLimit = rate * channels * 2 * 200 / 1000
+	p.primeLimit = rate * channels * 2 * 240 / 1000
+	p.pcmNeedFadeIn = true
 }

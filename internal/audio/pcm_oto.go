@@ -30,7 +30,7 @@ func NewPCM(rate, channels int) (*Player, error) {
 			defer pcmContext.mu.Unlock()
 			pcmContext.context, pcmContext.ready, pcmContext.err = oto.NewContext(&oto.NewContextOptions{
 				SampleRate: pcmOutputRate, ChannelCount: 2, Format: oto.FormatSignedInt16LE,
-				BufferSize: 40 * time.Millisecond, ApplicationName: "Mirage",
+				BufferSize: 60 * time.Millisecond, ApplicationName: "Mirage",
 			})
 		})
 		if pcmContext.err != nil {
@@ -40,7 +40,7 @@ func NewPCM(rate, channels int) (*Player, error) {
 			return nil, fmt.Errorf("audio: output device: %w", err)
 		}
 		player := pcmContext.context.NewPlayer(source)
-		player.SetBufferSize(pcmBlockBytes)
+		player.SetBufferSize(2 * pcmBlockBytes)
 		return &otoPCMDevice{Player: player, context: pcmContext.context, ready: pcmContext.ready}, nil
 	})
 }

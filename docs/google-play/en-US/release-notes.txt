@@ -1,4 +1,5 @@
-Redesigned the mobile keyboard dock for easier remote typing.
-Move and tuck keyboard and microphone controls along the screen edge to keep your desktop visible.
-Added picture-in-picture with an explicit action and improved Android transitions.
-Show server-provided disconnect reasons and improve connection stability.
+More consistent keyboard buttons and improved layouts for phones and tablets.
+Large screens show more useful keys directly, while preserving custom layouts.
+Improved keyboard settings in landscape and with larger text.
+Mac remote desktops can adapt their resolution while keeping local zoom controls.
+Improved audio buffering during network fluctuations.

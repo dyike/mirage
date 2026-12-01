@@ -41,6 +41,9 @@ func (a *App) dialSSH(s *sessionView, ctx context.Context) {
 		}
 		terminal, err := session.DialTerminal(ctx, profile, password, opts)
 		if err != nil {
+			if tunneled {
+				a.tunnels.Invalidate(cfg.ID)
+			}
 			core.Update(func() { a.fail(s, err) })
 			return
 		}

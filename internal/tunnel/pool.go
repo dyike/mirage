@@ -93,6 +93,25 @@ func (p *Pool) releaser(id string, e *pooled) func() {
 	}
 }
 
+// Invalidate removes id from the pool so the next Acquire opens a fresh
+// socket and re-resolves the peer endpoint (e.g. after Wi-Fi/5G roaming or
+// a failed dial). Active sessions keep running until they release.
+func (p *Pool) Invalidate(id string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	e := p.open[id]
+	if e == nil {
+		return
+	}
+	delete(p.open, id)
+	if e.users == 0 {
+		if e.idle != nil {
+			e.idle.Stop()
+		}
+		e.t.Close()
+	}
+}
+
 // Close shuts every tunnel down.
 func (p *Pool) Close() {
 	p.mu.Lock()

@@ -557,6 +557,9 @@ func (a *App) dial(c connection.Profile, password string) {
 		}
 		cl, err := session.Dial(ctx, c, password, callbacks)
 		if err != nil {
+			if tunneled {
+				a.tunnels.Invalidate(cfg.ID)
+			}
 			core.Update(func() { a.fail(s, err) })
 			return
 		}

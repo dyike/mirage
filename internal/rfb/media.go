@@ -170,8 +170,14 @@ func (c *Client) openVideo(m *mediaState) error {
 		decodeErr int
 		submitted int64
 	)
+	keyframeInterval := 250 * time.Millisecond
+	if !c.onLocalNetwork() {
+		// On cross-province WAN links, a single IDR keyframe can take 300-600 ms
+		// to arrive; requesting FIR every 250 ms causes keyframe congestion collapse.
+		keyframeInterval = 1500 * time.Millisecond
+	}
 	askKeyframe := func() {
-		if time.Since(lastAsk) >= 250*time.Millisecond {
+		if time.Since(lastAsk) >= keyframeInterval {
 			lastAsk = time.Now()
 			leg.requestKeyframe()
 		}
@@ -250,6 +256,9 @@ func (c *Client) openVideo(m *mediaState) error {
 		}
 	}
 	var reorder reorderBuffer
+	if !c.onLocalNetwork() {
+		reorder.delay = wanReorderDelay
+	}
 	leg.readDeadline = reorder.deadline
 	leg.onTimeout = func(now time.Time) {
 		reorder.expire(now, onVideo)

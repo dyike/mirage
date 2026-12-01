@@ -29,6 +29,7 @@ const (
 	EncPseudoExtendedDesktopSize int32 = -308
 	EncPseudoDynamicResolution   int32 = -13054
 	EncPseudoContinuousUpdates   int32 = -313
+	EncPseudoJPEGQuality4        int32 = -28 // Tight JPEG quality hint: -32 + 4
 	EncPseudoJPEGQuality7        int32 = -25 // Tight JPEG quality hint: -32 + 7
 )
 

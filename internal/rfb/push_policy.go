@@ -30,6 +30,26 @@ func (c *Client) pushSuits() bool {
 	return c.cfg.UpdateInterval > 0 || c.onLocalNetwork()
 }
 
+const (
+	// wanRTTThreshold classifies high-latency links as remote even when
+	// routed through a local proxy, Tailscale/VPN virtual interface, or SSH tunnel.
+	wanRTTThreshold = 25 * time.Millisecond
+	// highLatencyWANRTT starts Mac media at a gentler bitrate on cross-province links.
+	highLatencyWANRTT = 60 * time.Millisecond
+)
+
+func (c *Client) measuredRTT() time.Duration {
+	if c == nil {
+		return 0
+	}
+	if c.conn != nil {
+		if rtt, ok := c.NetworkRTT(); ok && rtt > 0 {
+			return rtt
+		}
+	}
+	return c.dialRTT
+}
+
 // onLocalNetwork reports whether the server is on a directly attached
 // network, rather than behind a VPN or across the internet.
 func (c *Client) onLocalNetwork() bool {
@@ -39,11 +59,18 @@ func (c *Client) onLocalNetwork() bool {
 	case NetworkRemote:
 		return false
 	}
+	if c.measuredRTT() >= wanRTTThreshold {
+		return false
+	}
 	tcp, ok := c.conn.RemoteAddr().(*net.TCPAddr)
 	if !ok {
 		return true
 	}
-	return onLink(tcp.AddrPort().Addr().Unmap(), localNetworks())
+	addr := tcp.AddrPort().Addr().Unmap()
+	if addr.IsLoopback() {
+		return true
+	}
+	return onLink(addr, localNetworks())
 }
 
 // localNetworks lists the networks of the interfaces that are up, leaving
@@ -103,6 +130,9 @@ func (c *Client) checkPushPace(took time.Duration) error {
 	inFlight := c.cfg.InFlight
 	if inFlight <= 0 {
 		inFlight = 4
+		if !c.onLocalNetwork() {
+			inFlight = 2
+		}
 	}
 	// The run loop asks for one more after this update.
 	for range inFlight - 1 {

@@ -53,7 +53,7 @@ const (
 // shaped relay: under a 4 Mbit/s link, Nearby mode with no cap decoded one
 // picture in 20 s; remoteDesktop at 3 Mbit/s gave 46 frames/s with no
 // loss. When packets go missing the client renegotiates one step lower.
-var remoteBitrates = []uint64{3_000_000, 1_800_000, 1_000_000, 600_000}
+var remoteBitrates = []uint64{3_000_000, 1_800_000, 1_000_000, 600_000, 350_000}
 
 // lowerBitrate returns the next step below cap, or 0 at the bottom.
 // An uncapped stream must also back off if a tunnel was mistaken for LAN.
@@ -77,6 +77,9 @@ func (c *Client) firstMediaOffer() *mediaOffer {
 	o := newMediaOffer(negotiatorRemoteDesktop, codecs, true)
 	if !local {
 		o.maxBitrate = remoteBitrates[0]
+		if c.measuredRTT() >= highLatencyWANRTT && len(remoteBitrates) > 1 {
+			o.maxBitrate = remoteBitrates[1]
+		}
 	}
 	if limit := c.cfg.MediaMaxBitrate; limit > 0 {
 		if local {

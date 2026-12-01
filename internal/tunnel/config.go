@@ -67,7 +67,9 @@ func (c Config) WithSecrets(s Secrets) Config {
 	return c
 }
 
-const defaultMTU = 1420
+// 1280 is the IPv6 minimum MTU and avoids silent packet blackholes over
+// cross-province PPPoE, cellular (4G/5G), and double-encapsulated WAN paths.
+const defaultMTU = 1280
 
 func (c Config) mtu() int {
 	if c.MTU >= 1280 && c.MTU <= 9000 {

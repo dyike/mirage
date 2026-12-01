@@ -423,7 +423,7 @@ func (a *App) dial(c connection.Profile, password string) {
 	a.cancelReconnect() // a new connection supersedes a pending redial
 	a.parked = nil
 	a.status = ""
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	scr := newScreen()
 	// Desktop Fit uses all available space, including for a smaller Mac
 	// framebuffer. Actual Size still selects a one-to-one pixel scale.

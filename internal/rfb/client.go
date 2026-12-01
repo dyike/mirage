@@ -280,6 +280,7 @@ type Client struct {
 	appleEncs          []int32 // picture encodings sent in the Apple dialect
 	pictureWatch       pictureWatch
 	economy            rfbEconomy
+	dialRTT            time.Duration
 	pictureFrames      atomic.Uint64
 	closing            atomic.Bool
 	closeOnce          sync.Once
@@ -297,7 +298,9 @@ func Dial(ctx context.Context, addr string, cfg Config) (*Client, error) {
 		d = cfg.Dialer
 	}
 	progress := newHandshakeProgress(&Client{cfg: cfg}, "tcp-connect")
+	dialStart := time.Now()
 	conn, err := d.DialContext(ctx, "tcp", addr)
+	dialRTT := time.Since(dialStart)
 	err = progress.finish(err)
 	if err != nil {
 		return nil, err
@@ -305,7 +308,7 @@ func Dial(ctx context.Context, addr string, cfg Config) (*Client, error) {
 	if cfg.ServerName == "" {
 		cfg.ServerName, _, _ = net.SplitHostPort(addr)
 	}
-	c, err := NewClient(ctx, conn, cfg)
+	c, err := newClientWithRTT(ctx, conn, cfg, dialRTT)
 	if err != nil {
 		conn.Close()
 		return nil, err
@@ -315,6 +318,10 @@ func Dial(ctx context.Context, addr string, cfg Config) (*Client, error) {
 
 // NewClient runs the handshake over an established connection.
 func NewClient(ctx context.Context, conn net.Conn, cfg Config) (*Client, error) {
+	return newClientWithRTT(ctx, conn, cfg, 0)
+}
+
+func newClientWithRTT(ctx context.Context, conn net.Conn, cfg Config, dialRTT time.Duration) (*Client, error) {
 	if cfg.Encodings == nil {
 		cfg.Encodings = DefaultEncodings
 	}
@@ -326,7 +333,7 @@ func NewClient(ctx context.Context, conn net.Conn, cfg Config) (*Client, error) 
 	}
 	cfg.Encodings = append(append([]int32(nil), cfg.Encodings...), vncfeedback.Encoding)
 	decodeContext, stopDecode := context.WithCancel(context.Background())
-	c := &Client{conn: conn, cfg: cfg, authContext: ctx, decodeContext: decodeContext, stopDecode: stopDecode}
+	c := &Client{conn: conn, cfg: cfg, dialRTT: dialRTT, authContext: ctx, decodeContext: decodeContext, stopDecode: stopDecode}
 	c.r = bufio.NewReaderSize(&countingReader{r: conn, n: &c.received, rec: cfg.Record}, 256<<10)
 	if dl, ok := ctx.Deadline(); ok {
 		conn.SetDeadline(dl)
@@ -520,7 +527,16 @@ func (c *Client) handshake() (err error) {
 		return err
 	}
 	progress.next("encodings")
-	return c.setEncodings(c.cfg.Encodings)
+	encs := c.cfg.Encodings
+	if !c.apple && !c.onLocalNetwork() && slices.Contains(encs, EncPseudoJPEGQuality7) {
+		encs = slices.Clone(encs)
+		for i, e := range encs {
+			if e == EncPseudoJPEGQuality7 {
+				encs[i] = EncPseudoJPEGQuality4
+			}
+		}
+	}
+	return c.setEncodings(encs)
 }
 
 // chooseSecurity prefers encrypted authentication, preserving Apple SRP/ARD
@@ -721,6 +737,9 @@ func (c *Client) start() error {
 	inFlight := c.cfg.InFlight
 	if inFlight <= 0 {
 		inFlight = 4
+		if !c.onLocalNetwork() {
+			inFlight = 2
+		}
 	}
 	for range inFlight - 1 {
 		if err := c.requestUpdate(true); err != nil {

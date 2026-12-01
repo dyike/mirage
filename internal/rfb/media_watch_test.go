@@ -149,7 +149,7 @@ func TestLowerBitrate(t *testing.T) {
 	for b := lowerBitrate(steps[0]); b > 0; b = lowerBitrate(b) {
 		steps = append(steps, b)
 	}
-	if len(steps) != len(remoteBitrates) || steps[len(steps)-1] != 600_000 {
+	if len(steps) != len(remoteBitrates) || steps[len(steps)-1] != 350_000 {
 		t.Fatalf("ladder %v", steps)
 	}
 	if lowerBitrate(0) != remoteBitrates[0] {

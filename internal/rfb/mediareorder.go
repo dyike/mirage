@@ -13,9 +13,10 @@ import (
 // assembler sees it.
 
 const (
-	reorderSlots = 128
-	reorderDepth = 48 // packets past a gap before it counts as lost
-	reorderDelay = 30 * time.Millisecond
+	reorderSlots    = 128
+	reorderDepth    = 48 // packets past a gap before it counts as lost
+	reorderDelay    = 30 * time.Millisecond
+	wanReorderDelay = 80 * time.Millisecond
 )
 
 type reorderPacket struct {
@@ -31,9 +32,17 @@ type reorderBuffer struct {
 	top     uint16 // the highest sequence number held
 	held    int
 	started bool
-	gapAt   time.Time // when next first went missing
-	late    int64     // packets that came after their slot was given up
-	lost    int64     // sequence numbers given up on
+	delay   time.Duration // 0 uses reorderDelay
+	gapAt   time.Time     // when next first went missing
+	late    int64         // packets that came after their slot was given up
+	lost    int64         // sequence numbers given up on
+}
+
+func (b *reorderBuffer) maxDelay() time.Duration {
+	if b.delay > 0 {
+		return b.delay
+	}
+	return reorderDelay
 }
 
 // push takes one packet; payload must stay valid until it is handed on.
@@ -75,7 +84,7 @@ func (b *reorderBuffer) deadline() time.Time {
 	if b.held == 0 {
 		return time.Time{}
 	}
-	return b.gapAt.Add(reorderDelay)
+	return b.gapAt.Add(b.maxDelay())
 }
 
 func (b *reorderBuffer) expire(now time.Time, emit func(*rtp.Header, []byte)) {

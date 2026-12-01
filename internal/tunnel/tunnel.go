@@ -54,9 +54,12 @@ func Start(ctx context.Context, cfg Config) (*Tunnel, error) {
 		if p.PresharedKey != "" {
 			fmt.Fprintf(&b, "preshared_key=%s\n", hexKey(p.PresharedKey))
 		}
-		if p.Keepalive > 0 {
-			fmt.Fprintf(&b, "persistent_keepalive_interval=%d\n", p.Keepalive)
+		keepalive := p.Keepalive
+		if keepalive <= 0 {
+			// Cross-province CGNAT/carrier UDP mappings often expire in 30-60 s.
+			keepalive = 25
 		}
+		fmt.Fprintf(&b, "persistent_keepalive_interval=%d\n", keepalive)
 		for _, n := range p.AllowedIPs {
 			fmt.Fprintf(&b, "allowed_ip=%s\n", n)
 		}

@@ -191,3 +191,35 @@ func TestWideDockExposesUsefulKeysWithoutChangingCustomLayouts(t *testing.T) {
 		t.Fatal("wide layout added keys to a custom layout")
 	}
 }
+
+func TestPhoneLandscapeDockUsesCompactKeys(t *testing.T) {
+	for _, size := range []image.Point{{844, 390}, {915, 412}, {844, 145}} {
+		t.Run(fmt.Sprint(size), func(t *testing.T) {
+			_, h := retentionHarness(t, 2)
+			h.size = size.Mul(2)
+			h.frame()
+			esc := h.control(t, "Escape", semantic.Button)
+			if esc.Dx() != 36*2 {
+				t.Fatalf("landscape phone key width stayed oversized at %v: esc=%v", size, esc)
+			}
+			// Tapping "..." must still show layer 2 even when a landscape IME leaves ~145 dp.
+			tapToolbarControl(t, h, "Keyboard extensions toggle")
+			extra := h.control(t, "Keyboard layer extra", semantic.Unknown)
+			if !extra.In(image.Rectangle{Max: h.size}) {
+				t.Fatalf("layer 2 hidden at %v: extra=%v", size, extra)
+			}
+			// All stacked dock layers must share the exact same left edge and column width.
+			shortcutsBtn := h.control(t, "Shortcuts", semantic.Button)
+			if shortcutsBtn.Min.X != esc.Min.X || shortcutsBtn.Dx() != esc.Dx() {
+				t.Fatalf("layer 2 misaligned with layer 1 at %v: esc=%v shortcuts=%v", size, esc, shortcutsBtn)
+			}
+			if size.Y >= 200 {
+				tapToolbarControl(t, h, "Numbers")
+				one := h.control(t, "1", semantic.Button)
+				if one.Min.X != esc.Min.X || one.Dx() != esc.Dx() {
+					t.Fatalf("layer 3 misaligned with layer 1 at %v: esc=%v one=%v", size, esc, one)
+				}
+			}
+		})
+	}
+}

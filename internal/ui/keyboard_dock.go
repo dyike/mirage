@@ -328,11 +328,16 @@ func (s *sessionView) dockLocked(k dockKey) bool {
 }
 
 func (s *sessionView) keyboardRow(cx *el.Context, prefs store.Preferences, layer string, width float32, preview bool) el.Element {
+	_, height := cx.ViewportSize()
 	buttonSize, rowHeight := keyboardDockMetrics(width)
 	keyWidth, keyGap, sideInset := float32(dockKeyWidth), float32(4), float32(4)
 	if width < 600 {
 		keyGap, sideInset = 6, 3
 		keyWidth = float32(math.Floor(float64((width - 2*sideInset - 9*keyGap) / 10)))
+	} else if height > 0 && height < 420 {
+		// Landscape phones are wider than 600 dp but still phone-sized:
+		// keep key widths compact instead of stretching to tablet 44 dp tiles.
+		keyWidth = 36
 	}
 
 	renderKey := func(layer, name, face, glyph string, w float32, on, locked, repeatable bool, fn func()) el.Element {
@@ -345,7 +350,15 @@ func (s *sessionView) keyboardRow(cx *el.Context, prefs store.Preferences, layer
 		if on {
 			bg, fg = colOnChrome, colChrome
 		}
-		var content el.Element = el.Text(face).TextSize(12).Medium()
+		textSize := float32(12)
+		if w > 0 && w <= 38 {
+			if runes := len([]rune(face)); runes >= 4 {
+				textSize = 10
+			} else if runes == 3 {
+				textSize = 11
+			}
+		}
+		var content el.Element = el.Text(face).TextSize(textSize).Medium().MaxLines(1)
 		if glyph != "" {
 			content = icon(cx, glyph, 16, fg)
 		}
@@ -485,7 +498,7 @@ func (s *sessionView) keyboardRow(cx *el.Context, prefs store.Preferences, layer
 			case item.action == "input":
 				rendered = renderKey(layer, "Input source", "中/英", "", keyWidth, false, false, false, s.switchDockInput)
 			case item.action == "paste":
-				rendered = renderKey(layer, "Paste", "Paste", "", 0, false, false, false, s.pasteDock)
+				rendered = renderKey(layer, "Paste", "Paste", "", keyWidth, false, false, false, s.pasteDock)
 			case item.action == "pin":
 				if s.terminalView == nil {
 					rendered = renderKey(layer, "Keep key bar open", "", "pin", keyWidth, s.screen.keyBarPinned, false, false, func() { s.setKeyBarPinned(!s.screen.keyBarPinned) })
@@ -559,9 +572,6 @@ func (s *sessionView) keyboardRow(cx *el.Context, prefs store.Preferences, layer
 		name := "Common keys"
 		if layer != "main" {
 			name = "Keyboard layer " + layer
-		}
-		if layer != "main" && width >= 600 && float32(len(layout))*(max(keyWidth, 80)+4) <= width-8 {
-			keys.MinW(el.Dp(max(0, width-8-float32(len(trailing))*(keyWidth+4)))).Justify(el.Center)
 		}
 		row := sessionDockRow(name, keys, trailing...).H(el.Dp(rowHeight)).Px(sideInset).Gap(keyGap)
 		if !preview && layer == "main" && s.restingKeyboardRow() {

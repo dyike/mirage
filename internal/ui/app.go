@@ -437,9 +437,6 @@ func (a *App) dial(c connection.Profile, password string) {
 		s.hideBar, s.sidebarCollapsed = true, true
 	}
 	s.screen.keyBarPinned = a.store.Preferences().KeyBarPinned
-	if !a.desktop && c.Proto != connection.ProtocolSSH {
-		s.screen.keyBarPinned = true
-	}
 	a.trackSession(s)
 	if c.Proto == connection.ProtocolSSH {
 		a.addSSHTab(s)

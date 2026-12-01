@@ -53,7 +53,14 @@ func keyboardDockMetrics(width float32) (button, row float32) {
 func (s *sessionView) keyboardDockHeight(cx *el.Context) float32 {
 	width, height := cx.ViewportSize()
 	_, rowHeight := keyboardDockMetrics(width)
-	rows := max(1, int((height-64)/rowHeight))
+	// Reserve 36 dp of canvas above the dock during normal typing so landscape
+	// phones with an open soft keyboard (~140-165 dp remaining) can still show
+	// an expanded layer 2; keep 64 dp when an overlay panel/guide is open.
+	clearance := float32(36)
+	if s.showHelp || s.showInfo || s.panel != "" {
+		clearance = 64
+	}
+	rows := max(1, int((height-clearance)/rowHeight))
 	wanted := s.keyBarHeight() / keyRowHeight * rowHeight
 	return min(wanted, float32(rows)*rowHeight)
 }

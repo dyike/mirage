@@ -50,7 +50,7 @@ func (a *App) dialSSH(s *sessionView, ctx context.Context) {
 				return
 			}
 			s.terminal = terminal
-			s.terminalView = &terminalView{session: s, terminal: terminal, focusRequested: a.sess == s}
+			s.terminalView = &terminalView{session: s, terminal: terminal, focusRequested: a.desktop && a.sess == s}
 			s.connecting = false
 			s.name = s.conn.Title()
 			s.started = time.Now()

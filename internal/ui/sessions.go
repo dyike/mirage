@@ -46,8 +46,10 @@ func (a *App) selectSession(s *sessionView) {
 	}
 	a.certificate = s.sshIdentity
 	if s.terminalView != nil {
-		s.terminalView.focusRequested = true
-	} else if !s.connecting && s.screen != nil {
+		if a.desktop || !s.keyboardCollapsed {
+			s.terminalView.focusRequested = true
+		}
+	} else if !s.connecting && s.screen != nil && (a.desktop || !s.keyboardCollapsed) {
 		s.screen.focusKeyboard()
 	}
 	if a.lib != nil {

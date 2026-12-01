@@ -180,17 +180,22 @@ func TestKeyboardExtensionRowsShareGeometryAndKeepDigitsReachable(t *testing.T) 
 				h.size = size.Mul(density)
 				h.frame()
 				scale := s.screen.scale
+				buttonSize, rowHeight := keyboardDockMetrics(float32(size.X))
+				minDigitWidth := int(buttonSize)
+				if size.X >= 600 && size.Y < 420 {
+					minDigitWidth = 36
+				}
 				check := func(rows int) {
 					t.Helper()
 					dock := h.control(t, "Keyboard extensions", semantic.Unknown)
-					wantHeight := rows * keyRowHeight * density
+					wantHeight := rows * int(rowHeight) * density
 					if dock.Dy() != wantHeight || dock.Max.Y != h.size.Y || s.screen.keyboardInset != wantHeight+12*density || s.screen.scale != scale {
 						t.Fatalf("dock/pan geometry diverged or remote image rescaled: dock=%v inset=%v scale=%v", dock, s.screen.keyboardInset, s.screen.scale)
 					}
 					if s.showNumbers {
 						numbers := h.control(t, "Keyboard layer numbers", semantic.Unknown)
 						for _, ch := range "1234567890" {
-							if button := h.control(t, string(ch), semantic.Button); !button.In(numbers) || button.Dx() < dockTouchSize*density || button.Dy() != dockTouchSize*density {
+							if button := h.control(t, string(ch), semantic.Button); !button.In(numbers) || button.Dx() < minDigitWidth*density || button.Dy() != int(buttonSize)*density {
 								t.Fatalf("digit %c is unreachable or too small: button=%v row=%v", ch, button, numbers)
 							}
 						}

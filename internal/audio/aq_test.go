@@ -255,8 +255,9 @@ func TestNetworkPCMPrerollAndUnderrunRecovery(t *testing.T) {
 			t.Fatal(err)
 		}
 		packets := p.primeBytes / len(packet)
-		if packets > 10 || packets < 3 {
-			t.Fatalf("unbounded preroll: %d", packets)
+		// Start with 80 ms, add 40 ms per underrun, and cap at 240 ms.
+		if want := min(4+2*cycle, 12); packets != want {
+			t.Fatalf("cycle %d preroll: got %d packets, want %d", cycle, packets, want)
 		}
 		for i := 1; i < packets; i++ {
 			if p.started {

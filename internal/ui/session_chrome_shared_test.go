@@ -198,6 +198,7 @@ func TestCustomKeyboardAlwaysHasReachableCollapse(t *testing.T) {
 			t.Fatal(err)
 		}
 		s.screen.keyBarPinned = true
+		s.keyboardCollapsed = false
 		h.size = image.Pt(320, 640)
 		h.frame()
 		collapse := h.control(t, "Collapse key bar", semantic.Button)

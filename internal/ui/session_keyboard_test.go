@@ -235,13 +235,14 @@ func TestKeyboardExtensionRowsShareGeometryAndKeepDigitsReachable(t *testing.T) 
 				tapToolbarControl(t, h, "Numbers")
 				tapToolbarControl(t, h, "Symbols")
 				tapToolbarControl(t, h, "Hide keyboard")
-				if !hasSessionControl(h, "Keyboard") || hasSessionControl(h, "Keyboard extensions") {
-					t.Fatal("collapse did not leave a single launcher")
+				if !hasSessionControl(h, "Keyboard") || !hasSessionControl(h, "Keyboard extensions") || s.screen.keyboard {
+					t.Fatal("hiding the system keyboard did not preserve the function keys")
 				}
 				tapToolbarControl(t, h, "Keyboard")
 				if s.showNumbers || !s.showSymbols || s.showFn {
 					t.Fatal("reopening keyboard forgot the expanded rows")
 				}
+				scale = s.screen.scale // the keys-only dock resized the available canvas
 				check(3)
 			})
 		}

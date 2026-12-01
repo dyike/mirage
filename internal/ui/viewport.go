@@ -101,7 +101,7 @@ func (s *screen) transform(size image.Point) {
 	s.pan.Y = max(-excessY, min(excessY, s.pan.Y))
 	s.origin = f32.Pt((float32(canvas.X)-float32(w)*s.scale)/2+s.pan.X, (float32(canvas.Y)-float32(h)*s.scale)/2+s.pan.Y)
 	s.origin = s.origin.Sub(f32.Pt(float32(bounds.Min.X), float32(bounds.Min.Y)).Mul(s.scale))
-	if canvas.Y > size.Y || (s.keyboard || s.keyBarPinned) && s.keyboardInset > 0 {
+	if canvas.Y > size.Y || s.keyboardInset > 0 {
 		bottom := float32(max(1, size.Y-s.keyboardInset))
 		minimum := min(0, bottom-(s.origin.Y+float32(bounds.Max.Y)*s.scale))
 		if canvas.Y > size.Y && (s.keyboardVisible != size || s.keyboardLastInset != s.keyboardInset) {
@@ -135,7 +135,7 @@ func (s *screen) transform(size image.Point) {
 }
 
 func (s *screen) keyboardViewportActive() bool {
-	if (s.keyboard || s.keyBarPinned) && s.keyboardInset > 0 {
+	if s.keyboardInset > 0 {
 		return true
 	}
 	return s.keyboardView.X == s.viewSize.X && s.keyboardView.Y > s.viewSize.Y

@@ -223,8 +223,8 @@ func (a *App) reconnectLater(previous *sessionView, attempt int, cause error) {
 	})
 }
 
-// A replacement connection keeps the user's local controls. Decoder, input
-// composition and held modifiers belong to the old connection and start fresh.
+// A replacement connection keeps navigation preferences, but starts with the
+// keyboard dock closed, just like a new connection.
 func (a *App) redial(previous *sessionView, profile connection.Profile) {
 	a.dial(profile, previous.password)
 	if s := a.sess; s != nil && s != previous {
@@ -233,11 +233,7 @@ func (a *App) redial(previous *sessionView, profile connection.Profile) {
 }
 
 func (s *sessionView) restoreControls(previous *sessionView) {
-	s.desktopKeys = previous.desktopKeys
-	s.screen.setKeyboard(previous.screen.keyboard)
-	s.keyboardCollapsed = previous.keyboardCollapsed
-	s.showExtra = previous.showExtra
-	s.showNumbers, s.showSymbols, s.showFn, s.showMore = previous.showNumbers, previous.showSymbols, previous.showFn, previous.showMore
+	s.collapseKeyboardDock()
 	s.screen.keyBarPinned = previous.screen.keyBarPinned
 	s.hideBar, s.showInfo = previous.hideBar, previous.showInfo
 	s.barEdge, s.barPosition, s.barPlaced = previous.barEdge, previous.barPosition, previous.barPlaced

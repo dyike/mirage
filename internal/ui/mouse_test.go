@@ -69,7 +69,7 @@ func mouseHarness(t *testing.T) (*screen, *appHarness) {
 	a := testApp(t)
 	screen := touchScreen()
 	screen.clipboard = false
-	a.sess = &sessionView{a: a, conn: connection.Profile{Name: "Terminal", Proto: connection.ProtocolVNC}, screen: screen, size: image.Pt(1024, 768), rateAt: time.Now()}
+	a.sess = &sessionView{a: a, conn: connection.Profile{Name: "Terminal", Proto: connection.ProtocolVNC}, screen: screen, size: image.Pt(1024, 768), rateAt: time.Now(), keyboardCollapsed: true}
 	harness := &appHarness{root: el.Root(a)}
 	harness.frame()
 	return screen, harness

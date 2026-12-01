@@ -13,7 +13,9 @@ const (
 )
 
 func (s *sessionView) keyBarVisible() bool {
-	return !s.keyboardCollapsed && (s.screen.keyBarPinned || s.screen.keyboard)
+	// Closing the system keyboard leaves the function keys visible until the
+	// user explicitly collapses the dock.
+	return !s.keyboardCollapsed
 }
 
 func (s *sessionView) setKeyBarPinned(pinned bool) {
@@ -24,6 +26,10 @@ func (s *sessionView) setKeyBarPinned(pinned bool) {
 		return
 	}
 	s.screen.keyBarPinned = pinned
+	// Preserve the explicit unpin action for existing keyboard layouts.
+	if !pinned && !s.screen.keyboard {
+		s.collapseKeyboardDock()
+	}
 }
 
 // Keep screen panning, information cards and draggable chrome in agreement
@@ -52,6 +58,11 @@ func keyboardDockMetrics(width float32) (button, row float32) {
 // Keep the primary row pinned; optional rows scroll in the remaining space.
 func (s *sessionView) keyboardDockHeight(cx *el.Context) float32 {
 	width, height := cx.ViewportSize()
+	if s.functionKeysFloat() {
+		width = floatingKeysWidth(width)
+		_, height = s.fabViewport(cx, false)
+		height -= 2 * keyPanelMargin
+	}
 	_, rowHeight := keyboardDockMetrics(width)
 	// Reserve 36 dp of canvas above the dock during normal typing so landscape
 	// phones with an open soft keyboard (~140-165 dp remaining) can still show
@@ -82,10 +93,8 @@ func keyboardExtensionButton(cx *el.Context, id, label, caption, ic string, sele
 
 func (s *sessionView) keyBar(cx *el.Context) el.Element { return s.keyboardDock(cx) }
 
-// The resting mobile row floats over the canvas. Editing and expanded pages
-// reserve space so the current input remains above the controls.
-func (s *sessionView) restingKeyboardRow() bool {
-	if s.a.desktop || s.showExtra || s.showNumbers || s.showSymbols || s.showFn || s.showMore || s.showShortcuts {
+func (s *sessionView) functionKeysFloat() bool {
+	if s.a.desktop {
 		return false
 	}
 	if s.terminalView != nil {
@@ -97,11 +106,14 @@ func (s *sessionView) restingKeyboardRow() bool {
 func (s *sessionView) collapseKeyboardDock() {
 	s.stopDockRepeat()
 	s.dockPressedID = ""
+	s.dockRepeatedID = ""
 	s.keyboardCollapsed = true
+	s.desktopKeys = false
 	s.showExtra, s.showNumbers, s.showSymbols, s.showFn, s.showMore, s.showShortcuts = false, false, false, false, false, false
 	if t := s.terminalView; t != nil {
 		t.ctrl, t.auxiliaryMods, t.lockedMods = false, 0, 0
 		clear(t.modLastTap)
+		t.showKeyboard = false
 		t.hideKeyboard = true
 	} else {
 		s.screen.releaseLatched()

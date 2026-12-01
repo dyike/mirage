@@ -25,8 +25,8 @@ func TestPinnedKeyBarWorksWithoutOpeningSystemKeyboard(t *testing.T) {
 	for _, size := range []image.Point{{1194, 834}, {834, 1194}, {390, 600}, {600, 280}} {
 		h.size = size
 		h.frame()
-		buttonSize, _ := keyboardDockMetrics(float32(size.X))
 		dock := h.control(t, "Keyboard extensions", semantic.Unknown)
+		buttonSize, _ := keyboardDockMetrics(float32(dock.Dx()))
 		for _, label := range []string{"Keyboard", "Keyboard extensions toggle"} {
 			if button := h.control(t, label, semantic.Button); !button.In(dock) || button.Dx() < 24 || button.Dy() != int(buttonSize) {
 				t.Fatalf("%s is unreachable in %v: %v in %v", label, size, button, dock)
@@ -61,7 +61,7 @@ func TestPinnedKeyBarWorksWithoutOpeningSystemKeyboard(t *testing.T) {
 	}
 }
 
-func TestReconnectKeepsPinnedKeyBarAndClosedSystemKeyboard(t *testing.T) {
+func TestReconnectKeepsPinPreferenceButStartsCollapsed(t *testing.T) {
 	previous, h := retentionHarness(t, 1)
 	openDockMore(t, h)
 	revealDockKey(t, h, "Keep key bar open")
@@ -70,7 +70,10 @@ func TestReconnectKeepsPinnedKeyBarAndClosedSystemKeyboard(t *testing.T) {
 	s, next := toolbarHarness(t, 1)
 	s.restoreControls(previous)
 	next.frame()
-	next.control(t, "Keyboard extensions", semantic.Unknown)
+	next.control(t, "Keyboard", semantic.Button)
+	if hasSessionControl(next, "Keyboard extensions") || !s.keyboardCollapsed {
+		t.Fatal("reconnect reopened the pinned dock")
+	}
 	if !s.screen.keyBarPinned || s.screen.keyboard || next.router.TextInputState() == input.TextInputOpen {
 		t.Fatal("reconnect lost the pinned dock or reopened the system keyboard")
 	}

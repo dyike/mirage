@@ -92,8 +92,12 @@ func TestIndependentKeyboardButtonTogglesWhileToolbarHidden(t *testing.T) {
 			if s.screen.keyboard || !s.hideBar {
 				t.Fatal("special-key bar hide button changed toolbar visibility or failed to close keyboard")
 			}
-			if hasSessionControl(h, "Hide keyboard") || hasSessionControl(h, "Function keys") || !hasSessionControl(h, "Keyboard") {
-				t.Fatal("collapsed key bar did not leave just its keyboard launcher")
+			if hasSessionControl(h, "Hide keyboard") || !hasSessionControl(h, "Common keys") || !hasSessionControl(h, "Keyboard") {
+				t.Fatal("hiding the system keyboard did not preserve the function keys")
+			}
+			tapToolbarControl(t, h, "Collapse key bar")
+			if hasSessionControl(h, "Common keys") || !hasSessionControl(h, "Keyboard") {
+				t.Fatal("collapse did not leave just the keyboard launcher")
 			}
 		})
 	}
@@ -119,8 +123,8 @@ func TestExpandedKeyboardDockKeepsSingleHideControlVisible(t *testing.T) {
 						t.Fatalf("collapse button scrolled off the right edge: hide=%v row=%v", hide, row)
 					}
 					tapToolbarControl(t, h, "Hide keyboard")
-					if s.screen.keyboard || !hasSessionControl(h, "Keyboard") || hasSessionControl(h, "Hide keyboard") {
-						t.Fatal("collapse did not replace the key bar with one launcher")
+					if s.screen.keyboard || !hasSessionControl(h, "Keyboard") || hasSessionControl(h, "Hide keyboard") || !hasSessionControl(h, "Common keys") || s.showFn != fn {
+						t.Fatal("hiding the system keyboard lost the chosen function keys")
 					}
 					if q := s.screen.input.(*recordedInput).q; len(q) != 0 {
 						t.Fatalf("collapsing keyboard sent remote input: %+v", q)
@@ -171,7 +175,7 @@ func TestKeyboardLauncherCanBeDraggedOutOfTheWay(t *testing.T) {
 	if !s.screen.keyboard {
 		t.Fatal("tapping tucked keyboard handle did not open keyboard")
 	}
-	tapToolbarControl(t, h, "Hide keyboard")
+	tapToolbarControl(t, h, "Collapse key bar")
 	// Rotating/shrinking viewport clamps the dragged launcher inside bounds.
 	h.size = image.Pt(300, 200)
 	h.frame()

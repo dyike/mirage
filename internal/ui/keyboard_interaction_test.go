@@ -1,0 +1,259 @@
+package ui
+
+import (
+	"fmt"
+	"image"
+	"net"
+	"testing"
+	"time"
+
+	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/dyike/keel/gio/f32"
+	"github.com/dyike/keel/gio/io/input"
+	"github.com/dyike/keel/gio/io/pointer"
+	"github.com/dyike/keel/gio/io/semantic"
+	"github.com/dyike/mirage/internal/connection"
+	"github.com/dyike/mirage/internal/rfb"
+)
+
+func TestHideSystemKeyboardKeepsFunctionKeysWithoutPinning(t *testing.T) {
+	for _, proto := range []string{connection.ProtocolSSH, connection.ProtocolVNC, connection.ProtocolRDP, connection.ProtocolMac} {
+		for _, width := range []int{390, 834} {
+			t.Run(fmt.Sprintf("%s/%d", proto, width), func(t *testing.T) {
+				a := testApp(t)
+				var s *sessionView
+				var terminal *terminalModel
+				if proto == connection.ProtocolSSH {
+					s, terminal, _ = sshTabModel(t, a, "Shell", "host")
+				} else {
+					s = &sessionView{a: a, conn: connection.Profile{Proto: proto}, screen: touchScreen()}
+					s.screen.textEvents = true
+					a.sess = s
+				}
+				s.keyboardCollapsed = true
+				h := &appHarness{root: a.WindowContent(), size: image.Pt(width, 600)}
+				h.frame()
+				tapDockAcrossFrames(t, h, "Keyboard")
+				tapToolbarControl(t, h, "Function keys")
+				tapDockAcrossFrames(t, h, "Hide keyboard")
+				assertKeysOnly := func() {
+					t.Helper()
+					if s.keyboardCollapsed || s.screen.keyboard || a.softwareKeyboardActive || s.terminalView != nil && s.terminalView.keyboard {
+						t.Fatal("hiding the system keyboard also collapsed the dock or kept the keyboard open")
+					}
+					if s.screen.keyBarPinned || a.store.Preferences().KeyBarPinned {
+						t.Fatal("keys-only mode should not require or change the pin preference")
+					}
+					h.control(t, "Common keys", semantic.Unknown)
+					h.control(t, "Keyboard layer fn", semantic.Unknown)
+					if state := h.router.TextInputState(); state == input.TextInputOpen {
+						t.Fatal("keys-only interaction reopened the system keyboard")
+					}
+				}
+				assertKeysOnly()
+				if terminal == nil {
+					s.screen.input.(*recordedInput).q = nil
+				}
+				tapDockAcrossFrames(t, h, "F1")
+				if terminal != nil {
+					if len(terminal.keys) != 1 || terminal.keys[0].Code != uv.KeyF1 {
+						t.Fatalf("SSH function key was not sent: %+v", terminal.keys)
+					}
+				} else {
+					q := s.screen.input.(*recordedInput).q
+					if len(q) != 2 || q[0].sym != rfb.XKF1 || !q[0].down || q[1].down {
+						t.Fatalf("remote function key was not sent: %+v", q)
+					}
+					if s.screen.keyboardInset != 0 {
+						t.Fatal("floating function keys inset the desktop")
+					}
+				}
+				assertKeysOnly()
+				h.size = image.Pt(844, 390)
+				h.frame()
+				assertKeysOnly()
+				tapDockAcrossFrames(t, h, "Keyboard")
+				if !a.softwareKeyboardActive || !s.showFn {
+					t.Fatal("reopening the system keyboard lost the chosen function keys")
+				}
+				tapDockAcrossFrames(t, h, "Collapse key bar")
+				if !s.keyboardCollapsed || a.softwareKeyboardActive || hasSessionControl(h, "Common keys") {
+					t.Fatal("down arrow did not collapse both keyboard and function keys")
+				}
+				h.control(t, "Keyboard", semantic.Button)
+			})
+		}
+	}
+}
+
+// Real touches span multiple frames; a press and release in one batch can
+// conceal changes to hit targets while a button is held down.
+func tapDockAcrossFrames(t *testing.T, h *appHarness, name string) {
+	t.Helper()
+	b := h.control(t, name, semantic.Button)
+	at := f32.Pt(float32(b.Min.X+b.Dx()/2), float32(b.Min.Y+b.Dy()/2))
+	for i, kind := range []pointer.Kind{pointer.Press, pointer.Release} {
+		h.router.Queue(pointer.Event{Kind: kind, Source: pointer.Touch, PointerID: 3, Position: at, Time: time.Second + time.Duration(i)*20*time.Millisecond})
+		h.frame()
+	}
+}
+
+func TestNewConnectionsStartWithKeyboardCollapsed(t *testing.T) {
+	for _, desktop := range []bool{false, true} {
+		for _, proto := range []string{connection.ProtocolSSH, connection.ProtocolVNC, connection.ProtocolRDP, connection.ProtocolMac} {
+			t.Run(fmt.Sprintf("%s/desktop=%v", proto, desktop), func(t *testing.T) {
+				a := testApp(t)
+				a.desktop = desktop
+				prefs := a.store.Preferences()
+				prefs.KeyBarPinned = true
+				if err := a.store.SetPreferences(prefs); err != nil {
+					t.Fatal(err)
+				}
+				l, err := net.Listen("tcp", "127.0.0.1:0")
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer l.Close()
+				a.dial(connection.Profile{Proto: proto, Host: l.Addr().String(), User: "tester"}, "secret")
+				s := a.sess
+				defer func() {
+					a.Close()
+					select {
+					case <-s.ended:
+					case <-time.After(2 * time.Second):
+						t.Error("dial did not stop")
+					}
+				}()
+				if !s.keyboardCollapsed || s.desktopKeys || s.screen.keyboard || s.keyBarVisible() {
+					t.Fatal("new connection inherited an expanded keyboard")
+				}
+			})
+		}
+	}
+}
+
+func TestSSHTabSwitchDoesNotReopenCollapsedKeyboard(t *testing.T) {
+	a := testApp(t)
+	first, _, _ := sshTabModel(t, a, "First", "first")
+	second, _, _ := sshTabModel(t, a, "Second", "second")
+	second.collapseKeyboardDock()
+	a.activateSSHTab(first)
+	first.terminalView.keyboard = true
+	h := &appHarness{root: a.WindowContent(), size: image.Pt(834, 600)}
+	h.frame()
+	a.activateSSHTab(second)
+	h.frame()
+	if second.terminalView.keyboard || a.softwareKeyboardActive || hasSessionControl(h, "Common keys") {
+		t.Fatal("tab switch inherited the other tab's open keyboard")
+	}
+	h.control(t, "Keyboard", semantic.Button)
+	if h.router.TextInputState() == input.TextInputOpen {
+		t.Fatal("collapsed tab requested a software keyboard")
+	}
+	a.activateSSHTab(first)
+	h.frame()
+	if !first.terminalView.keyboard {
+		t.Fatal("tab switch discarded the first tab's keyboard preference")
+	}
+}
+
+func TestCancelledDockRepeatDoesNotSwallowNextClick(t *testing.T) {
+	for _, next := range []string{"Tab", "Escape", "Keyboard extensions toggle", "Collapse key bar"} {
+		t.Run(next, func(t *testing.T) {
+			s, h := retentionHarness(t, 1)
+			b := h.control(t, "Tab", semantic.Button)
+			at := f32.Pt(float32(b.Min.X+b.Dx()/2), float32(b.Min.Y+b.Dy()/2))
+			h.router.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Touch, PointerID: 3, Position: at})
+			h.frame()
+			defer s.stopDockRepeat()
+			if s.dockPressedID != "dock-main-Tab" {
+				t.Fatal("repeat key did not receive press")
+			}
+			// Deliver the repeat tick deterministically, without a wall-clock sleep.
+			s.stopDockRepeat()
+			s.dockRepeatedID = s.dockPressedID
+			s.sendDockKey(dockCommon[1])
+			h.router.Queue(pointer.Event{Kind: pointer.Cancel, Source: pointer.Touch})
+			h.frame()
+			s.screen.input.(*recordedInput).q = nil
+			// Fast taps can deliver press/release before the next frame.
+			tapToolbarControl(t, h, next)
+			switch next {
+			case "Tab", "Escape":
+				want := uint32(rfb.XKTab)
+				if next == "Escape" {
+					want = rfb.XKEscape
+				}
+				q := s.screen.input.(*recordedInput).q
+				if len(q) != 2 || q[0].sym != want || !q[0].down || q[1].down {
+					t.Fatalf("next key was swallowed or duplicated: %+v", q)
+				}
+			case "Keyboard extensions toggle":
+				if !s.showExtra {
+					t.Fatal("expansion click was swallowed")
+				}
+			case "Collapse key bar":
+				if !s.keyboardCollapsed || s.screen.keyboard {
+					t.Fatal("collapse click was swallowed")
+				}
+			}
+		})
+	}
+}
+
+func TestKeyboardDockTouchCollapseAndFunctionKeys(t *testing.T) {
+	for _, proto := range []string{connection.ProtocolSSH, connection.ProtocolVNC, connection.ProtocolRDP, connection.ProtocolMac} {
+		for _, desktop := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/desktop=%v", proto, desktop), func(t *testing.T) {
+				a := testApp(t)
+				a.desktop = desktop
+				var s *sessionView
+				var sent func() int
+				if proto == connection.ProtocolSSH {
+					var m *terminalModel
+					s, m, _ = sshTabModel(t, a, "Shell", "host")
+					sent = func() int { return len(m.keys) }
+				} else {
+					s = &sessionView{a: a, conn: connection.Profile{Proto: proto}, screen: touchScreen()}
+					s.screen.textEvents = true
+					s.screen.keyBarPinned = true
+					a.sess = s
+					sent = func() int { return len(s.screen.input.(*recordedInput).q) }
+				}
+				s.keyboardCollapsed, s.sidebarCollapsed = true, true
+				h := &appHarness{root: a.WindowContent(), size: image.Pt(390, 844)}
+				if desktop {
+					h.size.X = 834
+				}
+				h.frame()
+				for range 2 {
+					if hasSessionControl(h, "Common keys") || hasSessionControl(h, "Desktop special keys") {
+						t.Fatal("collapsed dock still shows keys")
+					}
+					tapDockAcrossFrames(t, h, "Keyboard")
+					if desktop && (a.softwareKeyboardActive || s.screen.keyboard || s.terminalView != nil && s.terminalView.keyboard) {
+						t.Fatal("desktop launcher opened the software keyboard")
+					}
+					desktopRemote := desktop && proto != connection.ProtocolSSH
+					if !desktopRemote {
+						tapDockAcrossFrames(t, h, "Keyboard extensions toggle")
+						tapDockAcrossFrames(t, h, "Function keys")
+					}
+					before := sent()
+					tapDockAcrossFrames(t, h, "F1")
+					if sent() <= before {
+						t.Fatal("function key sent no input")
+					}
+					collapse := "Collapse key bar"
+					if desktopRemote {
+						collapse = "Hide special keys"
+					}
+					tapDockAcrossFrames(t, h, collapse)
+					if !s.keyboardCollapsed || a.softwareKeyboardActive || s.screen.keyboard || s.terminalView != nil && s.terminalView.keyboard {
+						t.Fatal("collapse left keyboard open")
+					}
+				}
+			})
+		}
+	}
+}

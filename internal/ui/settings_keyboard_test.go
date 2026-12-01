@@ -264,32 +264,36 @@ func TestMixedKeyboardLayersInBothProtocols(t *testing.T) {
 	}
 }
 
-func TestRestingKeyboardRowDoesNotShrinkTerminalCanvas(t *testing.T) {
+func TestFloatingFunctionKeysKeepTerminalGrid(t *testing.T) {
 	a := testApp(t)
 	s, _, _ := sshTabModel(t, a, "Shell", "host")
 	h := &appHarness{root: el.Root(a), size: image.Pt(390, 844)}
 	h.frame()
 	canvas := h.control(t, "Terminal canvas", semantic.Unknown)
 	if canvas.Max.Y != h.size.Y {
-		t.Fatalf("resting row reduced canvas: %v", canvas)
+		t.Fatalf("floating row resized the terminal canvas: %v", canvas)
 	}
 	fullRows := s.terminalView.rows
 	h.click(t, "Keyboard extensions toggle", semantic.Button)
 	expanded := h.control(t, "Terminal canvas", semantic.Unknown)
-	if expanded.Max.Y >= canvas.Max.Y || s.terminalView.rows >= fullRows {
-		t.Fatal("expanded controls obscure terminal input")
+	if expanded != canvas || s.terminalView.rows != fullRows {
+		t.Fatal("expanding floating keys resized the terminal")
 	}
 	h.click(t, "Keyboard extensions toggle", semantic.Button)
 	if restored := h.control(t, "Terminal canvas", semantic.Unknown); restored != canvas {
 		t.Fatalf("canvas not restored: %v", restored)
 	}
 	h.click(t, "Keyboard", semantic.Button)
-	if s.restingKeyboardRow() || s.terminalView.rows >= fullRows {
-		t.Fatal("typing does not reserve room for input")
+	if s.functionKeysFloat() || s.terminalView.rows >= fullRows {
+		t.Fatal("typing controls did not move next to the system keyboard")
 	}
 	h.click(t, "Hide keyboard", semantic.Button)
 	if restored := h.control(t, "Terminal canvas", semantic.Unknown); restored != canvas {
 		t.Fatalf("hiding keyboard did not restore canvas: %v", restored)
+	}
+	h.click(t, "Collapse key bar", semantic.Button)
+	if full := h.control(t, "Terminal canvas", semantic.Unknown); full.Max.Y != h.size.Y {
+		t.Fatalf("collapsing the dock did not restore the full canvas: %v", full)
 	}
 }
 

@@ -103,11 +103,9 @@ func (s *sessionView) sshSession(cx *el.Context) el.Element {
 		root.Child(el.Text(s.notice).TextSize(12).TextColor(colOnChrome).Bg(colChrome).P(8))
 	}
 	if s.keyboardCollapsed && s.sshEnded == "" {
-		if !s.a.desktop {
-			root.Child(s.keyboardButton(cx))
-		}
-	} else if s.restingKeyboardRow() {
-		root.Child(el.Div().Absolute().Bottom(0).Left(0).Right(0).Child(s.sshKeyBar(cx)))
+		root.Child(s.keyboardButton(cx))
+	} else if s.sshEnded == "" && s.functionKeysFloat() {
+		root.Child(s.floatingFunctionKeys(cx))
 	} else {
 		root.Child(s.sshKeyBar(cx))
 	}

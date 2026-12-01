@@ -90,6 +90,7 @@ func TestKeyboardScrollbarDragIsLocalAndBounded(t *testing.T) {
 		t.Fatalf("local scrolling changed remote input or zoom: active=%v scale=%v events=%+v", s.keyboardScroll.active, s.scale, s.input.(*recordedInput).q)
 	}
 	s.setKeyboard(false)
+	s.keyboardInset = 0 // the dock was explicitly collapsed as well
 	s.transform(image.Pt(1024, 768))
 	track, _, _ = s.keyboardScrollGeometry(gtx)
 	if !track.Empty() {

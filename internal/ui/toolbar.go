@@ -123,7 +123,7 @@ func (s *sessionView) fabViewport(cx *el.Context, avoidKeyBar bool) (width, heig
 	if s.terminalView != nil {
 		height = max(0, height-44) // SSH tab header sits above the session root
 	}
-	if avoidKeyBar && s.keyBarVisible() {
+	if avoidKeyBar && s.keyBarVisible() && !s.functionKeysFloat() {
 		height = max(0, height-s.keyboardDockHeight(cx))
 	}
 	return width, height
@@ -152,7 +152,7 @@ func (s *sessionView) fabGeometry(cx *el.Context, f *floatingFabState, defaultBo
 	return f32.Pt(max(0, min(maxX, f.pos.X)), max(0, min(maxY, f.pos.Y))), size, 0
 }
 
-func (s *sessionView) dragFab(cx *el.Context, f *floatingFabState, at, size f32.Point, avoidKeyBar bool) func(el.DragEvent) {
+func (s *sessionView) dragFab(cx *el.Context, f *floatingFabState, at f32.Point, avoidKeyBar bool) func(el.DragEvent) {
 	return func(ev el.DragEvent) {
 		p := f32.Pt(ev.X, ev.Y)
 		switch ev.Kind {
@@ -193,7 +193,7 @@ func (s *sessionView) dragFab(cx *el.Context, f *floatingFabState, at, size f32.
 
 func (s *sessionView) fabElement(cx *el.Context, f *floatingFabState, id, name, glyph string, active, disabled bool, defaultBottomOffset float32, avoidKeyBar bool, faceName string, onClick func()) el.Element {
 	at, size, tucked := s.fabGeometry(cx, f, defaultBottomOffset, avoidKeyBar)
-	drag := s.dragFab(cx, f, at, size, avoidKeyBar)
+	drag := s.dragFab(cx, f, at, avoidKeyBar)
 	bg, ink := colChrome, colOnChrome
 	if active {
 		bg, ink = colOnChrome, colChrome
@@ -233,7 +233,7 @@ func (s *sessionView) fabElement(cx *el.Context, f *floatingFabState, id, name, 
 		wrap.Left(at.X).Top(at.Y)
 	} else {
 		bottom := defaultBottomOffset
-		if avoidKeyBar && s.keyBarVisible() {
+		if avoidKeyBar && s.keyBarVisible() && !s.functionKeysFloat() {
 			bottom = s.keyboardDockHeight(cx) + 8
 		}
 		wrap.Right(0).Bottom(bottom)
@@ -247,7 +247,15 @@ func (s *sessionView) keyboardButton(cx *el.Context) el.Element {
 		s.introDismissed = true
 		s.keyboardCollapsed = false
 		if t := s.terminalView; t != nil {
-			t.showKeyboard = true
+			t.hideKeyboard = false
+			if s.a.desktop {
+				t.focusRequested = true
+			} else {
+				t.showKeyboard = true
+			}
+		} else if s.a.desktop {
+			s.desktopKeys, s.hideBar = true, false
+			s.screen.focusKeyboard()
 		} else {
 			s.screen.setKeyboard(true)
 		}
@@ -259,16 +267,16 @@ func (s *sessionView) microphoneLauncher(cx *el.Context) el.Element {
 		return nil
 	}
 	label, active, click := s.microphoneAction()
-	// Stacked vertically directly above the right-edge keyboard handle by default.
-	return s.fabElement(cx, &s.micFab, "mobile-microphone", label, "mic", active, click == nil, fabSize+8, true, "", click)
+	// Leave space below for the keyboard handle.
+	return s.fabElement(cx, &s.micFab, "mobile-microphone", label, "mic", active, click == nil, fabSize+24, true, "", click)
 }
 
 func (s *sessionView) toolbarSpace(cx *el.Context) f32.Point {
 	width, height := cx.ViewportSize()
-	if s.keyBarVisible() {
-		height -= s.keyboardDockHeight(cx)
-	} else {
+	if !s.keyBarVisible() {
 		height -= 60 // leave the collapsed keyboard launcher unobstructed
+	} else if !s.functionKeysFloat() {
+		height -= s.keyboardDockHeight(cx)
 	}
 	return f32.Pt(width-24, height-24)
 }

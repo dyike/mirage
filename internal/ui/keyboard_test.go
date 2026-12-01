@@ -248,7 +248,7 @@ func TestIPadKeyboardLayoutScrollsInsteadOfRescaling(t *testing.T) {
 	screen.keyboardPanning = true
 	screen.uiW, screen.uiH = 2048, 1536
 	screen.touch.cursor, screen.touch.cursorSet = f32.Pt(1000, 1200), true
-	a.sess = &sessionView{a: a, screen: screen, size: image.Pt(2048, 1536), rateAt: time.Now()}
+	a.sess = &sessionView{a: a, screen: screen, size: image.Pt(2048, 1536), rateAt: time.Now(), keyboardCollapsed: true}
 	h := &appHarness{root: el.Root(a), size: image.Pt(1024, 768)}
 	h.frame()
 	before := screen.scale
@@ -259,11 +259,21 @@ func TestIPadKeyboardLayoutScrollsInsteadOfRescaling(t *testing.T) {
 		t.Fatalf("layout shrank the remote image: scale=%v before=%v origin=%v", screen.scale, before, screen.origin)
 	}
 	h.click(t, "Hide keyboard", semantic.Button)
-	h.size.Y = 550
-	h.frame()
-	if screen.scale != before {
-		t.Fatalf("keyboard dismissal changed scale: %v", screen.scale)
+	wantCanvas := image.Pt(1024, 768)
+	for _, height := range []int{400, 550, 700, 768} {
+		h.size.Y = height
+		h.frame()
+		if screen.canvas != wantCanvas || screen.keyboardInset != 0 || screen.scale != float32(wantCanvas.Y)/1536 {
+			t.Fatalf("keyboard dismissal used a transient size at height %d: canvas=%v scale=%v", height, screen.canvas, screen.scale)
+		}
 	}
+	h.click(t, "Keyboard", semantic.Button)
+	h.size.Y = 400
+	h.frame()
+	if screen.canvas != image.Pt(1024, 768) || screen.scale != before {
+		t.Fatalf("reopening from the function keys changed the typing scale: %v", screen.scale)
+	}
+	h.click(t, "Collapse key bar", semantic.Button)
 	h.size.Y = 768
 	h.frame()
 	if screen.scale != before || screen.origin.Y != 0 {

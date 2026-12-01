@@ -21,7 +21,7 @@ func toolbarHarness(t *testing.T, density int) (*sessionView, *appHarness) {
 	a := testApp(t)
 	scr := touchScreen()
 	scr.clipboard = false
-	s := &sessionView{a: a, conn: connection.Profile{Name: "Studio Mac"}, screen: scr, rateAt: time.Now()}
+	s := &sessionView{a: a, conn: connection.Profile{Name: "Studio Mac"}, screen: scr, rateAt: time.Now(), keyboardCollapsed: true}
 	a.sess = s
 	h := &appHarness{root: el.Root(a), size: image.Pt(1194, 834).Mul(density), metric: unit.Metric{PxPerDp: float32(density), PxPerSp: float32(density)}}
 	h.frame()

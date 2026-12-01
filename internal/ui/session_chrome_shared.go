@@ -36,10 +36,6 @@ func (s *sessionView) sessionCorners(cx *el.Context) el.Element {
 	}
 	return bar
 }
-func sessionDockRow(name string, keys el.Element, trailing ...el.Element) *el.DivEl {
-	return el.Div().Name(name).Row().Items(el.Center).NoShrink().H(el.Dp(keyRowHeight)).Px(4).Gap(4).Bg(colChrome).
-		Child(el.Div().W(el.Dp(0)).Grow().ScrollX().Child(keys)).Child(trailing...)
-}
 func (s *sessionView) hasRemoteNavigation() bool {
 	return !s.a.desktop && (s.conn.Proto == connection.ProtocolVNC || s.conn.Proto == connection.ProtocolRDP || s.conn.Proto == connection.ProtocolMac)
 }

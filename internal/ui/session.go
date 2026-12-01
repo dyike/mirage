@@ -92,7 +92,7 @@ type sessionView struct {
 	showExtra         bool
 	dockPressedID     string
 	dockPressPos      f32.Point
-	dockRepeatFired   bool
+	dockRepeatedID    string
 	dockRepeatStop    func()
 	dockPressTags     map[string]*byte
 	password          string
@@ -150,7 +150,7 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 	if !bar.collapsed && bar.at.Y <= 56 {
 		s.screen.keyboardTopInset = int((bar.at.Y + bar.size.Y + 12) * cx.PixelScale())
 	}
-	if s.keyBarVisible() {
+	if s.keyBarVisible() && s.screen.keyboard {
 		inset := s.keyboardDockHeight(cx) + 12 // extension rows and a little caret clearance
 		s.screen.keyboardInset = int(inset * cx.PixelScale())
 	}
@@ -192,7 +192,8 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 	if s.a.inPiP() {
 		return root.Child(el.Widget(s.screen).Grow())
 	}
-	root.Child(el.Widget(s.screen).Grow())
+	canvas := el.Div().Name("Remote desktop canvas").Grow().Child(el.Widget(s.screen).Grow())
+	root.Child(canvas)
 	s.microphoneControl(cx, root)
 	if b := s.selectionBubble(cx); b != nil {
 		root.Child(b)
@@ -212,13 +213,17 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 		cx.After(s, 8*time.Second, func() { s.introDismissed = true })
 		root.Child(s.connectionIntro(cx))
 	}
-	if s.keyBarVisible() {
-		root.Child(el.Div().Absolute().Bottom(0).Left(0).Right(0).Child(s.keyBar(cx)))
-	} else {
-		root.Child(s.keyboardButton(cx))
-	}
 	if mic := s.microphoneLauncher(cx); mic != nil {
 		root.Child(mic)
+	}
+	if s.keyBarVisible() {
+		if s.functionKeysFloat() {
+			root.Child(s.floatingFunctionKeys(cx))
+		} else {
+			root.Child(el.Div().Absolute().Bottom(0).Left(0).Right(0).Child(s.keyBar(cx)))
+		}
+	} else {
+		root.Child(s.keyboardButton(cx))
 	}
 	if notice := s.sessionNotice(cx, bar); notice != nil {
 		root.Child(notice)

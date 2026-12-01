@@ -43,15 +43,9 @@ func (a *App) activateSSHTab(s *sessionView) {
 		old.terminalView.ime = terminalIME{}
 		old.terminalView.focused = false
 		old.terminalView.ctrl = false
-		if s.terminalView != nil {
-			s.terminalView.keyboard = old.terminalView.keyboard
-		}
 	}
 	a.selectSession(s)
 	a.sshRevealTab = true
-	if s.terminalView != nil {
-		s.terminalView.focusRequested = true
-	}
 	a.certificate = s.sshIdentity
 	if a.lib != nil {
 		a.lib.sessionTarget = nil

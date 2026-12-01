@@ -10,10 +10,8 @@ import (
 
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/vt"
-	"github.com/dyike/keel/gio/f32"
 	"github.com/dyike/keel/gio/io/input"
 	"github.com/dyike/keel/gio/io/key"
-	"github.com/dyike/keel/gio/io/pointer"
 	"github.com/dyike/keel/gio/io/semantic"
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/mirage/internal/connection"
@@ -135,8 +133,7 @@ func TestSSHCompactDisconnectRemainsVisible(t *testing.T) {
 				t.Fatalf("%s is not in common key row", label)
 			}
 		}
-		h.router.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: f32.Pt(20, float32(baseline+10)), Scroll: f32.Pt(1000, 0)})
-		h.frame()
+		scrollDockRow(t, h, "Common keys", 1000)
 		for _, label := range []string{"Shift", "Input source"} {
 			b := h.control(t, label, semantic.Button)
 			if !b.In(image.Rectangle{Max: size}) || b.Min.Y != baseline {

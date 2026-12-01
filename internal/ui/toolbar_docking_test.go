@@ -39,6 +39,7 @@ func TestToolbarAllEdgesExposeEveryActionWithoutScrolling(t *testing.T) {
 				s, h := toolbarHarness(t, 1)
 				h.size, s.barEdge = size, edge
 				s.screen.keyboard, s.showFn = size.Y < 400, size.Y < 400
+				s.keyboardCollapsed = !s.screen.keyboard
 				h.frame()
 				if hasSessionControl(h, "Show toolbar") {
 					tapToolbarControl(t, h, "Show toolbar")

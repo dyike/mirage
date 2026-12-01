@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"image/color"
 	"math"
 	"slices"
 	"time"
@@ -152,8 +151,13 @@ func (s *sessionView) startDockRepeat(id string, fire func()) {
 		case <-timer.C:
 		}
 		core.Update(func() {
+			select {
+			case <-done:
+				return
+			default:
+			}
 			if s.dockPressedID == id {
-				s.dockRepeatFired = true
+				s.dockRepeatedID = id
 				s.focusDock()
 				fire()
 			}
@@ -166,8 +170,13 @@ func (s *sessionView) startDockRepeat(id string, fire func()) {
 				return
 			case <-ticker.C:
 				core.Update(func() {
+					select {
+					case <-done:
+						return
+					default:
+					}
 					if s.dockPressedID == id {
-						s.dockRepeatFired = true
+						s.dockRepeatedID = id
 						s.focusDock()
 						fire()
 					}
@@ -196,9 +205,10 @@ func (s *sessionView) observeDockPress(gtx core.C, id string, repeatable bool, o
 		}
 		switch pe.Kind {
 		case pointer.Press:
+			s.stopDockRepeat()
 			s.dockPressedID = id
 			s.dockPressPos = pe.Position
-			s.dockRepeatFired = false
+			s.dockRepeatedID = ""
 			s.triggerDockHaptic()
 			if repeatable && onRepeat != nil {
 				s.startDockRepeat(id, onRepeat)
@@ -209,10 +219,14 @@ func (s *sessionView) observeDockPress(gtx core.C, id string, repeatable bool, o
 				dy := float64(pe.Position.Y - s.dockPressPos.Y)
 				if math.Hypot(dx, dy) > float64(gtx.Dp(10)) {
 					s.dockPressedID = ""
+					s.dockRepeatedID = ""
 					s.stopDockRepeat()
 				}
 			}
 		case pointer.Release, pointer.Cancel:
+			if pe.Kind == pointer.Cancel && s.dockRepeatedID == id {
+				s.dockRepeatedID = ""
+			}
 			if s.dockPressedID == id {
 				s.dockPressedID = ""
 				s.stopDockRepeat()
@@ -370,8 +384,8 @@ func (s *sessionView) keyboardRow(cx *el.Context, prefs store.Preferences, layer
 			btn.ID("preview-" + id).Name("Preview " + name)
 		} else {
 			btn.OnClick(func() {
-				if s.dockRepeatFired {
-					s.dockRepeatFired = false
+				if s.dockRepeatedID == id {
+					s.dockRepeatedID = ""
 					return
 				}
 				s.focusDock()
@@ -397,6 +411,15 @@ func (s *sessionView) keyboardRow(cx *el.Context, prefs store.Preferences, layer
 		return btn
 	}
 
+	row := func(name string, keys el.Element, trailing ...el.Element) el.Element {
+		strip := el.Div().W(el.Dp(0)).Grow().ScrollX().Child(keys)
+		if !preview && s.functionKeysFloat() {
+			strip.Scrollbars(el.ScrollbarHidden)
+		}
+		return el.Div().Name(name).Row().Items(el.Center).NoShrink().H(el.Dp(rowHeight)).
+			Px(sideInset).Gap(keyGap).Child(strip).Child(trailing...)
+	}
+
 	renderShortcutsRow := func() el.Element {
 		list := pcShortcuts
 		if s.terminalView != nil {
@@ -411,7 +434,7 @@ func (s *sessionView) keyboardRow(cx *el.Context, prefs store.Preferences, layer
 				s.sendDockShortcut(sc)
 			}))
 		}
-		return sessionDockRow("Keyboard layer shortcuts", keys).H(el.Dp(rowHeight)).Px(sideInset).Gap(keyGap)
+		return row("Keyboard layer shortcuts", keys)
 	}
 
 	renderRow := func(layer string) el.Element {
@@ -573,20 +596,25 @@ func (s *sessionView) keyboardRow(cx *el.Context, prefs store.Preferences, layer
 		if layer != "main" {
 			name = "Keyboard layer " + layer
 		}
-		row := sessionDockRow(name, keys, trailing...).H(el.Dp(rowHeight)).Px(sideInset).Gap(keyGap)
-		if !preview && layer == "main" && s.restingKeyboardRow() {
-			row.Bg(color.NRGBA{})
-		}
-		return row
+		return row(name, keys, trailing...)
 	}
 	return renderRow(layer)
 }
 
 func (s *sessionView) keyboardDock(cx *el.Context) el.Element {
 	width, _ := cx.ViewportSize()
+	column := el.Div().Name("Keyboard extensions").NoShrink()
+	if s.functionKeysFloat() {
+		width = floatingKeysWidth(width)
+		// Tint the backing once so the key faces and labels stay opaque.
+		tint := colChromeHi
+		tint.A = 144
+		column.Rounded(8).Bg(tint)
+	} else {
+		column.Bg(colChrome)
+	}
 	prefs := s.a.store.PreferencesSnapshot()
 	renderRow := func(layer string) el.Element { return s.keyboardRow(cx, prefs, layer, width, false) }
-	column := el.Div().Name("Keyboard extensions").NoShrink()
 	_, rowHeight := keyboardDockMetrics(width)
 	if extraHeight := s.keyboardDockHeight(cx) - rowHeight; extraHeight > 0 {
 		extra := el.Div()

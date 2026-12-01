@@ -11,7 +11,7 @@ import (
 	"github.com/dyike/mirage/internal/session"
 )
 
-func TestReplacementSessionRestoresExpandedKeyboardAndChrome(t *testing.T) {
+func TestReplacementSessionCollapsesKeyboardAndRestoresChrome(t *testing.T) {
 	for _, textEvents := range []bool{false, true} {
 		previous, _ := retentionHarness(t, 1)
 		previous.showNumbers, previous.showFn, previous.showInfo = true, true, true
@@ -23,7 +23,7 @@ func TestReplacementSessionRestoresExpandedKeyboardAndChrome(t *testing.T) {
 		s.screen.textEvents = textEvents
 		s.restoreControls(previous)
 		h.frame()
-		for _, name := range []string{"Hide keyboard", "Show toolbar"} {
+		for _, name := range []string{"Keyboard", "Show toolbar"} {
 			h.control(t, name, semantic.Button)
 		}
 		if hasSessionControl(h, "Connection information") || hasSessionControl(h, "Hide connection information") {
@@ -31,13 +31,14 @@ func TestReplacementSessionRestoresExpandedKeyboardAndChrome(t *testing.T) {
 		}
 		tapToolbarControl(t, h, "Show toolbar")
 		h.control(t, "Hide connection information", semantic.Button)
-		if !s.showNumbers || !s.showFn || s.barEdge != toolbarLeft || s.barPosition != previous.barPosition || !s.barPlaced {
-			t.Fatal("replacement lost expanded rows or toolbar placement")
+		if s.screen.keyboard || !s.keyboardCollapsed || s.showNumbers || s.showFn || s.barEdge != toolbarLeft || s.barPosition != previous.barPosition || !s.barPlaced {
+			t.Fatal("replacement reopened keyboard rows or lost toolbar placement")
 		}
 		if s.screen.latched(rfb.XKControlL) || s.panel != "" {
 			t.Fatal("replacement retained held modifiers or a stale popover")
 		}
-		tapToolbarControl(t, h, "Hide keyboard")
+		tapToolbarControl(t, h, "Keyboard")
+		tapToolbarControl(t, h, "Collapse key bar")
 		next := &sessionView{screen: newScreen()}
 		next.restoreControls(s)
 		if next.screen.keyboard {

@@ -62,6 +62,9 @@ func (s *sessionView) desktopSession(cx *el.Context) el.Element {
 	if s.desktopKeys && !s.hideBar && s.a.titleNavigation {
 		root.Child(el.Div().Absolute().Top(0).Left(0).Right(0).Child(s.desktopKeyRow(cx)))
 	}
+	if !s.desktopKeys || s.hideBar {
+		root.Child(s.keyboardButton(cx))
+	}
 	var panel el.Element
 	switch s.panel {
 	case "display":
@@ -175,6 +178,6 @@ func (s *sessionView) desktopKeyRow(cx *el.Context) el.Element {
 	}
 	return el.Div().Name("Desktop special keys").Row().NoShrink().H(el.Dp(44)).Px(8).Bg(colChrome).Child(
 		el.Div().Grow().ScrollX().Child(keys),
-		s.tool(cx, "desktop-keys-close", "Hide special keys", "close", false, func() { s.desktopKeys = false }),
+		s.tool(cx, "desktop-keys-close", "Hide special keys", "close", false, s.collapseKeyboardDock),
 	)
 }

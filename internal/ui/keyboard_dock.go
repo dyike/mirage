@@ -6,6 +6,7 @@ import (
 	"time"
 
 	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/dyike/keel/gio/f32"
 	"github.com/dyike/keel/gio/io/event"
 	"github.com/dyike/keel/gio/io/pointer"
 	"github.com/dyike/keel/gio/op/clip"
@@ -341,8 +342,7 @@ func (s *sessionView) dockLocked(k dockKey) bool {
 	return s.screen.locked(k.remote)
 }
 
-func (s *sessionView) keyboardRow(cx *el.Context, prefs store.Preferences, layer string, width float32, preview bool) el.Element {
-	_, height := cx.ViewportSize()
+func (s *sessionView) keyboardRow(cx *el.Context, prefs store.Preferences, layer string, width, height float32, preview bool) el.Element {
 	buttonSize, rowHeight := keyboardDockMetrics(width)
 	keyWidth, keyGap, sideInset := float32(dockKeyWidth), float32(4), float32(4)
 	if width < 600 {
@@ -413,7 +413,7 @@ func (s *sessionView) keyboardRow(cx *el.Context, prefs store.Preferences, layer
 
 	row := func(name string, keys el.Element, trailing ...el.Element) el.Element {
 		strip := el.Div().W(el.Dp(0)).Grow().ScrollX().Child(keys)
-		if !preview && s.functionKeysFloat() {
+		if !preview && !s.a.desktop {
 			strip.Scrollbars(el.ScrollbarHidden)
 		}
 		return el.Div().Name(name).Row().Items(el.Center).NoShrink().H(el.Dp(rowHeight)).
@@ -601,20 +601,31 @@ func (s *sessionView) keyboardRow(cx *el.Context, prefs store.Preferences, layer
 	return renderRow(layer)
 }
 
-func (s *sessionView) keyboardDock(cx *el.Context) el.Element {
-	width, _ := cx.ViewportSize()
-	column := el.Div().Name("Keyboard extensions").NoShrink()
-	if s.functionKeysFloat() {
-		width = floatingKeysWidth(width)
+func (s *sessionView) keyboardDock(cx *el.Context) *el.DivEl {
+	width, height := cx.ViewportSize()
+	floating := s.functionKeysFloat()
+	if !s.a.desktop {
+		// A tablet stays a tablet while the keyboard covers part of its window.
+		// Use the full height through dismissal, until the viewport recovers.
+		if width == s.dockViewport.X && height < s.dockViewport.Y {
+			height = s.dockViewport.Y
+		} else if floating {
+			s.dockViewport = f32.Point{}
+		} else {
+			s.dockViewport = f32.Pt(width, height)
+		}
+	}
+	column := el.Div().ID("session-key-dock").Name("Keyboard extensions").NoShrink()
+	if floating {
 		// Tint the backing once so the key faces and labels stay opaque.
 		tint := colChromeHi
 		tint.A = 144
-		column.Rounded(8).Bg(tint)
+		column.Bg(tint).Decorate(s.functionKeyBackground)
 	} else {
 		column.Bg(colChrome)
 	}
 	prefs := s.a.store.PreferencesSnapshot()
-	renderRow := func(layer string) el.Element { return s.keyboardRow(cx, prefs, layer, width, false) }
+	renderRow := func(layer string) el.Element { return s.keyboardRow(cx, prefs, layer, width, height, false) }
 	_, rowHeight := keyboardDockMetrics(width)
 	if extraHeight := s.keyboardDockHeight(cx) - rowHeight; extraHeight > 0 {
 		extra := el.Div()

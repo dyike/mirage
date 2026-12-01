@@ -58,13 +58,6 @@ func (t *terminalView) clearTransientDockModifiers() {
 	t.auxiliaryMods = t.lockedMods &^ uv.ModCtrl
 }
 
-func (s *sessionView) sshKeyBar(cx *el.Context) el.Element {
-	if s.sshEnded != "" {
-		return el.Div().NoShrink()
-	}
-	return s.keyboardDock(cx)
-}
-
 func (t *terminalView) sendAuxiliaryKey(code rune) {
 	if t.session.sshEnded != "" {
 		return

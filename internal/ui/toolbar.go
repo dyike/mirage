@@ -123,7 +123,7 @@ func (s *sessionView) fabViewport(cx *el.Context, avoidKeyBar bool) (width, heig
 	if s.terminalView != nil {
 		height = max(0, height-44) // SSH tab header sits above the session root
 	}
-	if avoidKeyBar && s.keyBarVisible() && !s.functionKeysFloat() {
+	if avoidKeyBar && s.keyBarVisible() {
 		height = max(0, height-s.keyboardDockHeight(cx))
 	}
 	return width, height
@@ -233,7 +233,7 @@ func (s *sessionView) fabElement(cx *el.Context, f *floatingFabState, id, name, 
 		wrap.Left(at.X).Top(at.Y)
 	} else {
 		bottom := defaultBottomOffset
-		if avoidKeyBar && s.keyBarVisible() && !s.functionKeysFloat() {
+		if avoidKeyBar && s.keyBarVisible() {
 			bottom = s.keyboardDockHeight(cx) + 8
 		}
 		wrap.Right(0).Bottom(bottom)
@@ -275,7 +275,7 @@ func (s *sessionView) toolbarSpace(cx *el.Context) f32.Point {
 	width, height := cx.ViewportSize()
 	if !s.keyBarVisible() {
 		height -= 60 // leave the collapsed keyboard launcher unobstructed
-	} else if !s.functionKeysFloat() {
+	} else {
 		height -= s.keyboardDockHeight(cx)
 	}
 	return f32.Pt(width-24, height-24)

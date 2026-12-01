@@ -59,15 +59,8 @@ func TestFunctionKeysFloatOverCanvasAcrossRotation(t *testing.T) {
 						h.frame()
 						canvas := h.control(t, canvasName, semantic.Unknown)
 						dock := h.control(t, "Keyboard extensions", semantic.Unknown)
-						panel := h.control(t, "Floating function keys", semantic.Unknown)
-						if !panel.In(canvas.Inset(keyPanelMargin*density-1)) || canvas.Max != h.size || dock.Empty() {
-							t.Fatalf("%v expanded=%v: canvas=%v panel=%v dock=%v", size, expanded, canvas, panel, dock)
-						}
-						if panel != dock {
-							t.Fatalf("extra space around floating keyboard rows: panel=%v rows=%v", panel, dock)
-						}
-						if gap := canvas.Max.Y - panel.Max.Y; gap != 12*density {
-							t.Fatalf("%v expanded=%v: bottom gap = %d px, want 12 dp", size, expanded, gap)
+						if !dock.In(canvas) || canvas.Max != h.size || dock.Min.X != canvas.Min.X || dock.Max != canvas.Max {
+							t.Fatalf("%v expanded=%v: dock %v should span the bottom of canvas %v", size, expanded, dock, canvas)
 						}
 						layers := 1
 						if expanded {
@@ -101,7 +94,7 @@ func TestFunctionKeysFloatOverCanvasAcrossRotation(t *testing.T) {
 							if dir != "" || size == image.Pt(390, 844) {
 								pixels := snapshotHarness(t, h)
 								for y := dock.Min.Y + int(row)/2; y < dock.Max.Y; y += int(row) {
-									outside := pixels.RGBAAt(dock.Min.X-2, y)
+									outside := pixels.RGBAAt(dock.Min.X+1, dock.Min.Y-1)
 									got := pixels.RGBAAt(dock.Min.X+1, y)
 									if got.R <= min(outside.R, colChromeHi.R) || got.R >= max(outside.R, colChromeHi.R) {
 										t.Fatalf("expected translucent key background at y=%d: got %v, canvas %v, tint %v", y, got, outside, colChromeHi)
@@ -144,7 +137,7 @@ func TestFloatingFunctionKeysStayFixedAndKeepGesturesLocal(t *testing.T) {
 	var resizes int
 	s.screen.onCanvas = func(image.Point) { resizes++ }
 	h.frame()
-	before := h.control(t, "Floating function keys", semantic.Unknown)
+	before := h.control(t, "Keyboard extensions", semantic.Unknown)
 	gap := before.Min.Add(image.Pt(2, before.Dy()/2))
 	escape := h.control(t, "Escape", semantic.Button)
 	remote := s.screen.input.(*recordedInput)
@@ -160,7 +153,7 @@ func TestFloatingFunctionKeysStayFixedAndKeepGesturesLocal(t *testing.T) {
 			h.router.Queue(ev)
 			h.frame()
 		}
-		if after := h.control(t, "Floating function keys", semantic.Unknown); after != before {
+		if after := h.control(t, "Keyboard extensions", semantic.Unknown); after != before {
 			t.Fatalf("drag moved floating keys from %v to %v", before, after)
 		}
 	}

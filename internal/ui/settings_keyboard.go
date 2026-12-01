@@ -78,7 +78,7 @@ func (s *settings) keyboardPage(cx *el.Context) el.Element {
 		layer = "main"
 	}
 	panel := el.Div().Name("Keyboard layout preview").NoShrink().Bg(colChrome).Rounded(8).
-		Child(preview.keyboardRow(cx, s.prefs, layer, w-32, true))
+		Child(preview.keyboardRow(cx, s.prefs, layer, w-32, height, true))
 	columns := max(1, int((w-32)/(itemWidth*textScale)))
 	cellHeight := float32(math.Ceil(float64(max(baseCellHeight, 44*textScale))))
 	cellWidth := (w - 32 - float32(columns-1)*6) / float32(columns)

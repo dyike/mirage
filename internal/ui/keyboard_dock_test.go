@@ -86,8 +86,8 @@ func TestKeyboardDockOverhaulShortcutsLockAndSizing(t *testing.T) {
 	s, m, _ := sshTabModel(t, a, "Shell", "host")
 	h := &appHarness{root: el.Root(a), size: image.Pt(390, 600)}
 	h.frame()
-	if esc := h.control(t, "Escape", semantic.Button); esc.Dx() != 30 || esc.Dy() != 42 {
-		t.Fatalf("Escape should use a 30x42 key in the floating phone layout, got %v", esc)
+	if esc := h.control(t, "Escape", semantic.Button); esc.Size() != image.Pt(33, 42) {
+		t.Fatalf("Escape should use a 33x42 key on a 390 dp phone, got %v", esc)
 	}
 	h.click(t, "Keyboard extensions toggle", semantic.Button)
 	h.click(t, "Shortcuts", semantic.Button)

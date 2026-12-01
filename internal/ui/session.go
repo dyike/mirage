@@ -89,6 +89,7 @@ type sessionView struct {
 	showMore          bool
 	showShortcuts     bool
 	keyboardCollapsed bool
+	dockViewport      f32.Point // viewport before the IME reduces the available height
 	showExtra         bool
 	dockPressedID     string
 	dockPressPos      f32.Point
@@ -217,11 +218,7 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 		root.Child(mic)
 	}
 	if s.keyBarVisible() {
-		if s.functionKeysFloat() {
-			root.Child(s.floatingFunctionKeys(cx))
-		} else {
-			root.Child(el.Div().Absolute().Bottom(0).Left(0).Right(0).Child(s.keyBar(cx)))
-		}
+		root.Child(s.keyboardDock(cx).Absolute().Bottom(0).Left(0).Right(0))
 	} else {
 		root.Child(s.keyboardButton(cx))
 	}

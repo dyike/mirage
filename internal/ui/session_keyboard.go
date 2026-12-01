@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"github.com/dyike/keel/gio/f32"
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/keel/ui/theme"
 )
@@ -59,9 +60,7 @@ func keyboardDockMetrics(width float32) (button, row float32) {
 func (s *sessionView) keyboardDockHeight(cx *el.Context) float32 {
 	width, height := cx.ViewportSize()
 	if s.functionKeysFloat() {
-		width = floatingKeysWidth(width)
 		_, height = s.fabViewport(cx, false)
-		height -= 2 * keyPanelMargin
 	}
 	_, rowHeight := keyboardDockMetrics(width)
 	// Reserve 36 dp of canvas above the dock during normal typing so landscape
@@ -91,8 +90,6 @@ func keyboardExtensionButton(cx *el.Context, id, label, caption, ic string, sele
 		OnClick(fn).Child(face)
 }
 
-func (s *sessionView) keyBar(cx *el.Context) el.Element { return s.keyboardDock(cx) }
-
 func (s *sessionView) functionKeysFloat() bool {
 	if s.a.desktop {
 		return false
@@ -108,6 +105,7 @@ func (s *sessionView) collapseKeyboardDock() {
 	s.dockPressedID = ""
 	s.dockRepeatedID = ""
 	s.keyboardCollapsed = true
+	s.dockViewport = f32.Point{}
 	s.desktopKeys = false
 	s.showExtra, s.showNumbers, s.showSymbols, s.showFn, s.showMore, s.showShortcuts = false, false, false, false, false, false
 	if t := s.terminalView; t != nil {

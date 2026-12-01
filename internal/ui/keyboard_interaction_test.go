@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"net"
+	"slices"
 	"testing"
 	"time"
 
@@ -18,8 +19,8 @@ import (
 
 func TestHideSystemKeyboardKeepsFunctionKeysWithoutPinning(t *testing.T) {
 	for _, proto := range []string{connection.ProtocolSSH, connection.ProtocolVNC, connection.ProtocolRDP, connection.ProtocolMac} {
-		for _, width := range []int{390, 834} {
-			t.Run(fmt.Sprintf("%s/%d", proto, width), func(t *testing.T) {
+		for _, size := range []image.Point{{390, 844}, {844, 390}, {1024, 768}} {
+			t.Run(fmt.Sprintf("%s/%v", proto, size), func(t *testing.T) {
 				a := testApp(t)
 				var s *sessionView
 				var terminal *terminalModel
@@ -31,11 +32,31 @@ func TestHideSystemKeyboardKeepsFunctionKeysWithoutPinning(t *testing.T) {
 					a.sess = s
 				}
 				s.keyboardCollapsed = true
-				h := &appHarness{root: a.WindowContent(), size: image.Pt(width, 600)}
+				h := &appHarness{root: a.WindowContent(), size: size}
 				h.frame()
 				tapDockAcrossFrames(t, h, "Keyboard")
+				// Opening the native keyboard reduces just the usable height.
+				openSize := image.Pt(size.X, size.Y/2+20)
+				h.size = openSize
+				h.frame()
 				tapToolbarControl(t, h, "Function keys")
+				scrollDockRow(t, h, "Common keys", 100)
+				openKeys := dockButtonBounds(t, h)
 				tapDockAcrossFrames(t, h, "Hide keyboard")
+				h.size = size
+				h.frame()
+				if closedKeys := dockButtonBounds(t, h); !slices.Equal(openKeys, closedKeys) {
+					t.Fatalf("hiding the system keyboard moved keys within the dock:\nopen %v\nclosed %v", openKeys, closedKeys)
+				}
+				tapDockAcrossFrames(t, h, "Keyboard")
+				h.size = openSize
+				h.frame()
+				if reopened := dockButtonBounds(t, h); !slices.Equal(openKeys, reopened) {
+					t.Fatalf("reopening the system keyboard moved keys within the dock:\nopen %v\nreopened %v", openKeys, reopened)
+				}
+				tapDockAcrossFrames(t, h, "Hide keyboard")
+				h.size = size
+				h.frame()
 				assertKeysOnly := func() {
 					t.Helper()
 					if s.keyboardCollapsed || s.screen.keyboard || a.softwareKeyboardActive || s.terminalView != nil && s.terminalView.keyboard {
@@ -84,6 +105,38 @@ func TestHideSystemKeyboardKeepsFunctionKeysWithoutPinning(t *testing.T) {
 			})
 		}
 	}
+}
+
+type dockButtonBoundsEntry struct {
+	label string
+	rect  image.Rectangle
+}
+
+func dockButtonBounds(t *testing.T, h *appHarness) []dockButtonBoundsEntry {
+	t.Helper()
+	dock := h.control(t, "Keyboard extensions", semantic.Unknown)
+	var buttons []dockButtonBoundsEntry
+	var visit func(input.SemanticNode, bool)
+	visit = func(node input.SemanticNode, inside bool) {
+		inside = inside || node.Desc.Label == "Keyboard extensions"
+		if inside && node.Desc.Class == semantic.Button {
+			label := node.Desc.Label
+			if label == "Hide keyboard" {
+				label = "Keyboard"
+			}
+			buttons = append(buttons, dockButtonBoundsEntry{label, node.Desc.Bounds.Sub(image.Pt(0, dock.Max.Y))})
+		}
+		for _, child := range node.Children {
+			visit(child, inside)
+		}
+	}
+	for _, node := range h.router.AppendSemantics(nil) {
+		visit(node, false)
+	}
+	if len(buttons) == 0 {
+		t.Fatal("no buttons in keyboard dock")
+	}
+	return buttons
 }
 
 // Real touches span multiple frames; a press and release in one batch can

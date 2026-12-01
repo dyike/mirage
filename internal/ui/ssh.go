@@ -104,10 +104,12 @@ func (s *sessionView) sshSession(cx *el.Context) el.Element {
 	}
 	if s.keyboardCollapsed && s.sshEnded == "" {
 		root.Child(s.keyboardButton(cx))
-	} else if s.sshEnded == "" && s.functionKeysFloat() {
-		root.Child(s.floatingFunctionKeys(cx))
-	} else {
-		root.Child(s.sshKeyBar(cx))
+	} else if s.sshEnded == "" {
+		dock := s.keyboardDock(cx)
+		if s.functionKeysFloat() {
+			dock.Absolute().Bottom(0).Left(0).Right(0)
+		}
+		root.Child(dock)
 	}
 	return root
 }

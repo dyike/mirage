@@ -194,7 +194,7 @@ var keyboardLayerChoices = []struct{ id, label string }{
 var keyboardAddCategories = []struct{ id, label string }{
 	{"common", "Common"},
 	{"nav", "Navigation"},
-	{"fn", "Fn & Pages"},
+	{"fn", "Fn / More"},
 	{"symbols", "123 & #+="},
 }
 

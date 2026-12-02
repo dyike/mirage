@@ -98,6 +98,7 @@ func (s *settings) insertKeyboardKey(id string) {
 		current = append(current, id)
 	}
 	s.keyboardSelected = id
+	s.keyboardReveal = true
 	s.setKeyboardLayout(current)
 }
 
@@ -132,6 +133,7 @@ func (s *settings) moveKeyboardKey(id string, delta int) {
 	}
 	keys[i], keys[j] = keys[j], keys[i]
 	s.keyboardSelected = id
+	s.keyboardReveal = true
 	s.setKeyboardLayout(keys)
 }
 
@@ -306,8 +308,29 @@ func (s *settings) keyboardPage(cx *el.Context) el.Element {
 		Child(s.previewDock.keyboardRowInteractive(cx, s.prefs, layer, contentW, height, true, selectedID, func(id string) {
 			if slices.Contains(editableKeys, id) {
 				s.keyboardSelected = id
+				s.keyboardReveal = true
 			}
 		}))
+	if s.keyboardReveal && selectedIdx >= 0 {
+		s.keyboardReveal = false
+		split := len(editableKeys)
+		if layer == "main" {
+			for split > 0 && isDockChromeID(editableKeys[split-1]) {
+				split--
+			}
+		}
+		if selectedIdx < split {
+			pKeyW, pGap, pSide := float32(dockKeyWidth), float32(4), float32(4)
+			if contentW < 600 {
+				pGap, pSide = 6, 3
+				pKeyW = float32(math.Floor(float64((contentW - 2*pSide - 9*pGap) / 10)))
+			} else if height > 0 && height < 420 {
+				pKeyW = 36
+			}
+			left := float32(selectedIdx) * (pKeyW + pGap)
+			cx.ScrollIntoViewX("preview-strip-"+layer, max(0, left-8), left+pKeyW+8)
+		}
+	}
 
 	inspector := el.Div().Row().Items(el.Center).Px(10).Py(6).Gap(6).Bg(theme.RGB(0x23252A)).TextColor(colOnChrome)
 	if selectedIdx >= 0 && selectedID != "" {
@@ -371,8 +394,12 @@ func (s *settings) keyboardPage(cx *el.Context) el.Element {
 	cellHeight := float32(math.Ceil(float64(max(chipBaseHeight, 38*textScale))))
 	cellWidth := (contentW - float32(columns-1)*6) / float32(columns)
 
-	list := el.Div().Name("Keyboard arrangement grid").Grid(columns).Gap(6).
-		DragAccept(func(float32, float32) bool { return true }).OnDrag(func(ev el.DragEvent) {
+	// Only capture horizontal-dominant drags on the grid so vertical touch
+	// swipes anywhere over the key cards scroll the page effortlessly.
+	list := el.Div().ID("keyboard-arrangement-grid").Name("Keyboard arrangement grid").Grid(columns).Gap(6).
+		DragAccept(func(dx, dy float32) bool {
+			return math.Abs(float64(dx)) > math.Abs(float64(dy))*1.2
+		}).OnDrag(func(ev el.DragEvent) {
 		col, row := int(ev.X/(cellWidth+6)), int(ev.Y/(cellHeight+6))
 		target := row*columns + col
 		switch ev.Kind {
@@ -381,6 +408,7 @@ func (s *settings) keyboardPage(cx *el.Context) el.Element {
 			s.keyboardDrag, s.keyboardTarget = target, target
 			if s.keyboardDragging {
 				s.keyboardSelected = editableKeys[target]
+				s.keyboardReveal = true
 			}
 		case el.DragMove:
 			if s.keyboardDragging {
@@ -395,6 +423,7 @@ func (s *settings) keyboardPage(cx *el.Context) el.Element {
 					current = slices.Delete(current, from, from+1)
 					current = slices.Insert(current, to, id)
 					s.keyboardSelected = id
+					s.keyboardReveal = true
 					s.setKeyboardLayout(current)
 				}
 			}
@@ -567,7 +596,7 @@ func (s *settings) keyboardPage(cx *el.Context) el.Element {
 
 	return el.Div().Name("Keyboard layout settings").W(el.Dp(w)).H(el.Dp(h)).Rounded(radius).Bg(colGround).TextColor(colInk).Child(
 		header,
-		el.Div().Name("Keyboard layout content").H(el.Dp(0)).Grow().ScrollY().Px(16).Pb(12).Gap(spacing).Child(bodyChildren...),
+		el.Div().ID("keyboard-layout-scroll").Name("Keyboard layout content").H(el.Dp(0)).Grow().ScrollY().Px(16).Pb(12).Gap(spacing).Child(bodyChildren...),
 		el.Div().H(el.Dp(1)).NoShrink().Bg(colDivider),
 		el.Div().NoShrink().Px(16).Py(footerPy).Row().Justify(el.End).Gap(10).Child(
 			kit.Button("Back to Settings", func() { s.keyboard = false }).Size(controlHeight).Variant(kit.ButtonSecondary).Appearance(quietButtonAppearance).Render(cx),

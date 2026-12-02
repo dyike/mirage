@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"image"
+	"image/color"
 	"math"
 	"slices"
 	"time"
@@ -10,6 +12,7 @@ import (
 	"github.com/dyike/keel/gio/io/event"
 	"github.com/dyike/keel/gio/io/pointer"
 	"github.com/dyike/keel/gio/op/clip"
+	"github.com/dyike/keel/gio/op/paint"
 	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/keel/ui/theme"
@@ -475,9 +478,42 @@ func (s *sessionView) keyboardRowInteractive(cx *el.Context, prefs store.Prefere
 		return btn
 	}
 
-	row := func(name string, keys el.Element, trailing ...el.Element) el.Element {
-		strip := el.Div().W(el.Dp(0)).Grow().ScrollX().Scrollbars(el.ScrollbarHidden).Child(keys)
-		return el.Div().Name(name).Row().Items(el.Center).NoShrink().H(el.Dp(rowHeight)).
+	idPrefix := "dock-"
+	if preview {
+		idPrefix = "preview-"
+	}
+	row := func(layerKey, name string, keys el.Element, trailing ...el.Element) el.Element {
+		stripID := idPrefix + "strip-" + layerKey
+		strip := el.Div().ID(stripID).W(el.Dp(0)).H(el.Dp(rowHeight)).Grow().
+			ScrollX().Scrollbars(el.ScrollbarHidden).Child(keys)
+		strip.Decorate(func(gtx core.C, draw func()) {
+			draw()
+			sx, vw, cw := cx.ScrollStateX(stripID)
+			if cw <= vw+2 {
+				return
+			}
+			maxSz := gtx.Constraints.Max
+			fadeW := min(gtx.Dp(14), maxSz.X/4)
+			if sx > 2 {
+				for step := range 4 {
+					x0 := step * fadeW / 4
+					x1 := (step + 1) * fadeW / 4
+					alpha := uint8(150 - step*36)
+					paint.FillShape(gtx.Ops, color.NRGBA{R: colChrome.R, G: colChrome.G, B: colChrome.B, A: alpha},
+						clip.Rect(image.Rect(x0, 0, x1, maxSz.Y)).Op())
+				}
+			}
+			if sx+vw < cw-2 {
+				for step := range 4 {
+					x0 := maxSz.X - (4-step)*fadeW/4
+					x1 := maxSz.X - (3-step)*fadeW/4
+					alpha := uint8(38 + step*36)
+					paint.FillShape(gtx.Ops, color.NRGBA{R: colChrome.R, G: colChrome.G, B: colChrome.B, A: alpha},
+						clip.Rect(image.Rect(x0, 0, x1, maxSz.Y)).Op())
+				}
+			}
+		})
+		return el.Div().ID(idPrefix + "row-" + layerKey).Name(name).Row().Items(el.Center).NoShrink().H(el.Dp(rowHeight)).
 			Px(sideInset).Gap(keyGap).Child(strip).Child(trailing...)
 	}
 
@@ -488,7 +524,7 @@ func (s *sessionView) keyboardRowInteractive(cx *el.Context, prefs store.Prefere
 		} else if s.conn.Proto == connection.ProtocolMac {
 			list = macShortcuts
 		}
-		keys := el.Div().Row().Items(el.Center).Gap(keyGap)
+		keys := el.Div().H(el.Dp(rowHeight)).Row().Items(el.Center).Gap(keyGap)
 		for _, sc := range list {
 			sc := sc
 			currentItemID, currentKind = "", ""
@@ -496,7 +532,7 @@ func (s *sessionView) keyboardRowInteractive(cx *el.Context, prefs store.Prefere
 				s.sendDockShortcut(sc)
 			}))
 		}
-		return row("Keyboard layer shortcuts", keys)
+		return row("shortcuts", "Keyboard layer shortcuts", keys)
 	}
 
 	renderRow := func(layer string) el.Element {
@@ -549,7 +585,7 @@ func (s *sessionView) keyboardRowInteractive(cx *el.Context, prefs store.Prefere
 			}
 			return renderKey(layer, k.name, k.face, glyph, keyWidth, s.dockLatched(k), s.dockLocked(k), dockKeyRepeatable(k), func() { s.sendDockKey(k) })
 		}
-		keys := el.Div().Row().Items(el.Center).Gap(keyGap)
+		keys := el.Div().H(el.Dp(rowHeight)).Row().Items(el.Center).Gap(keyGap)
 		split := len(layout)
 		if layer == "main" {
 			for split > 0 && (layout[split-1] == "extensions" || layout[split-1] == "keyboard" || layout[split-1] == "collapse") {
@@ -670,7 +706,7 @@ func (s *sessionView) keyboardRowInteractive(cx *el.Context, prefs store.Prefere
 		if layer != "main" {
 			name = "Keyboard layer " + layer
 		}
-		return row(name, keys, trailing...)
+		return row(layer, name, keys, trailing...)
 	}
 	return renderRow(layer)
 }
@@ -702,7 +738,7 @@ func (s *sessionView) keyboardDock(cx *el.Context) *el.DivEl {
 	renderRow := func(layer string) el.Element { return s.keyboardRow(cx, prefs, layer, width, height, false) }
 	_, rowHeight := keyboardDockMetrics(width)
 	if extraHeight := s.keyboardDockHeight(cx) - rowHeight; extraHeight > 0 {
-		extra := el.Div()
+		extra := el.Div().ID("dock-extra-stack")
 		active := ""
 		switch {
 		case s.showShortcuts:
@@ -722,7 +758,7 @@ func (s *sessionView) keyboardDock(cx *el.Context) *el.DivEl {
 		if s.showExtra {
 			extra.Child(renderRow("extra"))
 		}
-		column.Child(el.Div().Name("Additional keyboard rows").H(el.Dp(extraHeight)).NoShrink().ScrollY().Child(extra))
+		column.Child(el.Div().ID("dock-extra-scroll").Name("Additional keyboard rows").H(el.Dp(extraHeight)).NoShrink().ScrollY().Child(extra))
 	}
 	return column.Child(renderRow("main"))
 }

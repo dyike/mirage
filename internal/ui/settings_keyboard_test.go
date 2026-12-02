@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/dyike/keel/gio/io/semantic"
 	"github.com/dyike/keel/gio/unit"
@@ -473,5 +474,99 @@ func TestKeyboardPreviewTapSelectionInspectorAndPinnedInsertion(t *testing.T) {
 		saveSnap("redesign-ipad-landscape.png", image.Pt(1194, 834), false, func(s *settings, sh *appHarness) {
 			sh.click(t, "Key category 123 & #+=", semantic.Button)
 		})
+	}
+}
+
+func TestKeyboardSettingsVerticalTouchScrollOverKeyGrid(t *testing.T) {
+	a := testApp(t)
+	a.openSettings()
+	a.settings.keyboard = true
+	h := &appHarness{root: el.Root(a), size: image.Pt(390, 844)}
+	h.frame()
+
+	beforeKeys := slices.Clone(a.settings.currentLayerKeys())
+	beforeCtrl := h.control(t, "Layout key ctrl", semantic.Unknown)
+	start := f32.Pt(float32(beforeCtrl.Min.X+beforeCtrl.Dx()/2), float32(beforeCtrl.Min.Y+beforeCtrl.Dy()/2))
+
+	// Vertical touch swipe starting directly on a key card must scroll the page,
+	// not get hijacked by grid drag-reorder.
+	for i, ev := range []pointer.Event{
+		{Kind: pointer.Press, Source: pointer.Touch, PointerID: 1, Position: start},
+		{Kind: pointer.Move, Source: pointer.Touch, PointerID: 1, Position: start.Add(f32.Pt(2, -24))},
+		{Kind: pointer.Move, Source: pointer.Touch, PointerID: 1, Position: start.Add(f32.Pt(4, -180))},
+		{Kind: pointer.Release, Source: pointer.Touch, PointerID: 1, Position: start.Add(f32.Pt(4, -180))},
+	} {
+		ev.Time = time.Duration(i*16) * time.Millisecond
+		h.router.Queue(ev)
+		h.frame()
+	}
+
+	afterCtrl := h.control(t, "Layout key ctrl", semantic.Unknown)
+	if afterCtrl.Min.Y >= beforeCtrl.Min.Y-100 {
+		t.Fatalf("vertical touch swipe over key grid did not scroll page: before=%v after=%v", beforeCtrl, afterCtrl)
+	}
+	if !slices.Equal(a.settings.currentLayerKeys(), beforeKeys) {
+		t.Fatalf("vertical scroll accidentally reordered keys: %v -> %v", beforeKeys, a.settings.currentLayerKeys())
+	}
+}
+
+func TestKeyboardPreviewAutoScrollsSelectedKeyIntoView(t *testing.T) {
+	a := testApp(t)
+	a.openSettings()
+	a.settings.keyboard = true
+	h := &appHarness{root: el.Root(a), size: image.Pt(390, 844)}
+	h.frame()
+
+	preview := h.control(t, "Keyboard layout preview", semantic.Unknown)
+	// Move Escape rightward past the 7-column visible window on a 390 dp phone.
+	for range 9 {
+		h.click(t, "Move key right", semantic.Button)
+	}
+	h.frame()
+	movedEsc := h.control(t, "Preview Escape", semantic.Unknown)
+	if !movedEsc.In(preview) {
+		t.Fatalf("preview strip did not auto-scroll to keep moved key visible: esc=%v preview=%v", movedEsc, preview)
+	}
+}
+
+func TestDockHorizontalTouchScrollAndRowToggleRetention(t *testing.T) {
+	a := testApp(t)
+	s := &sessionView{a: a, conn: connection.Profile{Proto: connection.ProtocolMac}, screen: touchScreen()}
+	s.screen.keyBarPinned = true
+	a.sess = s
+	h := &appHarness{root: el.Root(a), size: image.Pt(390, 844)}
+	h.frame()
+
+	tab := h.control(t, "Tab", semantic.Button)
+	start := f32.Pt(float32(tab.Min.X+tab.Dx()/2), float32(tab.Min.Y+tab.Dy()/2))
+	// Touch-drag horizontally across the key bar to reveal off-screen keys.
+	for i, ev := range []pointer.Event{
+		{Kind: pointer.Press, Source: pointer.Touch, PointerID: 2, Position: start},
+		{Kind: pointer.Move, Source: pointer.Touch, PointerID: 2, Position: start.Add(f32.Pt(-20, 1))},
+		{Kind: pointer.Move, Source: pointer.Touch, PointerID: 2, Position: start.Add(f32.Pt(-150, 2))},
+		{Kind: pointer.Release, Source: pointer.Touch, PointerID: 2, Position: start.Add(f32.Pt(-150, 2))},
+	} {
+		ev.Time = time.Duration(i*16) * time.Millisecond
+		h.router.Queue(ev)
+		h.frame()
+	}
+
+	if q := s.screen.input.(*recordedInput).q; len(q) != 0 {
+		t.Fatalf("horizontal swipe on dock accidentally sent key input: %+v", q)
+	}
+	inputSrc := h.control(t, "Input source", semantic.Button)
+	row := h.control(t, "Common keys", semantic.Unknown)
+	if !inputSrc.In(row) {
+		t.Fatalf("horizontal touch drag did not reveal Input source: %v in %v", inputSrc, row)
+	}
+
+	// Expanding and collapsing Extra keys must NOT reset Common keys' scroll offset!
+	h.click(t, "Keyboard extensions toggle", semantic.Button)
+	if afterExpand := h.control(t, "Input source", semantic.Button); afterExpand.Min.X != inputSrc.Min.X {
+		t.Fatalf("expanding extra row reset main dock scroll offset: before=%v after=%v", inputSrc, afterExpand)
+	}
+	h.click(t, "Keyboard extensions toggle", semantic.Button)
+	if afterCollapse := h.control(t, "Input source", semantic.Button); afterCollapse.Min.X != inputSrc.Min.X {
+		t.Fatalf("collapsing extra row reset main dock scroll offset: before=%v after=%v", inputSrc, afterCollapse)
 	}
 }

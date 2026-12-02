@@ -21,6 +21,7 @@ type settings struct {
 	keyboardProfile  string
 	keyboardLayer    string
 	keyboardSelected string
+	keyboardReveal   bool
 	keyboardAddCat   string
 	keyboardDrag     int
 	keyboardDragging bool

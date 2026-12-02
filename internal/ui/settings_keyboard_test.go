@@ -466,6 +466,9 @@ func TestKeyboardPreviewTapSelectionInspectorAndPinnedInsertion(t *testing.T) {
 			}
 		}
 		saveSnap("redesign-phone-portrait-light.png", image.Pt(390, 844), false, nil)
+		saveSnap("redesign-phone-portrait-extra.png", image.Pt(390, 844), false, func(s *settings, sh *appHarness) {
+			sh.click(t, "Edit keyboard layer extra", semantic.Button)
+		})
 		saveSnap("redesign-phone-portrait-dark.png", image.Pt(390, 844), true, func(s *settings, sh *appHarness) {
 			sh.click(t, "Keyboard profile ssh", semantic.Button)
 			sh.click(t, "Preset Vim / Tmux", semantic.Button)
@@ -612,5 +615,45 @@ func TestKeyboardSettingsSwipeBackToSettings(t *testing.T) {
 	}
 	if a.settings == nil || a.settings.keyboard {
 		t.Fatalf("left-edge swipe did not return to Settings: settings=%v keyboard=%v", a.settings != nil, a.settings != nil && a.settings.keyboard)
+	}
+}
+
+func TestKeyboardSettingsZeroVerticalShiftAcrossTabsAndPresets(t *testing.T) {
+	for _, size := range []image.Point{{390, 844}, {844, 390}, {834, 1194}} {
+		a := testApp(t)
+		a.openSettings()
+		a.settings.keyboard = true
+		h := &appHarness{root: el.Root(a), size: size}
+		h.frame()
+
+		baseProfile := h.control(t, "Keyboard profile desktop", semantic.Button)
+		baseMainTab := h.control(t, "Edit keyboard layer main", semantic.Button)
+		basePreview := h.control(t, "Keyboard layout preview", semantic.Unknown)
+
+		checkSteady := func(step string) {
+			t.Helper()
+			if got := h.control(t, "Keyboard profile desktop", semantic.Button); got != baseProfile {
+				t.Fatalf("%v/%s shifted profile bar: %v -> %v", size, step, baseProfile, got)
+			}
+			if got := h.control(t, "Edit keyboard layer main", semantic.Button); got != baseMainTab {
+				t.Fatalf("%v/%s shifted layer tabs: %v -> %v", size, step, baseMainTab, got)
+			}
+			if got := h.control(t, "Keyboard layout preview", semantic.Unknown); got != basePreview {
+				t.Fatalf("%v/%s shifted preview bar: %v -> %v", size, step, basePreview, got)
+			}
+		}
+
+		for _, layer := range []string{"extra", "numbers", "symbols", "fn", "more", "main"} {
+			h.click(t, "Edit keyboard layer "+layer, semantic.Button)
+			checkSteady("layer=" + layer)
+		}
+		h.click(t, "Preset Compact", semantic.Button)
+		checkSteady("preset=Compact")
+		h.click(t, "Keyboard profile ssh", semantic.Button)
+		checkSteady("profile=ssh")
+		h.click(t, "Preset Vim / Tmux", semantic.Button)
+		checkSteady("preset=Vim/Tmux")
+		h.click(t, "Edit keyboard layer fn", semantic.Button)
+		checkSteady("ssh/layer=fn")
 	}
 }

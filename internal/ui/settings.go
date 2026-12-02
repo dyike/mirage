@@ -124,9 +124,9 @@ func (settings *settings) Render(cx *el.Context) el.Element {
 		)),
 		formGroup("New Connection Defaults", defaults...),
 		settings.wireguard(cx),
-		el.Div().Gap(8).Child(el.Text("Supported Connections").TextSize(13).TextColor(colMuted), el.Text("Mac Screen Sharing · VNC · Windows Remote Desktop · SSH").TextSize(15)),
-		el.Div().Gap(8).Child(el.Text("Local Storage").TextSize(13).TextColor(colMuted), el.Text(settings.a.store.Directory()).TextSize(12).Mono(), el.Text("Connections are stored on this device. Enable Remember password to save passwords securely on this device.").TextSize(13).TextColor(colMuted)),
-		kit.Button("Privacy Policy", func() { settings.privacy = true }).Variant(kit.ButtonSecondary).Appearance(quietButtonAppearance).Render(cx),
+		el.Div().Row().Items(el.Center).Child(
+			kit.Button("Privacy Policy", func() { settings.privacy = true }).Variant(kit.ButtonSecondary).Appearance(quietButtonAppearance).Render(cx),
+		),
 		el.Text(settings.err).TextSize(13),
 	)
 	w, h, radius := min(580, width-32), min(760, height-32), float32(16)

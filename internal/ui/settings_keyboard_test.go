@@ -474,6 +474,14 @@ func TestKeyboardPreviewTapSelectionInspectorAndPinnedInsertion(t *testing.T) {
 		saveSnap("redesign-ipad-landscape.png", image.Pt(1194, 834), false, func(s *settings, sh *appHarness) {
 			sh.click(t, "Key category 123 & #+=", semantic.Button)
 		})
+		saveSnap("redesign-settings-main.png", image.Pt(390, 844), false, func(s *settings, sh *appHarness) {
+			s.keyboard = false
+			sh.frame()
+			body := sh.control(t, "Settings content", semantic.Unknown)
+			sh.router.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse,
+				Position: f32.Pt(float32(body.Min.X+100), float32(body.Min.Y+100)), Scroll: f32.Pt(0, 2000)})
+			sh.frame()
+		})
 	}
 }
 

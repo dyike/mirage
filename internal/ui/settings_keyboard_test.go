@@ -570,3 +570,39 @@ func TestDockHorizontalTouchScrollAndRowToggleRetention(t *testing.T) {
 		t.Fatalf("collapsing extra row reset main dock scroll offset: before=%v after=%v", inputSrc, afterCollapse)
 	}
 }
+
+func TestKeyboardSettingsSwipeBackToSettings(t *testing.T) {
+	a := testApp(t)
+	a.openSettings()
+	a.settings.keyboard = true
+	h := &appHarness{root: el.Root(a), size: image.Pt(390, 844)}
+	h.frame()
+
+	// Swiping rightward from the middle of the screen must NOT accidentally pop back.
+	for i, ev := range []pointer.Event{
+		{Kind: pointer.Press, Source: pointer.Touch, PointerID: 1, Position: f32.Pt(140, 420)},
+		{Kind: pointer.Move, Source: pointer.Touch, PointerID: 1, Position: f32.Pt(240, 422)},
+		{Kind: pointer.Release, Source: pointer.Touch, PointerID: 1, Position: f32.Pt(240, 422)},
+	} {
+		ev.Time = time.Duration(i*16) * time.Millisecond
+		h.router.Queue(ev)
+		h.frame()
+	}
+	if a.settings == nil || !a.settings.keyboard {
+		t.Fatal("mid-screen swipe closed Keyboard Layout")
+	}
+
+	// Swiping rightward from the left edge (<= 28dp) returns cleanly to Settings.
+	for i, ev := range []pointer.Event{
+		{Kind: pointer.Press, Source: pointer.Touch, PointerID: 2, Position: f32.Pt(10, 420)},
+		{Kind: pointer.Move, Source: pointer.Touch, PointerID: 2, Position: f32.Pt(90, 424)},
+		{Kind: pointer.Release, Source: pointer.Touch, PointerID: 2, Position: f32.Pt(90, 424)},
+	} {
+		ev.Time = time.Duration(i*16) * time.Millisecond
+		h.router.Queue(ev)
+		h.frame()
+	}
+	if a.settings == nil || a.settings.keyboard {
+		t.Fatalf("left-edge swipe did not return to Settings: settings=%v keyboard=%v", a.settings != nil, a.settings != nil && a.settings.keyboard)
+	}
+}

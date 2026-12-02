@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"github.com/dyike/keel/gio/f32"
+	"github.com/dyike/keel/gio/io/pointer"
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/keel/ui/kit"
 	"reflect"
@@ -27,6 +29,10 @@ type settings struct {
 	keyboardDragging bool
 	keyboardTarget   int
 	previewDock      *sessionView
+	swipeBackTag     byte
+	swipeBackActive  bool
+	swipeBackID      pointer.ID
+	swipeBackStart   f32.Point
 }
 
 func (a *App) openSettings() {

@@ -3,6 +3,7 @@ package ui
 import (
 	"strings"
 
+	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/keel/ui/kit"
 
@@ -19,11 +20,16 @@ func (settings *settings) privacyPage(cx *el.Context) el.Element {
 	for _, paragraph := range strings.Split(strings.TrimSpace(privacy.Policy), "\n\n")[1:] {
 		body.Child(el.Text(paragraph).TextSize(14))
 	}
-	return el.Div().Name("Privacy policy page").W(el.Dp(w)).H(el.Dp(h)).Rounded(radius).Bg(colGround).TextColor(colInk).Child(
+	page := el.Div().Name("Privacy policy page").W(el.Dp(w)).H(el.Dp(h)).Rounded(radius).Bg(colGround).TextColor(colInk).Child(
 		settings.header(cx, "Privacy policy header", "Privacy Policy"),
 		body,
 		el.Div().Name("Privacy policy actions").NoShrink().Px(24).Pt(12).Pb(24).Row().Justify(el.End).Child(
 			kit.Button("Back to Settings", func() { settings.privacy = false }).Appearance(quietButtonAppearance).Render(cx),
 		),
 	)
+	page.Decorate(func(gtx core.C, draw func()) {
+		draw()
+		settings.observeEdgeSwipeBack(gtx, func() { settings.privacy = false })
+	})
+	return page
 }

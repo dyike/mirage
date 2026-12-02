@@ -12,6 +12,7 @@ import (
 	"github.com/dyike/keel/gio/op/clip"
 	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/el"
+	"github.com/dyike/keel/ui/theme"
 	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/internal/rfb"
 	"github.com/dyike/mirage/internal/store"
@@ -343,6 +344,10 @@ func (s *sessionView) dockLocked(k dockKey) bool {
 }
 
 func (s *sessionView) keyboardRow(cx *el.Context, prefs store.Preferences, layer string, width, height float32, preview bool) el.Element {
+	return s.keyboardRowInteractive(cx, prefs, layer, width, height, preview, "", nil)
+}
+
+func (s *sessionView) keyboardRowInteractive(cx *el.Context, prefs store.Preferences, layer string, width, height float32, preview bool, selectedItemID string, onSelectItem func(string)) el.Element {
 	buttonSize, rowHeight := keyboardDockMetrics(width)
 	keyWidth, keyGap, sideInset := float32(dockKeyWidth), float32(4), float32(4)
 	if width < 600 {
@@ -354,10 +359,20 @@ func (s *sessionView) keyboardRow(cx *el.Context, prefs store.Preferences, layer
 		keyWidth = 36
 	}
 
+	var currentItemID string
+	var currentKind string // "", "page", "chrome"
+
 	renderKey := func(layer, name, face, glyph string, w float32, on, locked, repeatable bool, fn func()) el.Element {
 		id := "dock-" + layer + "-" + name
+		itemID := currentItemID
+		kind := currentKind
 		pressed := s.dockPressedID == id
 		bg, fg := colChromeKey, colOnChrome
+		if kind == "chrome" {
+			bg = theme.RGB(0x24262B)
+		} else if kind == "page" {
+			bg = theme.RGB(0x343740)
+		}
 		if pressed && !on {
 			bg = colChromeHi
 		}
@@ -380,8 +395,57 @@ func (s *sessionView) keyboardRow(cx *el.Context, prefs store.Preferences, layer
 			content = el.Div().Name("Keyboard button face").W(el.Dp(w)).H(el.Dp(buttonSize)).Center().Child(content)
 		}
 		btn := control().ID(id).Name(name).H(el.Dp(buttonSize)).NoShrink().Rounded(8).Bg(bg).TextColor(fg).Center().Selected(on)
+		if kind == "page" && !on {
+			btn.Border(1, theme.RGB(0x454954))
+		} else if kind == "chrome" && !on {
+			btn.Border(1, theme.RGB(0x32353D))
+		}
 		if preview {
 			btn.ID("preview-" + id).Name("Preview " + name)
+			if selectedItemID != "" && itemID == selectedItemID {
+				btn.Bg(theme.RGB(0x384661)).Border(2, colAccent)
+			}
+			if onSelectItem != nil && itemID != "" {
+				btn.CursorPointer().Decorate(func(gtx core.C, draw func()) {
+					draw()
+					tag := s.dockPressTag("preview-" + itemID)
+					defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
+					defer pointer.PassOp{}.Push(gtx.Ops).Pop()
+					event.Op(gtx.Ops, tag)
+					for {
+						ev, ok := gtx.Event(pointer.Filter{Target: tag, Kinds: pointer.Press | pointer.Drag | pointer.Release | pointer.Cancel})
+						if !ok {
+							break
+						}
+						pe, ok := ev.(pointer.Event)
+						if !ok {
+							continue
+						}
+						switch pe.Kind {
+						case pointer.Press:
+							s.dockPressedID = itemID
+							s.dockPressPos = pe.Position
+						case pointer.Drag:
+							if s.dockPressedID == itemID {
+								dx := float64(pe.Position.X - s.dockPressPos.X)
+								dy := float64(pe.Position.Y - s.dockPressPos.Y)
+								if math.Hypot(dx, dy) > float64(gtx.Dp(8)) {
+									s.dockPressedID = ""
+								}
+							}
+						case pointer.Release:
+							if s.dockPressedID == itemID {
+								s.dockPressedID = ""
+								onSelectItem(itemID)
+							}
+						case pointer.Cancel:
+							if s.dockPressedID == itemID {
+								s.dockPressedID = ""
+							}
+						}
+					}
+				})
+			}
 		} else {
 			btn.OnClick(func() {
 				if s.dockRepeatedID == id {
@@ -412,10 +476,7 @@ func (s *sessionView) keyboardRow(cx *el.Context, prefs store.Preferences, layer
 	}
 
 	row := func(name string, keys el.Element, trailing ...el.Element) el.Element {
-		strip := el.Div().W(el.Dp(0)).Grow().ScrollX().Child(keys)
-		if !preview && !s.a.desktop {
-			strip.Scrollbars(el.ScrollbarHidden)
-		}
+		strip := el.Div().W(el.Dp(0)).Grow().ScrollX().Scrollbars(el.ScrollbarHidden).Child(keys)
 		return el.Div().Name(name).Row().Items(el.Center).NoShrink().H(el.Dp(rowHeight)).
 			Px(sideInset).Gap(keyGap).Child(strip).Child(trailing...)
 	}
@@ -430,6 +491,7 @@ func (s *sessionView) keyboardRow(cx *el.Context, prefs store.Preferences, layer
 		keys := el.Div().Row().Items(el.Center).Gap(keyGap)
 		for _, sc := range list {
 			sc := sc
+			currentItemID, currentKind = "", ""
 			keys.Child(renderKey("shortcuts", sc.name, sc.face, "", 0, false, false, false, func() {
 				s.sendDockShortcut(sc)
 			}))
@@ -443,8 +505,13 @@ func (s *sessionView) keyboardRow(cx *el.Context, prefs store.Preferences, layer
 		}
 		var layout []string
 		if layer == "main" {
-			layout = keyboardLayoutFor(prefs, s.conn.Proto, s.terminalView != nil)
-			if !s.a.desktop && !prefs.KeyboardCustom && width >= 600 {
+			isSSH := s.terminalView != nil || s.conn.Proto == connection.ProtocolSSH
+			layout = keyboardLayoutFor(prefs, s.conn.Proto, isSSH)
+			custom := prefs.KeyboardCustom
+			if isSSH {
+				custom = prefs.SSHKeyboardCustom || (prefs.KeyboardCustom && prefs.KeyboardLayoutVersion < 2)
+			}
+			if !s.a.desktop && !custom && width >= 600 {
 				capacity := int((width - 2*sideInset + keyGap) / (keyWidth + keyGap))
 				layout = keyboardWideLayout(layout, capacity)
 			}
@@ -492,6 +559,8 @@ func (s *sessionView) keyboardRow(cx *el.Context, prefs store.Preferences, layer
 		var trailing []el.Element
 		for index, id := range layout {
 			item, _ := keyboardItemByID(id)
+			currentItemID = id
+			currentKind = ""
 			var rendered el.Element
 			switch {
 			case item.character != 0:
@@ -521,12 +590,14 @@ func (s *sessionView) keyboardRow(cx *el.Context, prefs store.Preferences, layer
 			case item.action == "input":
 				rendered = renderKey(layer, "Input source", "中/英", "", keyWidth, false, false, false, s.switchDockInput)
 			case item.action == "paste":
-				rendered = renderKey(layer, "Paste", "Paste", "", keyWidth, false, false, false, s.pasteDock)
+				rendered = renderKey(layer, "Paste", "Paste", "paste", keyWidth, false, false, false, s.pasteDock)
 			case item.action == "pin":
+				currentKind = "chrome"
 				if s.terminalView == nil {
 					rendered = renderKey(layer, "Keep key bar open", "", "pin", keyWidth, s.screen.keyBarPinned, false, false, func() { s.setKeyBarPinned(!s.screen.keyBarPinned) })
 				}
 			case item.action == "extensions":
+				currentKind = "chrome"
 				rendered = renderKey(layer, "Keyboard extensions toggle", "", "more", keyWidth, s.showExtra, false, false, func() {
 					s.showExtra = !s.showExtra
 					if !s.showExtra {
@@ -534,8 +605,10 @@ func (s *sessionView) keyboardRow(cx *el.Context, prefs store.Preferences, layer
 					}
 				})
 			case item.action == "collapse":
+				currentKind = "chrome"
 				rendered = renderKey(layer, "Collapse key bar", "", "hide-toolbar-bottom", keyWidth, false, false, false, s.collapseKeyboardDock)
 			case item.action == "keyboard":
+				currentKind = "chrome"
 				if !s.a.desktop {
 					open := s.screen.keyboard
 					if s.terminalView != nil {
@@ -558,6 +631,7 @@ func (s *sessionView) keyboardRow(cx *el.Context, prefs store.Preferences, layer
 					})
 				}
 			case item.action != "":
+				currentKind = "page"
 				name := map[string]string{
 					"shortcuts": "Shortcuts",
 					"numbers":   "Numbers",

@@ -38,6 +38,8 @@ type Preferences struct {
 	KeyboardLayoutVersion int                 `json:"keyboard_layout_version,omitempty"`
 	KeyboardCustom        bool                `json:"keyboard_custom,omitempty"`
 	KeyboardKeys          []string            `json:"keyboard_keys,omitempty"`
+	SSHKeyboardCustom     bool                `json:"ssh_keyboard_custom,omitempty"`
+	SSHKeyboardKeys       []string            `json:"ssh_keyboard_keys,omitempty"`
 	TerminalFontSize      int                 `json:"terminal_font_size,omitempty"`
 	TerminalTheme         string              `json:"terminal_theme,omitempty"`
 	View                  string              `json:"view"`
@@ -93,6 +95,7 @@ func (s *Store) Preferences() Preferences {
 	defer s.mu.Unlock()
 	prefs := s.prefs
 	prefs.KeyboardKeys = slices.Clone(prefs.KeyboardKeys)
+	prefs.SSHKeyboardKeys = slices.Clone(prefs.SSHKeyboardKeys)
 	prefs.KeyboardLayers = cloneKeyboardLayers(prefs.KeyboardLayers)
 	return prefs
 }
@@ -115,6 +118,7 @@ func (s *Store) SetPreferences(prefs Preferences) error {
 		return err
 	}
 	prefs.KeyboardKeys = slices.Clone(prefs.KeyboardKeys)
+	prefs.SSHKeyboardKeys = slices.Clone(prefs.SSHKeyboardKeys)
 	prefs.KeyboardLayers = cloneKeyboardLayers(prefs.KeyboardLayers)
 	s.prefs = prefs
 	snap := prefs

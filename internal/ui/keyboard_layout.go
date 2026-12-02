@@ -2,75 +2,175 @@ package ui
 
 import (
 	"fmt"
+	"slices"
+	"strings"
+
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/internal/rfb"
 	"github.com/dyike/mirage/internal/store"
-	"slices"
 )
 
 type keyboardItem struct {
-	id, label string
-	key       dockKey
-	action    string
-	character rune
+	id, label, category string
+	key                 dockKey
+	action              string
+	character           rune
 }
 
 var keyboardItems = func() []keyboardItem {
 	items := []keyboardItem{}
-	ids := []string{"escape", "tab", "ctrl", "left", "down", "up", "right"}
+	commonIDs := []string{"escape", "tab", "ctrl", "left", "down", "up", "right"}
 	for i, k := range dockCommon {
-		items = append(items, keyboardItem{id: ids[i], label: k.name, key: k})
+		cat := "common"
+		if i >= 3 {
+			cat = "nav"
+		}
+		items = append(items, keyboardItem{id: commonIDs[i], label: k.name, category: cat, key: k})
 	}
 	items = append(items,
-		keyboardItem{id: "shift", label: "Shift", key: dockKey{"Shift", "Shift", 0, rfb.XKShiftL, true}},
-		keyboardItem{id: "primary-modifier", label: "Alt / Command", action: "primary"},
-		keyboardItem{id: "alt", label: "Alt / Option", key: dockKey{"Alt", "Alt", 0, rfb.XKAltL, true}},
-		keyboardItem{id: "command", label: "Command / Super", key: dockKey{"Super", "Cmd", 0, rfb.XKSuperL, true}},
-		keyboardItem{id: "input-source", label: "中/英", action: "input"},
+		keyboardItem{id: "shift", label: "Shift", category: "common", key: dockKey{"Shift", "Shift", 0, rfb.XKShiftL, true}},
+		keyboardItem{id: "primary-modifier", label: "Alt / Command", category: "common", action: "primary"},
+		keyboardItem{id: "alt", label: "Alt / Option", category: "common", key: dockKey{"Alt", "Alt", 0, rfb.XKAltL, true}},
+		keyboardItem{id: "command", label: "Command / Super", category: "common", key: dockKey{"Super", "Cmd", 0, rfb.XKSuperL, true}},
+		keyboardItem{id: "input-source", label: "中/英", category: "common", action: "input"},
 	)
 	navIDs := []string{"enter", "backspace", "home", "end", "page-up", "page-down", "insert", "delete"}
 	for i, k := range dockNavigation {
-		items = append(items, keyboardItem{id: navIDs[i], label: k.name, key: k})
+		cat := "nav"
+		if i < 2 {
+			cat = "common"
+		}
+		items = append(items, keyboardItem{id: navIDs[i], label: k.name, category: cat, key: k})
 	}
 	for i := range 12 {
 		name := fmt.Sprintf("F%d", i+1)
-		items = append(items, keyboardItem{id: fmt.Sprintf("f%d", i+1), label: name, key: dockKey{name, name, uv.KeyF1 + rune(i), rfb.XKF1 + uint32(i), false}})
+		items = append(items, keyboardItem{id: fmt.Sprintf("f%d", i+1), label: name, category: "fn", key: dockKey{name, name, uv.KeyF1 + rune(i), rfb.XKF1 + uint32(i), false}})
 	}
-	for _, p := range []struct{ id, label string }{
-		{"collapse", "Collapse key bar"},
-		{"extensions", "Expand / collapse extra keys"},
-		{"keyboard", "Show / hide keyboard"},
-		{"shortcuts", "Keys"},
-		{"numbers", "123"},
-		{"symbols", "#+="},
-		{"fn", "Fn"},
-		{"more", "Navigation"},
-		{"paste", "Paste"},
-		{"pin", "Keep key bar open"},
+	for _, p := range []struct{ id, label, cat string }{
+		{"collapse", "Collapse key bar", "controls"},
+		{"extensions", "Expand / collapse extra keys", "controls"},
+		{"keyboard", "Show / hide keyboard", "controls"},
+		{"shortcuts", "Keys", "pages"},
+		{"numbers", "123", "pages"},
+		{"symbols", "#+=", "pages"},
+		{"fn", "Fn", "pages"},
+		{"more", "Navigation", "pages"},
+		{"paste", "Paste", "common"},
+		{"pin", "Keep key bar open", "controls"},
 	} {
-		items = append(items, keyboardItem{id: p.id, label: p.label, action: p.id})
+		items = append(items, keyboardItem{id: p.id, label: p.label, category: p.cat, action: p.id})
 	}
 	for _, ch := range "1234567890" + commonKeyboardSymbols + moreKeyboardSymbols + " " {
 		label := string(ch)
+		cat := "symbols"
 		if ch == ' ' {
 			label = "Space"
+			cat = "common"
 		}
-		items = append(items, keyboardItem{id: fmt.Sprintf("char-%x", ch), label: label, character: ch})
+		items = append(items, keyboardItem{id: fmt.Sprintf("char-%x", ch), label: label, category: cat, character: ch})
 	}
 	return items
 }()
+
 var defaultKeyboardKeys = []string{"escape", "tab", "ctrl", "primary-modifier", "shift", "left", "up", "down", "right", "input-source", "extensions", "collapse", "keyboard"}
 var defaultSSHKeyboardKeys = []string{"escape", "tab", "ctrl", "left", "up", "down", "right", "char-7c", "char-2f", "char-2d", "char-7e", "shift", "primary-modifier", "input-source", "extensions", "collapse", "keyboard"}
 
-func keyboardLayoutFor(p store.Preferences, proto string, isSSH bool) []string {
-	if p.KeyboardCustom {
+type keyboardPreset struct {
+	id, label, hint string
+	keys            []string
+}
+
+var desktopKeyboardPresets = []keyboardPreset{
+	{
+		id:    "desktop-standard",
+		label: "Standard",
+		hint:  "Modifiers, arrows & input switch",
+		keys:  defaultKeyboardKeys,
+	},
+	{
+		id:    "desktop-compact",
+		label: "Compact",
+		hint:  "Core keys fit phone without scrolling",
+		keys:  []string{"escape", "ctrl", "primary-modifier", "tab", "enter", "backspace", "input-source", "extensions", "collapse", "keyboard"},
+	},
+	{
+		id:    "desktop-coding",
+		label: "Developer",
+		hint:  "Adds Enter & Backspace beside arrows",
+		keys:  []string{"escape", "tab", "ctrl", "primary-modifier", "shift", "left", "down", "up", "right", "enter", "backspace", "extensions", "collapse", "keyboard"},
+	},
+}
+
+var sshKeyboardPresets = []keyboardPreset{
+	{
+		id:    "ssh-standard",
+		label: "Standard",
+		hint:  "Arrows + | / - ~ shell symbols",
+		keys:  defaultSSHKeyboardKeys,
+	},
+	{
+		id:    "ssh-vim",
+		label: "Vim / Tmux",
+		hint:  "Esc, Ctrl, : / | - & arrows",
+		keys:  []string{"escape", "ctrl", "tab", "char-3a", "char-2f", "char-7c", "char-2d", "left", "down", "up", "right", "extensions", "collapse", "keyboard"},
+	},
+	{
+		id:    "ssh-compact",
+		label: "Compact",
+		hint:  "Fast history & pipe symbols",
+		keys:  []string{"escape", "tab", "ctrl", "up", "down", "char-7c", "char-2f", "char-2d", "extensions", "collapse", "keyboard"},
+	},
+}
+
+func keyboardPresetsFor(profile string) []keyboardPreset {
+	if profile == "ssh" {
+		return sshKeyboardPresets
+	}
+	return desktopKeyboardPresets
+}
+
+func normalizeKeyboardKeys(raw []string, version int) []string {
+	keys := []string{}
+	for _, id := range raw {
+		if _, ok := keyboardItemByID(id); ok && !slices.Contains(keys, id) {
+			keys = append(keys, id)
+		}
+	}
+	// Older saved layouts kept these two controls outside the editable list.
+	if version < 1 {
+		for _, id := range []string{"extensions", "keyboard"} {
+			if !slices.Contains(keys, id) {
+				keys = append(keys, id)
+			}
+		}
+	}
+	return keys
+}
+
+func keyboardLayout(p store.Preferences) []string {
+	if !p.KeyboardCustom {
+		return slices.Clone(defaultKeyboardKeys)
+	}
+	return normalizeKeyboardKeys(p.KeyboardKeys, p.KeyboardLayoutVersion)
+}
+
+func sshKeyboardLayout(p store.Preferences) []string {
+	if p.SSHKeyboardCustom {
+		return normalizeKeyboardKeys(p.SSHKeyboardKeys, max(1, p.KeyboardLayoutVersion))
+	}
+	// Legacy v1 preferences shared one custom layout across desktop and SSH.
+	if p.KeyboardCustom && p.KeyboardLayoutVersion < 2 {
 		return keyboardLayout(p)
 	}
+	return slices.Clone(defaultSSHKeyboardKeys)
+}
+
+func keyboardLayoutFor(p store.Preferences, proto string, isSSH bool) []string {
 	if isSSH || proto == connection.ProtocolSSH {
-		return slices.Clone(defaultSSHKeyboardKeys)
+		return sshKeyboardLayout(p)
 	}
-	return slices.Clone(defaultKeyboardKeys)
+	return keyboardLayout(p)
 }
 
 func keyboardItemByID(id string) (keyboardItem, bool) {
@@ -81,36 +181,98 @@ func keyboardItemByID(id string) (keyboardItem, bool) {
 	}
 	return keyboardItem{}, false
 }
-func keyboardLayout(p store.Preferences) []string {
-	if !p.KeyboardCustom {
-		return slices.Clone(defaultKeyboardKeys)
-	}
-	keys := []string{}
-	for _, id := range p.KeyboardKeys {
-		if _, ok := keyboardItemByID(id); ok && !slices.Contains(keys, id) {
-			keys = append(keys, id)
-		}
-	}
-	// Older saved layouts kept these two controls outside the editable list.
-	if p.KeyboardLayoutVersion < 1 {
-		for _, id := range []string{"extensions", "keyboard"} {
-			if !slices.Contains(keys, id) {
-				keys = append(keys, id)
-			}
-		}
-	}
-	return keys
-}
 
 var keyboardLayerChoices = []struct{ id, label string }{
-	{"main", "1 · Always visible"}, {"extra", "2 · More"},
-	{"numbers", "3 · Numbers"}, {"symbols", "3 · Symbols"}, {"fn", "3 · Fn"}, {"more", "3 · Navigation"},
+	{"main", "Main row"},
+	{"extra", "Extra keys"},
+	{"numbers", "Numbers"},
+	{"symbols", "Symbols"},
+	{"fn", "Function keys"},
+	{"more", "Navigation"},
+}
+
+var keyboardAddCategories = []struct{ id, label string }{
+	{"common", "Common"},
+	{"nav", "Navigation"},
+	{"fn", "Fn & Pages"},
+	{"symbols", "123 & #+="},
+}
+
+func keyboardItemsForCategory(cat string) []keyboardItem {
+	out := []keyboardItem{}
+	for _, item := range keyboardItems {
+		if item.id == "collapse" {
+			// Collapse is always kept reachable in the dock; avoid fake add/remove.
+			continue
+		}
+		match := item.category == cat
+		if cat == "fn" && (item.category == "pages" || item.category == "controls") {
+			match = true
+		}
+		if match {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+func keyboardItemCap(item keyboardItem, proto string) (face, glyph string) {
+	if item.character != 0 {
+		if item.character == ' ' {
+			return "␣", ""
+		}
+		return item.label, ""
+	}
+	switch item.action {
+	case "primary":
+		if proto == connection.ProtocolMac {
+			return "Cmd", "key-command"
+		}
+		return "Alt", ""
+	case "input":
+		return "中/英", ""
+	case "paste":
+		return "Paste", "paste"
+	case "pin":
+		return "Pin", "pin"
+	case "extensions":
+		return "···", "more"
+	case "collapse":
+		return "∨", "hide-toolbar-bottom"
+	case "keyboard":
+		return "⌨", "keyboard"
+	case "more":
+		return "Nav", ""
+	case "shortcuts", "numbers", "symbols", "fn":
+		return item.label, ""
+	}
+	switch item.key.remote {
+	case rfb.XKReturn:
+		return "↵", "key-enter"
+	case rfb.XKBackSpace:
+		return "⌫", "key-backspace"
+	case rfb.XKShiftL:
+		return "⇧", "key-shift"
+	case rfb.XKSuperL:
+		return "⌘", "key-command"
+	case rfb.XKControlL:
+		if proto == connection.ProtocolMac {
+			return "⌃", "key-control"
+		}
+		return "Ctrl", ""
+	case rfb.XKAltL:
+		if proto == connection.ProtocolMac {
+			return "⌥", "key-option"
+		}
+		return "Alt", ""
+	}
+	return item.key.face, ""
 }
 
 func defaultKeyboardLayer(id string) []string {
 	switch id {
 	case "extra":
-		return []string{"shortcuts", "numbers", "symbols", "fn", "more", "enter", "backspace", "paste", "command"}
+		return []string{"shortcuts", "numbers", "symbols", "fn", "more", "enter", "backspace", "delete", "paste", "command"}
 	case "numbers", "symbols":
 		chars := "1234567890"
 		if id == "symbols" {
@@ -132,8 +294,12 @@ func defaultKeyboardLayer(id string) []string {
 	}
 	return nil
 }
-func keyboardLayer(p store.Preferences, id string) []string {
+
+func keyboardLayerFor(p store.Preferences, profile, id string) []string {
 	if id == "" || id == "main" {
+		if profile == "ssh" {
+			return sshKeyboardLayout(p)
+		}
 		return keyboardLayout(p)
 	}
 	keys, ok := p.KeyboardLayers[id]
@@ -147,6 +313,18 @@ func keyboardLayer(p store.Preferences, id string) []string {
 		}
 	}
 	return result
+}
+
+func keyboardLayer(p store.Preferences, id string) []string {
+	return keyboardLayerFor(p, "desktop", id)
+}
+
+func isKeyboardSymbolDigit(id string) bool {
+	if !strings.HasPrefix(id, "char-3") || len(id) != 7 {
+		return false
+	}
+	c := id[6]
+	return c >= '0' && c <= '9'
 }
 
 // Fill spare slots in the default wide row with immediately useful keys.

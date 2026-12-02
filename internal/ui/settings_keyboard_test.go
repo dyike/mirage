@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/dyike/keel/gio/io/semantic"
+	"github.com/dyike/keel/gio/unit"
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/internal/store"
@@ -361,5 +362,116 @@ func TestKeyboardSettingsCenteredOnIPad(t *testing.T) {
 		if box.Min.X != (size.X-box.Dx())/2 || box.Min.Y != (size.Y-box.Dy())/2 {
 			t.Fatalf("not centered: viewport=%v panel=%v", size, box)
 		}
+	}
+}
+
+func TestKeyboardIndependentDesktopAndSSHProfilesWithPresets(t *testing.T) {
+	a := testApp(t)
+	a.openSettings()
+	a.settings.keyboard = true
+	h := &appHarness{root: el.Root(a), size: image.Pt(390, 844)}
+	h.frame()
+
+	// Applying Compact preset on Remote Desktop must not clobber SSH defaults.
+	h.click(t, "Preset Compact", semantic.Button)
+	h.click(t, "Save", semantic.Button)
+	saved := store.OpenAt(a.store.Directory()).Preferences()
+	if !saved.KeyboardCustom || saved.SSHKeyboardCustom {
+		t.Fatalf("unexpected custom flags after desktop preset: %+v", saved)
+	}
+	if !slices.Equal(keyboardLayoutFor(saved, connection.ProtocolSSH, true), defaultSSHKeyboardKeys) {
+		t.Fatal("customizing Remote Desktop overwrote SSH default layout")
+	}
+
+	// Switching to SSH Terminal profile customizes SSH independently.
+	a.openSettings()
+	a.settings.keyboard = true
+	h.frame()
+	h.click(t, "Keyboard profile ssh", semantic.Button)
+	h.click(t, "Preset Vim / Tmux", semantic.Button)
+	h.click(t, "Save", semantic.Button)
+	saved = store.OpenAt(a.store.Directory()).Preferences()
+	if !saved.SSHKeyboardCustom || !slices.Equal(keyboardLayoutFor(saved, connection.ProtocolSSH, true), sshKeyboardPresets[1].keys) {
+		t.Fatalf("SSH preset not saved: %+v", saved.SSHKeyboardKeys)
+	}
+	if !slices.Equal(keyboardLayoutFor(saved, connection.ProtocolMac, false), desktopKeyboardPresets[1].keys) {
+		t.Fatal("editing SSH profile altered Remote Desktop layout")
+	}
+}
+
+func TestKeyboardPreviewTapSelectionInspectorAndPinnedInsertion(t *testing.T) {
+	a := testApp(t)
+	a.openSettings()
+	a.settings.keyboard = true
+	h := &appHarness{root: el.Root(a), size: image.Pt(834, 1194)}
+	h.frame()
+
+	// Tap "Preview Tab" directly inside the live dark preview bar to select it.
+	previewTab := h.control(t, "Preview Tab", semantic.Unknown)
+	at := f32.Pt(float32(previewTab.Min.X+previewTab.Dx()/2), float32(previewTab.Min.Y+previewTab.Dy()/2))
+	h.router.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Touch, PointerID: 1, Position: at})
+	h.frame()
+	h.router.Queue(pointer.Event{Kind: pointer.Release, Source: pointer.Touch, PointerID: 1, Position: at})
+	h.frame()
+	if a.settings.keyboardSelected != "tab" {
+		t.Fatalf("tapping preview key did not select tab: got %q", a.settings.keyboardSelected)
+	}
+
+	// Move Tab left ahead of Escape via the conflict-free inspector button.
+	h.click(t, "Move key left", semantic.Button)
+	if got := a.settings.currentLayerKeys(); got[0] != "tab" || got[1] != "escape" {
+		t.Fatalf("inspector Move key left failed: %v", got)
+	}
+
+	// Adding an ordinary key inserts before trailing dock controls so they stay pinned right.
+	h.click(t, "Add enter", semantic.Button)
+	got := a.settings.currentLayerKeys()
+	tail := got[len(got)-4:]
+	if !slices.Equal(tail, []string{"enter", "extensions", "collapse", "keyboard"}) {
+		t.Fatalf("added key broke trailing dock controls: tail=%v", tail)
+	}
+
+	// Category tabs expose categorized keys cleanly.
+	h.click(t, "Key category Navigation", semantic.Button)
+	h.click(t, "Add home", semantic.Button)
+	if !slices.Contains(a.settings.currentLayerKeys(), "home") {
+		t.Fatal("categorized Navigation drawer did not add Home")
+	}
+
+	if dir := os.Getenv("MIRAGE_TEST_SCREENSHOTS"); dir != "" {
+		saveSnap := func(name string, size image.Point, dark bool, setup func(*settings, *appHarness)) {
+			defer applyTheme(false)
+			app := testApp(t)
+			if dark {
+				p := app.store.Preferences()
+				p.Appearance = "dark"
+				_ = app.store.SetPreferences(p)
+				applyTheme(true)
+			}
+			app.openSettings()
+			app.settings.keyboard = true
+			sh := &appHarness{root: el.Root(app), size: size.Mul(2), metric: unit.Metric{PxPerDp: 2, PxPerSp: 2}}
+			sh.frame()
+			if setup != nil {
+				setup(app.settings, sh)
+			}
+			f, err := os.Create(filepath.Join(dir, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			if err := png.Encode(f, snapshotHarness(t, sh)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		saveSnap("redesign-phone-portrait-light.png", image.Pt(390, 844), false, nil)
+		saveSnap("redesign-phone-portrait-dark.png", image.Pt(390, 844), true, func(s *settings, sh *appHarness) {
+			sh.click(t, "Keyboard profile ssh", semantic.Button)
+			sh.click(t, "Preset Vim / Tmux", semantic.Button)
+		})
+		saveSnap("redesign-phone-landscape.png", image.Pt(844, 390), false, nil)
+		saveSnap("redesign-ipad-landscape.png", image.Pt(1194, 834), false, func(s *settings, sh *appHarness) {
+			sh.click(t, "Key category 123 & #+=", semantic.Button)
+		})
 	}
 }

@@ -18,10 +18,14 @@ type settings struct {
 	err              string
 	privacy          bool
 	keyboard         bool
+	keyboardProfile  string
 	keyboardLayer    string
+	keyboardSelected string
+	keyboardAddCat   string
 	keyboardDrag     int
 	keyboardDragging bool
 	keyboardTarget   int
+	previewDock      *sessionView
 }
 
 func (a *App) openSettings() {
@@ -32,7 +36,17 @@ func (a *App) openSettings() {
 	if prefs.Quality == "" {
 		prefs.Quality = connection.QualityAuto
 	}
-	a.settings = &settings{a: a, prefs: prefs, clip: kit.Switch("", prefs.Clipboard).Color(colOnline).FocusRing(false)}
+	profile := "desktop"
+	legacyShared := prefs.KeyboardCustom && prefs.KeyboardLayoutVersion == 1 && !prefs.SSHKeyboardCustom
+	if a.sess != nil && a.sess.conn.Proto == connection.ProtocolSSH && !legacyShared {
+		profile = "ssh"
+	}
+	a.settings = &settings{
+		a:               a,
+		prefs:           prefs,
+		clip:            kit.Switch("", prefs.Clipboard).Color(colOnline).FocusRing(false),
+		keyboardProfile: profile,
+	}
 }
 
 func (a *App) closeSettings() {
@@ -158,7 +172,9 @@ func (a *App) deleteDialog(cx *el.Context) el.Element {
 
 func (s *settings) save() {
 	before := s.a.store.Preferences()
-	changedLayout := !slices.Equal(keyboardLayout(before), keyboardLayout(s.prefs)) || !reflect.DeepEqual(before.KeyboardLayers, s.prefs.KeyboardLayers)
+	changedLayout := !slices.Equal(keyboardLayout(before), keyboardLayout(s.prefs)) ||
+		!slices.Equal(sshKeyboardLayout(before), sshKeyboardLayout(s.prefs)) ||
+		!reflect.DeepEqual(before.KeyboardLayers, s.prefs.KeyboardLayers)
 	s.prefs.Clipboard = s.clip.Value()
 	if err := s.a.store.SetPreferences(s.prefs); err != nil {
 		s.err = "Couldn't save your settings: " + err.Error()

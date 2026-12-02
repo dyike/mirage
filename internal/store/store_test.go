@@ -141,6 +141,15 @@ func TestKeyboardLayoutPreferenceOwnershipAndReload(t *testing.T) {
 	if loaded = OpenAt(dir).Preferences(); !loaded.KeyboardCustom || len(loaded.KeyboardKeys) != 0 {
 		t.Fatal("empty custom layout reverted to defaults")
 	}
+	p.SSHKeyboardCustom = true
+	p.SSHKeyboardKeys = []string{"escape", "ctrl", "char-7c"}
+	if err := s.SetPreferences(p); err != nil {
+		t.Fatal(err)
+	}
+	p.SSHKeyboardKeys[0] = "tab"
+	if got := OpenAt(dir).Preferences(); !got.SSHKeyboardCustom || !reflect.DeepEqual(got.SSHKeyboardKeys, []string{"escape", "ctrl", "char-7c"}) {
+		t.Fatalf("SSH layout leaked or failed to persist: %+v", got)
+	}
 }
 
 func TestKeyboardLayersOwnershipAndReload(t *testing.T) {

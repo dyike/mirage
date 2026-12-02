@@ -120,31 +120,57 @@ func newTunnelImport(a *App, text string) *tunnelImport {
 
 func (ti *tunnelImport) Render(cx *el.Context) el.Element {
 	width, height := cx.ViewportSize()
-	field := func(in *el.InputEl) *el.InputEl {
-		return in.Px(12).Rounded(10).Bg(colGround).Border(1, colLine).FocusStyle(func(style *el.Style) { style.BorderColor(colLine) })
+	w, radius, pad := min(520, width-32), float32(16), float32(24)
+	if width < 600 {
+		w, pad = width-24, 18
 	}
-	form := el.Div().ID("tunnel-import").Name("Import WireGuard").W(el.Dp(min(520, width-32))).MaxH(el.Dp(height-32)).ScrollY().P(24).Gap(14).
-		Rounded(16).Bg(colSurface).TextColor(colInk).Shadow(theme.ElevationLg).Child(
-		el.Text("Import WireGuard").TextSize(18).Bold(),
-		el.Text("Paste a configuration exported by WireGuard or your router, or the [WireGuard] sections of a Surge profile. Keys are saved securely on this device.").
-			TextSize(13).TextColor(colMuted).LineHeight(1.4),
+	// Wrap each input in an outer bordered container inset by 2dp so mobile
+	// native UITextField/UITextView overlays (which paint an opaque colSurface
+	// background on focus) never cover the border or shift color.
+	wrappedField := func(id string, in *el.InputEl, style nativefield.Style) el.Element {
+		focused := cx.Focused(id)
+		borderCol := colLine
+		borderW := float32(1)
+		if focused {
+			borderCol = colInk
+			borderW = 1.5
+		}
+		clean := in.Px(10).Bg(colSurface).TextColor(colInk).Border(0, colSurface).FocusStyle(noFocusOutline)
+		return el.Div().P(2).Rounded(10).Bg(colSurface).Border(borderW, borderCol).
+			FocusOnPress(id).Child(ti.a.localField(cx, id, styleValuePtr(ti, id), clean, style, nil))
+	}
+	form := el.Div().ID("tunnel-import").Name("Import WireGuard").W(el.Dp(w)).MaxH(el.Dp(height-32)).ScrollY().P(pad).Gap(16).
+		Rounded(radius).Bg(colGround).TextColor(colInk).Border(1, colLine).Shadow(theme.ElevationLg).Child(
 		el.Div().Gap(6).Child(
-			el.Text("Name").TextSize(13).Medium().TextColor(colMuted),
-			ti.a.localField(cx, "wg-name", &ti.name, field(el.Input()).H(el.Dp(44)), nativefield.Style{Label: "Name", Hint: "Optional, e.g. Home", Size: 16, Padding: 12}, nil),
+			el.Text("Import WireGuard").TextSize(20).Bold(),
+			el.Text("Paste a configuration exported by WireGuard or your router, or the [WireGuard] sections of a Surge profile. Keys are saved securely on this device.").
+				TextSize(13).TextColor(colMuted).LineHeight(1.45),
 		),
 		el.Div().Gap(6).Child(
-			el.Text("Configuration").TextSize(13).Medium().TextColor(colMuted),
-			ti.a.localField(cx, "wg-text", &ti.text, field(el.TextArea()).
-				AutoGrow(6, 14).Py(10).Mono().TextSize(12), nativefield.Style{Label: "Configuration", Hint: "[Interface]\nPrivateKey = …\nAddress = …\n\n[Peer]\nPublicKey = …\nEndpoint = …\nAllowedIPs = …", Multiline: true, Mono: true, Size: 12, Padding: 12}, nil),
+			el.Text("Name").TextSize(13).Medium().TextColor(colMuted).Pl(2),
+			wrappedField("wg-name", el.Input().H(el.Dp(40)), nativefield.Style{Label: "Name", Hint: "Optional, e.g. Home", Size: 15, Padding: 10}),
+		),
+		el.Div().Gap(6).Child(
+			el.Text("Configuration").TextSize(13).Medium().TextColor(colMuted).Pl(2),
+			wrappedField("wg-text", el.TextArea().AutoGrow(6, 14).Py(8).Mono().TextSize(12), nativefield.Style{Label: "Configuration", Hint: "[Interface]\nPrivateKey = …\nAddress = …\n\n[Peer]\nPublicKey = …\nEndpoint = …\nAllowedIPs = …", Multiline: true, Mono: true, Size: 12, Padding: 10}),
 		),
 	)
 	if ti.err != "" {
-		form.Child(el.Text(ti.err).TextSize(13).TextColor(theme.RGB(0xB3261E)))
+		form.Child(el.Div().Px(12).Py(10).Rounded(8).Bg(colStatusBg).Child(
+			el.Text(ti.err).TextSize(13).TextColor(colStatusInk).LineHeight(1.4),
+		))
 	}
-	return form.Child(el.Div().Row().Gap(10).Justify(el.End).Child(
+	return form.Child(el.Div().Row().Gap(10).Justify(el.End).Pt(4).Child(
 		kit.Button("Cancel", func() { ti.a.tunnelImport = nil }).Variant(kit.ButtonSecondary).Appearance(quietButtonAppearance).Render(cx),
 		kit.Button("Import", ti.save).Appearance(quietButtonAppearance).Render(cx),
 	))
+}
+
+func styleValuePtr(ti *tunnelImport, id string) *string {
+	if id == "wg-name" {
+		return &ti.name
+	}
+	return &ti.text
 }
 
 func (ti *tunnelImport) save() {

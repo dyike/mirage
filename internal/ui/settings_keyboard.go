@@ -271,7 +271,7 @@ func (s *settings) keyboardPage(cx *el.Context) el.Element {
 		controlHeight = 36
 		chipBaseHeight = 40
 		removeSize = 32
-		spacing = 10
+		spacing = 8
 		cardPad, cardGap = 8, 6
 	}
 	contentW := max(float32(240), w-2*padX)
@@ -293,8 +293,8 @@ func (s *settings) keyboardPage(cx *el.Context) el.Element {
 	// 1. Header: matches Settings / Privacy Policy exactly.
 	var header el.Element
 	if compact {
-		hRow := el.Div().Name("Keyboard layout header").NoShrink().Px(16).Py(10).Row().Items(el.Center).
-			Child(el.Text("Keyboard Layout").TextSize(20).Bold().Grow())
+		hRow := el.Div().Name("Keyboard layout header").NoShrink().Px(16).Py(8).Row().Items(el.Center).
+			Child(el.Text("Keyboard Layout").TextSize(19).Bold().Grow())
 		if s.a.desktop {
 			hRow.Child(control().ID("close-keyboard-settings").Name("Close settings").Size(el.Dp(32)).Rounded(8).Center().CursorPointer().
 				OnClick(s.a.closeSettings).Child(icon(cx, "close", 18, colInk)))
@@ -335,8 +335,8 @@ func (s *settings) keyboardPage(cx *el.Context) el.Element {
 					el.Text(p.label).TextSize(13.5).Bold().MaxLines(1),
 				)
 			} else if compact {
-				b.MinH(el.Dp(44)).Py(6).Px(10).Rounded(10).Row().Items(el.Center).Justify(el.Center).Gap(8).Child(
-					icon(cx, p.ic, 16, ink),
+				b.H(el.Dp(38)).Px(10).Rounded(9).Row().Items(el.Center).Justify(el.Center).Gap(8).Child(
+					icon(cx, p.ic, 15, ink),
 					el.Text(p.label).TextSize(14).Bold().MaxLines(1),
 				)
 			} else {
@@ -391,8 +391,12 @@ func (s *settings) keyboardPage(cx *el.Context) el.Element {
 		)
 	} else {
 		topCategorySection = buildProfileSelector(false)
-		presetFormRow = el.Div().Row().Items(el.Center).MinH(el.Dp(46)).Px(cardPad).Gap(8).Child(
-			el.Text("Preset").TextSize(15).Grow().NoShrink(),
+		presetH := float32(46)
+		if compact {
+			presetH = 38
+		}
+		presetFormRow = el.Div().Row().Items(el.Center).H(el.Dp(presetH)).Px(cardPad).Gap(8).Child(
+			el.Text("Preset").TextSize(14).Grow().NoShrink(),
 			el.Div().ID("kbd-preset-scroll").ScrollX().Scrollbars(el.ScrollbarHidden).Child(buildPresetChoices()),
 		)
 	}

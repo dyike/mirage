@@ -485,6 +485,17 @@ func TestKeyboardPreviewTapSelectionInspectorAndPinnedInsertion(t *testing.T) {
 				Position: f32.Pt(float32(body.Min.X+100), float32(body.Min.Y+100)), Scroll: f32.Pt(0, 2000)})
 			sh.frame()
 		})
+		saveSnap("redesign-wireguard-import.png", image.Pt(390, 844), false, func(s *settings, sh *appHarness) {
+			s.keyboard = false
+			s.a.tunnelImport = newTunnelImport(s.a, "")
+			sh.frame()
+			sh.click(t, "Name", semantic.Editor)
+		})
+		saveSnap("redesign-privacy-policy.png", image.Pt(390, 844), false, func(s *settings, sh *appHarness) {
+			s.keyboard = false
+			s.privacy = true
+			sh.frame()
+		})
 	}
 }
 

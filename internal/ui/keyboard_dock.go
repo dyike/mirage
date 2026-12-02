@@ -406,7 +406,7 @@ func (s *sessionView) keyboardRowInteractive(cx *el.Context, prefs store.Prefere
 		if preview {
 			btn.ID("preview-" + id).Name("Preview " + name)
 			if selectedItemID != "" && itemID == selectedItemID {
-				btn.Bg(theme.RGB(0x384661)).Border(2, colAccent)
+				btn.Bg(colChromeHi).Border(1.5, colOnChrome)
 			}
 			if onSelectItem != nil && itemID != "" {
 				btn.CursorPointer().Decorate(func(gtx core.C, draw func()) {

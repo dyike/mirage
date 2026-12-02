@@ -128,15 +128,8 @@ func (ti *tunnelImport) Render(cx *el.Context) el.Element {
 	// native UITextField/UITextView overlays (which paint an opaque colSurface
 	// background on focus) never cover the border or shift color.
 	wrappedField := func(id string, in *el.InputEl, style nativefield.Style) el.Element {
-		focused := cx.Focused(id)
-		borderCol := colLine
-		borderW := float32(1)
-		if focused {
-			borderCol = colInk
-			borderW = 1.5
-		}
 		clean := in.Px(10).Bg(colSurface).TextColor(colInk).Border(0, colSurface).FocusStyle(noFocusOutline)
-		return el.Div().P(2).Rounded(10).Bg(colSurface).Border(borderW, borderCol).
+		return el.Div().P(2).Rounded(10).Bg(colSurface).Border(1, colLine).
 			FocusOnPress(id).Child(ti.a.localField(cx, id, styleValuePtr(ti, id), clean, style, nil))
 	}
 	form := el.Div().ID("tunnel-import").Name("Import WireGuard").W(el.Dp(w)).MaxH(el.Dp(height-32)).ScrollY().P(pad).Gap(16).

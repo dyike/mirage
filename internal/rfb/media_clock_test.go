@@ -149,3 +149,75 @@ func TestMediaClockRejectsInvalidEchoAndClockStep(t *testing.T) {
 		t.Fatal("clock step retained the previous calibration")
 	}
 }
+
+func TestMediaClockIgnoresIsolatedLANJitterAndResetsOnRealStep(t *testing.T) {
+	base := time.Date(2026, 10, 28, 12, 0, 0, 0, time.UTC)
+	var c mediaClock
+	const skew = 250 * time.Millisecond
+	const held = 100 * time.Millisecond
+
+	// Establish a tight LAN calibration (RTT = 2ms, symmetric).
+	for i := range 3 {
+		sent := base.Add(time.Duration(i) * time.Second)
+		peer := sent.Add(time.Millisecond + held + skew)
+		arrived := sent.Add(2*time.Millisecond + held)
+		rtp := uint32(10000 + i*videoClock)
+		c.report(ntp64(peer), rtp, arrived)
+		if !c.calibrate(ntp64(peer), sent, arrived, uint32(held*65536/time.Second)) {
+			t.Fatalf("calibration sample %d rejected", i)
+		}
+	}
+	before := c.source(10000+2*videoClock, base.Add(2*time.Second+held+2*time.Millisecond))
+	if !before.ClockSynced {
+		t.Fatal("expected LAN clock to be calibrated")
+	}
+
+	// Inject a single RTCP echo with 15ms peer scheduling/DLSR jitter whose
+	// residual exceeds the tight LAN error bound (~4ms).
+	jitterSent := base.Add(3 * time.Second)
+	jitterPeer := jitterSent.Add(time.Millisecond + held + skew + 15*time.Millisecond)
+	jitterArrived := jitterSent.Add(2*time.Millisecond + held)
+	jitterRTP := uint32(10000 + 3*videoClock)
+	c.report(ntp64(jitterPeer), jitterRTP, jitterArrived)
+	c.calibrate(ntp64(jitterPeer), jitterSent, jitterArrived, uint32(held*65536/time.Second))
+	if c.outliers != 1 {
+		t.Fatalf("expected isolated outlier to be held pending, got outliers=%d consistent=%d", c.outliers, c.consistent)
+	}
+	afterJitter := c.source(jitterRTP, jitterArrived)
+	if !afterJitter.ClockSynced {
+		t.Fatal("single LAN jitter outlier wiped verified clock calibration")
+	}
+	wantJitterSource := jitterPeer.Add(-skew)
+	if diff := afterJitter.Source.Sub(wantJitterSource); diff < -5*time.Millisecond || diff > 5*time.Millisecond {
+		t.Fatalf("single LAN jitter shifted source time by %v", diff)
+	}
+
+	// Next normal LAN sample clears pending outlier state.
+	okSent := base.Add(4 * time.Second)
+	okPeer := okSent.Add(time.Millisecond + held + skew)
+	okArrived := okSent.Add(2*time.Millisecond + held)
+	okRTP := uint32(10000 + 4*videoClock)
+	c.report(ntp64(okPeer), okRTP, okArrived)
+	if !c.calibrate(ntp64(okPeer), okSent, okArrived, uint32(held*65536/time.Second)) || c.outliers != 0 {
+		t.Fatal("normal LAN sample after jitter should be accepted and clear pending outlier")
+	}
+
+	// Two consecutive echoes shifted by a genuine 50ms clock step must reset and re-calibrate.
+	const newSkew = skew + 50*time.Millisecond
+	for i := range 2 {
+		sent := base.Add(time.Duration(5+i) * time.Second)
+		peer := sent.Add(time.Millisecond + held + newSkew)
+		arrived := sent.Add(2*time.Millisecond + held)
+		rtp := uint32(10000 + (5+i)*videoClock)
+		c.report(ntp64(peer), rtp, arrived)
+		c.calibrate(ntp64(peer), sent, arrived, uint32(held*65536/time.Second))
+	}
+	recal := c.source(10000+6*videoClock, base.Add(6*time.Second+held+2*time.Millisecond))
+	if !recal.ClockSynced {
+		t.Fatal("two consistent shifted echoes should re-calibrate the clock")
+	}
+	wantRecal := base.Add(6*time.Second + time.Millisecond + held)
+	if diff := recal.Source.Sub(wantRecal); diff < -5*time.Millisecond || diff > 5*time.Millisecond {
+		t.Fatalf("re-calibrated source time off by %v", diff)
+	}
+}

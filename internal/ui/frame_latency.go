@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/dyike/mirage/internal/frame"
@@ -34,14 +35,35 @@ func (s *screen) recordFrameDraw(id int, timing frame.Timing, now time.Time) {
 	s.frameDelayKnown = false
 	s.frameClockUnverified = !timing.Source.IsZero()
 	if timing.Source.IsZero() || !timing.ClockSynced || timing.ClockError < 0 {
+		s.frameDelayCount, s.frameDelayNext, s.frameDelaySmoothKnown = 0, 0, false
 		return
 	}
 	delay := now.Sub(timing.Source)
 	if delay < -timing.ClockError || delay > 30*time.Second {
+		s.frameDelayCount, s.frameDelayNext, s.frameDelaySmoothKnown = 0, 0, false
 		return
 	}
 	s.frameDelay, s.frameClockError, s.frameDelayKnown = delay, timing.ClockError, true
 	s.frameClockUnverified = false
+
+	// Reject isolated single-frame spikes (VSync miss, IDR burst, wake-from-still)
+	// with a small rolling median followed by a light EMA for the info readout.
+	clamped := max(0, delay)
+	s.frameDelaySamples[s.frameDelayNext] = clamped
+	s.frameDelayNext = (s.frameDelayNext + 1) % len(s.frameDelaySamples)
+	if s.frameDelayCount < len(s.frameDelaySamples) {
+		s.frameDelayCount++
+	}
+	var sorted [len(s.frameDelaySamples)]time.Duration
+	copy(sorted[:s.frameDelayCount], s.frameDelaySamples[:s.frameDelayCount])
+	slices.Sort(sorted[:s.frameDelayCount])
+	median := sorted[s.frameDelayCount/2]
+	if !s.frameDelaySmoothKnown {
+		s.frameDelaySmooth = median
+		s.frameDelaySmoothKnown = true
+	} else {
+		s.frameDelaySmooth = (s.frameDelaySmooth*7 + median*3) / 10
+	}
 }
 
 // Numeric values require a matched two-way clock exchange. Clock error is

@@ -55,7 +55,11 @@ func (s *sessionView) currentFrameLatency(_ session.ConnectionStats) string {
 	if !s.screen.frameDelayKnown {
 		return "Unavailable"
 	}
-	return fmt.Sprintf("%.0f ms", float64(max(0, s.screen.frameDelay))/float64(time.Millisecond))
+	delay := s.screen.frameDelay
+	if s.screen.frameDelaySmoothKnown {
+		delay = s.screen.frameDelaySmooth
+	}
+	return fmt.Sprintf("%.0f ms", float64(max(0, delay))/float64(time.Millisecond))
 }
 
 func (s *sessionView) connectionDetails(stats session.ConnectionStats) connectionDetails {

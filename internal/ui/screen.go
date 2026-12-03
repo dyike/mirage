@@ -62,10 +62,15 @@ type screen struct {
 	sourceTime           frame.Timing       // source timestamp of the latest committed picture; mu
 	drawnFrame           int                // latest committed picture included in a draw; mu
 	drawnFrames          int                // distinct pictures drawn, excluding coalesced drops; mu
-	frameDelay           time.Duration
-	frameClockError      time.Duration
-	frameDelayKnown      bool
-	frameClockUnverified bool // remote timestamp has no verified local clock mapping; mu
+	frameDelay            time.Duration
+	frameClockError       time.Duration
+	frameDelayKnown       bool
+	frameDelaySamples     [9]time.Duration
+	frameDelayCount       int
+	frameDelayNext        int
+	frameDelaySmooth      time.Duration
+	frameDelaySmoothKnown bool
+	frameClockUnverified  bool // remote timestamp has no verified local clock mapping; mu
 	lastVideo            bool
 	final                *image.RGBA // detached final framebuffer used for thumbnails
 	ready                bool        // latest mode/tiles prepared; guarded by mu

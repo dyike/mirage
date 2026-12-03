@@ -15,14 +15,25 @@ type clockSample struct {
 }
 
 type mediaClock struct {
-	rtp              uint32
-	wall, at         time.Time
-	samples          [16]clockSample
-	next, consistent int
+	rtp                       uint32
+	wall, at                  time.Time
+	samples                   [16]clockSample
+	next, consistent          int
+	outliers                  int
+	pendingOutlier            clockSample
+	smoothedOffset            time.Duration
+	smoothedOffsetInitialized bool
 }
 
 func ntpTime(ntp uint64) time.Time {
 	return time.Unix(int64(ntp>>32)-2208988800, int64(uint64(uint32(ntp))*1_000_000_000>>32)).UTC()
+}
+
+func (c *mediaClock) resetCalibration() {
+	c.samples = [16]clockSample{}
+	c.next, c.consistent, c.outliers = 0, 0, 0
+	c.pendingOutlier = clockSample{}
+	c.smoothedOffset, c.smoothedOffsetInitialized = 0, false
 }
 
 func (c *mediaClock) report(ntp uint64, rtp uint32, now time.Time) {
@@ -34,7 +45,7 @@ func (c *mediaClock) report(ntp uint64, rtp uint32, now time.Time) {
 	if !c.at.IsZero() {
 		drift := wall.Sub(c.wall) - now.Sub(c.at)
 		if drift < -250*time.Millisecond || drift > 250*time.Millisecond {
-			c.samples, c.consistent = [16]clockSample{}, 0
+			c.resetCalibration()
 		}
 	}
 	c.rtp, c.wall, c.at = rtp, wall, now
@@ -57,14 +68,60 @@ func (c *mediaClock) calibrate(ntp uint64, sent, arrived time.Time, hold uint32)
 		residual := sample.local.Sub(previous.local.Add(sample.peer.Sub(previous.peer)))
 		limit := sample.error + previous.error + arrived.Sub(previous.arrived)/10000
 		if residual < -limit || residual > limit {
-			c.samples, c.consistent = [16]clockSample{}, 0
+			// On Wi-Fi LANs a single delayed RTCP echo can exceed a 3-4 ms bound.
+			// Require two mutually consistent outliers before treating it as a real
+			// clock step so isolated jitter never wipes calibration or flashes Unavailable.
+			if c.consistent >= 2 {
+				if c.outliers == 0 {
+					c.outliers = 1
+					c.pendingOutlier = sample
+					return true
+				}
+				pairRes := sample.local.Sub(c.pendingOutlier.local.Add(sample.peer.Sub(c.pendingOutlier.peer)))
+				pairLimit := sample.error + c.pendingOutlier.error + arrived.Sub(c.pendingOutlier.arrived)/10000
+				if pairRes < -pairLimit || pairRes > pairLimit {
+					// Two disagreeing outliers: keep the established clock and remember the latest.
+					c.pendingOutlier = sample
+					return true
+				}
+				pending := c.pendingOutlier
+				c.resetCalibration()
+				c.samples[0] = pending
+				c.next, c.consistent = 1, 1
+			} else {
+				c.resetCalibration()
+			}
+		} else {
+			c.outliers = 0
+			c.pendingOutlier = clockSample{}
 		}
 	} else {
-		c.consistent = 0
+		c.resetCalibration()
 	}
 	c.samples[c.next] = sample
 	c.next = (c.next + 1) % len(c.samples)
 	c.consistent++
+
+	if best, ok := c.best(arrived); ok {
+		bestOffset := best.local.Sub(best.peer)
+		if !c.smoothedOffsetInitialized {
+			c.smoothedOffset = bestOffset
+			c.smoothedOffsetInitialized = true
+		} else {
+			// Blend gently toward the lowest-error offset while staying within best.error.
+			diff := bestOffset - c.smoothedOffset
+			if diff < -30*time.Millisecond || diff > 30*time.Millisecond {
+				c.smoothedOffset = bestOffset
+			} else {
+				c.smoothedOffset += diff / 4
+				if c.smoothedOffset < bestOffset-best.error {
+					c.smoothedOffset = bestOffset - best.error
+				} else if c.smoothedOffset > bestOffset+best.error {
+					c.smoothedOffset = bestOffset + best.error
+				}
+			}
+		}
+	}
 	return true
 }
 
@@ -96,7 +153,13 @@ func (c *mediaClock) source(ts uint32, now time.Time) frame.Timing {
 	if !ok || c.consistent < 2 {
 		return frame.Timing{Source: source}
 	}
-	return frame.Timing{Source: best.local.Add(source.Sub(best.peer)), ClockError: best.error + time.Second/videoClock, ClockSynced: true}
+	offset := best.local.Sub(best.peer)
+	if c.smoothedOffsetInitialized {
+		if d := c.smoothedOffset - offset; d >= -best.error && d <= best.error {
+			offset = c.smoothedOffset
+		}
+	}
+	return frame.Timing{Source: source.Add(offset), ClockError: best.error + time.Second/videoClock, ClockSynced: true}
 }
 
 func (l *mediaLeg) sourceTime(ssrc, ts uint32, now time.Time) frame.Timing {

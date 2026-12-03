@@ -105,3 +105,67 @@ func TestFrameLatencyDisplaySamplesOncePerSecond(t *testing.T) {
 		t.Fatal("invalid timing retained a numeric latency", got)
 	}
 }
+
+func TestFrameLatencyDisplayRejectsSingleFrameSpikeAndTracksRealChange(t *testing.T) {
+	s := &sessionView{screen: newScreen()}
+	now := time.Now()
+
+	// Feed steady 20ms LAN frames.
+	for i := range 6 {
+		id := i + 1
+		s.screen.frames = id
+		s.screen.ready = true
+		drawAt := now.Add(time.Duration(i) * 16 * time.Millisecond)
+		s.screen.recordFrameDraw(id, frame.Timing{
+			Source:      drawAt.Add(-20 * time.Millisecond),
+			ClockError:  2 * time.Millisecond,
+			ClockSynced: true,
+		}, drawAt)
+	}
+	s.sampleConnectionStats(now.Add(100 * time.Millisecond))
+	if got := s.connectionDetails(s.infoStats).frameLatency; got != "20 ms" {
+		t.Fatalf("steady LAN latency = %q, want 20 ms", got)
+	}
+
+	// Inject a single 140ms IDR/VSync spike frame right before the next 1s UI sample.
+	spikeAt := now.Add(1200 * time.Millisecond)
+	s.screen.frames = 7
+	s.screen.recordFrameDraw(7, frame.Timing{
+		Source:      spikeAt.Add(-140 * time.Millisecond),
+		ClockError:  2 * time.Millisecond,
+		ClockSynced: true,
+	}, spikeAt)
+	s.sampleConnectionStats(spikeAt)
+	if got := s.connectionDetails(s.infoStats).frameLatency; got != "20 ms" {
+		t.Fatalf("single spike caused display jump to %q, want 20 ms", got)
+	}
+	// Raw measurement still reflects the actual frame for diagnostics.
+	if got := s.screen.frameLatencyDescription(); got != "≈140 ±2 ms" {
+		t.Fatalf("raw frameLatencyDescription = %q, want ≈140 ±2 ms", got)
+	}
+
+	// Sustained latency increase to 80ms should converge smoothly.
+	for i := range 12 {
+		id := 8 + i
+		s.screen.frames = id
+		drawAt := now.Add(2200*time.Millisecond + time.Duration(i)*16*time.Millisecond)
+		s.screen.recordFrameDraw(id, frame.Timing{
+			Source:      drawAt.Add(-80 * time.Millisecond),
+			ClockError:  2 * time.Millisecond,
+			ClockSynced: true,
+		}, drawAt)
+	}
+	s.sampleConnectionStats(now.Add(2500 * time.Millisecond))
+	if got := s.connectionDetails(s.infoStats).frameLatency; got != "76 ms" && got != "77 ms" && got != "78 ms" && got != "79 ms" && got != "80 ms" {
+		t.Fatalf("sustained 80ms latency did not converge: got %q", got)
+	}
+
+	// Untimed fallback resets smoothing cleanly.
+	fallbackAt := now.Add(3600 * time.Millisecond)
+	s.screen.frames = 20
+	s.screen.recordFrameDraw(20, frame.Timing{}, fallbackAt)
+	s.sampleConnectionStats(fallbackAt)
+	if got := s.connectionDetails(s.infoStats).frameLatency; got != "Unavailable" {
+		t.Fatalf("untimed fallback left smoothed latency %q, want Unavailable", got)
+	}
+}

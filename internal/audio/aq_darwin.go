@@ -68,11 +68,12 @@ const (
 	pcmBufferSize = 32 << 10   // ~170 ms of 48 kHz stereo; larger pushes are split
 	propCookie    = 0x61716d63 // 'aqmc', kAudioQueueProperty_MagicCookie
 	propRunning   = 0x6171726e // 'aqrn', kAudioQueueProperty_IsRunning
-	bufferCount        = 16
+	bufferCount        = 32
 	bufferSize         = 4096
-	primePackets       = 4  // queued before playback starts: 40 ms at 480 frames
-	primePacketsMax    = 10 // adaptive ceiling after true DAC underruns: 100 ms
-	maxBufferedPackets = 14 // reset if sender clock drifts >140 ms ahead of DAC
+	primePackets       = 6  // queued before playback starts: 60 ms at 480 frames
+	primePacketsMax    = 12 // adaptive ceiling after true DAC underruns: 120 ms
+	maxBufferedPackets = 26 // reset only if sender clock stays >260 ms ahead of DAC
+	driftAheadConfirm  = 50 // require ~500 ms of sustained drift before resetting
 	idleTimeout        = 500 * time.Millisecond
 	startGrace    = 100 * time.Millisecond // IsRunning can lag AudioQueueStart
 	stallTimeout  = time.Second
@@ -121,6 +122,7 @@ type Player struct {
 	primeCount              int
 	framesPerPacket         int
 	startedPackets          int64
+	driftHighCount          int
 	primeBytes, queuedBytes int
 	primeStep, primeLimit   int
 	underruns               atomic.Int64
@@ -262,17 +264,25 @@ func (p *Player) prepare(now time.Time) error {
 		}
 		stalled = p.enqueued.Load() > p.completed.Load() && now.Sub(p.progressAt) >= stallTimeout
 	}
-	starvedPCM := p.pcm && p.primeBytes > 0 && p.started && p.enqueued.Load() == p.completed.Load()
+	starvedPCM := !idle && !stopped && p.pcm && p.primeBytes > 0 && p.started && p.enqueued.Load() == p.completed.Load()
 	starvedELD := false
 	driftedAhead := false
-	if !p.pcm && p.started && p.framesPerPacket > 0 && now.Sub(p.lastStart) >= startGrace {
+	if !idle && !stopped && !p.pcm && p.started && p.framesPerPacket > 0 && now.Sub(p.lastStart) >= startGrace {
 		var ts audioTimeStamp
 		if aq.getCurrentTime(p.queue, 0, unsafe.Pointer(&ts), nil) == 0 && ts.Flags&1 != 0 && ts.SampleTime > 0 {
 			buffered := p.startedPackets*int64(p.framesPerPacket) - int64(ts.SampleTime)
-			if buffered <= 0 {
+			// Allow 2 packets (20 ms) of CoreAudio IO block rounding before declaring
+			// an underrun so borderline render-ahead never hard-stops live audio.
+			if buffered <= -int64(2*p.framesPerPacket) {
 				starvedELD = true
+				p.driftHighCount = 0
 			} else if buffered > int64(maxBufferedPackets*p.framesPerPacket) {
-				driftedAhead = true
+				p.driftHighCount++
+				if p.driftHighCount >= driftAheadConfirm {
+					driftedAhead = true
+				}
+			} else {
+				p.driftHighCount = 0
 			}
 		}
 	}
@@ -291,7 +301,7 @@ func (p *Player) prepare(now time.Time) error {
 		if st := aq.stop(p.queue, true); st != 0 {
 			return fmt.Errorf("audio: AudioQueueStop for recovery: %d", st)
 		}
-		p.started, p.queued, p.queuedBytes, p.startedPackets = false, 0, 0, 0
+		p.started, p.queued, p.queuedBytes, p.startedPackets, p.driftHighCount = false, 0, 0, 0, 0
 		if p.pcm && p.primeBytes > 0 {
 			p.pcmNeedFadeIn = true
 		}
@@ -343,7 +353,7 @@ func (p *Player) push(pkt []byte) error {
 			if st := aq.stop(p.queue, true); st != 0 {
 				return p.recordError(fmt.Errorf("audio: AudioQueueStop on overflow: %d", st))
 			}
-			p.started, p.queued, p.queuedBytes, p.startedPackets = false, 0, 0, 0
+			p.started, p.queued, p.queuedBytes, p.startedPackets, p.driftHighCount = false, 0, 0, 0, 0
 			p.running.Store(false)
 			select {
 			case b = <-p.free:

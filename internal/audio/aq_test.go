@@ -109,8 +109,46 @@ func TestPlayAACELD(t *testing.T) {
 		t.Errorf("%d of %d packets dropped: the queue is not playing", d, len(packets))
 	}
 	status := p.Status()
-	if status.Enqueued == 0 || !status.StartRequested || status.Error != "" {
+	if status.Enqueued == 0 || !status.StartRequested || status.Error != "" || status.Underruns != 0 || status.Dropped != 0 {
 		t.Fatalf("invalid playback diagnostics: %+v", status)
+	}
+}
+
+func TestPlayAACELDWithLANJitterHasNoUnderruns(t *testing.T) {
+	packets, cookie, fpp := eldClip(t)
+	p, err := NewAACELD(Format{SampleRate: 48000, Channels: 2, FramesPerPacket: int(fpp), Cookie: cookie})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	tick := time.Duration(fpp) * time.Second / 48000
+	start := time.Now()
+	// Simulate Wi-Fi LAN packet aggregation at true 1x pace: every 12 packets,
+	// delay 3 packets (~32 ms) and deliver the 3-packet burst back-to-back.
+	for i := 0; i < len(packets); {
+		if i > 0 && i%12 == 0 && i+3 <= len(packets) {
+			if d := time.Until(start.Add(time.Duration(i+3) * tick)); d > 0 {
+				time.Sleep(d)
+			}
+			for range 3 {
+				if err := p.Push(packets[i]); err != nil {
+					t.Fatal(err)
+				}
+				i++
+			}
+			continue
+		}
+		if d := time.Until(start.Add(time.Duration(i) * tick)); d > 0 {
+			time.Sleep(d)
+		}
+		if err := p.Push(packets[i]); err != nil {
+			t.Fatal(err)
+		}
+		i++
+	}
+	status := p.Status()
+	if status.Error != "" || status.Underruns != 0 || status.Dropped != 0 {
+		t.Fatalf("LAN jitter triggered audio hard-stop or drop: %+v", status)
 	}
 }
 

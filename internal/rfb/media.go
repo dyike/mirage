@@ -355,10 +355,7 @@ func (c *Client) openAudio(m *mediaState, local, remote netip.Addr) (chan struct
 	c.updateMediaDiagnostics(func(d *MediaDiagnostics) { d.AudioState = "Waiting for packets" })
 	var seen int
 	var audioFailed bool
-	leg.onPacket = func(h *rtp.Header, p []byte) {
-		if h.PayloadType != payloadAudio {
-			return
-		}
+	onAudio := func(h *rtp.Header, p []byte) {
 		count := m.audioPackets.Add(1)
 		m.audioBytes.Add(int64(len(p)))
 		if count == 1 {
@@ -383,6 +380,20 @@ func (c *Client) openAudio(m *mediaState, local, remote netip.Addr) (chan struct
 				c.updateMediaDiagnostics(func(d *MediaDiagnostics) { d.AudioError = "" })
 			}
 		}
+	}
+	reorder := reorderBuffer{delay: 20 * time.Millisecond}
+	if !c.onLocalNetwork() {
+		reorder.delay = 40 * time.Millisecond
+	}
+	leg.readDeadline = reorder.deadline
+	leg.onTimeout = func(now time.Time) {
+		reorder.expire(now, onAudio)
+	}
+	leg.onPacket = func(h *rtp.Header, p []byte) {
+		if h.PayloadType != payloadAudio {
+			return
+		}
+		reorder.push(h, p, time.Now(), onAudio)
 	}
 	exited := make(chan struct{})
 	go func() {

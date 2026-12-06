@@ -3,6 +3,7 @@
 package sessionagent
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"strings"
@@ -66,4 +67,17 @@ func drainTestEmulator(em *vt.Emulator) func() {
 	done := make(chan struct{})
 	go func() { defer close(done); io.Copy(io.Discard, em) }()
 	return func() { em.InputPipe().(io.Closer).Close(); <-done; em.Close() }
+}
+
+func TestSnapshotKeepsUnicodeTitleOutOfPrompt(t *testing.T) {
+	s := newScreen(40, 6)
+	defer drainTestEmulator(s.em)()
+	s.write([]byte("› 草稿"))
+	before := s.snapshot()
+	title := "检查键盘是否还需修改 | mirage"
+	s.write([]byte("\x1b]0;" + title + "\x07"))
+	after := s.snapshot()
+	if after.Title != title || !bytes.Equal(after.Data, before.Data) {
+		t.Fatalf("title %q, screen %q", after.Title, s.em.String())
+	}
 }

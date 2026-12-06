@@ -408,3 +408,36 @@ func TestTerminalReportsTitleAndDirectory(t *testing.T) {
 		t.Fatalf("metadata: %q %q", title, dir)
 	}
 }
+
+func TestTerminalAnimatedTitleLeavesPromptIntact(t *testing.T) {
+	f := newSSHFixture(t, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	term, err := DialTerminal(ctx, connection.Profile{Host: f.address, User: "tester", SSHHostKey: f.fingerprint}, "secret", TerminalOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	eventually(t, func() bool {
+		term.Mu.Lock()
+		defer term.Mu.Unlock()
+		return strings.Contains(term.Emulator.String(), "$") && term.Emulator.CursorPosition().X == 2
+	})
+	term.Mu.Lock()
+	screen, cursor := term.Emulator.String(), term.Emulator.CursorPosition()
+	term.Mu.Unlock()
+	for _, spinner := range []string{"⠋", "⠜", "⠹"} {
+		title := spinner + " 检查键盘是否还需修改 | mirage"
+		// Split even within 需 (E9 9C 80), as SSH can break at any byte.
+		for _, b := range []byte("\x1b]0;" + title + "\x07") {
+			term.Write([]byte{b})
+		}
+		gotTitle, _ := term.Details()
+		term.Mu.Lock()
+		gotScreen, gotCursor := term.Emulator.String(), term.Emulator.CursorPosition()
+		term.Mu.Unlock()
+		if gotTitle != title || gotScreen != screen || gotCursor != cursor {
+			t.Fatalf("title %q, cursor %v, screen %q", gotTitle, gotCursor, gotScreen)
+		}
+	}
+}

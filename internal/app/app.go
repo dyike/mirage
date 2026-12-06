@@ -5,8 +5,10 @@ import (
 	"flag"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 
+	gioapp "github.com/dyike/keel/gio/app"
 	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/keel/ui/locale"
@@ -92,6 +94,9 @@ func Run() {
 	width, height := initialWindowSize(1280, 840)
 	minWidth = min(minWidth, width)
 	minHeight = min(minHeight, height)
+	if runtime.GOOS == "linux" && (gioapp.ID == "" || gioapp.ID == filepath.Base(os.Args[0])) {
+		gioapp.ID = "com.dyike.mirage"
+	}
 	window.Open(window.Options{
 		// Desktop navigation shares the titlebar. macOS keeps AppKit's
 		// standard traffic lights above the custom chrome.

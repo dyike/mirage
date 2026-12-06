@@ -2,6 +2,7 @@ package ui
 
 import (
 	"github.com/dyike/keel/gio/f32"
+	"github.com/dyike/keel/gio/io/key"
 	"github.com/dyike/keel/gio/io/pointer"
 	"image"
 	"image/png"
@@ -106,13 +107,20 @@ func TestKeyboardLayoutNormalizationAndReset(t *testing.T) {
 
 func TestKeyboardLayoutSaveClearsHiddenModifier(t *testing.T) {
 	a := testApp(t)
-	s, _, _ := sshTabModel(t, a, "Shell", "host")
-	s.terminalView.ctrl = true
+	s, terminal, _ := sshTabModel(t, a, "Shell", "host")
+	h := &appHarness{root: el.Root(a), size: image.Pt(834, 600)}
+	h.frame()
+	h.click(t, "Control", semantic.Button)
+	h.click(t, "Control", semantic.Button)
 	a.openSettings()
-	a.settings.setKeyboardLayout([]string{"escape"})
+	a.settings.removeKeyboardKey("ctrl")
 	a.settings.save()
-	if s.terminalView.ctrl {
-		t.Fatal("removed Control stayed latched invisibly")
+	s.terminalView.focusRequested = true
+	h.frame()
+	h.router.Queue(key.EditEvent{Text: "c"})
+	h.frame()
+	if len(terminal.keys) != 0 || !slices.Equal(terminal.text, []string{"c"}) {
+		t.Fatalf("typing c after removing locked Ctrl sent keys=%v text=%q", terminal.keys, terminal.text)
 	}
 }
 

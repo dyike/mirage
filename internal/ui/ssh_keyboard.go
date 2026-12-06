@@ -58,6 +58,11 @@ func (t *terminalView) clearTransientDockModifiers() {
 	t.auxiliaryMods = t.lockedMods &^ uv.ModCtrl
 }
 
+func (t *terminalView) resetDockModifiers() {
+	t.ctrl, t.auxiliaryMods, t.lockedMods = false, 0, 0
+	clear(t.modLastTap)
+}
+
 func (t *terminalView) sendAuxiliaryKey(code rune) {
 	if t.session.sshEnded != "" {
 		return

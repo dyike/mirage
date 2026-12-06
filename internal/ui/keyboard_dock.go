@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 	"math"
@@ -11,6 +12,7 @@ import (
 	"github.com/dyike/keel/gio/f32"
 	"github.com/dyike/keel/gio/io/event"
 	"github.com/dyike/keel/gio/io/pointer"
+	"github.com/dyike/keel/gio/op"
 	"github.com/dyike/keel/gio/op/clip"
 	"github.com/dyike/keel/gio/op/paint"
 	"github.com/dyike/keel/ui/core"
@@ -42,8 +44,7 @@ type dockShortcut struct {
 	id, name, face string
 	termRune       rune
 	termMods       uv.KeyMod
-	remoteMods     []uint32
-	remoteKey      uint32
+	remoteKeys     []uint32
 }
 
 var dockCommon = []dockKey{
@@ -79,25 +80,25 @@ var sshShortcuts = []dockShortcut{
 }
 
 var macShortcuts = []dockShortcut{
-	{id: "cmd-c", name: "⌘C", face: "⌘C", remoteMods: []uint32{rfb.XKSuperL}, remoteKey: 'c'},
-	{id: "cmd-v", name: "⌘V", face: "⌘V", remoteMods: []uint32{rfb.XKSuperL}, remoteKey: 'v'},
-	{id: "cmd-x", name: "⌘X", face: "⌘X", remoteMods: []uint32{rfb.XKSuperL}, remoteKey: 'x'},
-	{id: "cmd-z", name: "⌘Z", face: "⌘Z", remoteMods: []uint32{rfb.XKSuperL}, remoteKey: 'z'},
-	{id: "cmd-a", name: "⌘A", face: "⌘A", remoteMods: []uint32{rfb.XKSuperL}, remoteKey: 'a'},
-	{id: "cmd-space", name: "⌘Space", face: "⌘Space", remoteMods: []uint32{rfb.XKSuperL}, remoteKey: ' '},
-	{id: "cmd-tab", name: "⌘Tab", face: "⌘Tab", remoteMods: []uint32{rfb.XKSuperL}, remoteKey: rfb.XKTab},
-	{id: "cmd-w", name: "⌘W", face: "⌘W", remoteMods: []uint32{rfb.XKSuperL}, remoteKey: 'w'},
+	{id: "cmd-c", name: "⌘C", face: "⌘C", remoteKeys: []uint32{rfb.XKSuperL, 'c'}},
+	{id: "cmd-v", name: "⌘V", face: "⌘V", remoteKeys: []uint32{rfb.XKSuperL, 'v'}},
+	{id: "cmd-x", name: "⌘X", face: "⌘X", remoteKeys: []uint32{rfb.XKSuperL, 'x'}},
+	{id: "cmd-z", name: "⌘Z", face: "⌘Z", remoteKeys: []uint32{rfb.XKSuperL, 'z'}},
+	{id: "cmd-a", name: "⌘A", face: "⌘A", remoteKeys: []uint32{rfb.XKSuperL, 'a'}},
+	{id: "cmd-space", name: "⌘Space", face: "⌘Space", remoteKeys: []uint32{rfb.XKSuperL, ' '}},
+	{id: "cmd-tab", name: "⌘Tab", face: "⌘Tab", remoteKeys: []uint32{rfb.XKSuperL, rfb.XKTab}},
+	{id: "cmd-w", name: "⌘W", face: "⌘W", remoteKeys: []uint32{rfb.XKSuperL, 'w'}},
 }
 
 var pcShortcuts = []dockShortcut{
-	{id: "ctrl-c", name: "Ctrl+C", face: "Ctrl+C", remoteMods: []uint32{rfb.XKControlL}, remoteKey: 'c'},
-	{id: "ctrl-v", name: "Ctrl+V", face: "Ctrl+V", remoteMods: []uint32{rfb.XKControlL}, remoteKey: 'v'},
-	{id: "ctrl-x", name: "Ctrl+X", face: "Ctrl+X", remoteMods: []uint32{rfb.XKControlL}, remoteKey: 'x'},
-	{id: "ctrl-z", name: "Ctrl+Z", face: "Ctrl+Z", remoteMods: []uint32{rfb.XKControlL}, remoteKey: 'z'},
-	{id: "ctrl-a", name: "Ctrl+A", face: "Ctrl+A", remoteMods: []uint32{rfb.XKControlL}, remoteKey: 'a'},
-	{id: "alt-tab", name: "Alt+Tab", face: "Alt+Tab", remoteMods: []uint32{rfb.XKAltL}, remoteKey: rfb.XKTab},
-	{id: "win", name: "Win", face: "Win", remoteKey: rfb.XKSuperL},
-	{id: "ctrl-alt-del", name: "Ctrl+Alt+Del", face: "Ctrl+Alt+Del", remoteMods: []uint32{rfb.XKControlL, rfb.XKAltL}, remoteKey: rfb.XKDelete},
+	{id: "ctrl-c", name: "Ctrl+C", face: "Ctrl+C", remoteKeys: []uint32{rfb.XKControlL, 'c'}},
+	{id: "ctrl-v", name: "Ctrl+V", face: "Ctrl+V", remoteKeys: []uint32{rfb.XKControlL, 'v'}},
+	{id: "ctrl-x", name: "Ctrl+X", face: "Ctrl+X", remoteKeys: []uint32{rfb.XKControlL, 'x'}},
+	{id: "ctrl-z", name: "Ctrl+Z", face: "Ctrl+Z", remoteKeys: []uint32{rfb.XKControlL, 'z'}},
+	{id: "ctrl-a", name: "Ctrl+A", face: "Ctrl+A", remoteKeys: []uint32{rfb.XKControlL, 'a'}},
+	{id: "alt-tab", name: "Alt+Tab", face: "Alt+Tab", remoteKeys: []uint32{rfb.XKAltL, rfb.XKTab}},
+	{id: "win", name: "Win", face: "Win", remoteKeys: []uint32{rfb.XKSuperL}},
+	{id: "ctrl-alt-del", name: "Ctrl+Alt+Del", face: "Ctrl+Alt+Del", remoteKeys: []uint32{rfb.XKControlL, rfb.XKAltL, rfb.XKDelete}},
 }
 
 func dockKeyRepeatable(k dockKey) bool {
@@ -130,65 +131,10 @@ func (s *sessionView) triggerDockHaptic() {
 	}
 }
 
-func (s *sessionView) stopDockRepeat() {
-	if s.dockRepeatStop != nil {
-		s.dockRepeatStop()
-		s.dockRepeatStop = nil
-	}
-}
-
-func (s *sessionView) startDockRepeat(id string, fire func()) {
-	s.stopDockRepeat()
-	done := make(chan struct{})
-	var stopped bool
-	s.dockRepeatStop = func() {
-		if !stopped {
-			stopped = true
-			close(done)
-		}
-	}
-	go func() {
-		timer := time.NewTimer(dockRepeatDelay)
-		defer timer.Stop()
-		select {
-		case <-done:
-			return
-		case <-timer.C:
-		}
-		core.Update(func() {
-			select {
-			case <-done:
-				return
-			default:
-			}
-			if s.dockPressedID == id {
-				s.dockRepeatedID = id
-				s.focusDock()
-				fire()
-			}
-		})
-		ticker := time.NewTicker(dockRepeatInterval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-done:
-				return
-			case <-ticker.C:
-				core.Update(func() {
-					select {
-					case <-done:
-						return
-					default:
-					}
-					if s.dockPressedID == id {
-						s.dockRepeatedID = id
-						s.focusDock()
-						fire()
-					}
-				})
-			}
-		}
-	}()
+func (s *sessionView) cancelDockPress() {
+	s.dockPressedID = ""
+	s.dockRepeatedID = ""
+	s.dockRepeatAt = time.Time{}
 }
 
 func (s *sessionView) observeDockPress(gtx core.C, id string, repeatable bool, onRepeat func()) {
@@ -210,22 +156,19 @@ func (s *sessionView) observeDockPress(gtx core.C, id string, repeatable bool, o
 		}
 		switch pe.Kind {
 		case pointer.Press:
-			s.stopDockRepeat()
+			s.cancelDockPress()
 			s.dockPressedID = id
 			s.dockPressPos = pe.Position
-			s.dockRepeatedID = ""
 			s.triggerDockHaptic()
 			if repeatable && onRepeat != nil {
-				s.startDockRepeat(id, onRepeat)
+				s.dockRepeatAt = gtx.Now.Add(dockRepeatDelay)
 			}
 		case pointer.Drag, pointer.Move:
 			if s.dockPressedID == id {
 				dx := float64(pe.Position.X - s.dockPressPos.X)
 				dy := float64(pe.Position.Y - s.dockPressPos.Y)
 				if math.Hypot(dx, dy) > float64(gtx.Dp(10)) {
-					s.dockPressedID = ""
-					s.dockRepeatedID = ""
-					s.stopDockRepeat()
+					s.cancelDockPress()
 				}
 			}
 		case pointer.Release, pointer.Cancel:
@@ -234,10 +177,21 @@ func (s *sessionView) observeDockPress(gtx core.C, id string, repeatable bool, o
 			}
 			if s.dockPressedID == id {
 				s.dockPressedID = ""
-				s.stopDockRepeat()
+				s.dockRepeatAt = time.Time{}
 			}
 		}
 	}
+	// Only the active key's draw pass may repeat, after processing its release.
+	if !gtx.Enabled() || s.dockPressedID != id || s.dockRepeatAt.IsZero() {
+		return
+	}
+	if !gtx.Now.Before(s.dockRepeatAt) {
+		s.dockRepeatedID = id
+		s.focusDock()
+		onRepeat()
+		s.dockRepeatAt = gtx.Now.Add(dockRepeatInterval)
+	}
+	gtx.Execute(op.InvalidateCmd{At: s.dockRepeatAt})
 }
 
 func (s *sessionView) focusDock() {
@@ -315,15 +269,7 @@ func (s *sessionView) sendDockShortcut(sc dockShortcut) {
 	}
 	s.screen.resetTextInput()
 	s.screen.dismissSelection()
-	keys := make([]rfb.Key, 0, len(sc.remoteMods)*2+2)
-	for _, mod := range sc.remoteMods {
-		keys = append(keys, rfb.Key{Keysym: mod, Down: true})
-	}
-	keys = append(keys, rfb.Key{Keysym: sc.remoteKey, Down: true}, rfb.Key{Keysym: sc.remoteKey})
-	for i := len(sc.remoteMods) - 1; i >= 0; i-- {
-		keys = append(keys, rfb.Key{Keysym: sc.remoteMods[i]})
-	}
-	s.screen.sendTypedKeys(keys)
+	s.screen.chord(sc.remoteKeys...)
 }
 
 func (s *sessionView) dockLatched(k dockKey) bool {
@@ -725,7 +671,8 @@ func (s *sessionView) keyboardDock(cx *el.Context) *el.DivEl {
 			s.dockViewport = f32.Pt(width, height)
 		}
 	}
-	column := el.Div().ID("session-key-dock").Name("Keyboard extensions").NoShrink()
+	// Keep a pending click in its originating session when the user switches tabs.
+	column := el.Div().ID(fmt.Sprintf("session-key-dock-%p", s)).Name("Keyboard extensions").NoShrink()
 	if floating {
 		// Tint the backing once so the key faces and labels stay opaque.
 		tint := colChromeHi

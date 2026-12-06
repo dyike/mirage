@@ -210,6 +210,35 @@ func TestSSHTabSwitchDoesNotReopenCollapsedKeyboard(t *testing.T) {
 	}
 }
 
+func TestDockRepeatStopsOnSSHTabSwitch(t *testing.T) {
+	a := testApp(t)
+	first, firstTerminal, _ := sshTabModel(t, a, "First", "first")
+	second, secondTerminal, _ := sshTabModel(t, a, "Second", "second")
+	a.activateSSHTab(first)
+	h := &appHarness{root: a.WindowContent(), size: image.Pt(834, 600)}
+	h.frame()
+	b := h.control(t, "Down arrow", semantic.Button)
+	at := f32.Pt(float32(b.Min.X+b.Dx()/2), float32(b.Min.Y+b.Dy()/2))
+	h.router.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Touch, PointerID: 3, Position: at})
+	now := time.Now()
+	h.frameAt(now)
+	h.frameAt(now.Add(dockRepeatDelay))
+	if len(firstTerminal.keys) != 1 || firstTerminal.keys[0].Code != uv.KeyDown {
+		t.Fatalf("first dock did not start repeating Down: %v", firstTerminal.keys)
+	}
+	a.activateSSHTab(second)
+	h.frameAt(now.Add(dockRepeatDelay + dockRepeatInterval))
+	h.router.Queue(pointer.Event{Kind: pointer.Release, Source: pointer.Touch, PointerID: 3, Position: at})
+	h.frameAt(now.Add(dockRepeatDelay + 2*dockRepeatInterval))
+	if first.dockPressedID != "" || len(firstTerminal.keys) != 1 || len(secondTerminal.keys) != 0 {
+		t.Fatalf("press survived tab switch: held=%q first=%v second=%v", first.dockPressedID, firstTerminal.keys, secondTerminal.keys)
+	}
+	tapDockAcrossFrames(t, h, "Down arrow")
+	if len(secondTerminal.keys) != 1 || secondTerminal.keys[0].Code != uv.KeyDown {
+		t.Fatalf("fresh tap on second tab sent %v", secondTerminal.keys)
+	}
+}
+
 func TestCancelledDockRepeatDoesNotSwallowNextClick(t *testing.T) {
 	for _, next := range []string{"Tab", "Escape", "Keyboard extensions toggle", "Collapse key bar"} {
 		t.Run(next, func(t *testing.T) {
@@ -217,15 +246,15 @@ func TestCancelledDockRepeatDoesNotSwallowNextClick(t *testing.T) {
 			b := h.control(t, "Tab", semantic.Button)
 			at := f32.Pt(float32(b.Min.X+b.Dx()/2), float32(b.Min.Y+b.Dy()/2))
 			h.router.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Touch, PointerID: 3, Position: at})
-			h.frame()
-			defer s.stopDockRepeat()
+			now := time.Now()
+			h.frameAt(now)
 			if s.dockPressedID != "dock-main-Tab" {
 				t.Fatal("repeat key did not receive press")
 			}
-			// Deliver the repeat tick deterministically, without a wall-clock sleep.
-			s.stopDockRepeat()
-			s.dockRepeatedID = s.dockPressedID
-			s.sendDockKey(dockCommon[1])
+			h.frameAt(now.Add(dockRepeatDelay))
+			if s.dockRepeatedID != s.dockPressedID {
+				t.Fatal("Tab did not repeat")
+			}
 			h.router.Queue(pointer.Event{Kind: pointer.Cancel, Source: pointer.Touch})
 			h.frame()
 			s.screen.input.(*recordedInput).q = nil

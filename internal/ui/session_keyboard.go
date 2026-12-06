@@ -101,16 +101,13 @@ func (s *sessionView) functionKeysFloat() bool {
 }
 
 func (s *sessionView) collapseKeyboardDock() {
-	s.stopDockRepeat()
-	s.dockPressedID = ""
-	s.dockRepeatedID = ""
+	s.cancelDockPress()
 	s.keyboardCollapsed = true
 	s.dockViewport = f32.Point{}
 	s.desktopKeys = false
 	s.showExtra, s.showNumbers, s.showSymbols, s.showFn, s.showMore, s.showShortcuts = false, false, false, false, false, false
 	if t := s.terminalView; t != nil {
-		t.ctrl, t.auxiliaryMods, t.lockedMods = false, 0, 0
-		clear(t.modLastTap)
+		t.resetDockModifiers()
 		t.showKeyboard = false
 		t.hideKeyboard = true
 	} else {

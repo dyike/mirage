@@ -51,6 +51,7 @@ func (a *App) backgroundChanged(background, expired bool) bool {
 	a.inBackground = background
 	a.updateSessionRendering()
 	if background && !wasBackground && a.sess != nil {
+		a.sess.cancelDockPress()
 		// A second app switch cancels the previous return's health probe.
 		a.sess.resumeGeneration++
 		a.sess.resumeChecking = false

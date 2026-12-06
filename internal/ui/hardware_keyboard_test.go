@@ -57,3 +57,40 @@ func TestNativeWindowsTerminalInterruptAndCommandQuit(t *testing.T) {
 		t.Fatal("remote shortcut affected local session or left modifiers held")
 	}
 }
+
+func TestNativeKeyboardSwapsAltAndCommand(t *testing.T) {
+	a := testApp(t)
+	s := touchScreen()
+	s.focused, s.windowsKeyboard = true, true
+	a.sess = &sessionView{a: a, screen: s}
+	input := s.input.(*recordedInput)
+	for _, pair := range [][2]uint32{
+		{rfb.XKAltL, rfb.XKSuperL}, {rfb.XKAltL + 1, rfb.XKSuperL + 1},
+		{rfb.XKSuperL, rfb.XKAltL}, {rfb.XKSuperL + 1, rfb.XKAltL + 1},
+	} {
+		local, remote := pair[0], pair[1]
+		s.swapAltCommand = true
+		input.q = nil
+		a.RemoteHardwareKey(local, true)
+		a.RemoteHardwareKey('c', true)
+		a.RemoteHardwareKey('c', false)
+		s.swapAltCommand = false
+		a.RemoteHardwareKey(local, false)
+		want := []inputEvent{
+			{isKey: true, sym: remote, down: true},
+			{isKey: true, sym: 'c', down: true}, {isKey: true, sym: 'c'},
+			{isKey: true, sym: remote},
+		}
+		if !reflect.DeepEqual(input.q, want) {
+			t.Fatalf("local modifier %#x: got %+v, want %+v", local, input.q, want)
+		}
+	}
+	s.swapAltCommand = true
+	input.q = nil
+	a.RemoteHardwareKey(rfb.XKAltL, true)
+	s.releaseAll()
+	a.RemoteHardwareKey(rfb.XKAltL, false)
+	if got := input.q; len(got) != 2 || got[1].sym != rfb.XKSuperL || got[1].down {
+		t.Fatalf("focus loss did not release mapped Command exactly once: %+v", got)
+	}
+}

@@ -80,6 +80,26 @@ func TestTerminalShiftedSymbols(t *testing.T) {
 	}
 }
 
+func TestDockShortcutPreservesLockedCommand(t *testing.T) {
+	s, h := keyboardHarness(t)
+	h.click(t, "⌘", semantic.Button)
+	h.click(t, "⌘", semantic.Button)
+	h.click(t, "Keyboard extensions toggle", semantic.Button)
+	h.click(t, "Shortcuts", semantic.Button)
+	h.click(t, "⌘C", semantic.Button)
+	h.click(t, "Tab", semantic.Button)
+	h.click(t, "⌘", semantic.Button)
+	want := []inputEvent{
+		{isKey: true, sym: rfb.XKSuperL, down: true},
+		{isKey: true, sym: 'c', down: true}, {isKey: true, sym: 'c'},
+		{isKey: true, sym: rfb.XKTab, down: true}, {isKey: true, sym: rfb.XKTab},
+		{isKey: true, sym: rfb.XKSuperL},
+	}
+	if got := s.input.(*recordedInput).q; !reflect.DeepEqual(got, want) {
+		t.Fatalf("locked Command across shortcut and Tab: got %+v, want %+v", got, want)
+	}
+}
+
 func TestKeyboardDockOverhaulShortcutsLockAndSizing(t *testing.T) {
 	// 1. SSH: comfortable 42dp keys, SSH symbols in main row, and ^C shortcut.
 	a := testApp(t)
@@ -162,5 +182,12 @@ func TestKeyboardDockOverhaulShortcutsLockAndSizing(t *testing.T) {
 	}
 	if got := wscr.input.(*recordedInput).q; !reflect.DeepEqual(got, wantCAD) {
 		t.Fatalf("Windows Ctrl+Alt+Del shortcut = %+v", got)
+	}
+	// A one-shot Ctrl should contribute exactly one press and one release.
+	wscr.input.(*recordedInput).q = nil
+	wh.click(t, "Control", semantic.Button)
+	wh.click(t, "Ctrl+Alt+Del", semantic.Button)
+	if got := wscr.input.(*recordedInput).q; !reflect.DeepEqual(got, wantCAD) || wscr.latched(rfb.XKControlL) {
+		t.Fatalf("Ctrl+Alt+Del with one-shot Ctrl = %+v, latched=%v", got, wscr.latched(rfb.XKControlL))
 	}
 }

@@ -14,22 +14,36 @@ func (a *App) RemoteHardwareKey(sym uint32, down bool) {
 		scr.releaseAll()
 		return
 	}
-	if down && sym == ',' && (scr.nativeKeys[rfb.XKControlL] || scr.nativeKeys[rfb.XKControlL+1]) {
+	if down && sym == ',' && (scr.nativeKeys[rfb.XKControlL] != 0 || scr.nativeKeys[rfb.XKControlL+1] != 0) {
 		scr.releaseAll()
 		a.openSettings()
 		return
 	}
 	scr.dismissSelection()
-	if scr.nativeKeys == nil {
-		scr.nativeKeys = make(map[uint32]bool)
-	}
-	if down {
-		scr.nativeKeys[sym] = true
-	} else {
-		if !scr.nativeKeys[sym] {
+	remote := scr.nativeKeys[sym]
+	if remote == 0 {
+		if !down {
 			return
 		}
+		if scr.nativeKeys == nil {
+			scr.nativeKeys = make(map[uint32]uint32)
+		}
+		remote = scr.mapNativeKey(sym)
+		scr.nativeKeys[sym] = remote
+	} else if !down {
 		delete(scr.nativeKeys, sym)
 	}
-	scr.input.Key(sym, down)
+	scr.input.Key(remote, down)
+}
+
+func (s *screen) mapNativeKey(sym uint32) uint32 {
+	if s.swapAltCommand {
+		switch sym {
+		case rfb.XKAltL, rfb.XKAltL + 1:
+			return rfb.XKSuperL + (sym - rfb.XKAltL)
+		case rfb.XKSuperL, rfb.XKSuperL + 1:
+			return rfb.XKAltL + (sym - rfb.XKSuperL)
+		}
+	}
+	return sym
 }

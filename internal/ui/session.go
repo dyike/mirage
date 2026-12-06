@@ -94,7 +94,7 @@ type sessionView struct {
 	dockPressedID     string
 	dockPressPos      f32.Point
 	dockRepeatedID    string
-	dockRepeatStop    func()
+	dockRepeatAt      time.Time
 	dockPressTags     map[string]*byte
 	password          string
 	next              *connection.Profile

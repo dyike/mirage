@@ -292,17 +292,22 @@ func (s *screen) shortcut(modifier, letter uint32) {
 	s.chord(modifier, letter)
 }
 
-// chord presses the keys in order and releases them in reverse order.
+// chord uses the dock modifiers already held and releases its own keys in
+// reverse order. sendTypedKeys also releases any one-shot latches.
 func (s *screen) chord(keys ...uint32) {
 	if s.input == nil {
 		return
 	}
+	events := make([]rfb.Key, 0, 2*len(keys))
 	for _, sym := range keys {
-		s.input.Key(sym, true)
+		if !s.latched(sym) {
+			events = append(events, rfb.Key{Keysym: sym, Down: true})
+		}
 	}
-	for i := len(keys) - 1; i >= 0; i-- {
-		s.input.Key(keys[i], false)
+	for i := len(events) - 1; i >= 0; i-- {
+		events = append(events, rfb.Key{Keysym: events[i].Keysym})
 	}
+	s.sendTypedKeys(events)
 }
 
 // drawMagnifier shows the pixels around the selection point, enlarged,

@@ -30,6 +30,7 @@ func (a *App) forgetSession(s *sessionView) {
 }
 func (a *App) selectSession(s *sessionView) {
 	if old := a.sess; old != nil && old != s {
+		old.cancelDockPress()
 		if old.screen != nil {
 			old.screen.releaseAll()
 			old.screen.focused = false

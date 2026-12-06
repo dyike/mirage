@@ -190,8 +190,7 @@ func (s *settings) save() {
 	if changedLayout {
 		for _, session := range s.a.allSessions() {
 			if session.terminalView != nil {
-				session.terminalView.ctrl = false
-				session.terminalView.auxiliaryMods = 0
+				session.terminalView.resetDockModifiers()
 			}
 			if session.screen != nil {
 				session.screen.releaseLatched()

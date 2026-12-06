@@ -145,7 +145,7 @@ type screen struct {
 	desktopFocusOnly    bool // Desktop capture requires an actual click/focus on the canvas.
 	canvasPressed       bool
 	keyboardCapture     func(bool)
-	nativeKeys          map[uint32]bool
+	nativeKeys          map[uint32]uint32 // physical keysym to remote keysym sent on press
 	latch               map[uint32]bool
 	latchLocked         map[uint32]bool
 	latchLastTap        map[uint32]time.Time
@@ -943,10 +943,10 @@ func (s *screen) key(ev key.Event) {
 // releaseAll lifts every key we pressed, so losing focus mid-chord does not
 // leave a modifier stuck on the remote machine.
 func (s *screen) releaseAll() {
-	for sym := range s.nativeKeys {
-		s.input.Key(sym, false)
-		delete(s.nativeKeys, sym)
+	for _, remote := range s.nativeKeys {
+		s.input.Key(remote, false)
 	}
+	clear(s.nativeKeys)
 	s.cancelTouch()
 	if s.buttons != 0 {
 		s.input.Pointer(0, s.lastSent, false)

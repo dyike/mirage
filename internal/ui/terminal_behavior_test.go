@@ -72,6 +72,54 @@ func TestTerminalIMECompositionAndGeometry(t *testing.T) {
 		if strings.Join(model.text, "") != "你好" {
 			t.Fatal("cancel sent preedit")
 		}
+		// An empty composing range must not leave composing stuck on.
+		h.router.Queue(key.CompositionEvent{Start: 0, End: 0})
+		h.frame()
+		if term.ime.composing {
+			t.Fatal("empty composition range kept composing active")
+		}
+	}
+}
+
+func TestTerminalNativePreeditDisplayAndCommit(t *testing.T) {
+	a := &App{}
+	model := newTerminalModel(t)
+	s := &sessionView{a: a}
+	term := &terminalView{session: s, terminal: model, scroll: 2}
+	s.terminalView = term
+	a.sess = s
+	h := &appHarness{size: image.Pt(400, 240), metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}}
+	h.root = core.Func(func(g core.C) core.D { d := term.Layout(g); g.Execute(key.FocusCmd{Tag: term}); return d })
+	h.frame()
+	h.frame() // receive focus
+
+	a.SetNativeComposition("ni'hao", 6, true)
+	if term.scroll != 0 {
+		t.Fatalf("native preedit did not snap scroll to bottom: %d", term.scroll)
+	}
+	h.frame()
+	if len(model.text) != 0 {
+		t.Fatalf("native preedit leaked to SSH: %+v", model.text)
+	}
+	if preedit, caret, ok := term.activePreedit(); !ok || string(preedit) != "ni'hao" || caret != 6 {
+		t.Fatalf("activePreedit = (%q, %d, %v)", string(preedit), caret, ok)
+	}
+	if h.router.EditorState().Selection.CompositionBounds.Empty() {
+		t.Fatal("native preedit did not paint composition bounds")
+	}
+
+	// Clearing preedit and committing Chinese sends only the committed text.
+	a.SetNativeComposition("", 0, false)
+	h.router.Queue(key.EditEvent{Text: "你好"})
+	h.frame()
+	if strings.Join(model.text, "") != "你好" {
+		t.Fatalf("committed text = %q, want %q", strings.Join(model.text, ""), "你好")
+	}
+	if _, _, ok := term.activePreedit(); ok {
+		t.Fatal("cleared native preedit remained active")
+	}
+	if !h.router.EditorState().Selection.CompositionBounds.Empty() {
+		t.Fatal("cleared native preedit kept composition bounds")
 	}
 }
 func TestTerminalFractionalScrollAndSelection(t *testing.T) {

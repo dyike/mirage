@@ -80,6 +80,10 @@ func Run() {
 		options.InPiP = mobilebackground.InPictureInPicture
 	}
 	a := ui.New(options, store.Open(), credentials.New())
+	composition := newAsyncCompositionDispatcher(func(text string, caret int, active bool) {
+		core.Update(func() { a.SetNativeComposition(text, caret, active) })
+	})
+	setNativeCompositionHandler(composition.push)
 	if keyboardCapture.start != nil {
 		keyboardCapture.start(a.RemoteHardwareKey)
 	}

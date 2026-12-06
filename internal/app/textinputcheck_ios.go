@@ -29,6 +29,13 @@ func init() {
 	handle := cgo.NewHandle(events)
 	defer handle.Delete()
 	var received strings.Builder
+	var compText string
+	var compCaret int
+	var composing bool
+	setNativeCompositionHandler(func(text string, caret int, active bool) {
+		compText, compCaret, composing = text, caret, active
+	})
+	defer setNativeCompositionHandler(nil)
 	deletes := 0
 	sink, err := objc.RegisterClass("MirageInputCheck", objc.GetClass("NSObject"), nil, nil, []objc.MethodDef{
 		{Cmd: iosInputSel("handle"), Fn: func(_ objc.ID, _ objc.SEL) uintptr { return uintptr(handle) }},
@@ -58,6 +65,8 @@ func init() {
 		}
 	}
 	editor.Send(marked, iosInputString("ni"), nsRange{Location: 2})
+	v.commit()
+	check(composing && compText == "ni" && compCaret == 2, "marked Pinyin preedit was not reported")
 	remoteSoftwareKeyboard.active.Store(true)
 	defer remoteSoftwareKeyboard.active.Store(false)
 	if english := preferredEnglishInputMode(); english != 0 {
@@ -82,6 +91,7 @@ func init() {
 	editor.Send(marked, iosInputString("你"), nsRange{Location: 1})
 	editor.Send(iosInputSel("unmarkText"))
 	check(received.String() == "你", "Chinese candidate did not commit")
+	check(!composing && compText == "", "committed candidate left preedit active")
 	v.commit()
 	check(received.String() == "你", "candidate committed twice")
 	editor.Send(iosInputSel("insertText:"), iosInputString("abc123🙂"))
@@ -94,9 +104,15 @@ func init() {
 	editor.Send(iosInputSel("insertText:"), iosInputString("x"))
 	check(received.String() == "你abc123🙂x", "typing stopped after backspace")
 	editor.Send(marked, iosInputString("hao"), nsRange{Location: 3})
+	v.commit()
+	check(composing && compText == "hao" && compCaret == 3, "updated Pinyin preedit was not reported")
 	editor.Send(iosInputSel("deleteBackward"))
 	check(deletes == 0 && len(events.events) == 2, "composition backspace deleted committed text")
+	editor.Send(marked, iosInputString("ha"), nsRange{Location: 2})
+	v.commit()
+	check(composing && compText == "ha" && compCaret == 2, "shortened Pinyin preedit was not reported")
 	v.reset()
+	check(!composing && compText == "", "reset did not clear preedit")
 	check(received.String() == "你abc123🙂x", "cancelled composition was committed")
 	remoteSoftwareKeyboard.active.Store(false)
 	capture := newKeyboardCapture()

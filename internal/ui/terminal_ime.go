@@ -19,6 +19,31 @@ type terminalIME struct {
 	composing bool
 }
 
+type terminalNativeComposition struct {
+	text   []rune
+	caret  int
+	active bool
+}
+
+// SetNativeComposition updates inline preedit text reported by a platform
+// input bridge (such as iOS's hidden UITextView) without sending it to SSH.
+func (a *App) SetNativeComposition(text string, caret int, active bool) {
+	if !active || text == "" {
+		a.nativeComposition = terminalNativeComposition{}
+		return
+	}
+	runes := []rune(text)
+	a.nativeComposition = terminalNativeComposition{
+		text:   runes,
+		caret:  max(0, min(caret, len(runes))),
+		active: true,
+	}
+	if a.sess != nil && a.sess.terminalView != nil && a.sess.sshEnded == "" {
+		a.sess.terminalView.scroll = 0
+		a.sess.terminalView.selected = false
+	}
+}
+
 func (i *terminalIME) edit(e key.EditEvent) {
 	start, end := min(e.Range.Start, e.Range.End), max(e.Range.Start, e.Range.End)
 	start, end = max(0, min(start, len(i.text))), max(0, min(end, len(i.text)))
@@ -59,6 +84,19 @@ func (t *terminalView) flushIME() {
 		return ok
 	})
 }
+func (t *terminalView) activePreedit() ([]rune, int, bool) {
+	i := &t.ime
+	if i.composing && len(i.text) > 0 {
+		return i.text, max(0, min(i.selection.End, len(i.text))), true
+	}
+	if t.focused && t.session != nil && t.session.a != nil && t.session.sshEnded == "" {
+		if nc := t.session.a.nativeComposition; nc.active && len(nc.text) > 0 {
+			return nc.text, max(0, min(nc.caret, len(nc.text))), true
+		}
+	}
+	return nil, 0, false
+}
+
 func (t *terminalView) layoutIME(gtx core.C, cw, ch int) {
 	i := &t.ime
 	start, end := max(0, min(i.selection.Start, len(i.text))), max(0, min(i.selection.End, len(i.text)))
@@ -66,12 +104,14 @@ func (t *terminalView) layoutIME(gtx core.C, cw, ch int) {
 	y := max(0, min(t.frame.Cursor.Y*ch, gtx.Constraints.Max.Y-ch))
 	caretX := x
 	var bounds image.Rectangle
-	if i.composing && len(i.text) > 0 {
-		value := ansi.Truncate(string(i.text), max(1, (gtx.Constraints.Max.X-x)/cw), "")
+	if preedit, preeditEnd, ok := t.activePreedit(); ok && t.scroll == 0 {
+		needed := max(cw, ansi.StringWidth(string(preedit))*cw)
+		drawX := max(0, min(x, gtx.Constraints.Max.X-needed))
+		value := ansi.Truncate(string(preedit), max(1, (gtx.Constraints.Max.X-drawX)/cw), "")
 		width := max(cw, ansi.StringWidth(value)*cw)
-		bounds = image.Rect(x, y, x+width, y+ch)
+		bounds = image.Rect(drawX, y, drawX+width, y+ch)
 		paint.FillShape(gtx.Ops, t.palette().background, clip.Rect(bounds).Op())
-		offset := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
+		offset := op.Offset(image.Pt(drawX, y)).Push(gtx.Ops)
 		label := terminalLabel(value, t.fontSize())
 		label.Color = t.palette().foreground
 		local := gtx
@@ -83,8 +123,8 @@ func (t *terminalView) layoutIME(gtx core.C, cw, ch int) {
 			label.Layout(local)
 		}
 		offset.Pop()
-		paint.FillShape(gtx.Ops, t.palette().caret, clip.Rect(image.Rect(x, y+ch-1, x+width, y+ch)).Op())
-		caretX = min(x+ansi.StringWidth(string(i.text[:end]))*cw, gtx.Constraints.Max.X-1)
+		paint.FillShape(gtx.Ops, t.palette().caret, clip.Rect(image.Rect(drawX, y+ch-1, drawX+width, y+ch)).Op())
+		caretX = min(drawX+ansi.StringWidth(string(preedit[:preeditEnd]))*cw, gtx.Constraints.Max.X-1)
 	}
 	gtx.Execute(key.SnippetCmd{Tag: t, Snippet: key.Snippet{Range: key.Range{Start: 0, End: len(i.text)}, Text: string(i.text)}})
 	baseline := float32(ch) * .8

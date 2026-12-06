@@ -1,7 +1,10 @@
 package app
 
 import (
+	"strings"
+	"sync"
 	"sync/atomic"
+	"unicode/utf16"
 
 	"github.com/dyike/mirage/internal/inputtrace"
 )
@@ -9,6 +12,119 @@ import (
 type softwareKeyboardPolicy struct{ active atomic.Bool }
 
 var remoteSoftwareKeyboard softwareKeyboardPolicy
+
+var nativeComposition struct {
+	mu      sync.RWMutex
+	handler func(text string, caret int, active bool)
+}
+
+func setNativeCompositionHandler(fn func(text string, caret int, active bool)) {
+	nativeComposition.mu.Lock()
+	nativeComposition.handler = fn
+	nativeComposition.mu.Unlock()
+}
+
+func reportNativeComposition(text string, caret int, active bool) {
+	nativeComposition.mu.RLock()
+	fn := nativeComposition.handler
+	nativeComposition.mu.RUnlock()
+	if fn != nil {
+		fn(text, caret, active)
+	}
+}
+
+// asyncCompositionDispatcher delivers native composition updates off the UIKit
+// main thread in strict order. Calling core.Update synchronously from a UIKit
+// delegate callback deadlocks on iOS because loop.InvalidateAll holds loop.mu
+// while runOnMain synchronously flushes events to Window.run (which needs loop.mu).
+type asyncCompositionDispatcher struct {
+	mu      sync.Mutex
+	deliver func(text string, caret int, active bool)
+	text    string
+	caret   int
+	active  bool
+	dirty   bool
+	running bool
+}
+
+func newAsyncCompositionDispatcher(deliver func(text string, caret int, active bool)) *asyncCompositionDispatcher {
+	return &asyncCompositionDispatcher{deliver: deliver}
+}
+
+func (d *asyncCompositionDispatcher) push(text string, caret int, active bool) {
+	d.mu.Lock()
+	d.text, d.caret, d.active = text, caret, active
+	d.dirty = true
+	if d.running {
+		d.mu.Unlock()
+		return
+	}
+	d.running = true
+	d.mu.Unlock()
+	go d.drain()
+}
+
+func (d *asyncCompositionDispatcher) drain() {
+	for {
+		d.mu.Lock()
+		if !d.dirty {
+			d.running = false
+			d.mu.Unlock()
+			return
+		}
+		text, caret, active := d.text, d.caret, d.active
+		d.dirty = false
+		d.mu.Unlock()
+		d.deliver(text, caret, active)
+	}
+}
+
+func utf16OffsetToRune(text string, offset int) int {
+	if offset <= 0 {
+		return 0
+	}
+	units, runes := 0, 0
+	for _, r := range text {
+		if units >= offset {
+			break
+		}
+		n := utf16.RuneLen(r)
+		if n < 0 {
+			n = 1
+		}
+		units += n
+		runes++
+	}
+	return runes
+}
+
+func nativeCompositionFromBuffer(raw, sentinel string, selLocation, selLength uintptr, hasMarked bool) (string, int, bool) {
+	if !hasMarked {
+		return "", 0, false
+	}
+	trimmed := raw
+	sentinelUnits := 0
+	if sentinel != "" && strings.HasPrefix(trimmed, sentinel) {
+		trimmed = strings.TrimPrefix(trimmed, sentinel)
+		for _, r := range sentinel {
+			n := utf16.RuneLen(r)
+			if n < 0 {
+				n = 1
+			}
+			sentinelUnits += n
+		}
+	}
+	if trimmed == "" {
+		return "", 0, false
+	}
+	utf16End := int(selLocation + selLength)
+	if utf16End < sentinelUnits {
+		utf16End = 0
+	} else {
+		utf16End -= sentinelUnits
+	}
+	return trimmed, utf16OffsetToRune(trimmed, utf16End), true
+}
 
 func setSoftwareKeyboard(keepOpen bool) {
 	inputtrace.Keyboard("remote policy keepOpen=%v", keepOpen)

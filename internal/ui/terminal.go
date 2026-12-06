@@ -227,7 +227,7 @@ func (t *terminalView) Layout(gtx core.C) core.D {
 			t.selected = false
 			t.ime.edit(ev)
 		case key.CompositionEvent:
-			t.ime.composing = ev.Start >= 0
+			t.ime.composing = ev.Start >= 0 && ev.End > ev.Start
 		case key.SelectionEvent:
 			t.ime.selection = key.Range(ev)
 		case key.Event:
@@ -324,7 +324,8 @@ func (t *terminalView) Layout(gtx core.C) core.D {
 		}
 		t.selectionMenu = f32.Pt(max(0, min(x, float32(size.X)/scale-208)), max(0, min(y, float32(size.Y)/scale-40)))
 	}
-	if t.scroll == 0 && t.frame.CursorVisible && !t.ime.composing {
+	_, _, composing := t.activePreedit()
+	if t.scroll == 0 && t.frame.CursorVisible && !composing {
 		p := t.frame.Cursor
 		if t.caretEpoch.IsZero() || p != t.caretPosition {
 			t.caretEpoch = gtx.Now

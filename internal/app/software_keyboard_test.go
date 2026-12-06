@@ -136,3 +136,55 @@ func TestKeyboardOpeningTimeoutDoesNotStealInactiveWindowFocus(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeCompositionFromBuffer(t *testing.T) {
+	const sentinel = "\u2060"
+	text, caret, active := nativeCompositionFromBuffer(sentinel+"ni'hao", sentinel, 7, 0, true)
+	if !active || text != "ni'hao" || caret != 6 {
+		t.Fatalf("got (%q, %d, %v), want (%q, 6, true)", text, caret, active, "ni'hao")
+	}
+	// Partial Chinese candidate plus remaining Pinyin, caret inside.
+	text, caret, active = nativeCompositionFromBuffer(sentinel+"你hao", sentinel, 3, 0, true)
+	if !active || text != "你hao" || caret != 2 {
+		t.Fatalf("got (%q, %d, %v), want (%q, 2, true)", text, caret, active, "你hao")
+	}
+	// Surrogate-pair emoji takes 2 UTF-16 code units but 1 rune.
+	text, caret, active = nativeCompositionFromBuffer(sentinel+"😀a", sentinel, 4, 0, true)
+	if !active || text != "😀a" || caret != 2 {
+		t.Fatalf("got (%q, %d, %v), want (%q, 2, true)", text, caret, active, "😀a")
+	}
+	if text, caret, active = nativeCompositionFromBuffer(sentinel+"ni", sentinel, 3, 0, false); active || text != "" || caret != 0 {
+		t.Fatalf("unmarked text stayed active: (%q, %d, %v)", text, caret, active)
+	}
+	if text, caret, active = nativeCompositionFromBuffer(sentinel, sentinel, 1, 0, true); active || text != "" || caret != 0 {
+		t.Fatalf("sentinel-only buffer stayed active: (%q, %d, %v)", text, caret, active)
+	}
+}
+
+func TestAsyncCompositionDispatcherDeliversOffCallerAndInOrder(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	done := make(chan string, 4)
+	first := true
+	d := newAsyncCompositionDispatcher(func(text string, caret int, active bool) {
+		if first {
+			first = false
+			close(started)
+			<-release
+		}
+		done <- text
+	})
+	d.push("n", 1, true)
+	<-started
+	// Coalesce intermediate updates while the first delivery is blocked,
+	// proving push never blocks the UIKit main thread.
+	d.push("ni", 2, true)
+	d.push("nihao", 5, true)
+	close(release)
+	if got := <-done; got != "n" {
+		t.Fatalf("first delivery = %q, want %q", got, "n")
+	}
+	if got := <-done; got != "nihao" {
+		t.Fatalf("coalesced delivery = %q, want %q", got, "nihao")
+	}
+}

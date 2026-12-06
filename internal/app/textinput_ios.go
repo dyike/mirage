@@ -30,6 +30,9 @@ type iosInputView struct {
 	resigning       bool
 	restoring       bool
 	presentation    keyboardPresentation
+	compText        string
+	compCaret       int
+	composing       bool
 }
 
 type iosInputRect struct{ X, Y, W, H float64 }
@@ -50,11 +53,58 @@ func iosInputString(text string) objc.ID {
 	return objc.ID(objc.GetClass("NSString")).Send(iosInputSel("stringWithUTF8String:"), &b[0])
 }
 
+func iosInputGoString(text objc.ID) string {
+	if text == 0 {
+		return ""
+	}
+	return objc.Send[string](text, iosInputSel("UTF8String"))
+}
+
 // The sentinel lets a backspace at the start of the native buffer delete from
 // Gio's actual field. It is never forwarded to the application.
 const iosInputSentinel = "\u2060"
 
+func (v *iosInputView) setComposition(text string, caret int, active bool) {
+	if !active || text == "" {
+		text, caret, active = "", 0, false
+	}
+	if v.compText == text && v.compCaret == caret && v.composing == active {
+		return
+	}
+	v.compText, v.compCaret, v.composing = text, caret, active
+	reportNativeComposition(text, caret, active)
+}
+
+func (v *iosInputView) clearComposition() {
+	v.setComposition("", 0, false)
+}
+
+func (v *iosInputView) syncComposition() {
+	if v.resetting {
+		return
+	}
+	hasMarked := v.editor.Send(iosInputSel("markedTextRange")) != 0
+	if !hasMarked {
+		v.clearComposition()
+		return
+	}
+	raw := iosInputGoString(v.editor.Send(iosInputSel("text")))
+	var utf16End uintptr
+	if sel := v.editor.Send(iosInputSel("selectedTextRange")); sel != 0 {
+		docStart := v.editor.Send(iosInputSel("beginningOfDocument"))
+		selEnd := sel.Send(iosInputSel("end"))
+		if docStart != 0 && selEnd != 0 {
+			if offset := int(v.editor.Send(iosInputSel("offsetFromPosition:toPosition:"), docStart, selEnd)); offset > 0 {
+				utf16End = uintptr(offset)
+			}
+		}
+	}
+	text, caret, active := nativeCompositionFromBuffer(raw, iosInputSentinel, utf16End, 0, true)
+	v.setComposition(text, caret, active)
+}
+
 func (v *iosInputView) reset() {
+	v.clearComposition()
 	v.resetting = true
 	v.editor.Send(iosInputSel("setText:"), iosInputString(iosInputSentinel))
 	end := v.editor.Send(iosInputSel("endOfDocument"))
@@ -64,9 +114,14 @@ func (v *iosInputView) reset() {
 }
 
 func (v *iosInputView) commit() {
-	if v.resetting || v.editor.Send(iosInputSel("markedTextRange")) != 0 {
+	if v.resetting {
+		return
+	}
+	if v.editor.Send(iosInputSel("markedTextRange")) != 0 {
+		v.syncComposition()
 		return // Pinyin belongs to the IME until the user confirms a candidate.
 	}
+	v.clearComposition()
 	text := v.editor.Send(iosInputSel("text"))
 	if byte(text.Send(iosInputSel("hasPrefix:"), iosInputString(iosInputSentinel))) != 0 {
 		text = text.Send(iosInputSel("substringFromIndex:"), uintptr(1))
@@ -200,6 +255,7 @@ func init() {
 			previous := v.resigning
 			v.resigning = true
 			defer func() { v.resigning = previous }()
+			v.clearComposition()
 			return byte(self.SendSuper(cmd)) != 0
 		}},
 		{Cmd: iosInputSel("insertText:"), Fn: func(self objc.ID, cmd objc.SEL, text objc.ID) {
@@ -229,6 +285,11 @@ func init() {
 				v.commit()
 			}
 		}},
+		{Cmd: iosInputSel("textViewDidChangeSelection:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) {
+			if v := iosInputState(self); v != nil && !v.resetting && self.Send(iosInputSel("markedTextRange")) != 0 {
+				v.syncComposition()
+			}
+		}},
 		{Cmd: iosInputSel("unmarkText"), Fn: func(self objc.ID, cmd objc.SEL) {
 			self.SendSuper(cmd)
 			if v := iosInputState(self); v != nil {
@@ -252,6 +313,9 @@ func init() {
 			return 0
 		}},
 		{Cmd: iosInputSel("dealloc"), Fn: func(self objc.ID, cmd objc.SEL) {
+			if v := iosInputState(self); v != nil {
+				v.clearComposition()
+			}
 			objc.ID(objc.GetClass("NSNotificationCenter")).Send(iosInputSel("defaultCenter")).Send(iosInputSel("removeObserver:"), self)
 			iosInputViews.Delete(self)
 			self.SendSuper(cmd)

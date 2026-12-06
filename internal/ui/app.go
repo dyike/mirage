@@ -59,6 +59,7 @@ type App struct {
 	systemBars             func(color.NRGBA)
 	softwareKeyboard       func(bool)
 	softwareKeyboardActive bool
+	nativeComposition      terminalNativeComposition
 	haptic                 func()
 	// The window's content size in pixels and pixels per dp, from the last
 	// frame. RDP requests a desktop that fills it at native resolution.

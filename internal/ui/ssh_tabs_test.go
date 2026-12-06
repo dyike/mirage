@@ -302,14 +302,23 @@ func TestSSHSessionDetailsCards(t *testing.T) {
 }
 
 func TestTerminalTabActivity(t *testing.T) {
-	for _, prefix := range "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏◐◓◑◒" {
+	for _, prefix := range "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⠁⠂⠄⡀⢀⠠⠐⠈◐◓◑◒⏳⌛✻✢✦✧✨" {
 		if title, busy := terminalTabActivity(string(prefix) + " Codex · 项目"); !busy || title != "Codex · 项目" {
 			t.Fatalf("spinner %c: %q %v", prefix, title, busy)
 		}
 	}
+	if title, busy := terminalTabActivity("✳ Claude Code · 修复输入法"); busy || title != "Claude Code · 修复输入法" {
+		t.Fatalf("idle Claude Code prefix: %q %v", title, busy)
+	}
+	if title, busy := terminalTabActivity("🤖✨ 修复🛠️标题\ufe0f"); busy || title != "修复 标题" {
+		t.Fatalf("emoji title not sanitized: %q %v", title, busy)
+	}
+	if title, busy := terminalTabActivity("✳️ \ufffd"); busy || title != "" {
+		t.Fatalf("unrenderable-only title: %q %v", title, busy)
+	}
 	for _, original := range []string{"Codex · 项目", "", "work ⠋", "my-server"} {
 		if title, busy := terminalTabActivity(original); busy || title != original {
-			t.Fatal("ordinary title changed")
+			t.Fatalf("ordinary title %q changed to %q (busy=%v)", original, title, busy)
 		}
 	}
 }

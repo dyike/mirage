@@ -143,6 +143,9 @@ func (a *App) sshTabBar(cx *el.Context) el.Element {
 		id := fmt.Sprint("ssh-tab-", s.sshTabID)
 		title, directory := s.terminalTabDetails()
 		caption, busy := terminalTabActivity(title)
+		if caption == "" {
+			caption = s.conn.Title()
+		}
 		heading := el.Div().Row().Items(el.Center).Gap(4)
 		if busy {
 			heading.Child(kit.Spinner().Size(12).Label("").Color(colOnChrome).Render(cx))
@@ -247,12 +250,62 @@ func (a *App) sshNewTabModeDialog(cx *el.Context) el.Element {
 	)
 }
 
-// CLI title animations use glyphs unavailable in some mobile UI fonts.
-// Recognize only a leading animation frame; leave the actual title intact.
+// CLI title animations and decorative emoji use glyphs unavailable in mobile UI
+// fonts (which would otherwise render as tofu boxes). Recognize leading
+// animation frames as a spinner, strip idle prefixes like Claude Code's "✳",
+// and remove unrenderable emoji/format runes while leaving readable text intact.
 func terminalTabActivity(title string) (string, bool) {
-	r, n := utf8.DecodeRuneInString(title)
-	if strings.ContainsRune("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏◐◓◑◒", r) {
-		return strings.TrimLeft(title[n:], " \ufe0f"), true
+	trimmed := strings.TrimSpace(title)
+	if trimmed == "" {
+		return "", false
 	}
-	return title, false
+	r, n := utf8.DecodeRuneInString(trimmed)
+	if isTerminalBusySpinner(r) {
+		rest := strings.TrimLeft(trimmed[n:], " \ufe0e\ufe0f\u200d")
+		return sanitizeTerminalTitle(rest), true
+	}
+	if r == '✳' {
+		rest := strings.TrimLeft(trimmed[n:], " \ufe0e\ufe0f\u200d")
+		return sanitizeTerminalTitle(rest), false
+	}
+	return sanitizeTerminalTitle(trimmed), false
+}
+
+func isTerminalBusySpinner(r rune) bool {
+	if r >= 0x2800 && r <= 0x28FF {
+		return true
+	}
+	return strings.ContainsRune("◐◓◑◒◴◵◶◷◔◕⏳⌛✢✣✤✥✦✧✨✴✵✶✷✸✹✺✻✼✽✾✿", r)
+}
+
+func sanitizeTerminalTitle(title string) string {
+	var b strings.Builder
+	b.Grow(len(title))
+	for _, r := range title {
+		if isUnsupportedTitleRune(r) {
+			b.WriteByte(' ')
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return strings.Join(strings.Fields(b.String()), " ")
+}
+
+func isUnsupportedTitleRune(r rune) bool {
+	if r == utf8.RuneError || r < 0x20 || r == 0x7f {
+		return true
+	}
+	switch r {
+	case '\ufe0e', '\ufe0f', '\u200b', '\u200c', '\u200d', '\ufeff', '\u20e3':
+		return true
+	case '✳', '✻', '✢', '✦', '✧', '✨':
+		return true
+	}
+	if r >= 0x1f000 && r <= 0x1faff {
+		return true
+	}
+	if (r >= 0xe000 && r <= 0xf8ff) || (r >= 0xf0000 && r <= 0xffffd) || (r >= 0x100000 && r <= 0x10fffd) {
+		return true
+	}
+	return terminalHasEmoji(string(r))
 }

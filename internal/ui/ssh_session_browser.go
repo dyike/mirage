@@ -56,7 +56,7 @@ func (a *App) loadSSHSessionDetails() {
 }
 
 func sshSessionSubject(info sshclient.SessionInfo) string {
-	title := strings.TrimSpace(info.Title)
+	title, _ := terminalTabActivity(info.Title)
 	shell := info.Command == "sh" || info.Command == "bash" || info.Command == "zsh" || info.Command == "fish"
 	if !shell && title != "" && title != info.Name && title != info.Command {
 		return title

@@ -10,6 +10,7 @@ import (
 	"github.com/dyike/keel/gio/op/clip"
 	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/el"
+	"github.com/dyike/keel/ui/kit"
 	"github.com/dyike/keel/ui/motion"
 	"github.com/dyike/keel/ui/theme"
 	"github.com/dyike/mirage/internal/connection"
@@ -101,8 +102,14 @@ func (a *App) sessionPickerDialog(cx *el.Context) el.Element {
 		wheel.Child(el.Div().Name("Session selection band").Absolute().Top(sessionWheelRow).Left(6).Right(6).H(el.Dp(sessionWheelRow)).Rounded(12).Bg(theme.RGB(0x29313E)).Border(1, theme.RGB(0x536B90)))
 		for i, s := range sessions {
 			title, detail := s.conn.Title(), s.conn.Host
+			busy := false
 			if s.conn.Proto == connection.ProtocolSSH {
-				title, detail = s.terminalTabDetails()
+				rawTitle, rawDetail := s.terminalTabDetails()
+				title, busy = terminalTabActivity(rawTitle)
+				if title == "" {
+					title = s.conn.Title()
+				}
+				detail = rawDetail
 				if detail == "" {
 					detail = s.conn.Host
 				}
@@ -117,8 +124,13 @@ func (a *App) sessionPickerDialog(cx *el.Context) el.Element {
 			if s == a.sess {
 				status += " · Current"
 			}
+			heading := el.Div().Row().Items(el.Center).Gap(6)
+			if busy {
+				heading.Child(kit.Spinner().Size(13).Label("").Color(colOnChrome).Render(cx))
+			}
+			heading.Child(el.Text(title).TextSize(15).Bold().MaxLines(1))
 			row := control().ID(fmt.Sprintf("session-wheel-%p", s)).Name("Activate session: "+s.conn.Title()).Selected(i == state.index).Absolute().Left(22).Right(12).Top((float32(i)+1-position)*sessionWheelRow).H(el.Dp(sessionWheelRow)).Row().Items(el.Center).Gap(10).OnClick(func() { a.sessionPicker = false; a.selectSession(s) }).Child(
-				sessionProtocolBadge(cx, s.conn.Proto), el.Div().W(el.Dp(0)).Grow().Gap(3).Child(el.Text(title).TextSize(15).Bold().MaxLines(1), el.Text(detail).TextSize(11).TextColor(colChromeDim).MaxLines(1), el.Text(status).TextSize(10).TextColor(colChromeDim).MaxLines(1)),
+				sessionProtocolBadge(cx, s.conn.Proto), el.Div().W(el.Dp(0)).Grow().Gap(3).Child(heading, el.Text(detail).TextSize(11).TextColor(colChromeDim).MaxLines(1), el.Text(status).TextSize(10).TextColor(colChromeDim).MaxLines(1)),
 			)
 			row.DragAccept(func(dx, dy float32) bool { return math.Abs(float64(dy)) > math.Abs(float64(dx)) }).OnDrag(func(e el.DragEvent) {
 				e.Y += (float32(i) + 1 - position) * sessionWheelRow

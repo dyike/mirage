@@ -21,7 +21,7 @@ func TestKeyboardButtonStaysOutsideToolbarAcrossViewportChanges(t *testing.T) {
 					s.hideBar = hidden
 					h.frame()
 					button := h.control(t, "Keyboard", semantic.Button)
-					want := image.Rect(size.X-fabTuckedW, size.Y-fabSize, size.X, size.Y)
+					want := image.Rect(size.X-fabTuckedW, size.Y-keyboardFabBottom-fabSize, size.X, size.Y-keyboardFabBottom)
 					want.Min, want.Max = want.Min.Mul(density), want.Max.Mul(density)
 					if button != want {
 						t.Fatalf("hidden=%v: keyboard button moved: got=%v want=%v", hidden, button, want)

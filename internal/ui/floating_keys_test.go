@@ -118,7 +118,7 @@ func TestFunctionKeysFloatOverCanvasAcrossRotation(t *testing.T) {
 					}
 				}
 				tapDockAcrossFrames(t, h, "Collapse key bar")
-				if button := h.control(t, "Keyboard", semantic.Button); button.Max != h.size || button.Dx() != fabTuckedW*density {
+				if button := h.control(t, "Keyboard", semantic.Button); button.Max != image.Pt(h.size.X, h.size.Y-keyboardFabBottom*density) || button.Dx() != fabTuckedW*density {
 					t.Fatalf("collapsed keyboard did not return to the right edge: %v", button)
 				}
 				if canvas := h.control(t, canvasName, semantic.Unknown); canvas.Max != h.size || hasSessionControl(h, "Common keys") {

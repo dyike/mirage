@@ -106,9 +106,10 @@ func (s *sessionView) toolbarGeometry(cx *el.Context) toolbarBox {
 // When collapsed, the key bar leaves just its keyboard launcher at the
 // bottom-right. The expanded key bar owns the single collapse control.
 const (
-	fabSize       = 44
-	fabTuckedW    = 20
-	fabTuckMargin = 14
+	fabSize           = 44
+	fabTuckedW        = 20
+	fabTuckMargin     = 14
+	keyboardFabBottom = 64
 )
 
 type floatingFabState struct {
@@ -242,7 +243,7 @@ func (s *sessionView) fabElement(cx *el.Context, f *floatingFabState, id, name, 
 }
 
 func (s *sessionView) keyboardButton(cx *el.Context) el.Element {
-	return s.fabElement(cx, &s.kbdFab, "session-keyboard", "Keyboard", "keyboard", false, false, 0, false, "Keyboard button face", func() {
+	return s.fabElement(cx, &s.kbdFab, "session-keyboard", "Keyboard", "keyboard", false, false, keyboardFabBottom, false, "Keyboard button face", func() {
 		s.panel = ""
 		s.introDismissed = true
 		s.keyboardCollapsed = false
@@ -268,7 +269,7 @@ func (s *sessionView) microphoneLauncher(cx *el.Context) el.Element {
 	}
 	label, active, click := s.microphoneAction()
 	// Leave space below for the keyboard handle.
-	return s.fabElement(cx, &s.micFab, "mobile-microphone", label, "mic", active, click == nil, fabSize+24, true, "", click)
+	return s.fabElement(cx, &s.micFab, "mobile-microphone", label, "mic", active, click == nil, keyboardFabBottom+fabSize+12, true, "", click)
 }
 
 func (s *sessionView) toolbarSpace(cx *el.Context) f32.Point {

@@ -81,7 +81,7 @@ func (v *view) check() {
 		}
 		count++
 		report("TCP alive", background, expired, nil)
-		if time.Since(started) > 5*time.Minute {
+		if time.Since(started) > 7*time.Minute {
 			report("FAIL", background, expired, fmt.Errorf("lease never expired"))
 			return
 		}

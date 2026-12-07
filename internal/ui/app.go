@@ -107,7 +107,7 @@ type Options struct {
 	// no camera support.
 	ScanQR func(done func(text string, err error))
 	// KeepAlive protects only an active mobile connection. BackgroundState
-	// reports the native two-minute lease, including early OS expiration.
+	// reports the native five-minute lease, including early OS expiration.
 	KeepAlive       func(bool) error
 	BackgroundState func() (background, expired bool)
 	ConfigurePiP    func(width, height int)

@@ -82,3 +82,27 @@ func TestResumeSessionClosesOnceAndPreservesConnection(t *testing.T) {
 	}
 	a.resumeSessionWith(func(*session.Client) { t.Fatal("second activation closed twice") })
 }
+
+func TestBackgroundExpiryClosesHiddenDesktopSessions(t *testing.T) {
+	a := testApp(t)
+	a.keepAlive = func(bool) error { return nil }
+	sshTab, _, sshClosed := sshTabModel(t, a, "Shell", "ssh.example")
+	desktopCancelled := false
+	desktop := &sessionView{a: a, conn: connection.Profile{Name: "Mac", Host: "mac.local", Proto: connection.ProtocolMac}, screen: newScreen(), connecting: true, cancel: func() { desktopCancelled = true }}
+	a.sessions = append(a.sessions, desktop)
+	a.sess = sshTab
+	a.updateKeepAlive()
+
+	a.backgroundChanged(true, true)
+	if !desktopCancelled {
+		t.Fatal("expired lease did not stop hidden desktop session")
+	}
+	for _, s := range a.sessions {
+		if s == desktop {
+			t.Fatal("expired hidden desktop session remained in session list")
+		}
+	}
+	if a.sess != sshTab || *sshClosed != 0 {
+		t.Fatal("background expiry closed active SSH tab")
+	}
+}

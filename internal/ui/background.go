@@ -71,6 +71,23 @@ func (a *App) backgroundChanged(background, expired bool) bool {
 			a.parkSession(s)
 			changed = true
 		}
+		// Close any remaining background desktop sessions so hidden VNC/RDP/Mac
+		// streams and audio cannot keep draining battery after the lease ends.
+		for _, s := range append([]*sessionView(nil), a.sessions...) {
+			if s == a.sess || s.conn.Proto == connection.ProtocolSSH {
+				continue
+			}
+			a.forgetSession(s)
+			if s.connecting && s.cancel != nil {
+				s.cancel()
+			} else if s.client != nil {
+				go s.client.Close()
+			}
+			changed = true
+		}
+		if changed {
+			a.updateKeepAlive()
+		}
 	}
 	if !background && (wasBackground || a.parked != nil) {
 		a.activateSession()

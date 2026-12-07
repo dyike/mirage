@@ -31,9 +31,9 @@ import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.provider.Settings;
 
-/** Holds a user-started remote connection for at most two background minutes. */
+/** Holds a user-started remote connection for at most five background minutes. */
 public final class SessionService extends Service {
-    private static final long GRACE_MS = 120000;
+    private static final long GRACE_MS = 300000;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static volatile boolean active, background, expired, inPip;
     private static volatile int pipWidth = 16, pipHeight = 9;
@@ -282,7 +282,7 @@ public final class SessionService extends Service {
         Intent launch = getPackageManager().getLaunchIntentForPackage(getPackageName());
         builder.setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
             .setContentTitle("Mirage connection active")
-            .setContentText("Kept for up to 2 minutes after switching apps")
+            .setContentText("Kept for up to 5 minutes after switching apps")
             .setCategory(Notification.CATEGORY_SERVICE).setOngoing(true).setOnlyAlertOnce(true)
             .setVisibility(Notification.VISIBILITY_PRIVATE).setShowWhen(false);
         if (launch != null) builder.setContentIntent(PendingIntent.getActivity(this, 0, launch, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));

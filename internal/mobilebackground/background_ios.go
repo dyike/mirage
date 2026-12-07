@@ -36,6 +36,8 @@ func ForegroundDone() <-chan struct{} {
 	return foregroundDone
 }
 
+const iosBackgroundLeaseSeconds = 300 // 5 minutes
+
 var iosLoad sync.Once
 var iosLoadError error
 var iosObserver objc.ID
@@ -68,6 +70,7 @@ func iosExpireLease() {
 	}
 	// UIKit requires completion even if expiration races a foreground return.
 	iosEndLease()
+	iosReleaseBackgroundAudio()
 }
 func iosBeginLease() {
 	if !iosActive.Load() || iosExpired.Load() || iosTask != ^uintptr(0) {
@@ -76,9 +79,10 @@ func iosBeginLease() {
 	iosTask = objc.Send[uintptr](iosApplication(), iosSel("beginBackgroundTaskWithName:expirationHandler:"), iosString("Mirage remote session"), iosExpiration)
 	if iosTask == ^uintptr(0) {
 		iosExpired.Store(true)
+		iosReleaseBackgroundAudio()
 		return
 	}
-	iosObserver.Send(iosSel("performSelector:withObject:afterDelay:"), iosSel("expireSessionLease"), objc.ID(0), float64(120))
+	iosObserver.Send(iosSel("performSelector:withObject:afterDelay:"), iosSel("expireSessionLease"), objc.ID(0), float64(iosBackgroundLeaseSeconds))
 }
 
 func loadIOSKeeper() {
@@ -123,6 +127,7 @@ func loadIOSKeeper() {
 			setIOSBackground(false)
 			iosEndLease()
 			iosExpired.Store(false)
+			iosRestoreBackgroundAudio()
 			iosKeepScreenOn(objc.Send[uintptr](iosApplication(), iosSel("applicationState")) == 0)
 		}},
 		{Cmd: iosSel("expireSessionLease"), Fn: func(_ objc.ID, _ objc.SEL) { iosExpireLease() }},

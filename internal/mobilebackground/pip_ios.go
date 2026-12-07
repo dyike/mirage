@@ -173,10 +173,42 @@ func iosSyncPiPMain() {
 		// keep the session in the ordinary keep-alive path.
 		iosPiPController.Send(iosSel("setCanStartPictureInPictureAutomaticallyFromInline:"), false)
 		if iosPiPStart.Swap(false) && prepared && !iosInPiP.Load() {
+			iosActivatePiPAudioSession()
 			iosPiPController.Send(iosSel("startPictureInPicture"))
 		} else if !prepared && iosInPiP.Load() {
 			iosPiPController.Send(iosSel("stopPictureInPicture"))
 		}
+	}
+}
+
+func iosActivatePiPAudioSession() {
+	cls := objc.GetClass("AVAudioSession")
+	if cls == 0 {
+		return
+	}
+	session := objc.ID(cls).Send(iosSel("sharedInstance"))
+	session.Send(iosSel("setCategory:mode:options:error:"), iosString("AVAudioSessionCategoryPlayback"), iosString("AVAudioSessionModeMoviePlayback"), uintptr(1), uintptr(0))
+	session.Send(iosSel("setActive:error:"), true, uintptr(0))
+}
+
+// Deactivate the playback audio session once the 5-minute background lease
+// expires (when not actively in PiP) so UIBackgroundModes=audio cannot keep
+// the process awake and draining battery indefinitely.
+func iosReleaseBackgroundAudio() {
+	if iosInPiP.Load() {
+		return
+	}
+	cls := objc.GetClass("AVAudioSession")
+	if cls == 0 {
+		return
+	}
+	session := objc.ID(cls).Send(iosSel("sharedInstance"))
+	session.Send(iosSel("setActive:withOptions:error:"), false, uintptr(1), uintptr(0))
+}
+
+func iosRestoreBackgroundAudio() {
+	if iosPiPPrepared.Load() && iosPiPController != 0 {
+		iosActivatePiPAudioSession()
 	}
 }
 

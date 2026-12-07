@@ -1,5 +1,4 @@
-More consistent keyboard buttons and improved layouts for phones and tablets.
-Large screens show more useful keys directly, while preserving custom layouts.
-Improved keyboard settings in landscape and with larger text.
-Mac remote desktops can adapt their resolution while keeping local zoom controls.
-Improved audio buffering during network fluctuations.
+Customize the on-screen keyboard separately for remote desktops and SSH. Function keys can stay visible when the system keyboard is closed.
+Fixed modifier keys and key repeat during remote sessions.
+The SSH session picker now shows activity, and terminal title updates no longer appear in the prompt.
+Improved audio and video pacing on high-latency connections and WireGuard recovery after a failed connection.

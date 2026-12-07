@@ -185,28 +185,56 @@ func TestNewConnectionsStartWithKeyboardCollapsed(t *testing.T) {
 	}
 }
 
-func TestSSHTabSwitchDoesNotReopenCollapsedKeyboard(t *testing.T) {
+func TestSSHTabsShareGlobalKeyboardState(t *testing.T) {
 	a := testApp(t)
+	a.desktop = false
 	first, _, _ := sshTabModel(t, a, "First", "first")
 	second, _, _ := sshTabModel(t, a, "Second", "second")
-	second.collapseKeyboardDock()
 	a.activateSSHTab(first)
+	first.keyboardCollapsed = false
 	first.terminalView.keyboard = true
+	first.showExtra = true
+	first.showNumbers = true
+	first.syncSSHKeyboard()
+
 	h := &appHarness{root: a.WindowContent(), size: image.Pt(834, 600)}
 	h.frame()
+
+	// Switching to tab 2 must keep the exact same expanded keyboard & layer state.
 	a.activateSSHTab(second)
 	h.frame()
-	if second.terminalView.keyboard || a.softwareKeyboardActive || hasSessionControl(h, "Common keys") {
-		t.Fatal("tab switch inherited the other tab's open keyboard")
+	if second.keyboardCollapsed || !second.terminalView.keyboard || !second.showExtra || !second.showNumbers || !a.softwareKeyboardActive {
+		t.Fatalf("tab 2 did not share expanded keyboard: collapsed=%v kbd=%v extra=%v nums=%v soft=%v",
+			second.keyboardCollapsed, second.terminalView.keyboard, second.showExtra, second.showNumbers, a.softwareKeyboardActive)
+	}
+	if h.router.TextInputState() != input.TextInputOpen {
+		t.Fatal("tab 2 did not keep the software keyboard open")
+	}
+
+	// Collapsing on tab 2 must also collapse tab 1 when switching back.
+	second.collapseKeyboardDock()
+	h.frame()
+	a.activateSSHTab(first)
+	h.frame()
+	if !first.keyboardCollapsed || first.terminalView.keyboard || first.showExtra || first.showNumbers || a.softwareKeyboardActive || hasSessionControl(h, "Common keys") {
+		t.Fatalf("tab 1 did not share collapsed keyboard: collapsed=%v kbd=%v extra=%v nums=%v soft=%v",
+			first.keyboardCollapsed, first.terminalView.keyboard, first.showExtra, first.showNumbers, a.softwareKeyboardActive)
 	}
 	h.control(t, "Keyboard", semantic.Button)
 	if h.router.TextInputState() == input.TextInputOpen {
-		t.Fatal("collapsed tab requested a software keyboard")
+		t.Fatal("collapsed global keyboard still requested software keyboard")
 	}
-	a.activateSSHTab(first)
+
+	// Re-expanding on tab 1 must also apply to a newly added tab 3.
+	first.keyboardCollapsed = false
+	first.terminalView.keyboard = true
+	first.syncSSHKeyboard()
+	third, _, _ := sshTabModel(t, a, "Third", "third")
+	a.activateSSHTab(third)
 	h.frame()
-	if !first.terminalView.keyboard {
-		t.Fatal("tab switch discarded the first tab's keyboard preference")
+	if third.keyboardCollapsed || !third.terminalView.keyboard || !a.softwareKeyboardActive {
+		t.Fatalf("new tab 3 did not inherit global expanded keyboard: collapsed=%v kbd=%v soft=%v",
+			third.keyboardCollapsed, third.terminalView.keyboard, a.softwareKeyboardActive)
 	}
 }
 

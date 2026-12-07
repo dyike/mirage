@@ -175,8 +175,12 @@ func iosSyncPiPMain() {
 		if iosPiPStart.Swap(false) && prepared && !iosInPiP.Load() {
 			iosActivatePiPAudioSession()
 			iosPiPController.Send(iosSel("startPictureInPicture"))
-		} else if !prepared && iosInPiP.Load() {
-			iosPiPController.Send(iosSel("stopPictureInPicture"))
+		} else if !prepared {
+			if iosInPiP.Load() {
+				iosPiPController.Send(iosSel("stopPictureInPicture"))
+			} else {
+				iosReleaseBackgroundAudio()
+			}
 		}
 	}
 }

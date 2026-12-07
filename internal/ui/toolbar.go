@@ -254,6 +254,7 @@ func (s *sessionView) keyboardButton(cx *el.Context) el.Element {
 			} else {
 				t.showKeyboard = true
 			}
+			s.syncSSHKeyboard()
 		} else if s.a.desktop {
 			s.desktopKeys, s.hideBar = true, false
 			s.screen.focusKeyboard()

@@ -30,6 +30,9 @@ func (a *App) forgetSession(s *sessionView) {
 }
 func (a *App) selectSession(s *sessionView) {
 	if old := a.sess; old != nil && old != s {
+		if isSSHSession(old) {
+			a.saveSSHKeyboard(old)
+		}
 		old.cancelDockPress()
 		if old.screen != nil {
 			old.screen.releaseAll()
@@ -41,6 +44,9 @@ func (a *App) selectSession(s *sessionView) {
 		}
 	}
 	a.sess = s
+	if isSSHSession(s) {
+		a.applySSHKeyboard(s)
+	}
 	a.updateSessionRendering()
 	if a.keyboardCapture != nil {
 		a.keyboardCapture(false)

@@ -38,6 +38,7 @@ type App struct {
 	sshNewTab              bool
 	sshNewTabHost          *connection.Profile
 	sshSessionBrowser      sshSessionBrowser
+	sshKeyboard            sshKeyboardState
 	desktop                bool // native desktop chrome; independent of window width
 	titleNavigation        bool // navigation toggles are hosted by the window title bar
 	store                  *store.Store
@@ -290,7 +291,7 @@ func (a *App) syncPiP() {
 	// Only aspect-ratio metadata is published here. Entering PiP is always an
 	// explicit action, so a session that merely keeps running in the background
 	// stays in the ordinary keep-alive path.
-	active := a.sess != nil && !a.sess.connecting
+	active := a.sess != nil && !a.sess.connecting && a.sess.sshEnded == ""
 	var size image.Point
 	if active {
 		size = a.sess.size

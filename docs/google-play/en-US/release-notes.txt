@@ -1,4 +1,3 @@
-Customize the on-screen keyboard separately for remote desktops and SSH. Function keys can stay visible when the system keyboard is closed.
-Fixed modifier keys and key repeat during remote sessions.
-The SSH session picker now shows activity, and terminal title updates no longer appear in the prompt.
-Improved audio and video pacing on high-latency connections and WireGuard recovery after a failed connection.
+Customize the on-screen keyboard separately for remote desktops and SSH. SSH tabs now remember the same keyboard layout and open or closed state.
+Fixed modifier keys, key repeat, and terminal titles appearing in the prompt. The SSH session picker now shows activity.
+Improved audio and video on high-latency connections, WireGuard reconnection, and session handling when switching apps.

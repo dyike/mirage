@@ -80,6 +80,11 @@ func Run() {
 		options.InPiP = mobilebackground.InPictureInPicture
 	}
 	a := ui.New(options, store.Open(), credentials.New())
+	if runtime.GOOS == "android" || runtime.GOOS == "ios" {
+		mobilebackground.SetOnChange(func(background, expired bool) {
+			core.Update(func() { a.BackgroundStateChanged(background, expired) })
+		})
+	}
 	composition := newAsyncCompositionDispatcher(func(text string, caret int, active bool) {
 		core.Update(func() { a.SetNativeComposition(text, caret, active) })
 	})

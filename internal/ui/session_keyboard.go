@@ -4,6 +4,7 @@ import (
 	"github.com/dyike/keel/gio/f32"
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/keel/ui/theme"
+	"github.com/dyike/mirage/internal/connection"
 )
 
 const (
@@ -100,6 +101,89 @@ func (s *sessionView) functionKeysFloat() bool {
 	return !s.screen.keyboard
 }
 
+type sshKeyboardState struct {
+	initialized   bool
+	collapsed     bool
+	softKeyboard  bool
+	showExtra     bool
+	showShortcuts bool
+	showNumbers   bool
+	showSymbols   bool
+	showFn        bool
+	showMore      bool
+}
+
+func isSSHSession(s *sessionView) bool {
+	return s != nil && (s.conn.Proto == connection.ProtocolSSH || s.terminalView != nil)
+}
+
+func (a *App) saveSSHKeyboard(s *sessionView) {
+	if !isSSHSession(s) {
+		return
+	}
+	soft := false
+	if t := s.terminalView; t != nil {
+		soft = (t.keyboard || t.showKeyboard) && !t.hideKeyboard
+	}
+	if s.keyboardCollapsed {
+		soft = false
+	}
+	a.sshKeyboard = sshKeyboardState{
+		initialized:   true,
+		collapsed:     s.keyboardCollapsed,
+		softKeyboard:  soft,
+		showExtra:     s.showExtra,
+		showShortcuts: s.showShortcuts,
+		showNumbers:   s.showNumbers,
+		showSymbols:   s.showSymbols,
+		showFn:        s.showFn,
+		showMore:      s.showMore,
+	}
+}
+
+func (a *App) applySSHKeyboard(s *sessionView) {
+	if !isSSHSession(s) {
+		return
+	}
+	if !a.sshKeyboard.initialized {
+		a.saveSSHKeyboard(s)
+		return
+	}
+	st := a.sshKeyboard
+	s.keyboardCollapsed = st.collapsed
+	s.showExtra = st.showExtra
+	s.showShortcuts = st.showShortcuts
+	s.showNumbers = st.showNumbers
+	s.showSymbols = st.showSymbols
+	s.showFn = st.showFn
+	s.showMore = st.showMore
+	if st.collapsed {
+		s.dockViewport = f32.Point{}
+	}
+	if t := s.terminalView; t != nil {
+		wantSoft := !a.desktop && !st.collapsed && st.softKeyboard
+		wasSoft := t.keyboard || t.showKeyboard
+		t.keyboard = wantSoft
+		t.showKeyboard = wantSoft
+		t.hideKeyboard = !wantSoft && wasSoft
+		if a.desktop || !st.collapsed {
+			t.focusRequested = true
+		}
+	}
+}
+
+func (s *sessionView) syncSSHKeyboard() {
+	if s == nil || s.a == nil || !isSSHSession(s) {
+		return
+	}
+	s.a.saveSSHKeyboard(s)
+	for _, tab := range s.a.sshTabList() {
+		if tab != s {
+			s.a.applySSHKeyboard(tab)
+		}
+	}
+}
+
 func (s *sessionView) collapseKeyboardDock() {
 	s.cancelDockPress()
 	s.keyboardCollapsed = true
@@ -108,10 +192,12 @@ func (s *sessionView) collapseKeyboardDock() {
 	s.showExtra, s.showNumbers, s.showSymbols, s.showFn, s.showMore, s.showShortcuts = false, false, false, false, false, false
 	if t := s.terminalView; t != nil {
 		t.resetDockModifiers()
+		t.keyboard = false
 		t.showKeyboard = false
 		t.hideKeyboard = true
 	} else {
 		s.screen.releaseLatched()
 		s.screen.setKeyboard(false)
 	}
+	s.syncSSHKeyboard()
 }

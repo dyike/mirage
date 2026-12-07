@@ -7,6 +7,8 @@ func SetActive(bool) error { return nil }
 
 func State() (background, expired bool) { return false, false }
 
+func SetOnChange(func(background, expired bool)) {}
+
 func ConfigurePictureInPicture(int, int) {}
 
 func EnterPictureInPicture(int, int) bool { return false }

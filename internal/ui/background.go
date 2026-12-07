@@ -46,6 +46,13 @@ func (a *App) pollBackground(cx *el.Context) {
 	})
 }
 
+// BackgroundStateChanged is pushed from native lifecycle notifications so
+// expiry tears down background streams even while no UI frames are rendering.
+func (a *App) BackgroundStateChanged(background, expired bool) {
+	a.backgroundChanged(background, expired)
+	a.syncPiP()
+}
+
 func (a *App) backgroundChanged(background, expired bool) bool {
 	wasBackground := a.inBackground
 	a.inBackground = background
@@ -64,11 +71,23 @@ func (a *App) backgroundChanged(background, expired bool) bool {
 			a.updateKeepAlive()
 			changed = true
 		}
-		// Exhausting background execution time suspends SSH work; it is not a
-		// transport failure. Keep the socket and shell so a short app switch
-		// can resume them. Actual network errors still end the affected tab.
 		if s := a.sess; s != nil && s.conn.Proto != connection.ProtocolSSH {
 			a.parkSession(s)
+			changed = true
+		}
+		// Actively disconnect all SSH tabs once the 5-minute background lease
+		// expires so no sockets or keep-alive tasks remain draining battery.
+		for _, s := range append([]*sessionView(nil), a.sshTabList()...) {
+			if s.sshEnded != "" {
+				continue
+			}
+			if s.cancel != nil {
+				s.cancel()
+			}
+			if s.terminal != nil {
+				go s.terminal.Close()
+			}
+			a.finishSSHTab(s, "SSH paused while the app was in the background.")
 			changed = true
 		}
 		// Close any remaining background desktop sessions so hidden VNC/RDP/Mac
@@ -113,6 +132,7 @@ func (a *App) parkSession(s *sessionView) {
 		go s.client.Close()
 	}
 	a.updateKeepAlive()
+	a.syncPiP()
 }
 
 // A short app switch preserves the session. Ask for a fresh picture and only

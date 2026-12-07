@@ -102,7 +102,7 @@ func TestBackgroundExpiryClosesHiddenDesktopSessions(t *testing.T) {
 			t.Fatal("expired hidden desktop session remained in session list")
 		}
 	}
-	if a.sess != sshTab || *sshClosed != 0 {
-		t.Fatal("background expiry closed active SSH tab")
+	if a.sess != sshTab || *sshClosed != 1 || sshTab.sshEnded == "" || a.keepAliveActive {
+		t.Fatalf("background expiry did not disconnect active SSH tab: closed=%d ended=%q keepAlive=%v", *sshClosed, sshTab.sshEnded, a.keepAliveActive)
 	}
 }

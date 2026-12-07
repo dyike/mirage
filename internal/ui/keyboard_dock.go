@@ -226,6 +226,7 @@ func (s *sessionView) toggleDockPage(page string) {
 		}
 	}
 	s.showExtra = true
+	s.syncSSHKeyboard()
 	s.focusDock()
 }
 
@@ -585,6 +586,7 @@ func (s *sessionView) keyboardRowInteractive(cx *el.Context, prefs store.Prefere
 					if !s.showExtra {
 						s.showShortcuts, s.showNumbers, s.showSymbols, s.showFn, s.showMore = false, false, false, false, false
 					}
+					s.syncSSHKeyboard()
 				})
 			case item.action == "collapse":
 				currentKind = "chrome"
@@ -603,10 +605,14 @@ func (s *sessionView) keyboardRowInteractive(cx *el.Context, prefs store.Prefere
 					rendered = renderKey(layer, name, "", glyph, keyWidth, open, false, false, func() {
 						if t := s.terminalView; t != nil {
 							if open {
+								t.keyboard = false
+								t.showKeyboard = false
 								t.hideKeyboard = true
 							} else {
+								t.hideKeyboard = false
 								t.showKeyboard = true
 							}
+							s.syncSSHKeyboard()
 						} else {
 							s.screen.setKeyboard(!open)
 						}

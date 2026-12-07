@@ -137,6 +137,8 @@ func State() (background, expired bool) {
 	return s&1 != 0, s&2 != 0
 }
 
+func SetOnChange(func(background, expired bool)) {}
+
 func InPictureInPicture() bool {
 	return rawState()&4 != 0
 }

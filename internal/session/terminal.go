@@ -260,3 +260,10 @@ func (t *Terminal) EndPersistentSession(ctx context.Context, name string) error 
 	}
 	return t.client.EndPersistentSession(ctx, name)
 }
+
+func (t *Terminal) UploadTempFile(ctx context.Context, ext string, data []byte) (string, error) {
+	if t == nil || t.client == nil {
+		return "", fmt.Errorf("SSH connection is not ready")
+	}
+	return t.client.UploadTempFile(ctx, ext, data)
+}

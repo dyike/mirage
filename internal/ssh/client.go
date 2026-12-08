@@ -2,7 +2,10 @@
 package ssh
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"github.com/dyike/mirage/internal/sessionwire"
@@ -195,4 +198,66 @@ func (c *Client) Resize(columns, rows int) error {
 		return input.send(sessionwire.Message{Type: "resize", Columns: max(1, min(sessionwire.MaxColumns, columns)), Rows: max(1, min(sessionwire.MaxRows, rows))})
 	}
 	return c.shell.WindowChange(max(1, rows), max(1, columns))
+}
+
+// UploadTempFile writes data to a private temporary file on the remote host
+// using a short-lived SSH exec channel and returns the remote path.
+func (c *Client) UploadTempFile(ctx context.Context, ext string, data []byte) (string, error) {
+	if c == nil || c.client == nil {
+		return "", errors.New("SSH connection is not ready")
+	}
+	if len(data) == 0 {
+		return "", errors.New("clipboard image is empty")
+	}
+	cleanExt := sanitizeTempExt(ext)
+	var suffix [4]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
+		return "", err
+	}
+	remotePath := fmt.Sprintf("/tmp/mirage-paste-%s-%s%s", time.Now().Format("20060102-150405"), hex.EncodeToString(suffix[:]), cleanExt)
+
+	s, err := c.client.NewSession()
+	if err != nil {
+		return "", err
+	}
+	defer s.Close()
+
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = s.Close()
+		case <-done:
+		}
+	}()
+	defer close(done)
+
+	s.Stdin = bytes.NewReader(data)
+	var stderr bytes.Buffer
+	s.Stderr = &stderr
+	cmd := fmt.Sprintf("umask 077 && cat > '%s'", remotePath)
+	if err := s.Run(cmd); err != nil {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return "", fmt.Errorf("remote write failed: %s", msg)
+		}
+		return "", err
+	}
+	return remotePath, nil
+}
+
+func sanitizeTempExt(ext string) string {
+	ext = strings.TrimSpace(ext)
+	if ext == "" || ext[0] != '.' || len(ext) > 10 {
+		return ".png"
+	}
+	for i := 1; i < len(ext); i++ {
+		ch := ext[i]
+		if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')) {
+			return ".png"
+		}
+	}
+	return strings.ToLower(ext)
 }

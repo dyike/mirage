@@ -87,12 +87,25 @@ func (s *sessionView) sshSelectionBar(cx *el.Context) el.Element {
 		return el.Div().ID(id).Name(label).Focusable(false).H(el.Dp(40)).Px(12).Center().CursorPointer().OnClick(fn).Child(el.Text(caption).TextSize(13).Medium())
 	}
 	divider := func() el.Element { return el.Div().W(el.Dp(1)).H(el.Dp(20)).Bg(colChromeHi) }
-	return el.Div().Name("Terminal selection actions").Absolute().Left(t.selectionMenu.X+8).Top(t.selectionMenu.Y+8).
-		Row().Items(el.Center).H(el.Dp(40)).Rounded(10).Bg(colChrome).TextColor(colOnChrome).Border(1, colChromeHi).Shadow(theme.ElevationMd).Child(
+	bar := el.Div().Name("Terminal selection actions").Absolute().Left(t.selectionMenu.X+8).Top(t.selectionMenu.Y+8).
+		Row().Items(el.Center).H(el.Dp(40)).Rounded(20).TextColor(colOnChrome).Child(
 		button("ssh-copy-selection", "Copy", "Copy", func() { t.copySelected = true }), divider(),
+		button("ssh-paste-selection", "Paste", "Paste", func() {
+			t.paste = true
+			t.selected = false
+			t.selecting = false
+			t.touchPending = false
+			t.touchHandle = 0
+		}), divider(),
 		button("ssh-select-all", "Select all", "Select all", func() { t.anchor = 0; t.caret = len(t.frame.Cells) - 1; t.selected = true }), divider(),
 		button("ssh-cancel-selection", "Cancel selection", "×", func() { t.selected = false; t.selecting = false; t.touchPending = false; t.touchHandle = 0 }),
 	)
+	if nativeGlassActive() {
+		darkGlass(bar)
+	} else {
+		bar.Rounded(10).Bg(colChrome).Border(1, colChromeHi).Shadow(theme.ElevationMd)
+	}
+	return bar
 }
 
 // Apply latched modifiers to both software text and auxiliary keys.

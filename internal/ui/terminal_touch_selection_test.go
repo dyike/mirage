@@ -2,6 +2,7 @@ package ui
 
 import (
 	"image"
+	"strings"
 	"testing"
 	"time"
 
@@ -73,8 +74,9 @@ func TestTerminalSelectionToolbarCopiesWithoutResizing(t *testing.T) {
 	h.frame()
 	menu := h.control(t, "Terminal selection actions", semantic.Unknown)
 	copyButton := h.control(t, "Copy", semantic.Button)
+	pasteButton := h.control(t, "Paste", semantic.Button)
 	selectAll := h.control(t, "Select all", semantic.Button)
-	if menu.Dx() > 220 || selectAll.Min.X-copyButton.Max.X > 2 {
+	if menu.Dx() > 280 || pasteButton.Min.X-copyButton.Max.X > 2 || selectAll.Min.X-pasteButton.Max.X > 2 {
 		t.Fatalf("selection menu is spread out: %v", menu)
 	}
 	if menu.Max.Y >= h.control(t, "Escape", semantic.Button).Min.Y {
@@ -98,6 +100,44 @@ func TestTerminalSelectionToolbarCopiesWithoutResizing(t *testing.T) {
 		t.Fatal("cancel kept selection")
 	}
 	h.control(t, "Escape", semantic.Button)
+}
+
+func TestTerminalSelectionSurvivesLiveRefresh(t *testing.T) {
+	a := testApp(t)
+	model := newTerminalModel(t)
+	s := &sessionView{a: a, conn: connection.Profile{Proto: connection.ProtocolSSH, Host: "example.com"}, screen: newScreen(), terminal: model.engine}
+	term := &terminalView{session: s, terminal: model}
+	s.terminalView = term
+	a.sess = s
+	h := &appHarness{root: a.WindowContent(), size: image.Pt(390, 700)}
+	h.frame()
+	model.engine.Write([]byte("hello 中文"))
+	h.frame()
+
+	term.anchor, term.caret, term.selected = 0, 9, true
+	h.frame()
+
+	// Simulate live streaming output (spinners, logs, code agent tokens) while selecting.
+	model.engine.Write([]byte("\r\nstreaming token 1\r\nstreaming token 2"))
+	h.frame()
+	h.frame()
+	if !term.selected {
+		t.Fatal("live terminal refresh cleared active selection")
+	}
+
+	h.click(t, "Copy", semantic.Button)
+	mime, data, ok := h.router.WriteClipboard()
+	if !ok || mime != "application/text" || string(data) != "hello 中文" {
+		t.Fatalf("copied shifted text instead of frozen selection: %s %q %v", mime, data, ok)
+	}
+	if term.selected {
+		t.Fatal("copy did not dismiss selection")
+	}
+	// After dismissal, the live output resumes immediately on the next frame.
+	h.frame()
+	if !strings.Contains(term.semanticText, "streaming token 2") {
+		t.Fatalf("live output did not resume after copy: %q", term.semanticText)
+	}
 }
 
 func TestTerminalTouchReportsClicksToTUI(t *testing.T) {

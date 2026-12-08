@@ -1,7 +1,9 @@
 package ui
 
 import (
+	"context"
 	"io"
+	"time"
 
 	"github.com/dyike/keel/gio/io/transfer"
 	"github.com/dyike/keel/ui/core"
@@ -9,15 +11,60 @@ import (
 	"github.com/dyike/mirage/internal/systemclipboard"
 )
 
-// Avoid Gio's iOS text clipboard path, which releases a nil NSString when
-// UIPasteboard has no text. Native reads may prompt, so never hold the UI loop.
+// Read native clipboard so both text and images work across iOS and desktop
+// without holding the UI loop (iOS UIPasteboard reads may prompt).
 func (t *terminalView) requestNativePaste() {
 	if t.pastePending || t.session.sshEnded != "" {
 		return
 	}
 	t.pastePending = true
+	term := t.terminal
 	go func() {
 		content, err := systemclipboard.Read()
+		if err == nil && content.MIME == clip.PNG && len(content.Data) > 0 {
+			uploader, ok := term.(interface {
+				UploadTempFile(context.Context, string, []byte) (string, error)
+			})
+			if !ok {
+				core.Update(func() {
+					t.pastePending = false
+					t.session.notice = "Clipboard image upload is unavailable in this SSH session."
+				})
+				return
+			}
+			core.Update(func() {
+				a := t.session.a
+				if a != nil && a.hasSSHTab(t.session) && t.session.sshEnded == "" {
+					t.session.notice = "Uploading clipboard image…"
+				}
+			})
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			remotePath, uploadErr := uploader.UploadTempFile(ctx, ".png", content.Data)
+			cancel()
+			core.Update(func() {
+				t.pastePending = false
+				a := t.session.a
+				if a == nil || !a.hasSSHTab(t.session) || t.session.sshEnded != "" {
+					return
+				}
+				if uploadErr != nil {
+					t.session.notice = "Couldn't upload clipboard image: " + uploadErr.Error()
+					return
+				}
+				msg := "Image uploaded: " + remotePath
+				t.session.notice = msg
+				t.acceptPaste([]byte(remotePath))
+				go func() {
+					time.Sleep(4 * time.Second)
+					core.Update(func() {
+						if t.session.notice == msg {
+							t.session.notice = ""
+						}
+					})
+				}()
+			})
+			return
+		}
 		core.Update(func() {
 			t.pastePending = false
 			a := t.session.a
@@ -25,7 +72,7 @@ func (t *terminalView) requestNativePaste() {
 				return
 			}
 			if err != nil || content.MIME != clip.Text {
-				t.session.notice = "Clipboard text is unavailable. Copy text and try again."
+				t.session.notice = "Clipboard is empty or unsupported. Copy text or an image and try again."
 				return
 			}
 			t.acceptPaste(content.Data)

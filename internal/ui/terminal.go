@@ -289,24 +289,22 @@ func (t *terminalView) Layout(gtx core.C) core.D {
 	}
 	if t.paste {
 		t.paste = false
-		if runtime.GOOS == "ios" {
-			t.requestNativePaste()
-		} else {
-			gtx.Execute(clipboard.ReadCmd{Tag: t})
-		}
+		t.requestNativePaste()
 		gtx.Execute(key.FocusCmd{Tag: t})
 	}
-	oldColumns, oldScroll, oldAlt := t.frame.Columns, t.frame.Scroll, t.frame.Alt
-	changed := t.terminal.SyncScreen(t.scroll, cols, rows, &t.frame)
-	t.scroll = t.frame.Scroll
-	// A selection belongs to the displayed cells, never to shifted server output.
-	if oldColumns != cols || oldScroll != t.scroll || oldAlt != t.frame.Alt {
-		t.selected = false
-		t.selecting = false
-	}
-	if t.selected && changed {
-		t.selected = false
-		t.selecting = false
+	oldColumns, oldRows, oldScroll, oldAlt := t.frame.Columns, t.frame.Rows, t.frame.Scroll, t.frame.Alt
+	// Freeze the displayed snapshot while a selection is active so live server
+	// output (spinners, logs, streaming agents) never wipes out long-press copy.
+	freezeSelection := t.selected && len(t.frame.Cells) > 0 && oldColumns == cols && oldRows == rows && oldScroll == t.scroll
+	changed := false
+	if !freezeSelection {
+		changed = t.terminal.SyncScreen(t.scroll, cols, rows, &t.frame)
+		t.scroll = t.frame.Scroll
+		// A selection belongs to the displayed cells, never to resized/scrolled output.
+		if oldColumns != cols || oldRows != rows || oldScroll != t.scroll || oldAlt != t.frame.Alt {
+			t.selected = false
+			t.selecting = false
+		}
 	}
 	t.updateTouchSelection(gtx, cw, ch)
 	t.paintTerminalRows(gtx, cw, ch)
@@ -317,12 +315,12 @@ func (t *terminalView) Layout(gtx core.C) core.D {
 		if scale <= 0 {
 			scale = 1
 		}
-		x := float32((lo%cols)*cw)/scale - 100
+		x := float32((lo%cols)*cw)/scale - 134
 		y := float32((lo/cols)*ch)/scale - 48
 		if y < 0 {
 			y = float32((hi/cols+1)*ch)/scale + 12
 		}
-		t.selectionMenu = f32.Pt(max(0, min(x, float32(size.X)/scale-208)), max(0, min(y, float32(size.Y)/scale-40)))
+		t.selectionMenu = f32.Pt(max(0, min(x, float32(size.X)/scale-276)), max(0, min(y, float32(size.Y)/scale-40)))
 	}
 	_, _, composing := t.activePreedit()
 	if t.scroll == 0 && t.frame.CursorVisible && !composing {
@@ -351,6 +349,7 @@ func (t *terminalView) Layout(gtx core.C) core.D {
 		}
 		if t.copySelected {
 			t.selected, t.selecting = false, false
+			gtx.Execute(op.InvalidateCmd{})
 		}
 		t.copyScreen, t.copySelected = false, false
 	}

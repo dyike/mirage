@@ -60,11 +60,7 @@ func (l *library) toggleSidebar(cx *el.Context, width float32) el.Element {
 	if l.sidebarVisible(width) {
 		label = "Hide sidebar"
 	}
-	tint := color.NRGBA{R: 120, G: 120, B: 128, A: 30}
-	if activeDarkTheme {
-		tint = color.NRGBA{R: 255, G: 255, B: 255, A: 28}
-	}
-	return applyGlass(control().ID("toggle-sidebar").Size(el.Dp(44)).NoShrink().Rounded(22), el.GlassRegular, tint).Center().
+	return regularGlass(control().ID("toggle-sidebar").Size(el.Dp(44)).NoShrink().Rounded(22)).Center().
 		CursorPointer().Name(label).OnClick(func() {
 		if l.a.titleNavigation {
 			l.toggleSessionSidebar()
@@ -83,9 +79,15 @@ func (l *library) search(cx *el.Context) el.Element {
 	radius := float32(10)
 	var box *el.DivEl
 	if nativeGlassActive() {
-		bg = color.NRGBA{}
 		radius = 20
-		box = regularGlass(el.Div().Row().Items(el.Center).Gap(8).H(el.Dp(40)).Px(14).Rounded(radius))
+		fill := color.NRGBA{R: 118, G: 118, B: 128, A: 34}
+		edge := color.NRGBA{R: 0, G: 0, B: 0, A: 14}
+		if activeDarkTheme {
+			fill = color.NRGBA{R: 255, G: 255, B: 255, A: 26}
+			edge = color.NRGBA{R: 255, G: 255, B: 255, A: 22}
+		}
+		bg = color.NRGBA{}
+		box = el.Div().Row().Items(el.Center).Gap(8).H(el.Dp(40)).Px(14).Rounded(radius).Bg(fill).Border(1, edge)
 	} else {
 		box = el.Div().Row().Items(el.Center).Gap(8).H(el.Dp(40)).Px(12).Rounded(radius).Bg(bg)
 	}
@@ -104,7 +106,11 @@ func (l *library) sidebar(cx *el.Context, conns []connection.Profile) *el.DivEl 
 	floating := !l.a.desktop
 	var nav *el.DivEl
 	if floating {
-		nav = regularGlass(el.Div().W(el.Dp(sidebarWidth)).NoShrink().Rounded(26).Pt(20).Pb(18).Px(14).Gap(20))
+		sideTint := color.NRGBA{R: 242, G: 242, B: 247, A: 215}
+		if activeDarkTheme {
+			sideTint = color.NRGBA{R: 28, G: 28, B: 30, A: 215}
+		}
+		nav = surfaceGlass(el.Div().W(el.Dp(sidebarWidth)).NoShrink().Rounded(26).Pt(20).Pb(18).Px(14).Gap(20), sideTint)
 	} else {
 		nav = el.Div().W(el.Dp(sidebarWidth)).NoShrink().Bg(colSidebar).Border(0, colLine).
 			Pt(28).Pb(20).Px(16).Gap(22)

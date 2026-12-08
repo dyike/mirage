@@ -368,7 +368,18 @@ func (a *App) Render(cx *el.Context) el.Element {
 		cx.Overlay("session-picker", el.Modal(a.sessionPickerDialog(cx)).KeepOnOutsidePress().OnDismiss(func() { a.sessionPicker = false }))
 	}
 	if a.sshNewTab {
-		cx.Overlay("ssh-new-tab", el.Modal(a.sshNewTabDialog(cx)).KeepOnOutsidePress().OnDismiss(func() { a.sshNewTab = false; a.sshNewTabHost = nil }))
+		cx.Overlay("ssh-new-tab", el.Modal(a.sshNewTabDialog(cx)).KeepOnOutsidePress().OnDismiss(func() {
+			a.sshNewTab = false
+			a.sshNewTabHost = nil
+			a.sshSessionBrowser.pendingEnd = ""
+		}))
+	}
+	if a.sshNewTab && a.sshNewTabHost != nil && a.sshSessionBrowser.pendingEnd != "" {
+		cx.Overlay("ssh-end-session", el.Modal(a.endRemoteSSHSessionDialog(cx)).OnDismiss(func() {
+			if !a.sshSessionBrowser.ending {
+				a.sshSessionBrowser.pendingEnd = ""
+			}
+		}))
 	}
 	if a.editor != nil {
 		cx.Overlay("editor", el.Modal(a.editor.Render(cx)).KeepOnOutsidePress().OnDismiss(a.closeEditor))

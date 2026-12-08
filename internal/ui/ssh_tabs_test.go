@@ -292,6 +292,16 @@ func TestSSHSessionDetailsCards(t *testing.T) {
 	}
 	h.click(t, "End remote session: mirage-work", semantic.Button)
 	h.control(t, "End remote session confirmation", semantic.Unknown)
+	if dir := os.Getenv("MIRAGE_TEST_SCREENSHOTS"); dir != "" {
+		f, err := os.Create(filepath.Join(dir, "ssh-session-end-confirm.png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(f, snapshotHarness(t, h)); err != nil {
+			t.Fatal(err)
+		}
+		f.Close()
+	}
 	if a.sshSessionBrowser.ending {
 		t.Fatal("end action ran without confirmation")
 	}

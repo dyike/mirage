@@ -189,6 +189,7 @@ var iconPaths = map[string]string{
 	"mic":                 `<rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M9 22h6"/>`,
 	"hidekbd":             `<rect x="2.5" y="3" width="19" height="11" rx="2"/><path d="M6 7h.01M10 7h.01M14 7h.01M18 7h.01M8 10.5h8M9 18l3 3 3-3"/>`,
 	"close":               `<path d="M6 6l12 12M18 6L6 18"/>`,
+	"trash":               `<path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m-9 0h10l-1 14a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1L7 6Z"/>`,
 	"disconnect":          `<path d="M10 4H4v16h6M10 12h11m-4-4 4 4-4 4"/>`,
 	"plus":                `<path d="M12 5v14M5 12h14"/>`,
 	"more":                `<circle cx="5.5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="18.5" cy="12" r="1"/>`,
@@ -238,12 +239,35 @@ func applyGlass(c *el.DivEl, style el.GlassStyle, tint color.NRGBA) *el.DivEl {
 	return c
 }
 
+// surfaceGlass styles a non-interactive Liquid Glass container (such as the
+// floating iPad sidebar) without hover/press growth.
+func surfaceGlass(c *el.DivEl, tint color.NRGBA) *el.DivEl {
+	c.GlassStyle(el.GlassRegular)
+	if tint.A > 0 {
+		c.GlassTint(tint)
+	}
+	if activeDarkTheme {
+		c.Border(1, color.NRGBA{R: 255, G: 255, B: 255, A: 26})
+	} else {
+		c.Border(1, color.NRGBA{R: 0, G: 0, B: 0, A: 18})
+	}
+	return c
+}
+
 func prominentGlass(c *el.DivEl, tint color.NRGBA) *el.DivEl {
 	return applyGlass(c, el.GlassProminent, tint)
 }
 
 func regularGlass(c *el.DivEl) *el.DivEl {
-	return applyGlass(c, el.GlassRegular, color.NRGBA{})
+	if activeDarkTheme {
+		return applyGlass(c, el.GlassRegular, color.NRGBA{R: 255, G: 255, B: 255, A: 24}).
+			Border(1, color.NRGBA{R: 255, G: 255, B: 255, A: 28})
+	}
+	// On a pure white Light canvas, untinted glass blends into #FFFFFF.
+	// A subtle cool-gray tint and hairline keep every button legible while
+	// preserving backdrop refraction when floating over content.
+	return applyGlass(c, el.GlassRegular, color.NRGBA{R: 120, G: 120, B: 128, A: 30}).
+		Border(1, color.NRGBA{R: 0, G: 0, B: 0, A: 20})
 }
 
 func clearGlass(c *el.DivEl) *el.DivEl {

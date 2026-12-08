@@ -9,6 +9,7 @@ import (
 
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/keel/ui/kit"
+	"github.com/dyike/keel/ui/theme"
 	"github.com/dyike/mirage/internal/connection"
 )
 
@@ -169,24 +170,53 @@ func (a *App) sshNewTabDialog(cx *el.Context) el.Element {
 	if a.sshNewTabHost != nil {
 		return a.sshNewTabModeDialog(cx)
 	}
-	list := el.Div().ScrollY().MaxH(el.Dp(max(80, h-230))).Gap(8)
+	sshColors := protoBadge[connection.ProtocolSSH]
+	list := el.Div().ScrollY().MaxH(el.Dp(max(100, h-220))).Px(16).Pt(14).Pb(14).Gap(8)
 	count := 0
 	for _, c := range a.store.List() {
 		if c.Proto != connection.ProtocolSSH {
 			continue
 		}
 		count++
-		list.Child(control().Name("Open SSH host: "+c.Title()).NoShrink().Rounded(8).P(12).Bg(colGround).OnClick(func() { host := c; a.sshNewTabHost = &host; a.loadSSHSessionDetails() }).Child(el.Text(c.Title()).TextSize(15).Medium(), el.Text(c.User+" @ "+c.Host).TextSize(12).TextColor(colMuted)))
+		host := c
+		list.Child(control().Name("Open SSH host: "+c.Title()).NoShrink().Row().Items(el.Center).Gap(12).Rounded(14).Px(14).Py(12).Bg(colSurface).Border(1, colLine).
+			OnClick(func() { a.sshNewTabHost = &host; a.loadSSHSessionDetails() }).Child(
+			el.Div().Size(el.Dp(34)).NoShrink().Rounded(9).Bg(theme.RGB(sshColors[1])).Center().Child(icon(cx, "terminal", 17, theme.RGB(sshColors[0]))),
+			el.Div().Grow().Gap(2).Child(
+				el.Text(c.Title()).TextSize(15).Medium().MaxLines(1),
+				el.Text(c.User+"@"+c.Host).TextSize(12).Mono().TextColor(colMuted).MaxLines(1),
+			),
+			icon(cx, "hide-toolbar-right", 16, colMuted),
+		))
 	}
 	if count == 0 {
-		list.Child(el.Text("Add an SSH connection to open a terminal tab.").TextSize(14))
+		list.Child(el.Div().P(20).Rounded(14).Bg(colSurface).Border(1, colLine).Center().Gap(6).Child(
+			icon(cx, "terminal", 24, colMuted),
+			el.Text("No SSH hosts yet").TextSize(14).Medium(),
+			el.Text("Add an SSH connection to open a terminal tab.").TextSize(12).TextColor(colMuted),
+		))
 	}
-	return el.Div().Name("New SSH tab dialog").W(el.Dp(min(480, w-32))).MaxH(el.Dp(h-32)).P(20).Gap(16).Rounded(14).Bg(colSurface).TextColor(colInk).Child(
-		el.Text("New SSH tab").TextSize(20).Bold(), list,
-		prominentGlass(control().Name("Add SSH connection").P(12).Rounded(22).TextColor(colSurface).Center(), colAccent).
-			OnClick(func() { a.sshNewTab = false; a.openEditor(connection.Profile{Proto: connection.ProtocolSSH}) }).Child(el.Text("Add SSH connection").TextSize(14)),
-		regularGlass(control().Name("Cancel new SSH tab").P(10).Rounded(22).Center()).
-			OnClick(func() { a.sshNewTab = false }).Child(el.Text("Cancel").TextSize(14)),
+	header := el.Div().Row().Items(el.Center).Gap(10).Px(16).Pt(16).Pb(14).Child(
+		el.Div().Grow().Gap(2).Child(
+			el.Text("New SSH tab").TextSize(18).Bold().MaxLines(1),
+			el.Text("Choose a host").TextSize(12).TextColor(colMuted).MaxLines(1),
+		),
+		regularGlass(control().Name("Cancel new SSH tab").Size(el.Dp(34)).NoShrink().Rounded(17)).Center().
+			OnClick(func() { a.sshNewTab = false }).Child(icon(cx, "close", 16, colInk)),
+	)
+	footer := el.Div().Px(16).Py(12).Child(
+		prominentGlass(control().Name("Add SSH connection").Row().Items(el.Center).Center().Gap(6).P(12).Rounded(14).TextColor(colWhite), colAccent).
+			OnClick(func() { a.sshNewTab = false; a.openEditor(connection.Profile{Proto: connection.ProtocolSSH}) }).Child(
+			icon(cx, "plus", 16, colWhite),
+			el.Text("Add SSH connection").TextSize(14).Medium(),
+		),
+	)
+	return el.Div().Name("New SSH tab dialog").W(el.Dp(min(480, w-28))).MaxH(el.Dp(h-28)).Rounded(20).Bg(colEditor).Border(1, colLine).TextColor(colInk).Child(
+		header,
+		el.Div().H(el.Dp(1)).Bg(colDivider),
+		list,
+		el.Div().H(el.Dp(1)).Bg(colDivider),
+		footer,
 	)
 }
 func (s *sessionView) sshFailureView() el.Element {
@@ -220,13 +250,23 @@ func (a *App) openChosenSSHTab(c connection.Profile, mode, name string) {
 func (a *App) sshNewTabModeDialog(cx *el.Context) el.Element {
 	c := *a.sshNewTabHost
 	w, h := cx.ViewportSize()
-	action := func(label, title, detail string, fn func()) el.Element {
-		return control().Name(label).NoShrink().P(12).Gap(6).Rounded(10).Bg(colGround).Border(1, colLine).OnClick(fn).Child(el.Text(title).TextSize(14).Medium(), el.Text(detail).TextSize(11).TextColor(colMuted))
+	accentBg := theme.RGB(0xE8F2FF)
+	if activeDarkTheme {
+		accentBg = theme.RGB(0x162A42)
 	}
-	content := el.Div().Gap(12).Child(el.Div().Grid(2).Gap(8).Child(
-		action("Ordinary SSH tab", "Temporary terminal", "A fresh SSH shell", func() { a.openChosenSSHTab(c, "plain", "") }),
-		action("New persistent tab", "Persistent terminal", "Mac/Linux · no tmux required", func() { a.openChosenSSHTab(c, "new", "") }),
-	))
+	action := func(label, iconName, title, detail string, primary bool, fn func()) el.Element {
+		iconBg, iconInk := colField, colMuted
+		if primary {
+			iconBg, iconInk = accentBg, colAccent
+		}
+		return control().Name(label).NoShrink().P(12).Gap(8).Rounded(14).Bg(colSurface).Border(1, colLine).OnClick(fn).Child(
+			el.Div().Row().Items(el.Center).Gap(8).Child(
+				el.Div().Size(el.Dp(28)).NoShrink().Rounded(8).Bg(iconBg).Center().Child(icon(cx, iconName, 15, iconInk)),
+				el.Text(title).TextSize(14).Medium().MaxLines(1).Grow(),
+			),
+			el.Text(detail).TextSize(11).TextColor(colMuted).MaxLines(1),
+		)
+	}
 	names := []string{}
 	if c.SSHSession != "" {
 		names = append(names, c.SSHSession)
@@ -241,16 +281,32 @@ func (a *App) sshNewTabModeDialog(cx *el.Context) el.Element {
 			names = append(names, info.Name)
 		}
 	}
-	content.Child(el.Text("Persistent terminals install a small helper in ~/.mirage over SSH. Detached sessions expire after 24 hours. Existing tmux sessions are separate and unchanged.").TextSize(12).TextColor(colMuted), a.sshSessionCards(cx, c, names))
-
-	return el.Div().Name("New SSH tab mode dialog").W(el.Dp(min(480, w-32))).MaxH(el.Dp(h-32)).P(20).Gap(12).Rounded(14).Bg(colSurface).TextColor(colInk).Child(
-		el.Text("Open terminal").TextSize(20).Bold(), el.Text(c.Title()+" · "+c.User+" @ "+c.Host).TextSize(12).TextColor(colMuted),
-		el.Div().ScrollY().MaxH(el.Dp(max(80, h-240))).Child(content),
-		el.Div().Row().Gap(12).Child(
-			control().Name("Back to SSH hosts").P(10).OnClick(func() { a.sshNewTabHost = nil }).Child(el.Text("Back").TextSize(14)),
-			el.Div().Grow(),
-			control().Name("Cancel new SSH tab").P(10).OnClick(func() { a.sshNewTab = false; a.sshNewTabHost = nil }).Child(el.Text("Cancel").TextSize(14)),
+	note := el.Div().Row().Items(el.Start).Gap(8).Px(4).Pt(2).Child(
+		el.Div().Pt(1).NoShrink().Child(icon(cx, "info", 14, colMuted)),
+		el.Text("Persistent terminals install a small helper in ~/.mirage. Detached sessions expire after 24 hours; existing tmux sessions are unchanged.").TextSize(11).TextColor(colMuted).Grow(),
+	)
+	content := el.Div().Px(16).Py(14).Gap(16).Child(
+		el.Div().Grid(2).Gap(10).Child(
+			action("New persistent tab", "sessions", "Persistent", "Survives disconnect", true, func() { a.openChosenSSHTab(c, "new", "") }),
+			action("Ordinary SSH tab", "terminal", "Temporary", "Fresh SSH shell", false, func() { a.openChosenSSHTab(c, "plain", "") }),
 		),
+		a.sshSessionCards(cx, c, names),
+		note,
+	)
+	header := el.Div().Row().Items(el.Center).Gap(10).Px(16).Pt(16).Pb(14).Child(
+		regularGlass(control().Name("Back to SSH hosts").Size(el.Dp(34)).NoShrink().Rounded(17)).Center().
+			OnClick(func() { a.sshNewTabHost = nil; a.sshSessionBrowser.pendingEnd = "" }).Child(icon(cx, "hide-toolbar-left", 16, colInk)),
+		el.Div().Grow().Gap(2).Child(
+			el.Text(c.Title()).TextSize(18).Bold().MaxLines(1),
+			el.Text(c.User+"@"+c.Host).TextSize(12).Mono().TextColor(colMuted).MaxLines(1),
+		),
+		regularGlass(control().Name("Cancel new SSH tab").Size(el.Dp(34)).NoShrink().Rounded(17)).Center().
+			OnClick(func() { a.sshNewTab = false; a.sshNewTabHost = nil; a.sshSessionBrowser.pendingEnd = "" }).Child(icon(cx, "close", 16, colInk)),
+	)
+	return el.Div().Name("New SSH tab mode dialog").W(el.Dp(min(500, w-28))).MaxH(el.Dp(h-28)).Rounded(20).Bg(colEditor).Border(1, colLine).TextColor(colInk).Child(
+		header,
+		el.Div().H(el.Dp(1)).Bg(colDivider),
+		el.Div().ScrollY().MaxH(el.Dp(max(120, h-112))).Child(content),
 	)
 }
 

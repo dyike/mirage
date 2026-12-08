@@ -8,7 +8,7 @@ require (
 	github.com/charmbracelet/x/ansi v0.11.8
 	github.com/charmbracelet/x/vt v0.1.0
 	github.com/creack/pty v1.1.24
-	github.com/dyike/keel v0.6.2-0.20261207152207-1cf44d2dfec6
+	github.com/dyike/keel v0.6.2
 	github.com/ebitengine/oto/v3 v3.5.1
 	github.com/ebitengine/purego v0.11.1
 	github.com/jcmturner/gokrb5/v8 v8.4.4

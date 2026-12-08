@@ -43,12 +43,15 @@ func TestEditorCancelHasNoFocusOutline(t *testing.T) {
 	harness.frame()
 	harness.click(t, "New Connection", semantic.Button)
 	bounds := harness.control(t, "Cancel", semantic.Button)
-	for range 2 {
+	var resting color.Color
+	for i := range 2 {
 		pixels := snapshotHarness(t, harness)
 		at := image.Pt(bounds.Min.X+1, bounds.Min.Y+bounds.Dy()/2)
-		want := color.NRGBA{R: 0xF7, G: 0xF6, B: 0xF3, A: 255}
-		if got := color.NRGBAModel.Convert(pixels.At(at.X, at.Y)); got != want {
-			t.Fatalf("cancel has a focus outline: %v", got)
+		got := color.NRGBAModel.Convert(pixels.At(at.X, at.Y))
+		if i == 0 {
+			resting = got
+		} else if got != resting {
+			t.Fatalf("cancel has a focus outline: resting=%v focused=%v", resting, got)
 		}
 		harness.router.MoveFocus(key.FocusForward)
 		harness.frame()

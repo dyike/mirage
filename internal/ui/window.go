@@ -409,7 +409,7 @@ func (w *appWindow) Layout(gtx core.C) core.D {
 		}
 	}
 	paint.Fill(gtx.Ops, bg)
-	if sidebar := w.app.lib.sidebarMotion.Get(); !sessionActive && sidebar > 0 {
+	if sidebar := w.app.lib.sidebarMotion.Get(); w.app.desktop && !sessionActive && sidebar > 0 {
 		// The drawing origin is already shifted into the safe area. Extend
 		// this background strip beyond it on the left, top and bottom; the
 		// framebuffer clips it to the physical screen. Its right edge uses

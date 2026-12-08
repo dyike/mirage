@@ -183,14 +183,18 @@ func (a *App) sshNewTabDialog(cx *el.Context) el.Element {
 	}
 	return el.Div().Name("New SSH tab dialog").W(el.Dp(min(480, w-32))).MaxH(el.Dp(h-32)).P(20).Gap(16).Rounded(14).Bg(colSurface).TextColor(colInk).Child(
 		el.Text("New SSH tab").TextSize(20).Bold(), list,
-		control().Name("Add SSH connection").P(12).Rounded(8).Bg(colAccent).TextColor(colSurface).Center().OnClick(func() { a.sshNewTab = false; a.openEditor(connection.Profile{Proto: connection.ProtocolSSH}) }).Child(el.Text("Add SSH connection").TextSize(14)),
-		control().Name("Cancel new SSH tab").P(10).Center().OnClick(func() { a.sshNewTab = false }).Child(el.Text("Cancel").TextSize(14)),
+		prominentGlass(control().Name("Add SSH connection").P(12).Rounded(22).TextColor(colSurface).Center(), colAccent).
+			OnClick(func() { a.sshNewTab = false; a.openEditor(connection.Profile{Proto: connection.ProtocolSSH}) }).Child(el.Text("Add SSH connection").TextSize(14)),
+		regularGlass(control().Name("Cancel new SSH tab").P(10).Rounded(22).Center()).
+			OnClick(func() { a.sshNewTab = false }).Child(el.Text("Cancel").TextSize(14)),
 	)
 }
 func (s *sessionView) sshFailureView() el.Element {
 	return el.Div().Grow().Bg(colChrome).TextColor(colOnChrome).Center().P(24).Gap(16).Child(el.Text(s.conn.Title()).TextSize(20).Bold(), el.Text(s.sshEnded).TextSize(14),
-		control().Name("Reconnect SSH tab").P(12).Bg(colChromeKey).Rounded(8).OnClick(s.reconnectSSH).Child(el.Text("Reconnect").TextSize(14)),
-		control().Name("Close SSH tab").P(12).Bg(colChromeKey).Rounded(8).OnClick(func() { s.a.closeSSHTab(s) }).Child(el.Text("Close tab").TextSize(14)))
+		darkGlass(control().Name("Reconnect SSH tab").P(12).Rounded(22)).
+			OnClick(s.reconnectSSH).Child(el.Text("Reconnect").TextSize(14)),
+		darkGlass(control().Name("Close SSH tab").P(12).Rounded(22)).
+			OnClick(func() { s.a.closeSSHTab(s) }).Child(el.Text("Close tab").TextSize(14)))
 }
 
 // A sessionView owns the resolved identity. Reconnect passes its profile back

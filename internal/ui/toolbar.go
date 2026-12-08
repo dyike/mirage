@@ -4,7 +4,6 @@ import (
 	"github.com/dyike/keel/gio/f32"
 	"github.com/dyike/keel/gio/io/pointer"
 	"github.com/dyike/keel/ui/el"
-	"github.com/dyike/keel/ui/theme"
 	"image/color"
 )
 
@@ -195,26 +194,25 @@ func (s *sessionView) dragFab(cx *el.Context, f *floatingFabState, at f32.Point,
 func (s *sessionView) fabElement(cx *el.Context, f *floatingFabState, id, name, glyph string, active, disabled bool, defaultBottomOffset float32, avoidKeyBar bool, faceName string, onClick func()) el.Element {
 	at, size, tucked := s.fabGeometry(cx, f, defaultBottomOffset, avoidKeyBar)
 	drag := s.dragFab(cx, f, at, avoidKeyBar)
-	bg, ink := colChrome, colOnChrome
+	ink := colOnChrome
 	if active {
-		bg, ink = colOnChrome, colChrome
+		ink = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
 	} else if disabled {
 		ink = colChromeDim
 	}
 	var face *el.DivEl
 	if tucked != 0 {
 		// Compact translucent edge handle that stays out of the way until tapped or dragged.
-		tuckBg := color.NRGBA{R: bg.R, G: bg.G, B: bg.B, A: 195}
-		if active {
-			tuckBg = bg
-		}
-		face = el.Div().Disabled(true).W(el.Dp(fabTuckedW)).H(el.Dp(36)).Rounded(8).Center().
-			Bg(tuckBg).Border(1, theme.RGB(0x2E3034)).Shadow(theme.ElevationSm).
+		face = el.Div().Disabled(true).W(el.Dp(fabTuckedW)).H(el.Dp(36)).Rounded(10).Center().
 			Child(icon(cx, glyph, 13, ink))
 	} else {
-		face = el.Div().Disabled(true).Size(el.Dp(36)).Rounded(10).Center().
-			Bg(bg).Border(1, theme.RGB(0x2E3034)).Shadow(theme.ElevationSm).
+		face = el.Div().Disabled(true).Size(el.Dp(36)).Rounded(18).Center().
 			Child(icon(cx, glyph, 20, ink))
+	}
+	if active {
+		prominentGlass(face, colAccent)
+	} else {
+		darkGlass(face)
 	}
 	if faceName != "" {
 		face.Name(faceName)
@@ -322,7 +320,7 @@ func (s *sessionView) toolbarHandle(cx *el.Context, box toolbarBox) el.Element {
 	})
 	face := el.Div().Disabled(true).Size(el.Dp(sessionControlSize)).Center().Child(icon(cx, "toolbar", 20, colOnChrome))
 	if box.collapsed {
-		face.Name("Toolbar button face").Rounded(10).Bg(colChrome).Border(1, colChromeHi).Shadow(theme.ElevationSm)
+		darkGlass(face.Name("Toolbar button face").Rounded(18))
 	}
 	return button.Child(face)
 }

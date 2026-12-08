@@ -1,8 +1,8 @@
 {
   "name": "Mirage",
   "appid": "com.dyike.mirage",
-  "version": "0.1.4",
-  "build": 12,
+  "version": "0.1.6",
+  "build": 19,
   "binary": "mirage",
   "icon": "assets/icons/app.png",
   "icons": {

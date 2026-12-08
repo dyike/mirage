@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"image/color"
 	"net"
 	"slices"
 	"strings"
@@ -37,14 +38,14 @@ type library struct {
 func (l *library) Render(cx *el.Context) el.Element {
 	w, _ := cx.ViewportSize()
 	conns := l.a.store.List()
-	root := el.Div().Row().Items(el.Stretch).Grow().Bg(colGround).TextColor(colInk)
+	root := el.Div().Row().Items(el.Stretch).Grow().TextColor(colInk).Bg(colGround)
 	extent := l.homeSidebarExtent(cx, w)
 	if extent > 0 {
 		if l.a.desktop {
 			root.Child(sidebarViewport(extent).Child(l.sidebar(cx, conns).
 				Absolute().Left(extent - sidebarWidth).Top(0).Bottom(0)))
 		} else {
-			root.Child(l.sidebar(cx, conns))
+			root.Child(el.Div().W(el.Dp(sidebarWidth+16)).NoShrink().P(12).Pr(4).Child(l.sidebar(cx, conns).Grow()))
 		}
 	}
 	return root.Child(l.main(cx, conns, w, extent))
@@ -59,8 +60,12 @@ func (l *library) toggleSidebar(cx *el.Context, width float32) el.Element {
 	if l.sidebarVisible(width) {
 		label = "Hide sidebar"
 	}
-	return control().ID("toggle-sidebar").Size(el.Dp(44)).NoShrink().Rounded(10).Center().
-		Bg(colField).CursorPointer().Name(label).OnClick(func() {
+	tint := color.NRGBA{R: 120, G: 120, B: 128, A: 30}
+	if activeDarkTheme {
+		tint = color.NRGBA{R: 255, G: 255, B: 255, A: 28}
+	}
+	return applyGlass(control().ID("toggle-sidebar").Size(el.Dp(44)).NoShrink().Rounded(22), el.GlassRegular, tint).Center().
+		CursorPointer().Name(label).OnClick(func() {
 		if l.a.titleNavigation {
 			l.toggleSessionSidebar()
 			return
@@ -74,9 +79,19 @@ func (l *library) toggleSidebar(cx *el.Context, width float32) el.Element {
 }
 
 func (l *library) search(cx *el.Context) el.Element {
-	box := el.Div().Row().Items(el.Center).Gap(8).H(el.Dp(40)).Px(12).Rounded(10).Bg(colField).ID("search-box").FocusOnPress("search").Child(
+	bg := colField
+	radius := float32(10)
+	var box *el.DivEl
+	if nativeGlassActive() {
+		bg = color.NRGBA{}
+		radius = 20
+		box = regularGlass(el.Div().Row().Items(el.Center).Gap(8).H(el.Dp(40)).Px(14).Rounded(radius))
+	} else {
+		box = el.Div().Row().Items(el.Center).Gap(8).H(el.Dp(40)).Px(12).Rounded(radius).Bg(bg)
+	}
+	box.ID("search-box").FocusOnPress("search").Child(
 		icon(cx, "search", 16, colMuted),
-		el.Input().ID("search").Name("Search connections").Placeholder("Search connections").Bind(&l.query).Border(0, colField).Bg(colField).Grow(),
+		el.Input().ID("search").Name("Search connections").Placeholder("Search connections").Bind(&l.query).Border(0, bg).Bg(bg).Grow(),
 	)
 	if l.query != "" {
 		box.Child(control().ID("clear-search").Name("Clear search").Size(el.Dp(24)).NoShrink().Rounded(6).Center().CursorPointer().
@@ -86,8 +101,14 @@ func (l *library) search(cx *el.Context) el.Element {
 }
 
 func (l *library) sidebar(cx *el.Context, conns []connection.Profile) *el.DivEl {
-	nav := el.Div().W(el.Dp(sidebarWidth)).NoShrink().Bg(colSidebar).Border(0, colLine).
-		Pt(28).Pb(20).Px(16).Gap(22)
+	floating := !l.a.desktop
+	var nav *el.DivEl
+	if floating {
+		nav = regularGlass(el.Div().W(el.Dp(sidebarWidth)).NoShrink().Rounded(26).Pt(20).Pb(18).Px(14).Gap(20))
+	} else {
+		nav = el.Div().W(el.Dp(sidebarWidth)).NoShrink().Bg(colSidebar).Border(0, colLine).
+			Pt(28).Pb(20).Px(16).Gap(22)
+	}
 	nav.Child(
 		el.Div().ID("sidebar-brand").Name("Mirage sidebar header").Row().H(el.Dp(44)).Items(el.Center).Gap(10).Px(8).Child(
 			kit.Image(mirage.AppIcon(), "Mirage app icon").Size(30, 30).Fit(kit.ImageContain).Rounded(8).Render(cx),
@@ -97,6 +118,22 @@ func (l *library) sidebar(cx *el.Context, conns []connection.Profile) *el.DivEl 
 	)
 	item := func(id, label, ic string, count int) el.Element {
 		on := l.section == id || l.section == "" && id == "all"
+		if floating {
+			fg := colInk
+			row := control().ID("nav-"+id).Row().Gap(12).H(el.Dp(44)).Px(14).Rounded(22).CursorPointer().
+				OnClick(func() { l.section = id }).Name(label).Selected(on)
+			if on {
+				fg = colAccent
+				row.Bg(color.NRGBA{R: 120, G: 120, B: 128, A: 34}).TextColor(fg)
+			} else {
+				row.TextColor(fg)
+			}
+			row.Child(icon(cx, ic, 18, fg), el.Text(label).TextSize(15).Medium().Grow())
+			if count > 0 {
+				row.Child(el.Text(fmt.Sprint(count)).TextSize(13).Mono())
+			}
+			return row
+		}
 		bg, fg := colSidebar, colInk
 		if on {
 			bg, fg = colInk, colGround
@@ -144,7 +181,7 @@ func (l *library) sidebar(cx *el.Context, conns []connection.Profile) *el.DivEl 
 		el.Text("Discovery").TextSize(12).Medium().TextColor(colMuted).Px(12).Pb(6),
 		item("nearby", "Nearby Computers", "nearby", len(l.a.found)),
 	), el.Div().Grow(),
-		control().Row().Gap(12).H(el.Dp(44)).Px(12).Rounded(10).CursorPointer().Name("Settings").OnClick(l.a.openSettings).Child(icon(cx, "settings", 18, colInk), el.Text("Settings").TextSize(15)),
+		regularGlass(control().Row().Gap(12).H(el.Dp(44)).Px(14).Rounded(14)).CursorPointer().Name("Settings").OnClick(l.a.openSettings).Child(icon(cx, "settings", 18, colInk), el.Text("Settings").TextSize(15).Medium()),
 	)
 	return nav
 }
@@ -194,16 +231,20 @@ func (l *library) main(cx *el.Context, conns []connection.Profile, width, sideba
 	if width >= 700 {
 		actions.Child(l.viewPicker(cx))
 	}
-	newConnection := control().ID("new").Row().Gap(8).H(el.Dp(44)).Px(18).Rounded(10).Bg(colAccent).TextColor(colSurface).
+	accentInk := theme.RGB(0xFFFFFF)
+	newConnection := prominentGlass(control().ID("new").Row().Gap(8).H(el.Dp(44)).Px(18).Rounded(22).TextColor(accentInk), colAccent).
 		CursorPointer().Name("New Connection").OnClick(func() { l.a.openEditor(connection.Profile{}) }).
-		Child(icon(cx, "plus", 20, colSurface))
+		Child(icon(cx, "plus", 20, accentInk))
 	if width >= 700 {
 		newConnection.Child(el.Text("New Connection").TextSize(15).Medium())
 	} else {
 		newConnection.Size(el.Dp(44)).Px(0).Center().NoShrink()
 	}
 	actions.Child(newConnection)
-	header := el.Div().Name("Connection header").NoShrink().Pt(28).Px(padding).Pb(22).Gap(16).Bg(colGround)
+	header := el.Div().Name("Connection header").NoShrink().Pt(28).Px(padding).Pb(22).Gap(16)
+	if !nativeGlassActive() {
+		header.Bg(colGround)
+	}
 	if width >= 700 {
 		row := el.Div().Row().Gap(12)
 		if !l.a.titleNavigation {
@@ -223,11 +264,22 @@ func (l *library) main(cx *el.Context, conns []connection.Profile, width, sideba
 		titleRow.Child(actions)
 	}
 	if !l.sidebarVisible(width) {
-		titleRow.Child(control().ID("compact-settings").NoShrink().Size(el.Dp(44)).Rounded(10).Bg(colField).Center().CursorPointer().
+		titleRow.Child(regularGlass(control().ID("compact-settings").NoShrink().Size(el.Dp(44)).Rounded(22)).
+			Center().CursorPointer().
 			Name("Settings").OnClick(l.a.openSettings).Child(icon(cx, "settings", 20, colInk)))
 	}
 	header.Child(titleRow)
-	page.Child(header, body)
+	if !l.a.desktop {
+		topPad := float32(138)
+		if width < 700 {
+			topPad = 76
+		}
+		body.Pt(topPad)
+		header.OnScroll(el.ScrollRange{Min: -1, Max: 1}, el.ScrollRange{Min: -1, Max: 1}, func(el.ScrollEvent) {})
+		page.Child(body, header.Absolute().Top(0).Left(0).Right(0))
+	} else {
+		page.Child(header, body)
+	}
 	if !l.sidebarVisible(width) {
 		body.Child(l.search(cx), l.compactNavigation(conns))
 		if width < 700 {
@@ -365,17 +417,20 @@ func (l *library) cardMenu(c connection.Profile) el.Element {
 }
 
 func (l *library) viewPicker(cx *el.Context) el.Element {
-	row := el.Div().Name("View layout").Row().W(el.Dp(96)).NoShrink().P(3).Gap(2).Rounded(10).Bg(colViewTrack)
 	currentView := l.a.store.PreferencesSnapshot().View
+	setView := func(id string) {
+		prefs := l.a.store.Preferences()
+		prefs.View = id
+		if err := l.a.store.SetPreferences(prefs); err != nil {
+			l.a.status = "Couldn't save your view preference: " + err.Error()
+		}
+	}
+	row := el.Div().Name("View layout").Row().W(el.Dp(96)).H(el.Dp(36)).NoShrink().P(3).Gap(2).Rounded(18).Bg(colViewTrack)
 	for _, view := range []struct{ id, label string }{{"grid", "Grid view"}, {"list", "List view"}} {
 		on := currentView == view.id || currentView == "" && view.id == "grid"
-		button := control().Selected(on).ID("view-" + view.id).W(el.Dp(44)).H(el.Dp(38)).Rounded(8).Center().CursorPointer().Name(view.label).OnClick(func() {
-			prefs := l.a.store.Preferences()
-			prefs.View = view.id
-			if err := l.a.store.SetPreferences(prefs); err != nil {
-				l.a.status = "Couldn't save your view preference: " + err.Error()
-			}
-		}).Child(icon(cx, view.id, 18, colInk))
+		button := control().Selected(on).ID("view-" + view.id).W(el.Dp(44)).H(el.Dp(30)).Rounded(15).Center().CursorPointer().Name(view.label).OnClick(func() {
+			setView(view.id)
+		}).Child(icon(cx, view.id, 17, colInk))
 		if on {
 			button.Bg(colSurface)
 		}
@@ -385,7 +440,7 @@ func (l *library) viewPicker(cx *el.Context) el.Element {
 }
 
 func (l *library) compactNavigation(conns []connection.Profile) el.Element {
-	row := el.Div().Row().Gap(6)
+	row := el.Div().Row().Gap(10)
 	sections := [][2]string{{"all", "All"}, {"recent", "Recent"}, {"favorites", "Favorites"}, {"nearby", "Nearby"}}
 	for _, profile := range conns {
 		if profile.Group != "" && !slices.Contains(sections, [2]string{"group:" + profile.Group, profile.Group}) {
@@ -394,7 +449,8 @@ func (l *library) compactNavigation(conns []connection.Profile) el.Element {
 	}
 	for _, section := range sections {
 		on := l.section == section[0] || l.section == "" && section[0] == "all"
-		button := choiceControl(on, false).ID("compact-" + section[0]).NoShrink().H(el.Dp(36)).Px(12).Rounded(9).Center().CursorPointer().Name(section[1]).OnClick(func() { l.section = section[0] }).Child(el.Text(section[1]).TextSize(14))
+		button := choiceControl(on, false).ID("compact-" + section[0]).NoShrink().H(el.Dp(36)).Px(16).Rounded(18).Center().CursorPointer().Name(section[1]).
+			OnClick(func() { l.section = section[0] }).Child(el.Text(section[1]).TextSize(14).Medium())
 		row.Child(button)
 	}
 	return el.Div().ScrollX().Scrollbars(el.ScrollbarHidden).Child(row)
@@ -516,7 +572,8 @@ func (l *library) discoverySection(cx *el.Context, conns []connection.Profile, w
 		grid.Child(el.Div().Row().Gap(12).P(10).Rounded(12).Bg(colSurface).Border(1, colLine).BorderDashed(true).Child(
 			el.Div().Size(el.Dp(36)).Rounded(9).Bg(colGround).Center().Child(icon(cx, "monitor", 18, colMuted)),
 			el.Div().Grow().W(el.Dp(0)).Gap(3).Child(el.Text(name).TextSize(15).Medium().MaxLines(1), el.Text(candidate.Host).TextSize(12).Mono().TextColor(colMuted).MaxLines(1), el.Text(protocol).TextSize(11).TextColor(colMuted).MaxLines(1)),
-			control().ID("add-found-"+candidate.Host).H(el.Dp(36)).Px(14).NoShrink().Rounded(9).Bg(colGround).Border(1, colLine).Center().CursorPointer().Name(actionName).OnClick(action).
+			regularGlass(control().ID("add-found-"+candidate.Host).H(el.Dp(36)).Px(16).NoShrink().Rounded(18)).
+				Center().CursorPointer().Name(actionName).OnClick(action).
 				Child(el.Text(actionLabel).TextSize(14).Medium()),
 		))
 	}

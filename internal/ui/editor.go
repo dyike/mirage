@@ -50,11 +50,11 @@ func (e *editor) Render(cx *el.Context) el.Element {
 		title = "Edit Connection"
 	}
 	header := el.Div().Row().Items(el.Center).H(el.Dp(58)).NoShrink().Px(16).Child(
-		el.Div().ID("ed-cancel").W(el.Dp(64)).H(el.Dp(40)).Rounded(8).Center().TextColor(colAccent).CursorPointer().Name("Cancel").
+		regularGlass(el.Div().ID("ed-cancel").W(el.Dp(76)).H(el.Dp(38)).Rounded(19).Center().TextColor(colInk)).CursorPointer().Name("Cancel").
 			FocusStyle(noFocusOutline).OnClick(e.a.closeEditor).Child(el.Text("Cancel").TextSize(15)),
 		el.Div().Grow().Center().Child(el.Text(title).TextSize(17).Bold()),
-		el.Div().ID("ed-save").W(el.Dp(64)).H(el.Dp(40)).Rounded(8).Center().TextColor(colAccent).CursorPointer().Name("Save").
-			FocusStyle(noFocusOutline).OnClick(func() { e.save(false) }).Child(el.Text("Save").TextSize(15).Bold()),
+		prominentGlass(el.Div().ID("ed-save").W(el.Dp(76)).H(el.Dp(38)).Rounded(19).Center().TextColor(colWhite), colAccent).CursorPointer().Name("Save").
+			FocusStyle(noFocusOutline).OnClick(func() { e.save(false) }).Child(el.Text("Save").TextSize(15).Medium()),
 	)
 	body := el.Div().ID("editor-body").Name("Connection form").H(el.Dp(0)).Grow().ScrollY().P(20).Pt(18).Gap(18)
 	var fields []editorField
@@ -159,7 +159,7 @@ func (e *editor) Render(cx *el.Context) el.Element {
 		saveLabel = "Save connection"
 	}
 	footer := el.Div().NoShrink().Px(20).Pt(12).Pb(16).Child(
-		el.Div().ID("ed-connect").H(el.Dp(48)).Rounded(12).Bg(colAccent).TextColor(colSurface).Center().
+		prominentGlass(el.Div().ID("ed-connect").H(el.Dp(48)).Rounded(24).TextColor(theme.RGB(0xFFFFFF)).Center(), colAccent).
 			CursorPointer().Name(saveLabel).FocusStyle(noFocusOutline).OnClick(func() { e.save(connectAfterSave) }).
 			Child(el.Text(saveLabel).TextSize(15).Medium()),
 	)
@@ -514,9 +514,10 @@ func (p *prompt) Render(cx *el.Context) el.Element {
 	}
 	return form.Child(
 		el.Div().Row().Gap(10).Justify(el.End).Child(
-			el.Div().ID("pw-cancel").H(el.Dp(44)).MinW(el.Dp(76)).Px(18).Rounded(10).Bg(colGround).Center().CursorPointer().Name("Cancel").
+			regularGlass(el.Div().ID("pw-cancel").H(el.Dp(44)).MinW(el.Dp(80)).Px(18).Rounded(22).Center()).CursorPointer().Name("Cancel").
 				FocusStyle(noFocusOutline).OnClick(func() { p.a.prompt = nil }).Child(el.Text("Cancel").TextSize(15)),
-			el.Div().ID("pw-connect").H(el.Dp(44)).MinW(el.Dp(76)).Px(18).Rounded(10).Bg(colAccent).TextColor(colSurface).Center().CursorPointer().Name("Connect").
+			prominentGlass(el.Div().ID("pw-connect").H(el.Dp(44)).MinW(el.Dp(90)).Px(18).Rounded(22).TextColor(theme.RGB(0xFFFFFF)).Center(), colAccent).
+				CursorPointer().Name("Connect").
 				FocusStyle(noFocusOutline).OnClick(go1).Child(el.Text("Connect").TextSize(15).Medium()),
 		),
 	)

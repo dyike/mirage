@@ -263,11 +263,13 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 
 // tool shares the compact size of the keyboard's extension keys.
 func (s *sessionView) tool(cx *el.Context, id, name, ic string, on bool, fn func()) el.Element {
-	b := control().ID(id).Size(el.Dp(sessionControlSize)).NoShrink().Rounded(8).Center().CursorPointer().Name(name).Selected(on).
+	b := control().ID(id).Size(el.Dp(sessionControlSize)).NoShrink().Rounded(sessionControlSize / 2).Center().CursorPointer().Name(name).Selected(on).
 		Hover(func(style *el.Style) { style.Bg(colChromeKey) }).OnClick(fn).
 		Child(icon(cx, ic, 18, colOnChrome))
 	if on {
-		b.Bg(colChromeHi)
+		prominentGlass(b, colAccent)
+	} else {
+		darkGlass(b)
 	}
 	return b
 }

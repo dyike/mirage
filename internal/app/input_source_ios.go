@@ -68,8 +68,11 @@ func toggleIOSInputSource() error {
 	active.editor.Send(iosInputSel("unmarkText"))
 	active.commit()
 	active.language = target
+	active.lastMode = 0
+	active.switchingLanguage = true
 	active.cancelKeyboardRecovery()
 	active.editor.Send(iosInputSel("resignFirstResponder"))
+	active.switchingLanguage = false
 	active.editor.Send(iosInputSel("becomeFirstResponder"))
 	active.editor.Send(iosInputSel("reloadInputViews"))
 	return nil

@@ -21,18 +21,20 @@ import (
 var iosInputViews sync.Map // native UITextView -> *iosInputView; UIKit thread only
 
 type iosInputView struct {
-	owner, editor   objc.ID
-	language        string
-	resetting       bool
-	keyboardShown   bool
-	keyboardOpening bool
-	wantsKeyboard   bool
-	resigning       bool
-	restoring       bool
-	presentation    keyboardPresentation
-	compText        string
-	compCaret       int
-	composing       bool
+	owner, editor     objc.ID
+	language          string
+	lastMode          objc.ID
+	switchingLanguage bool
+	resetting         bool
+	keyboardShown     bool
+	keyboardOpening   bool
+	wantsKeyboard     bool
+	resigning         bool
+	restoring         bool
+	presentation      keyboardPresentation
+	compText          string
+	compCaret         int
+	composing         bool
 }
 
 type iosInputRect struct{ X, Y, W, H float64 }
@@ -218,8 +220,49 @@ func (v *iosInputView) keyboardWindowReady() bool {
 	return window != 0 && byte(window.Send(iosInputSel("isKeyWindow"))) != 0 && application.Send(iosInputSel("applicationState")) == 0
 }
 
+func isActiveInputMode(target objc.ID) bool {
+	if target == 0 {
+		return false
+	}
+	modes := objc.ID(objc.GetClass("UITextInputMode")).Send(iosInputSel("activeInputModes"))
+	for i, count := uintptr(0), uintptr(modes.Send(iosInputSel("count"))); i < count; i++ {
+		if modes.Send(iosInputSel("objectAtIndex:"), i) == target {
+			return true
+		}
+	}
+	return false
+}
+
+func (v *iosInputView) rememberInputMode(self, note objc.ID) {
+	if v.switchingLanguage {
+		return
+	}
+	mode := self.SendSuper(iosInputSel("textInputMode"))
+	if mode == 0 && note != 0 {
+		obj := note.Send(iosInputSel("object"))
+		if obj != 0 && byte(obj.Send(iosInputSel("respondsToSelector:"), iosInputSel("primaryLanguage"))) != 0 {
+			mode = obj
+		}
+	}
+	if mode == 0 {
+		return
+	}
+	lang := mode.Send(iosInputSel("primaryLanguage"))
+	if lang == 0 {
+		return
+	}
+	name := objc.Send[string](lang, iosInputSel("UTF8String"))
+	if name == "" || name == "dictation" || name == "emoji" {
+		return
+	}
+	v.language = name
+	v.lastMode = mode
+}
+
 // UIResponder's public textInputMode override selects the initial keyboard;
 // UIKit still lets the user switch languages while this responder is active.
+// Once the user switches languages (e.g. to Chinese), remember that mode across
+// keyboard hide/show cycles instead of forcing English back.
 // Keep UIKeyboardTypeDefault so Chinese composition is never ASCII-restricted.
 func preferredEnglishInputMode() objc.ID { return preferredInputMode("en") }
 func preferredInputMode(prefix string) objc.ID {
@@ -255,6 +298,7 @@ func init() {
 			previous := v.resigning
 			v.resigning = true
 			defer func() { v.resigning = previous }()
+			v.rememberInputMode(self, 0)
 			v.clearComposition()
 			return byte(self.SendSuper(cmd)) != 0
 		}},
@@ -270,15 +314,26 @@ func init() {
 		}},
 		{Cmd: iosInputSel("textInputMode"), Fn: func(self objc.ID, cmd objc.SEL) objc.ID {
 			if remoteSoftwareKeyboard.active.Load() {
-				language := "en"
-				if v := iosInputState(self); v != nil && v.language != "" {
-					language = v.language
+				if v := iosInputState(self); v != nil {
+					if v.lastMode != 0 && isActiveInputMode(v.lastMode) {
+						return v.lastMode
+					}
+					if v.language != "" {
+						if mode := preferredInputMode(v.language); mode != 0 {
+							return mode
+						}
+					}
 				}
-				if mode := preferredInputMode(language); mode != 0 {
+				if mode := preferredInputMode("en"); mode != 0 {
 					return mode
 				}
 			}
 			return self.SendSuper(cmd)
+		}},
+		{Cmd: iosInputSel("mirageInputModeChanged:"), Fn: func(self objc.ID, _ objc.SEL, note objc.ID) {
+			if v := iosInputState(self); v != nil && byte(self.Send(iosInputSel("isFirstResponder"))) != 0 {
+				v.rememberInputMode(self, note)
+			}
 		}},
 		{Cmd: iosInputSel("textViewDidChange:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) {
 			if v := iosInputState(self); v != nil {
@@ -420,6 +475,7 @@ func init() {
 				{"UIWindowDidBecomeKeyNotification", "mirageKeyboardWindowReady:"},
 				{"UIApplicationDidBecomeActiveNotification", "mirageKeyboardWindowReady:"},
 				{"UIApplicationWillResignActiveNotification", "mirageKeyboardSuspended:"},
+				{"UITextInputCurrentInputModeDidChangeNotification", "mirageInputModeChanged:"},
 			} {
 				center.Send(iosInputSel("addObserver:selector:name:object:"), editor, iosInputSel(notice.selector), iosInputString(notice.name), objc.ID(0))
 			}

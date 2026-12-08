@@ -129,8 +129,10 @@ func (p *rdpCertificatePrompt) Render(cx *el.Context) el.Element {
 		form.Child(el.Text(p.err).TextSize(13))
 	}
 	return form.Child(el.Div().Row().Gap(10).Justify(el.End).Child(
-		control().ID("cert-reject").H(el.Dp(44)).Px(18).Rounded(10).Bg(colGround).Center().Name("Reject certificate").OnClick(func() { p.resolve(false) }).Child(el.Text("Cancel").TextSize(15)),
-		control().ID("cert-trust").H(el.Dp(44)).Px(18).Rounded(10).Bg(colAccent).TextColor(colSurface).Center().Name("Trust certificate").OnClick(func() { p.resolve(true) }).Child(el.Text("Trust and connect").TextSize(15).Medium()),
+		regularGlass(control().ID("cert-reject").H(el.Dp(44)).Px(18).Rounded(22).Center()).
+			Name("Reject certificate").OnClick(func() { p.resolve(false) }).Child(el.Text("Cancel").TextSize(15)),
+		prominentGlass(control().ID("cert-trust").H(el.Dp(44)).Px(18).Rounded(22).TextColor(colWhite).Center(), colAccent).
+			Name("Trust certificate").OnClick(func() { p.resolve(true) }).Child(el.Text("Trust and connect").TextSize(15).Medium()),
 	))
 }
 

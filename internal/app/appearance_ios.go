@@ -35,6 +35,13 @@ func init() {
 				windows := scene.Send(iosInputSel("windows"))
 				for j, n := uintptr(0), uintptr(windows.Send(iosInputSel("count"))); j < n; j++ {
 					window := windows.Send(iosInputSel("objectAtIndex:"), j)
+					if byte(window.Send(iosInputSel("respondsToSelector:"), iosInputSel("setOverrideUserInterfaceStyle:"))) != 0 {
+						style := uintptr(1) // UIUserInterfaceStyleLight
+						if darkStatusBar.Load() {
+							style = 2 // UIUserInterfaceStyleDark
+						}
+						window.Send(iosInputSel("setOverrideUserInterfaceStyle:"), style)
+					}
 					window.Send(iosInputSel("rootViewController")).Send(iosInputSel("setNeedsStatusBarAppearanceUpdate"))
 				}
 			}

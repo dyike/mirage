@@ -144,16 +144,16 @@ func (s *sessionView) desktopAction(cx *el.Context, id, label, ic string, select
 }
 
 func sessionAction(cx *el.Context, id, label, ic string, selected bool, height, textSize, iconSize float32, fn func()) el.Element {
-	b := control().ID(id).Name(label).Selected(selected).NoShrink().H(el.Dp(height)).Px(10).Rounded(7).Row().Gap(6).CursorPointer().
-		Hover(func(style *el.Style) { style.Bg(colChromeKey) }).OnClick(fn).
+	b := control().ID(id).Name(label).Selected(selected).NoShrink().H(el.Dp(height)).Px(10).Rounded(height/2).Row().Gap(6).CursorPointer().
+		OnClick(fn).
 		Child(el.Text(label).TextSize(textSize))
 	if ic != "" {
 		b.Child(icon(cx, ic, iconSize, colOnChrome))
 	}
 	if selected {
-		b.Bg(colChromeHi)
+		return prominentGlass(b, colChromeHi)
 	}
-	return b
+	return clearGlass(b)
 }
 
 func (s *sessionView) desktopKeyRow(cx *el.Context) el.Element {

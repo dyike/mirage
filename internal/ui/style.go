@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"image/color"
 	"log"
+	"runtime"
 	"sync"
 
+	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/keel/ui/kit"
 	"github.com/dyike/keel/ui/theme"
@@ -23,19 +25,19 @@ type uiPalette struct {
 }
 
 var lightPalette = uiPalette{
-	ground:    theme.RGB(0xF3F2EE),
-	editor:    theme.RGB(0xF7F6F3),
-	sidebar:   theme.RGB(0xE8E6E0),
+	ground:    theme.RGB(0xFFFFFF),
+	editor:    theme.RGB(0xF2F2F7),
+	sidebar:   theme.RGB(0xF5F5F7),
 	surface:   theme.RGB(0xFFFFFF),
-	ink:       theme.RGB(0x1A1B1E),
-	muted:     theme.RGB(0x5E6168),
-	line:      theme.RGB(0xDAD7CF),
-	divider:   theme.RGB(0xEEEBE5),
-	field:     theme.RGB(0xDCD9D2),
-	accent:    theme.RGB(0x1F5FBF),
-	online:    theme.RGB(0x2E7D4F),
-	offline:   theme.RGB(0x9A9DA3),
-	viewTrack: theme.RGB(0xE3E1DB),
+	ink:       theme.RGB(0x1C1C1E),
+	muted:     theme.RGB(0x636366),
+	line:      theme.RGB(0xD1D1D6),
+	divider:   theme.RGB(0xE5E5EA),
+	field:     theme.RGB(0xE5E5EA),
+	accent:    theme.RGB(0x007AFF),
+	online:    theme.RGB(0x34C759),
+	offline:   theme.RGB(0x8E8E93),
+	viewTrack: theme.RGB(0xE5E5EA),
 	statusBg:  theme.RGB(0xFBEDE7),
 	statusInk: theme.RGB(0x8A2E12),
 	protoBadge: map[string][2]uint32{
@@ -47,16 +49,16 @@ var lightPalette = uiPalette{
 }
 
 var darkPalette = uiPalette{
-	ground:    theme.RGB(0x141619),
-	editor:    theme.RGB(0x181B1F),
-	sidebar:   theme.RGB(0x1B1E23),
-	surface:   theme.RGB(0x20242A),
-	ink:       theme.RGB(0xF1F3F5),
+	ground:    theme.RGB(0x000000),
+	editor:    theme.RGB(0x14161A),
+	sidebar:   theme.RGB(0x16181D),
+	surface:   theme.RGB(0x1C1E24),
+	ink:       theme.RGB(0xF5F6F8),
 	muted:     theme.RGB(0x9BA1AB),
 	line:      theme.RGB(0x2E333B),
 	divider:   theme.RGB(0x272B33),
-	field:     theme.RGB(0x272B33),
-	accent:    theme.RGB(0x4C8DFF),
+	field:     theme.RGB(0x24272F),
+	accent:    theme.RGB(0x0A84FF),
 	online:    theme.RGB(0x3FB971),
 	offline:   theme.RGB(0x6E747E),
 	viewTrack: theme.RGB(0x23272E),
@@ -92,6 +94,7 @@ var (
 	colChromeKey    = theme.RGB(0x2C2E33)
 	colOnChrome     = theme.RGB(0xF2F2F0)
 	colChromeDim    = theme.RGB(0xA3A6AD)
+	colWhite        = theme.RGB(0xFFFFFF)
 )
 
 // Protocol badge colours: ink and background.
@@ -213,8 +216,42 @@ func noFocusOutline(style *el.Style) {
 	style.BorderColor(color.NRGBA{})
 }
 
+func nativeGlassActive() bool {
+	if runtime.GOOS == "ios" {
+		return true
+	}
+	w, ok := core.CurrentWindow().(core.NativeGlassControls)
+	return ok && w.NativeGlassEnabled()
+}
+
 func control() *el.DivEl {
 	return el.Div().FocusStyle(noFocusOutline)
+}
+
+func applyGlass(c *el.DivEl, style el.GlassStyle, tint color.NRGBA) *el.DivEl {
+	c.GlassStyle(style).GlassMerge(12).
+		Hover(func(s *el.Style) { s.GlassBoost(0.45) }).
+		Active(func(s *el.Style) { s.GlassBoost(0.9) })
+	if tint.A > 0 {
+		c.GlassTint(tint)
+	}
+	return c
+}
+
+func prominentGlass(c *el.DivEl, tint color.NRGBA) *el.DivEl {
+	return applyGlass(c, el.GlassProminent, tint)
+}
+
+func regularGlass(c *el.DivEl) *el.DivEl {
+	return applyGlass(c, el.GlassRegular, color.NRGBA{})
+}
+
+func clearGlass(c *el.DivEl) *el.DivEl {
+	return applyGlass(c, el.GlassClear, color.NRGBA{})
+}
+
+func darkGlass(c *el.DivEl) *el.DivEl {
+	return applyGlass(c, el.GlassRegular, color.NRGBA{R: 30, G: 32, B: 38, A: 185})
 }
 
 func choiceColors(selected, dark bool) (fill, ink, secondary color.NRGBA) {
@@ -253,15 +290,17 @@ func formRow(label string, value el.Element) el.Element {
 
 func choiceControl(selected, dark bool) *el.DivEl {
 	fill, ink, _ := choiceColors(selected, dark)
-	c := control().Selected(selected).Bg(fill).TextColor(ink)
-	if !selected {
-		hoverBg := colLine
-		if dark {
-			hoverBg = colChromeHi
-		}
-		c.Hover(func(s *el.Style) { s.Bg(hoverBg) })
+	if selected && !dark && nativeGlassActive() {
+		fill, ink = colAccent, theme.RGB(0xFFFFFF)
 	}
-	return c
+	c := control().Selected(selected).TextColor(ink)
+	if selected {
+		return prominentGlass(c, fill)
+	}
+	if dark {
+		return darkGlass(c)
+	}
+	return regularGlass(c)
 }
 
 func quietButtonAppearance(appearance kit.ButtonAppearance) kit.ButtonAppearance {

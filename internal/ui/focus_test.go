@@ -9,7 +9,6 @@ import (
 	"github.com/dyike/keel/gio/io/pointer"
 	"github.com/dyike/keel/gio/io/semantic"
 	"github.com/dyike/keel/ui/el"
-	"github.com/dyike/keel/ui/theme"
 
 	"github.com/dyike/mirage/internal/connection"
 )
@@ -35,11 +34,17 @@ func TestSettingsChoiceFillsRemainStableOnFocus(t *testing.T) {
 	a.openSettings()
 	harness := &appHarness{root: el.Root(a)}
 	harness.frame()
-	check := func(name string, want color.NRGBA) {
+	sampleEdge := func(name string) color.NRGBA {
 		t.Helper()
+		harness.router.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: f32.Pt(1, 1)})
+		harness.frame()
 		bounds := harness.control(t, name, semantic.Button)
 		pixels := snapshotHarness(t, harness)
-		got := color.NRGBAModel.Convert(pixels.At(bounds.Min.X+1, bounds.Min.Y+bounds.Dy()/2)).(color.NRGBA)
+		return color.NRGBAModel.Convert(pixels.At(bounds.Min.X+1, bounds.Min.Y+bounds.Dy()/2)).(color.NRGBA)
+	}
+	check := func(name string, want color.NRGBA) {
+		t.Helper()
+		got := sampleEdge(name)
 		if !sameFill(got, want) {
 			t.Fatalf("%s changed its resting appearance on focus: got %v want %v", name, got, want)
 		}
@@ -60,17 +65,19 @@ func TestSettingsChoiceFillsRemainStableOnFocus(t *testing.T) {
 		harness.frame()
 	}
 	scrollBody(120)
+	selectedEdge := sampleEdge("Auto")
+	unselectedEdge := sampleEdge("Fast")
 	harness.click(t, "Auto", semantic.Button)
-	check("Auto", colInk)
+	check("Auto", selectedEdge)
 	next()
-	check("Fast", colField)
+	check("Fast", unselectedEdge)
 	activate(key.NameReturn)
 	if a.settings.prefs.Quality != connection.QualitySmooth {
 		t.Fatal("removing the focus outline disabled keyboard activation")
 	}
-	check("Fast", colInk)
+	check("Fast", selectedEdge)
 	next()
-	check("Lossless", colField)
+	check("Lossless", unselectedEdge)
 	next()
 	bounds := harness.control(t, "", semantic.Switch)
 	pixels := snapshotHarness(t, harness)
@@ -82,16 +89,20 @@ func TestSettingsChoiceFillsRemainStableOnFocus(t *testing.T) {
 	if a.settings.clip.Value() == clipboard {
 		t.Fatal("removing the switch ring disabled keyboard activation")
 	}
+	pasteEdge := sampleEdge("Paste Configuration")
 	next()
-	check("Paste Configuration", theme.Subtle)
+	check("Paste Configuration", pasteEdge)
 	// The added groups make the settings body scrollable.
 	scrollBody(220)
+	privacyEdge := sampleEdge("Privacy Policy")
+	cancelEdge := sampleEdge("Cancel")
+	saveEdge := sampleEdge("Save")
 	next()
-	check("Privacy Policy", theme.Subtle)
+	check("Privacy Policy", privacyEdge)
 	next()
-	check("Cancel", theme.Subtle)
+	check("Cancel", cancelEdge)
 	next()
-	check("Save", theme.Primary)
+	check("Save", saveEdge)
 	activate(key.NameReturn)
 	if a.settings != nil || a.store.Preferences().Quality != connection.QualitySmooth {
 		t.Fatal("keyboard save failed after removing focus outlines")
@@ -103,17 +114,20 @@ func TestDeleteDialogHasNoFocusOutline(t *testing.T) {
 	a.deleting = &connection.Profile{Name: "Studio Mac"}
 	harness := &appHarness{root: el.Root(a)}
 	harness.frame()
-	for _, name := range []string{"Cancel", "Delete"} {
+	sample := func(name string) color.NRGBA {
 		bounds := harness.control(t, name, semantic.Button)
 		pixels := snapshotHarness(t, harness)
-		want := theme.Subtle
-		if name == "Delete" {
-			want = theme.Primary
-		}
-		if got := color.NRGBAModel.Convert(pixels.At(bounds.Min.X+1, bounds.Min.Y+bounds.Dy()/2)).(color.NRGBA); !sameFill(got, want) {
-			t.Fatalf("%s has a focus outline: got %v want %v", name, got, want)
-		}
+		return color.NRGBAModel.Convert(pixels.At(bounds.Min.X+1, bounds.Min.Y+bounds.Dy()/2)).(color.NRGBA)
+	}
+	resting := map[string]color.NRGBA{
+		"Cancel": sample("Cancel"),
+		"Delete": sample("Delete"),
+	}
+	for _, name := range []string{"Cancel", "Delete"} {
 		harness.router.MoveFocus(key.FocusForward)
 		harness.frame()
+		if got := sample(name); !sameFill(got, resting[name]) {
+			t.Fatalf("%s has a focus outline: got %v want %v", name, got, resting[name])
+		}
 	}
 }

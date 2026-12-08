@@ -106,7 +106,7 @@ func Run() {
 	if runtime.GOOS == "linux" && (gioapp.ID == "" || gioapp.ID == filepath.Base(os.Args[0])) {
 		gioapp.ID = "com.dyike.mirage"
 	}
-	window.Open(window.Options{
+	winOpts := window.Options{
 		// Desktop navigation shares the titlebar. macOS keeps AppKit's
 		// standard traffic lights above the custom chrome.
 		Frameless:           runtime.GOOS != "ios" && runtime.GOOS != "android",
@@ -119,7 +119,8 @@ func Run() {
 		MinHeight:           minHeight,
 		Content:             a.WindowContent(),
 		OnClose:             a.Close,
-	})
+	}
+	window.Open(winOpts)
 	if *rdpCheckUI {
 		core.Update(func() {
 			go func() {

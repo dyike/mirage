@@ -122,7 +122,6 @@ func (s *settings) sheetFrame(cx *el.Context, name string, header el.Element, bo
 	card.Child(body...)
 
 	if compact {
-		// Pin the sheet to the bottom edge so the top 20dp peeks behind the modal scrim.
 		return el.Div().W(el.Dp(width)).H(el.Dp(height)).Child(
 			control().Name("Dismiss sheet").Grow().OnClick(s.a.closeSettings),
 			card,
@@ -151,7 +150,7 @@ func (settings *settings) sheetNavHeader(cx *el.Context, name, title string, bac
 	}
 	leftBtn := regularGlass(control().ID(btnID).Name(btnName).Size(el.Dp(38)).NoShrink().Rounded(19)).
 		Center().CursorPointer().OnClick(onTap).Child(icon(cx, glyph, 17, colInk))
-	return el.Div().Name(name).NoShrink().Pl(18 + settings.a.safeLeft).Pr(18 + settings.a.safeRight).Pt(8).Pb(12).Row().Items(el.Center).Child(
+	return el.Div().Name(name).NoShrink().Px(16).Pt(8).Pb(12).Row().Items(el.Center).Child(
 		leftBtn,
 		el.Div().Grow().Center().Child(el.Text(title).TextSize(17).Bold().MaxLines(1)),
 		el.Div().Size(el.Dp(38)).NoShrink(),

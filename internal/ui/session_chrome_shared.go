@@ -87,10 +87,17 @@ func (s *sessionView) sessionCorners(cx *el.Context) el.Element {
 		return control().Name(name).Size(el.Dp(38)).NoShrink().Center().CursorPointer().OnClick(fn).Child(face)
 	}
 	if !s.a.desktop {
+		w, h := cx.ViewportSize()
 		topInset := 4 + s.a.safeTop
-		leftInset, rightInset := 6+s.a.safeLeft, 6+s.a.safeRight
+		sideInset := float32(12)
+		if s.a.isPhoneLandscape(w, h) {
+			// In iPhone landscape, safeTop is 0 and the top corners are curved (~55pt radius).
+			// Place corner buttons concentrically inside the curved bezel without over-indenting.
+			topInset = max(12, s.a.safeTop+8)
+			sideInset = 20
+		}
 		if s.conn.Proto == connection.ProtocolSSH {
-			return el.Div().Name("Session floating bar").Absolute().Top(topInset).Left(leftInset).Right(rightInset).Row().Items(el.Center).Gap(6).Child(
+			return el.Div().Name("Session floating bar").Absolute().Top(topInset).Left(sideInset).Right(sideInset).Row().Items(el.Center).Gap(6).Child(
 				glassBtn("Switch sessions", "sessions", s.a.openSessionPicker),
 				s.mobileSSHTabStrip(cx),
 				el.Div().Row().Items(el.Center).Gap(2).NoShrink().Child(
@@ -131,7 +138,7 @@ func (s *sessionView) sessionCorners(cx *el.Context) el.Element {
 			cx.AfterEnabled("desktop-top-chrome-hide", s.topChromeRev, desktopTopChromeAutoHide, func() {})
 		}
 		var barDragStartY float32
-		return el.Div().Name("Session floating bar").Absolute().Top(topInset).Left(leftInset).Right(rightInset).Row().Items(el.Center).Gap(6).
+		return el.Div().Name("Session floating bar").Absolute().Top(topInset).Left(sideInset).Right(sideInset).Row().Items(el.Center).Gap(6).
 			DragAccept(func(dx, dy float32) bool { return dy < 0 && math.Abs(float64(dy)) > math.Abs(float64(dx)) }).
 			OnDrag(func(ev el.DragEvent) {
 				switch ev.Kind {
@@ -326,7 +333,7 @@ func (s *sessionView) sessionPagerPill(cx *el.Context) el.Element {
 
 	// Full-width bottom swipe strip so horizontal swiping anywhere along the
 	// bottom edge switches sessions 100% reliably (like iOS Home Indicator swipe).
-	strip := el.Div().Absolute().Bottom(bottom).Left(s.a.safeLeft).Right(s.a.safeRight).H(el.Dp(40)).Center().
+	strip := el.Div().Absolute().Bottom(bottom).Left(0).Right(0).H(el.Dp(40)).Center().
 		DragAccept(func(dx, dy float32) bool { return math.Abs(float64(dx)) > math.Abs(float64(dy)) }).
 		OnDrag(onDrag)
 

@@ -53,6 +53,10 @@ func (a *App) isPhoneLayout(width, height float32) bool {
 	return min(width, height) < 600 && width < 1000
 }
 
+func (a *App) isPhoneLandscape(width, height float32) bool {
+	return a.isPhoneLayout(width, height) && width > height
+}
+
 func (l *library) Render(cx *el.Context) el.Element {
 	w, h := cx.ViewportSize()
 	conns := l.a.store.List()
@@ -247,8 +251,6 @@ func (l *library) weatherLocationCard(cx *el.Context, c connection.Profile, acti
 		OnClick(onTap).OnContextMenu(func() { l.menuFor = c.ID })
 	if selected {
 		card.Border(2, color.NRGBA{R: 255, G: 255, B: 255, A: 205})
-	} else {
-		card.Border(1, color.NRGBA{R: 255, G: 255, B: 255, A: 28})
 	}
 
 	heroBadge := el.Div().Row().Items(el.Center).Gap(5).NoShrink()
@@ -490,24 +492,74 @@ func (l *library) main(cx *el.Context, conns []connection.Profile, width, height
 	}
 
 	padL, padR := 18+l.a.safeLeft, 18+l.a.safeRight
-	header := el.Div().Name("Connection header").NoShrink().Pt(10 + l.a.safeTop).Pl(padL).Pr(padR).Pb(8).Gap(10).Child(
-		el.Div().Row().Items(el.Center).Gap(10).MinH(el.Dp(42)).Child(
-			titleBlock,
-			rightActions,
-		),
-		l.search(cx, false),
-	)
+	phoneLandscape := l.a.isPhoneLandscape(width, height)
 
-	body := el.Div().ID("library-content").Name("Connection list").H(el.Dp(0)).Grow().ScrollY().Pl(padL).Pr(padR).Pb(84 + l.a.safeBottom).Gap(12)
+	body := el.Div().ID("library-content").Name("Connection list").H(el.Dp(0)).Grow().ScrollY().
+		Pl(padL).Pr(padR).Pb(76 + l.a.safeBottom).Gap(12)
 	if !l.a.desktop {
-		topPad := float32(114) + l.a.safeTop
-		if len(conns) > 0 {
-			topPad = 126 + l.a.safeTop
+		var header *el.DivEl
+		var topPad float32
+		if phoneLandscape {
+			// Landscape: compact single-row frosted bar; top-right buttons stay at
+			// physical right edge (16dp) above the Dynamic Island, while cards clear safeLeft/safeRight.
+			spacerW := float32(38)
+			if len(l.a.store.Tunnels()) > 0 {
+				spacerW = 84
+			}
+			header = el.Div().Name("Connection header").NoShrink().
+				Pt(max(12, l.a.safeTop+8)).Pb(10).Px(22).Row().Items(el.Center).ScrollEdge(false).Child(
+				el.Div().W(el.Dp(spacerW)).NoShrink(),
+				el.Div().Grow().Center().Child(el.Text("Mirage").Name("Connection section title").TextSize(17).Bold().MaxLines(1)),
+				rightActions,
+			)
+			topPad = max(12, l.a.safeTop+8) + 48
+		} else {
+			// Portrait: clean Apple Weather title + right corner actions with progressive blur.
+			header = el.Div().Name("Connection header").NoShrink().
+				Pt(10 + l.a.safeTop).Px(18).Pb(10).Row().Items(el.Center).Gap(10).ScrollEdge(false).Child(
+				titleBlock,
+				rightActions,
+			)
+			topPad = 68 + l.a.safeTop
+			if len(conns) > 0 {
+				topPad = 80 + l.a.safeTop
+			}
 		}
-		body.Pt(topPad)
 		header.OnScroll(el.ScrollRange{Min: -1, Max: 1}, el.ScrollRange{Min: -1, Max: 1}, func(el.ScrollEvent) {})
-		page.Child(body, header.Absolute().Top(0).Left(0).Right(0).Pb(14).ScrollEdge(false))
+		body.Pt(topPad)
+
+		// Unified bottom floating Liquid Glass search pill in BOTH portrait and landscape
+		// (matching iOS 26 Apple Weather for effortless thumb reach and consistent UX).
+		searchWrap := el.Div().Grow().W(el.Dp(0)).Child(l.search(cx, false))
+		if phoneLandscape {
+			searchW := min(420, max(220, width-padL-padR-48))
+			searchWrap = el.Div().W(el.Dp(searchW)).Child(l.search(cx, false))
+		}
+		bottomDock := el.Div().Absolute().Bottom(12 + l.a.safeBottom).Left(padL).Right(padR).
+			Row().Items(el.Center).Center().Gap(10).Child(searchWrap)
+		if sessions := l.a.allSessions(); len(sessions) > 0 {
+			label := fmt.Sprintf("%d Active", len(sessions))
+			bottomDock.Child(regularGlass(control().Name("Return to active session").Row().Items(el.Center).Gap(6).H(el.Dp(38)).Px(14).Rounded(19)).
+				NoShrink().CursorPointer().OnClick(func() {
+				if len(sessions) == 1 {
+					l.a.selectSession(sessions[0])
+					return
+				}
+				l.a.openSessionPicker()
+			}).Child(
+				el.Div().Size(el.Dp(7)).Rounded(3.5).Bg(colOnline),
+				el.Text(label).TextSize(13).Medium(),
+			))
+		}
+		page.Child(body, header.Absolute().Top(0).Left(0).Right(0), bottomDock)
 	} else {
+		header := el.Div().Name("Connection header").NoShrink().Pt(10).Px(18).Pb(8).Gap(10).Child(
+			el.Div().Row().Items(el.Center).Gap(10).MinH(el.Dp(42)).Child(
+				titleBlock,
+				rightActions,
+			),
+			l.search(cx, false),
+		)
 		page.Child(header, body)
 	}
 
@@ -532,8 +584,10 @@ func (l *library) main(cx *el.Context, conns []connection.Profile, width, height
 	if len(shown) == 0 && len(discovered) == 0 {
 		body.Child(l.emptyDashboard(cx, conns))
 	}
-	if pill := l.floatingActiveSessionPill(cx); pill != nil {
-		page.Child(pill)
+	if l.a.desktop {
+		if pill := l.floatingActiveSessionPill(cx); pill != nil {
+			page.Child(pill)
+		}
 	}
 	return page
 }

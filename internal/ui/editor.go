@@ -51,7 +51,7 @@ func (e *editor) Render(cx *el.Context) el.Element {
 	if e.c.ID != "" {
 		title = "Edit Connection"
 	}
-	header := el.Div().Row().Items(el.Center).H(el.Dp(52)).NoShrink().Pl(16 + e.a.safeLeft).Pr(16 + e.a.safeRight).Child(
+	header := el.Div().Row().Items(el.Center).H(el.Dp(52)).NoShrink().Px(16).Child(
 		control().ID("ed-cancel").H(el.Dp(36)).Px(8).Rounded(10).Center().TextColor(colAccent).CursorPointer().Name("Cancel").
 			OnClick(e.a.closeEditor).Child(el.Text("Cancel").TextSize(16)),
 		el.Div().Grow().Center().Child(el.Text(title).TextSize(17).Bold()),
@@ -203,7 +203,7 @@ func (e *editor) Render(cx *el.Context) el.Element {
 	sheet.Child(topHandle, el.Div().H(el.Dp(1)).NoShrink().Bg(colDivider), body, el.Div().H(el.Dp(1)).NoShrink().Bg(colDivider), footer)
 	if compact {
 		return el.Div().W(el.Dp(width)).H(el.Dp(height)).Child(
-			el.Div().Grow(),
+			control().Name("Dismiss editor").Grow().OnClick(e.a.closeEditor),
 			sheet,
 		)
 	}

@@ -249,16 +249,28 @@ func (l *library) tunnelSwitch(cx *el.Context, compact bool) el.Element {
 		return nil
 	}
 	current, on := a.store.Tunnel(a.store.Preferences().DefaultTunnel)
-	label, bg, fg := "Direct", colField, colInk
+	label, fg := "Direct", colInk
 	if on {
-		label, bg, fg = current.Name, colInk, colGround
+		label, fg = current.Name, colWhite
 	}
-	button := control().ID("tunnel-switch").Row().Gap(8).H(el.Dp(44)).Px(14).Rounded(10).Bg(bg).TextColor(fg).NoShrink().
-		CursorPointer().Name("WireGuard: " + label).OnClick(func() { l.tunnelMenu = true }).Child(icon(cx, "shield", 18, fg))
+	var button *el.DivEl
 	if compact {
-		button.Size(el.Dp(44)).Px(0).Center()
+		button = control().ID("tunnel-switch").Size(el.Dp(38)).Rounded(19).Center().NoShrink().
+			CursorPointer().Name("WireGuard: " + label).OnClick(func() { l.tunnelMenu = true }).Child(icon(cx, "shield", 17, fg))
+		if on {
+			prominentGlass(button, colAccent)
+		} else {
+			regularGlass(button)
+		}
 	} else {
-		button.Child(el.Text(label).TextSize(15).Medium().MaxLines(1).MaxW(el.Dp(160)))
+		button = control().ID("tunnel-switch").Row().Items(el.Center).Gap(7).H(el.Dp(38)).Px(14).Rounded(19).TextColor(fg).NoShrink().
+			CursorPointer().Name("WireGuard: " + label).OnClick(func() { l.tunnelMenu = true }).
+			Child(icon(cx, "shield", 16, fg), el.Text(label).TextSize(13).Medium().MaxLines(1).MaxW(el.Dp(140)))
+		if on {
+			prominentGlass(button, colAccent)
+		} else {
+			regularGlass(button)
+		}
 	}
 	if l.tunnelMenu {
 		cx.Overlay("tunnel-menu", el.Anchored("tunnel-switch", l.tunnelSwitchMenu(tunnels, current.ID)).OnDismiss(func() { l.tunnelMenu = false }))

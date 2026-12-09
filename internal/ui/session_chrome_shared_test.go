@@ -37,7 +37,7 @@ func TestMobileSessionChrome(t *testing.T) {
 			left := h.control(t, "Switch sessions", semantic.Button)
 			settingsBtn := h.control(t, "Settings", semantic.Button)
 			right := h.control(t, "Disconnect", semantic.Button)
-			if left.Min.X != 6 || right.Max.X < 382 || right.Max.X > 386 || left.Min.Y != right.Min.Y || settingsBtn.Min.Y != right.Min.Y {
+			if left.Min.X != 12 || right.Max.X < 376 || right.Max.X > 380 || left.Min.Y != right.Min.Y || settingsBtn.Min.Y != right.Min.Y {
 				t.Fatalf("corners: %v %v %v", left, settingsBtn, right)
 			}
 			h.click(t, "Settings", semantic.Button)

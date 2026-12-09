@@ -289,7 +289,7 @@ func (a *App) sshNewTabModeDialog(cx *el.Context) el.Element {
 		note,
 	)
 
-	header := el.Div().NoShrink().Row().Items(el.Center).Gap(10).Pl(18 + a.safeLeft).Pr(18 + a.safeRight).Pt(8).Pb(12).Child(
+	header := el.Div().NoShrink().Row().Items(el.Center).Gap(10).Px(16).Pt(8).Pb(12).Child(
 		regularGlass(control().Name("Back to SSH hosts").Size(el.Dp(38)).NoShrink().Rounded(19)).Center().CursorPointer().
 			OnClick(func() { a.sshNewTabHost = nil; a.sshSessionBrowser.pendingEnd = "" }).Child(icon(cx, "hide-toolbar-left", 17, colInk)),
 		el.Div().Grow().Center().Gap(1).Child(

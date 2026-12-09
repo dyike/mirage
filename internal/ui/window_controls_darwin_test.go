@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/dyike/keel/gio/f32"
+	"github.com/dyike/keel/gio/io/pointer"
 	"github.com/dyike/keel/gio/io/semantic"
 	"github.com/dyike/keel/gio/io/system"
 	"github.com/dyike/keel/ui/core"
@@ -42,11 +43,23 @@ func TestMacSessionTitlebarKeepsNameCenteredAndExpandsLeft(t *testing.T) {
 		h.root = s.a.WindowContent()
 		for _, width := range []int{1280, 1000, 999, 760, 700, 600, 480, 360} {
 			h.size = image.Pt(width, 600).Mul(density)
+			// With the toolbar open the titlebar is permanent and reserves its
+			// 39dp band above the remote canvas.
+			s.hideBar = false
 			h.frame()
-			canvas := h.control(t, "Remote desktop canvas", semantic.Unknown)
-			if canvas.Min.Y != 39*density {
+			if canvas := h.control(t, "Remote desktop canvas", semantic.Unknown); canvas.Min.Y != 39*density {
 				t.Fatalf("second toolbar reserves canvas: %v", canvas)
 			}
+			// Hiding the toolbar lets the session fill the window; hovering the
+			// top edge floats the titlebar over the canvas instead.
+			s.hideBar, s.sidebarCollapsed = true, true
+			h.frame()
+			if canvas := h.control(t, "Remote desktop canvas", semantic.Unknown); canvas.Min.Y != 0 {
+				t.Fatalf("auto-hidden titlebar still reserved canvas: %v", canvas)
+			}
+			h.router.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: f32.Pt(float32(width*density)/2, 3*float32(density))})
+			h.frame()
+			canvas := h.control(t, "Remote desktop canvas", semantic.Unknown)
 			for _, expanded := range []bool{false, true} {
 				name := h.control(t, "Titlebar device name", semantic.Unknown)
 				if delta := name.Min.X + name.Max.X - h.size.X; delta < -1 || delta > 1 {
@@ -54,6 +67,8 @@ func TestMacSessionTitlebarKeepsNameCenteredAndExpandsLeft(t *testing.T) {
 				}
 				sidebar := h.control(t, "Show connections", semantic.Button)
 				exit := h.control(t, "Disconnect", semantic.Button)
+				// The label always reflects the live menu state.
+				expanded = !s.hideBar
 				menuLabel := "Expand menu"
 				if expanded {
 					menuLabel = "Collapse menu"
@@ -84,9 +99,19 @@ func TestMacSessionTitlebarKeepsNameCenteredAndExpandsLeft(t *testing.T) {
 					}
 				}
 				h.click(t, menuLabel, semantic.Button)
-				if after := h.control(t, "Remote desktop canvas", semantic.Unknown); after != canvas {
-					t.Fatal("toolbar toggle resized remote canvas")
+				// Expanding pins the titlebar again, so the canvas starts below
+				// it; collapsing returns to the floating overlay.
+				wantTop := 0
+				if !s.hideBar {
+					wantTop = 39 * density
 				}
+				after := h.control(t, "Remote desktop canvas", semantic.Unknown)
+				if after.Min.Y != wantTop || after.Dx() != canvas.Dx() {
+					t.Fatalf("toolbar toggle misplaced remote canvas: %v want top=%d", after, wantTop)
+				}
+				s.hideBar, s.sidebarCollapsed = true, true
+				h.router.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: f32.Pt(float32(width*density)/2, 3*float32(density))})
+				h.frame()
 			}
 		}
 		if window.area[2] <= 0 {
@@ -97,8 +122,12 @@ func TestMacSessionTitlebarKeepsNameCenteredAndExpandsLeft(t *testing.T) {
 				t.Fatalf("custom titlebar duplicated AppKit's %q button", label)
 			}
 		}
-		if len(s.screen.input.(*recordedInput).q) != 0 {
-			t.Fatal("local titlebar clicks reached the remote desktop")
+		// Hover moves over the floating titlebar may pass through, but no
+		// button press or key may reach the remote desktop.
+		for _, ev := range s.screen.input.(*recordedInput).q {
+			if ev.isKey || ev.isScroll || ev.isText || ev.buttons != 0 || !ev.move {
+				t.Fatalf("local titlebar input reached the remote desktop: %+v", ev)
+			}
 		}
 	}
 }
@@ -150,7 +179,7 @@ func TestMacSidebarChromeReachesTopAndMatchesPage(t *testing.T) {
 	if hasSessionControl(h, "Sidebar divider") {
 		t.Fatal("collapsed sidebar left a divider")
 	}
-	s.hideBar, s.sidebarCollapsed = true, true
+	s.sidebarCollapsed = true
 	a.sess = s
 	h.frame()
 	h.click(t, "Show connections", semantic.Button)
@@ -190,8 +219,8 @@ func TestMacSidebarDividerStaysBehindSettings(t *testing.T) {
 		if !at.In(page) {
 			t.Fatalf("settings does not cover sidebar boundary: %v", page)
 		}
-		if got := color.NRGBAModel.Convert(pixels.At(at.X, at.Y)); got != colGround {
-			t.Fatalf("remote=%v: sidebar divider painted over settings at %v: got=%v want=%v", remote, at, got, colGround)
+		if got := color.NRGBAModel.Convert(pixels.At(at.X, at.Y)); got != colEditor {
+			t.Fatalf("remote=%v: sidebar divider painted over settings at %v: got=%v want=%v", remote, at, got, colEditor)
 		}
 	}
 }
@@ -219,8 +248,8 @@ func TestMacSidebarMotionKeepsTitlebarAndModalAligned(t *testing.T) {
 		t.Fatalf("settings does not cover the moving divider: %v %v", page, at)
 	}
 	pixels := snapshotHarness(t, h)
-	if got := color.NRGBAModel.Convert(pixels.At(at.X, at.Y)); got != colGround {
-		t.Fatalf("animated divider painted above modal: got=%v want=%v", got, colGround)
+	if got := color.NRGBAModel.Convert(pixels.At(at.X, at.Y)); got != colEditor {
+		t.Fatalf("animated divider painted above modal: got=%v want=%v", got, colEditor)
 	}
 	a.closeSettings()
 	h.frameAt(now.Add(210 * time.Millisecond))

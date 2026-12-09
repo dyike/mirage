@@ -88,6 +88,7 @@ func TestLibraryActiveSessionSelectsExistingInsteadOfRedialing(t *testing.T) {
 	a.sessions = []*sessionView{existing}
 	h := &appHarness{root: el.Root(a), size: image.Pt(1100, 800)}
 	h.frame()
+	h.closeLibraryDrawer(t)
 	h.click(t, "Connect to Workstation", semantic.Button)
 	if a.sess != existing {
 		t.Fatal("clicking active connection card did not switch to existing session")
@@ -158,12 +159,12 @@ func TestEditorFieldBaselineAlignment(t *testing.T) {
 	}
 }
 
-func TestProtocolTabsHaveNoBlueBorder(t *testing.T) {
+func TestProtocolTabsMarkOnlyTheSelectedProtocol(t *testing.T) {
 	a := testApp(t)
 	a.openEditor(connection.Profile{})
 	h := &appHarness{root: el.Root(a), size: image.Pt(1194, 834)}
 	h.frame()
-	checkNoBlue := func(phase string, r image.Rectangle) {
+	hasAccentEdge := func(r image.Rectangle) bool {
 		t.Helper()
 		pixels := snapshotHarness(t, h)
 		for y := max(0, r.Min.Y-2); y < min(pixels.Bounds().Max.Y, r.Max.Y+2); y++ {
@@ -173,18 +174,35 @@ func TestProtocolTabsHaveNoBlueBorder(t *testing.T) {
 				}
 				p := pixels.RGBAAt(x, y)
 				if int(p.B) > int(p.R)+30 && int(p.B) > int(p.G)+20 {
-					t.Fatalf("%s: unexpected blue border pixel at (%d,%d) = %v in tab %v", phase, x, y, p, r)
+					return true
 				}
 			}
 		}
+		return false
 	}
-	for _, label := range []string{"Mac", "Linux", "Windows", "Terminal"} {
-		bounds := h.control(t, label, semantic.Button)
-		checkNoBlue("resting-"+label, bounds)
+	labels := []string{"Mac", "Linux", "Windows", "Terminal"}
+	// A new connection opens on Mac; the accent must sit on that tab alone.
+	if !hasAccentEdge(h.control(t, "Mac", semantic.Button)) {
+		t.Fatal("default Mac tab is missing its selection accent")
+	}
+	for _, label := range labels[1:] {
+		if hasAccentEdge(h.control(t, label, semantic.Button)) {
+			t.Fatalf("resting %s tab already draws the selection accent", label)
+		}
+	}
+	for _, label := range labels[1:] {
 		h.click(t, label, semantic.Button)
-		bounds = h.control(t, label, semantic.Button)
-		checkNoBlue("selected-"+label, bounds)
+		for _, other := range labels {
+			accent := hasAccentEdge(h.control(t, other, semantic.Button))
+			if other == label && !accent {
+				t.Fatalf("selected %s tab lost its accent outline", label)
+			}
+			if other != label && accent {
+				t.Fatalf("%s stayed accented after selecting %s", other, label)
+			}
+		}
 	}
+
 }
 
 func TestSwapAltAsCommandAndDesktopModifierSync(t *testing.T) {

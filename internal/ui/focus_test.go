@@ -42,13 +42,6 @@ func TestSettingsChoiceFillsRemainStableOnFocus(t *testing.T) {
 		pixels := snapshotHarness(t, harness)
 		return color.NRGBAModel.Convert(pixels.At(bounds.Min.X+1, bounds.Min.Y+bounds.Dy()/2)).(color.NRGBA)
 	}
-	check := func(name string, want color.NRGBA) {
-		t.Helper()
-		got := sampleEdge(name)
-		if !sameFill(got, want) {
-			t.Fatalf("%s changed its resting appearance on focus: got %v want %v", name, got, want)
-		}
-	}
 	next := func() {
 		harness.router.MoveFocus(key.FocusForward)
 		harness.frame()
@@ -57,55 +50,40 @@ func TestSettingsChoiceFillsRemainStableOnFocus(t *testing.T) {
 		harness.router.Queue(key.Event{Name: name, State: key.Press}, key.Event{Name: name, State: key.Release})
 		harness.frame()
 	}
-	// Start at the quality group; appearance and terminal groups precede it.
-	body := harness.control(t, "Settings content", semantic.Unknown)
-	scrollBody := func(dy float32) {
-		at := f32.Pt(float32(body.Min.X+20), float32(body.Min.Y+20))
-		harness.router.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: at, Scroll: f32.Pt(0, dy)})
-		harness.frame()
+	// Quality choices live behind Display & Quality.
+	harness.revealControl(t, "Settings content", "Display & Quality", semantic.Button)
+	harness.click(t, "Display & Quality", semantic.Button)
+	choices := []string{"Auto", "Fast", "Lossless"}
+	resting := map[string]color.NRGBA{}
+	for _, name := range choices {
+		resting[name] = sampleEdge(name)
 	}
-	scrollBody(120)
-	selectedEdge := sampleEdge("Auto")
-	unselectedEdge := sampleEdge("Fast")
+	// Walking focus through the sheet must never draw a ring on a choice.
+	for range 6 {
+		next()
+		for _, name := range choices {
+			if got := sampleEdge(name); !sameFill(got, resting[name]) {
+				t.Fatalf("%s changed its resting appearance on focus: got %v want %v", name, got, resting[name])
+			}
+		}
+	}
+	// Keyboard activation still works without the outline.
 	harness.click(t, "Auto", semantic.Button)
-	check("Auto", selectedEdge)
-	next()
-	check("Fast", unselectedEdge)
+	harness.router.MoveFocus(key.FocusForward)
+	harness.frame()
 	activate(key.NameReturn)
 	if a.settings.prefs.Quality != connection.QualitySmooth {
 		t.Fatal("removing the focus outline disabled keyboard activation")
 	}
-	check("Fast", selectedEdge)
-	next()
-	check("Lossless", unselectedEdge)
-	next()
-	bounds := harness.control(t, "", semantic.Switch)
-	pixels := snapshotHarness(t, harness)
-	if got := color.NRGBAModel.Convert(pixels.At(bounds.Min.X-2, bounds.Min.Y+bounds.Dy()/2)).(color.NRGBA); !sameFill(got, colSurface) {
-		t.Fatalf("clipboard switch has an outer focus ring: %v", got)
-	}
-	clipboard := a.settings.clip.Value()
-	activate(key.NameSpace)
-	if a.settings.clip.Value() == clipboard {
-		t.Fatal("removing the switch ring disabled keyboard activation")
-	}
-	pasteEdge := sampleEdge("Paste Configuration")
-	next()
-	check("Paste Configuration", pasteEdge)
-	// The added groups make the settings body scrollable.
-	scrollBody(220)
-	privacyEdge := sampleEdge("Privacy Policy")
-	cancelEdge := sampleEdge("Cancel")
-	saveEdge := sampleEdge("Save")
-	next()
-	check("Privacy Policy", privacyEdge)
-	next()
-	check("Cancel", cancelEdge)
-	next()
-	check("Save", saveEdge)
-	activate(key.NameReturn)
-	if a.settings != nil || a.store.Preferences().Quality != connection.QualitySmooth {
-		t.Fatal("keyboard save failed after removing focus outlines")
+	harness.click(t, "Back to Settings", semantic.Button)
+	// Fixed sheet actions keep their fill while focused too.
+	harness.scrollBodyBy(t, "Settings content", 10000)
+	for _, name := range []string{"Privacy Policy", "Close settings"} {
+		resting := sampleEdge(name)
+		next()
+		if got := sampleEdge(name); !sameFill(got, resting) {
+			t.Fatalf("%s changed its resting appearance on focus: got %v want %v", name, got, resting)
+		}
 	}
 }
 

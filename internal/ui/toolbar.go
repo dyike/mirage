@@ -284,11 +284,22 @@ func (s *sessionView) toolbarSpace(cx *el.Context) f32.Point {
 	return f32.Pt(width-24, height-24)
 }
 
+// floatingChromeInset is the height the mobile floating top chrome owns. The
+// toolbar keeps clear of it so taps on the toolbar are never swallowed by the
+// session bar painted above it.
+func (s *sessionView) floatingChromeInset() float32 {
+	if s.a.desktop {
+		return 12
+	}
+	return 4 + s.a.safeTop + 38 + 6
+}
+
 func (s *sessionView) clampToolbar(cx *el.Context, box toolbarBox) toolbarBox {
 	space := s.toolbarSpace(cx)
 	width, height := space.X+24, space.Y+24
+	top := s.floatingChromeInset()
 	box.at.X = max(0, min(max(0, width-box.size.X), box.at.X))
-	box.at.Y = max(12, min(max(12, height-box.size.Y-12), box.at.Y))
+	box.at.Y = max(top, min(max(top, height-box.size.Y-12), box.at.Y))
 	// Keep the session orb clear of a toolbar docked at the right edge.
 	if box.at.X+box.size.X > width-48 || box.at.X < 48 {
 		box.at.Y = max(48, box.at.Y)

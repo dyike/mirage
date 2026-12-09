@@ -88,8 +88,9 @@ func (s *sessionView) sessionCorners(cx *el.Context) el.Element {
 	}
 	if !s.a.desktop {
 		topInset := 4 + s.a.safeTop
+		leftInset, rightInset := 6+s.a.safeLeft, 6+s.a.safeRight
 		if s.conn.Proto == connection.ProtocolSSH {
-			return el.Div().Name("Session floating bar").Absolute().Top(topInset).Left(6).Right(6).Row().Items(el.Center).Gap(6).Child(
+			return el.Div().Name("Session floating bar").Absolute().Top(topInset).Left(leftInset).Right(rightInset).Row().Items(el.Center).Gap(6).Child(
 				glassBtn("Switch sessions", "sessions", s.a.openSessionPicker),
 				s.mobileSSHTabStrip(cx),
 				el.Div().Row().Items(el.Center).Gap(2).NoShrink().Child(
@@ -130,7 +131,7 @@ func (s *sessionView) sessionCorners(cx *el.Context) el.Element {
 			cx.AfterEnabled("desktop-top-chrome-hide", s.topChromeRev, desktopTopChromeAutoHide, func() {})
 		}
 		var barDragStartY float32
-		return el.Div().Name("Session floating bar").Absolute().Top(topInset).Left(6).Right(6).Row().Items(el.Center).Gap(6).
+		return el.Div().Name("Session floating bar").Absolute().Top(topInset).Left(leftInset).Right(rightInset).Row().Items(el.Center).Gap(6).
 			DragAccept(func(dx, dy float32) bool { return dy < 0 && math.Abs(float64(dy)) > math.Abs(float64(dx)) }).
 			OnDrag(func(ev el.DragEvent) {
 				switch ev.Kind {
@@ -147,7 +148,7 @@ func (s *sessionView) sessionCorners(cx *el.Context) el.Element {
 				el.Div().W(el.Dp(0)).Grow().Center().Child(s.floatingDesktopPill(cx)),
 				el.Div().Row().Items(el.Center).Gap(2).NoShrink().Child(
 					glassBtn("Settings", "settings", func() { s.revealDesktopTopBar(); s.a.openSettings() }),
-					glassBtn("Disconnect", "disconnect", s.a.disconnect),
+					s.cornerDisconnect(cx, glassBtn),
 				),
 			)
 	}
@@ -155,10 +156,21 @@ func (s *sessionView) sessionCorners(cx *el.Context) el.Element {
 	if !s.a.titleNavigation {
 		bar.Child(el.Div().Row().Items(el.Center).Child(
 			glassBtn("Settings", "settings", s.a.openSettings),
-			glassBtn("Disconnect", "disconnect", s.a.disconnect),
+			s.cornerDisconnect(cx, glassBtn),
 		))
 	}
 	return bar
+}
+
+// cornerDisconnect keeps a Disconnect affordance in the floating chrome only
+// when the toolbar cannot provide one: either it is collapsed, or the protocol
+// relies on remote navigation and hides the toolbar's Disconnect.
+func (s *sessionView) cornerDisconnect(_ *el.Context, glassBtn func(string, string, func()) el.Element) el.Element {
+	// Terminals have no toolbar at all, so their chrome always carries it.
+	if !(s.terminalView != nil || s.hideBar || s.autoHideBar || s.hasRemoteNavigation()) {
+		return el.Div()
+	}
+	return glassBtn("Disconnect", "disconnect", s.a.disconnect)
 }
 
 // mobileSSHTabStrip renders compact, crisp native SSH tabs in the top bar
@@ -314,7 +326,7 @@ func (s *sessionView) sessionPagerPill(cx *el.Context) el.Element {
 
 	// Full-width bottom swipe strip so horizontal swiping anywhere along the
 	// bottom edge switches sessions 100% reliably (like iOS Home Indicator swipe).
-	strip := el.Div().Absolute().Bottom(bottom).Left(0).Right(0).H(el.Dp(40)).Center().
+	strip := el.Div().Absolute().Bottom(bottom).Left(s.a.safeLeft).Right(s.a.safeRight).H(el.Dp(40)).Center().
 		DragAccept(func(dx, dy float32) bool { return math.Abs(float64(dx)) > math.Abs(float64(dy)) }).
 		OnDrag(onDrag)
 

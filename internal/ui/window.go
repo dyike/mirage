@@ -304,23 +304,23 @@ func windowControlColors(a *App) (ink, hover color.NRGBA) {
 	return colInk, colField
 }
 
-func macSidebarChrome(cx *el.Context, a *App, width float32) (float32, color.NRGBA) {
+func macSidebarChrome(cx *el.Context, a *App, width, height float32) (float32, color.NRGBA) {
 	if a.sess != nil {
 		return a.lib.sessionSidebarExtent(cx, width), colChromeKey
 	}
-	return a.lib.homeSidebarExtent(cx, width), colLine
+	return a.lib.homeSidebarExtent(cx, width, height), colLine
 }
 
 // AppKit owns the traffic lights. Only reserve their space here; drawing a
 // kit.TitleBar on macOS would add a second set of window buttons.
 func (f *desktopWindowFrame) macTitlebar(cx *el.Context, a *App) *el.DivEl {
-	width, _ := cx.ViewportSize()
+	width, height := cx.ViewportSize()
 	bg := colGround
 	if a.sess != nil {
 		bg = colChrome
 	}
 	bar := el.Div().Name("macOS titlebar").NoShrink().H(el.Dp(39)).Bg(bg)
-	if sidebar, line := macSidebarChrome(cx, a, width); sidebar > 0 {
+	if sidebar, line := macSidebarChrome(cx, a, width, height); sidebar > 0 {
 		sidebarBg := colSidebar
 		if a.sess != nil {
 			sidebarBg = colChrome
@@ -402,6 +402,7 @@ func (w *appWindow) Layout(gtx core.C) core.D {
 	sessionActive := w.app.sess != nil
 	dark := sessionActive || w.app.isDarkTheme()
 	width := float32(gtx.Metric.PxToDp(gtx.Constraints.Max.X))
+	height := float32(gtx.Metric.PxToDp(gtx.Constraints.Max.Y))
 	fullForm := false
 	bg := colEditor
 	if sessionActive {
@@ -444,7 +445,7 @@ func (w *appWindow) Layout(gtx core.C) core.D {
 			bg = color.NRGBA{R: blend(theme.Scrim.R, bg.R), G: blend(theme.Scrim.G, bg.G), B: blend(theme.Scrim.B, bg.B), A: 255}
 		}
 	}
-	if width < 600 && (w.app.settings != nil || w.app.editor != nil) {
+	if w.app.isPhoneLayout(width, height) && (w.app.settings != nil || w.app.editor != nil) {
 		const extent = 1 << 20
 		bottomSafe := clip.Rect(image.Rect(-extent, gtx.Constraints.Max.Y, extent, extent)).Push(gtx.Ops)
 		paint.Fill(gtx.Ops, colEditor)

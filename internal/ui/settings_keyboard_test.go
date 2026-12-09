@@ -19,7 +19,7 @@ import (
 	"github.com/dyike/mirage/internal/store"
 )
 
-func TestKeyboardLayoutSettingsEditCancelAndSave(t *testing.T) {
+func TestKeyboardLayoutSettingsPersistImmediately(t *testing.T) {
 	a := testApp(t)
 	p := a.store.Preferences()
 	p.KeyboardCustom = true
@@ -37,26 +37,26 @@ func TestKeyboardLayoutSettingsEditCancelAndSave(t *testing.T) {
 	if !slices.Equal(a.settings.prefs.KeyboardKeys, []string{"ctrl", "escape", "input-source"}) {
 		t.Fatal("reorder not applied")
 	}
+	h.revealControl(t, "Keyboard layout content", "Remove escape", semantic.Button)
 	h.click(t, "Remove escape", semantic.Button)
+	h.revealControl(t, "Keyboard layout content", "Add tab", semantic.Button)
 	h.click(t, "Add tab", semantic.Button)
 	want := []string{"ctrl", "input-source", "tab"}
 	if !slices.Equal(a.settings.prefs.KeyboardKeys, want) {
 		t.Fatal("add/remove order wrong")
 	}
-	if !slices.Equal(a.store.Preferences().KeyboardKeys, p.KeyboardKeys) {
-		t.Fatal("draft leaked before save")
+	// Layout edits are applied and stored as they happen.
+	if !slices.Equal(store.OpenAt(a.store.Directory()).Preferences().KeyboardKeys, want) {
+		t.Fatal("layout edits were not stored immediately")
 	}
 	a.closeSettings()
 	a.openSettings()
 	h.frame()
-	if !slices.Equal(a.settings.prefs.KeyboardKeys, p.KeyboardKeys) {
-		t.Fatal("cancel retained edits")
+	if !slices.Equal(a.settings.prefs.KeyboardKeys, want) {
+		t.Fatal("reopening settings lost the stored layout")
 	}
 	h.click(t, "Keyboard Layout", semantic.Button)
-	a.settings.moveKeyboardKey("ctrl", -1)
 	h.frame()
-	h.click(t, "Remove escape", semantic.Button)
-	h.click(t, "Add tab", semantic.Button)
 	if dir := os.Getenv("MIRAGE_TEST_SCREENSHOTS"); dir != "" {
 		f, err := os.Create(filepath.Join(dir, "keyboard-layout-settings.png"))
 		if err != nil {
@@ -67,9 +67,10 @@ func TestKeyboardLayoutSettingsEditCancelAndSave(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	h.click(t, "Save", semantic.Button)
+	h.click(t, "Back to Settings", semantic.Button)
+	h.click(t, "Close settings", semantic.Button)
 	if a.settings != nil || !slices.Equal(store.OpenAt(a.store.Directory()).Preferences().KeyboardKeys, want) {
-		t.Fatal("save did not persist")
+		t.Fatal("closing did not keep the stored layout")
 	}
 	for _, proto := range []string{connection.ProtocolSSH, connection.ProtocolVNC} {
 		if proto == connection.ProtocolSSH {
@@ -161,11 +162,14 @@ func TestReorderedKeyboardControlsWorkInBothProtocols(t *testing.T) {
 			h.frame()
 			a.settings.moveKeyboardKey("keyboard", -1)
 			h.frame()
-			h.click(t, "Save", semantic.Button)
 			want := []string{"keyboard", "escape", "extensions"}
 			if !slices.Equal(keyboardLayout(store.OpenAt(a.store.Directory()).Preferences()), want) {
 				t.Fatal("control order not persisted")
 			}
+			// Close the sheet so the rearranged key bar is reachable.
+			h.click(t, "Back to Settings", semantic.Button)
+			h.click(t, "Close settings", semantic.Button)
+			h.frame()
 			keyboard := h.control(t, "Keyboard", semantic.Button)
 			escape := h.control(t, "Escape", semantic.Button)
 			if keyboard.Min.X >= escape.Min.X {
@@ -188,7 +192,8 @@ func TestReorderedKeyboardControlsWorkInBothProtocols(t *testing.T) {
 			a.settings.keyboard = true
 			h.frame()
 			h.click(t, "Remove keyboard", semantic.Button)
-			h.click(t, "Save", semantic.Button)
+			h.click(t, "Back to Settings", semantic.Button)
+			h.click(t, "Close settings", semantic.Button)
 			if hasSessionControl(h, "Keyboard") {
 				t.Fatal("removed keyboard button remains")
 			}
@@ -212,10 +217,7 @@ func TestKeyboardLayersEditIndependently(t *testing.T) {
 	h.frame()
 	a.settings.moveKeyboardKey("char-32", -1)
 	h.frame()
-	if len(a.store.Preferences().KeyboardLayers) != 0 {
-		t.Fatal("draft leaked")
-	}
-	h.click(t, "Save", semantic.Button)
+	// Every layer edit is written through as it happens.
 	p := store.OpenAt(a.store.Directory()).Preferences()
 	if !slices.Equal(keyboardLayer(p, "extra"), []string{"char-31", "numbers", "ctrl"}) || !slices.Equal(keyboardLayer(p, "numbers"), []string{"char-32", "tab"}) {
 		t.Fatal("layers overwritten or not saved")
@@ -383,7 +385,8 @@ func TestKeyboardIndependentDesktopAndSSHProfilesWithPresets(t *testing.T) {
 
 	// Applying Compact preset on Remote Desktop must not clobber SSH defaults.
 	h.click(t, "Preset Compact", semantic.Button)
-	h.click(t, "Save", semantic.Button)
+	h.click(t, "Back to Settings", semantic.Button)
+	h.click(t, "Close settings", semantic.Button)
 	saved := store.OpenAt(a.store.Directory()).Preferences()
 	if !saved.KeyboardCustom || saved.SSHKeyboardCustom {
 		t.Fatalf("unexpected custom flags after desktop preset: %+v", saved)
@@ -398,7 +401,8 @@ func TestKeyboardIndependentDesktopAndSSHProfilesWithPresets(t *testing.T) {
 	h.frame()
 	h.click(t, "Keyboard profile ssh", semantic.Button)
 	h.click(t, "Preset Vim / Tmux", semantic.Button)
-	h.click(t, "Save", semantic.Button)
+	h.click(t, "Back to Settings", semantic.Button)
+	h.click(t, "Close settings", semantic.Button)
 	saved = store.OpenAt(a.store.Directory()).Preferences()
 	if !saved.SSHKeyboardCustom || !slices.Equal(keyboardLayoutFor(saved, connection.ProtocolSSH, true), sshKeyboardPresets[1].keys) {
 		t.Fatalf("SSH preset not saved: %+v", saved.SSHKeyboardKeys)
@@ -651,13 +655,15 @@ func TestKeyboardSettingsZeroVerticalShiftAcrossTabsAndPresets(t *testing.T) {
 
 		checkSteady := func(step string) {
 			t.Helper()
-			if got := h.control(t, "Keyboard profile desktop", semantic.Button); got != baseProfile {
+			if got := h.control(t, "Keyboard profile desktop", semantic.Button); got.Min.Y != baseProfile.Min.Y || got.Dy() != baseProfile.Dy() {
 				t.Fatalf("%v/%s shifted profile bar: %v -> %v", size, step, baseProfile, got)
 			}
-			if got := h.control(t, "Edit keyboard layer main", semantic.Button); got != baseMainTab {
+			// Tabs may flex horizontally with the profile's layer set; only
+			// their vertical position must stay put.
+			if got := h.control(t, "Edit keyboard layer main", semantic.Button); got.Min.Y != baseMainTab.Min.Y || got.Dy() != baseMainTab.Dy() {
 				t.Fatalf("%v/%s shifted layer tabs: %v -> %v", size, step, baseMainTab, got)
 			}
-			if got := h.control(t, "Keyboard layout preview", semantic.Unknown); got != basePreview {
+			if got := h.control(t, "Keyboard layout preview", semantic.Unknown); got.Min.Y != basePreview.Min.Y || got.Dy() != basePreview.Dy() {
 				t.Fatalf("%v/%s shifted preview bar: %v -> %v", size, step, basePreview, got)
 			}
 		}

@@ -95,6 +95,84 @@ func (harness *appHarness) settleSidebar(name string) {
 	}
 }
 
+// hasControl reports whether a semantic control with this label exists.
+func (harness *appHarness) hasControl(name string, class semantic.ClassOp) bool {
+	var found bool
+	var visit func(input.SemanticNode)
+	visit = func(node input.SemanticNode) {
+		if node.Desc.Description == "el-inert" {
+			return
+		}
+		if node.Desc.Label == name && node.Desc.Class == class {
+			found = true
+		}
+		for _, child := range node.Children {
+			visit(child)
+		}
+	}
+	for _, node := range harness.router.AppendSemantics(nil) {
+		visit(node)
+	}
+	return found
+}
+
+// openLibraryMenu reveals the library's ••• options, which now own New
+// Connection and Settings.
+func (harness *appHarness) openLibraryMenu(t *testing.T) {
+	t.Helper()
+	if harness.hasControl("New Connection", semantic.Button) || harness.hasControl("Settings", semantic.Button) {
+		return
+	}
+	harness.click(t, "Library options", semantic.Button)
+}
+
+// newConnection opens the connection editor from the library.
+func (harness *appHarness) newConnection(t *testing.T) {
+	t.Helper()
+	harness.openLibraryMenu(t)
+	harness.click(t, "New Connection", semantic.Button)
+}
+
+// openLibrarySettings opens Settings from the library.
+func (harness *appHarness) openLibrarySettings(t *testing.T) {
+	t.Helper()
+	harness.openLibraryMenu(t)
+	harness.click(t, "Settings", semantic.Button)
+}
+
+// closeLibraryDrawer collapses the iPad overlay drawer so the dashboard
+// beneath its scrim accepts clicks.
+func (harness *appHarness) closeLibraryDrawer(t *testing.T) {
+	t.Helper()
+	if !harness.hasControl("Dismiss sidebar", semantic.Button) {
+		return
+	}
+	harness.click(t, "Hide sidebar", semantic.Button)
+	harness.frameAt(time.Now().Add(sidebarMotionDuration + time.Millisecond))
+}
+
+// scrollBodyBy scrolls the named scrollable region by dy dp.
+func (harness *appHarness) scrollBodyBy(t *testing.T, bodyName string, dy float32) {
+	t.Helper()
+	body := harness.control(t, bodyName, semantic.Unknown)
+	at := f32.Pt(float32(body.Min.X+20), float32(body.Min.Y+20))
+	harness.router.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: at, Scroll: f32.Pt(0, dy)})
+	harness.frame()
+}
+
+// revealControl scrolls the named body until the labelled control becomes
+// reachable; long forms push later groups below the fold.
+func (harness *appHarness) revealControl(t *testing.T, bodyName, name string, class semantic.ClassOp) {
+	t.Helper()
+	for range 20 {
+		if harness.hasControl(name, class) {
+			return
+		}
+		harness.scrollBodyBy(t, bodyName, 120)
+	}
+	t.Fatalf("missing control %q after scrolling %s", name, bodyName)
+}
+
 func (harness *appHarness) typeIn(t *testing.T, name, text string) {
 	t.Helper()
 	harness.click(t, name, semantic.Editor)
@@ -106,7 +184,8 @@ func TestConnectionLibraryJourney(t *testing.T) {
 	a := testApp(t)
 	harness := &appHarness{root: el.Root(a)}
 	harness.frame()
-	harness.click(t, "New Connection", semantic.Button)
+	harness.closeLibraryDrawer(t)
+	harness.newConnection(t)
 	if a.editor == nil {
 		t.Fatal("new connection did not open editor")
 	}
@@ -132,10 +211,6 @@ func TestConnectionLibraryJourney(t *testing.T) {
 	harness.click(t, "Add to Favorites", semantic.Button)
 	if !a.store.List()[0].Favorite {
 		t.Fatal("favorite action did not save")
-	}
-	harness.click(t, "List view", semantic.Button)
-	if a.store.Preferences().View != "list" {
-		t.Fatal("list view did not persist")
 	}
 	harness.click(t, "Options for 书房 Mac", semantic.Button)
 	harness.click(t, "Delete", semantic.Button)

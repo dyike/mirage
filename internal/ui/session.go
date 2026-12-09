@@ -100,8 +100,6 @@ type sessionView struct {
 	dockRepeatAt      time.Time
 	dockPressTags     map[string]*byte
 	password          string
-	hiddenSince       time.Time
-	idleParked        bool
 	next              *connection.Profile
 	notice            string
 	noticeAutoHide    bool

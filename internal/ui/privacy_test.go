@@ -4,53 +4,47 @@ import (
 	"image"
 	"testing"
 
-	"github.com/dyike/keel/gio/f32"
-	"github.com/dyike/keel/gio/io/pointer"
 	"github.com/dyike/keel/gio/io/semantic"
 	"github.com/dyike/keel/ui/el"
 
 	"github.com/dyike/mirage/internal/connection"
 )
 
-func TestPrivacyPolicyReturnsToUnsavedSettings(t *testing.T) {
+func TestPrivacyPolicyReturnsToSettings(t *testing.T) {
 	for _, size := range []image.Point{{320, 480}, {390, 700}, {1280, 840}} {
+		t.Run(size.String(), func(t *testing.T) {
 		a := testApp(t)
 		a.openSettings()
 		settings := a.settings
 		h := &appHarness{root: el.Root(a), size: size}
 		h.frame()
-		// The Appearance, SSH Terminal and Keyboard groups above the defaults push
-		// the quality choices below shorter viewports, so reveal them first.
-		if size.Y < 750 {
-			content := h.control(t, "Settings content", semantic.Unknown)
-			h.router.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse,
-				Position: f32.Pt(float32(content.Min.X+content.Dx()/2), float32(content.Min.Y+content.Dy()/2)), Scroll: f32.Pt(0, 220)})
-			h.frame()
-		}
+		// Quality lives behind Display & Quality and persists as soon as it changes.
+		h.revealControl(t, "Settings content", "Display & Quality", semantic.Button)
+		h.click(t, "Display & Quality", semantic.Button)
 		h.click(t, "Fast", semantic.Button)
-		scrollBottom := func(name string) {
-			bounds := h.control(t, name, semantic.Unknown)
-			h.router.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse,
-				Position: f32.Pt(float32(bounds.Min.X+bounds.Dx()/2), float32(bounds.Min.Y+bounds.Dy()/2)), Scroll: f32.Pt(0, 10000)})
-			h.frame()
+		h.click(t, "Back to Settings", semantic.Button)
+		if settings.prefs.Quality != connection.QualitySmooth {
+			t.Fatal("quality choice did not persist")
 		}
-		scrollBottom("Settings content")
+		// Scroll to the end so the About row is clear of the fixed header.
+		h.scrollBodyBy(t, "Settings content", 10000)
 		h.click(t, "Privacy Policy", semantic.Button)
 		back := h.control(t, "Back to Settings", semantic.Button)
 		if !back.In(image.Rectangle{Max: size}) {
 			t.Fatalf("privacy return button is outside viewport %v: %v", size, back)
 		}
-		scrollBottom("Privacy policy content")
+		h.scrollBodyBy(t, "Privacy policy content", 10000)
 		if h.control(t, "Back to Settings", semantic.Button) != back {
 			t.Fatal("scrolling policy moved the return button")
 		}
 		h.click(t, "Back to Settings", semantic.Button)
-		if a.settings != settings || settings.privacy || settings.prefs.Quality != connection.QualitySmooth {
+		if a.settings != settings || settings.privacy {
 			t.Fatal("returning from policy replaced or closed settings")
 		}
-		h.click(t, "Save", semantic.Button)
+		h.click(t, "Close settings", semantic.Button)
 		if a.settings != nil || a.store.Preferences().Quality != connection.QualitySmooth {
-			t.Fatal("settings could not be saved after reading privacy policy")
+			t.Fatal("settings could not be closed after reading the privacy policy")
 		}
+		})
 	}
 }

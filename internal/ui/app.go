@@ -358,11 +358,6 @@ func (a *App) Render(cx *el.Context) el.Element {
 		root = a.lib.Render(cx)
 	}
 	if a.sess != nil {
-		if len(a.allSessions()) > 1 {
-			cx.Poll(&a.idleParkPoll, 15*time.Second, func() bool {
-				return a.parkIdleDesktopSessions(time.Now())
-			})
-		}
 		root = el.Div().Grow().Child(root, a.sess.sessionCorners(cx))
 		if pager := a.sess.sessionPagerPill(cx); pager != nil {
 			root = el.Div().Grow().Child(root, pager)
@@ -370,8 +365,8 @@ func (a *App) Render(cx *el.Context) el.Element {
 	}
 
 	if a.titleNavigation && runtime.GOOS == "darwin" {
-		width, _ := cx.ViewportSize()
-		if sidebar, line := macSidebarChrome(cx, a, width); sidebar > 0 {
+		width, height := cx.ViewportSize()
+		if sidebar, line := macSidebarChrome(cx, a, width, height); sidebar > 0 {
 			// Keep the content divider inside this root so its modal overlays
 			// cover and dim it along with the rest of the page.
 			root = el.Div().Grow().Child(root,

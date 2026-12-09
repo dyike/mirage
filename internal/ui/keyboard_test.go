@@ -359,7 +359,7 @@ func TestRemoteInputMethodCaptureScope(t *testing.T) {
 				t.Fatal("disconnect did not restore the local input method")
 			}
 			harness.frame()
-			harness.click(t, "New Connection", semantic.Button)
+			harness.newConnection(t)
 			harness.typeIn(t, "Name", "书房 Mac")
 			if captured || a.editor.c.Name != "书房 Mac" {
 				t.Fatal("remote input capture affected local form text entry")

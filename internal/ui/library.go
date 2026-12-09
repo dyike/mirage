@@ -41,12 +41,24 @@ type library struct {
 	sessionTarget        *connection.Profile
 }
 
+// isPhoneLayout reports whether the viewport belongs to a phone-class device
+// (iPhone in either portrait or landscape, where min(w, h) < 600dp) so phones
+// keep their dedicated phone UI on rotation instead of turning into iPad UI.
+func (a *App) isPhoneLayout(width, height float32) bool {
+	if a.desktop {
+		return width < 700
+	}
+	// Landscape phones are wide but short; a wide desktop window that has been
+	// squeezed short must keep its desktop layout.
+	return min(width, height) < 600 && width < 1000
+}
+
 func (l *library) Render(cx *el.Context) el.Element {
-	w, _ := cx.ViewportSize()
+	w, h := cx.ViewportSize()
 	conns := l.a.store.List()
-	extent := l.homeSidebarExtent(cx, w)
+	extent := l.homeSidebarExtent(cx, w, h)
 	root := el.Div().Grow().TextColor(colInk).Bg(colEditor).Child(
-		l.main(cx, conns, w, extent),
+		l.main(cx, conns, w, h, extent),
 	)
 	if extent > 0 {
 		scrim := control().Name("Dismiss sidebar").Absolute().Top(0).Bottom(0).Left(extent).Right(0).
@@ -60,8 +72,8 @@ func (l *library) Render(cx *el.Context) el.Element {
 	return root
 }
 
-func (l *library) sidebarVisible(width float32) bool {
-	return width >= 700 && !l.sidebarCollapsed()
+func (l *library) sidebarVisible(width, height float32) bool {
+	return !l.a.isPhoneLayout(width, height) && width >= 700 && !l.sidebarCollapsed()
 }
 
 func (l *library) setSidebarCollapsed(collapsed bool) {
@@ -314,7 +326,11 @@ func (l *library) sidebar(cx *el.Context, conns []connection.Profile, width floa
 	nav := el.Div().W(el.Dp(sidebarWidth)).NoShrink().Bg(colWeatherSidebar).TextColor(colWhite)
 
 	moreBtn := l.circleChromeButton(cx, "library-more", "Library options", "more", true, func() { l.topMenuOpen = !l.topMenuOpen })
-	topBar := el.Div().ID("sidebar-brand").Name("Mirage sidebar header").Row().H(el.Dp(42)).Items(el.Center).Justify(el.End).Gap(10).Child(
+	topBar := el.Div().ID("sidebar-brand").Name("Mirage sidebar header").Row().H(el.Dp(42)).Items(el.Center).Justify(el.End).Gap(10)
+	if sw := l.tunnelSwitch(cx, true); sw != nil {
+		topBar.Child(sw)
+	}
+	topBar.Child(
 		moreBtn,
 		l.circleChromeButton(cx, "toggle-sidebar", "Hide sidebar", "sidebar", true, l.toggleSidebarAction),
 	)
@@ -399,8 +415,8 @@ func (l *library) visible(conns []connection.Profile) []connection.Profile {
 	return out
 }
 
-func (l *library) main(cx *el.Context, conns []connection.Profile, width, sidebarExtent float32) el.Element {
-	compact := width < 700
+func (l *library) main(cx *el.Context, conns []connection.Profile, width, height, sidebarExtent float32) el.Element {
+	compact := l.a.isPhoneLayout(width, height) || width < 700
 	page := el.Div().Grow()
 	activeIDs := l.activeSessionIDs()
 	shown := l.visible(conns)
@@ -473,7 +489,8 @@ func (l *library) main(cx *el.Context, conns []connection.Profile, width, sideba
 		titleBlock.Child(el.Text(sub).TextSize(12).TextColor(colMuted).MaxLines(1))
 	}
 
-	header := el.Div().Name("Connection header").NoShrink().Pt(10 + l.a.safeTop).Px(18).Pb(8).Gap(10).Child(
+	padL, padR := 18+l.a.safeLeft, 18+l.a.safeRight
+	header := el.Div().Name("Connection header").NoShrink().Pt(10 + l.a.safeTop).Pl(padL).Pr(padR).Pb(8).Gap(10).Child(
 		el.Div().Row().Items(el.Center).Gap(10).MinH(el.Dp(42)).Child(
 			titleBlock,
 			rightActions,
@@ -481,7 +498,7 @@ func (l *library) main(cx *el.Context, conns []connection.Profile, width, sideba
 		l.search(cx, false),
 	)
 
-	body := el.Div().ID("library-content").Name("Connection list").H(el.Dp(0)).Grow().ScrollY().Px(18).Pb(84 + l.a.safeBottom).Gap(12)
+	body := el.Div().ID("library-content").Name("Connection list").H(el.Dp(0)).Grow().ScrollY().Pl(padL).Pr(padR).Pb(84 + l.a.safeBottom).Gap(12)
 	if !l.a.desktop {
 		topPad := float32(114) + l.a.safeTop
 		if len(conns) > 0 {

@@ -20,9 +20,9 @@ func sidebarExtent(cx *el.Context, value *motion.Value, target float32, desktop 
 	return value.To(cx, target, motion.Tween(sidebarMotionDuration, motion.EaseOut))
 }
 
-func (l *library) homeSidebarExtent(cx *el.Context, width float32) float32 {
+func (l *library) homeSidebarExtent(cx *el.Context, width, height float32) float32 {
 	target := float32(0)
-	if l.sidebarVisible(width) {
+	if l.sidebarVisible(width, height) {
 		target = sidebarWidth
 	}
 	return sidebarExtent(cx, &l.sidebarMotion, target, l.a.desktop)

@@ -250,7 +250,7 @@ func (a *App) openChosenSSHTab(c connection.Profile, mode, name string) {
 func (a *App) sshNewTabModeDialog(cx *el.Context) el.Element {
 	c := *a.sshNewTabHost
 	w, h := cx.ViewportSize()
-	compact := w < 600
+	compact := a.isPhoneLayout(w, h)
 
 	names := []string{}
 	if c.SSHSession != "" {
@@ -283,13 +283,13 @@ func (a *App) sshNewTabModeDialog(cx *el.Context) el.Element {
 	note := el.Text("New sessions survive disconnect (24h idle limit) via ~/.mirage. Temporary shells close when the tab closes.").
 		TextSize(12).TextColor(colMuted).Px(4)
 
-	content := el.Div().Px(18).Pt(12).Pb(24 + a.safeBottom).Gap(18).Child(
+	content := el.Div().Pl(18 + a.safeLeft).Pr(18 + a.safeRight).Pt(12).Pb(24 + a.safeBottom).Gap(18).Child(
 		actionBar,
 		a.sshSessionCards(cx, c, names),
 		note,
 	)
 
-	header := el.Div().NoShrink().Row().Items(el.Center).Gap(10).Px(18).Pt(8).Pb(12).Child(
+	header := el.Div().NoShrink().Row().Items(el.Center).Gap(10).Pl(18 + a.safeLeft).Pr(18 + a.safeRight).Pt(8).Pb(12).Child(
 		regularGlass(control().Name("Back to SSH hosts").Size(el.Dp(38)).NoShrink().Rounded(19)).Center().CursorPointer().
 			OnClick(func() { a.sshNewTabHost = nil; a.sshSessionBrowser.pendingEnd = "" }).Child(icon(cx, "hide-toolbar-left", 17, colInk)),
 		el.Div().Grow().Center().Gap(1).Child(

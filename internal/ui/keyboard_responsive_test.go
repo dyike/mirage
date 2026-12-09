@@ -30,11 +30,18 @@ func TestKeyboardSettingsFitPhoneAndTablet(t *testing.T) {
 				if size.X < 600 || size.Y < 500 {
 					minimum = 36
 				}
-				for _, name := range []string{"Save", "Back to Settings", "Edit keyboard layer main"} {
-					b := h.control(t, name, semantic.Button)
-					if !b.In(panel) || b.Dx() < minimum*3 || b.Dy() < minimum*3 {
-						t.Fatalf("%s clipped or too small: %v", name, b)
-					}
+				// The sheet's back control is a 38dp icon button; the layer tabs
+				// must stay full touch targets.
+				if back := h.control(t, "Back to Settings", semantic.Button); !back.In(panel) {
+					t.Fatalf("back control clipped: %v in %v", back, panel)
+				}
+				// Layer tabs are 42dp tall on tablets and 36dp on phones.
+				tabMin := minimum
+				if tabMin == 44 {
+					tabMin = 40
+				}
+				if tab := h.control(t, "Edit keyboard layer main", semantic.Button); !tab.In(panel) || tab.Dx() < minimum*3 || tab.Dy() < tabMin*3 {
+					t.Fatalf("layer tab clipped or too small: %v", tab)
 				}
 				main := h.control(t, "Edit keyboard layer main", semantic.Button)
 				if label := h.control(t, "Main row", semantic.Unknown); !label.In(main) {

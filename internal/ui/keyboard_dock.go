@@ -679,8 +679,13 @@ func (s *sessionView) keyboardDock(cx *el.Context) *el.DivEl {
 	}
 	// Keep a pending click in its originating session when the user switches tabs.
 	column := el.Div().ID(fmt.Sprintf("session-key-dock-%p", s)).Name("Keyboard extensions").NoShrink()
-	if !s.a.desktop && s.a.safeBottom > 0 && !s.a.softwareKeyboardActive {
-		column.Pb(s.a.safeBottom)
+	if !s.a.desktop {
+		if s.a.safeLeft > 0 || s.a.safeRight > 0 {
+			column.Pl(s.a.safeLeft).Pr(s.a.safeRight)
+		}
+		if s.a.safeBottom > 0 && !s.a.softwareKeyboardActive {
+			column.Pb(s.a.safeBottom)
+		}
 	}
 	if floating {
 		// Tint the backing once so the key faces and labels stay opaque.

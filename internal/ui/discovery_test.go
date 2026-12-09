@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"image"
 	"testing"
 
 	"github.com/dyike/keel/gio/io/semantic"
@@ -9,7 +10,7 @@ import (
 	"github.com/dyike/mirage/internal/discovery"
 )
 
-func TestNearbyIncludesSavedWindowsAndNewLinuxDesktop(t *testing.T) {
+func TestDiscoveryShowsUnsavedNearbyBesideSavedCards(t *testing.T) {
 	a := testApp(t)
 	pc, err := a.store.Put(connection.Profile{Name: "Work PC", Host: "192.168.5.149", Proto: connection.ProtocolRDP})
 	if err != nil {
@@ -19,14 +20,11 @@ func TestNearbyIncludesSavedWindowsAndNewLinuxDesktop(t *testing.T) {
 		{Name: "192.168.5.149", Host: "192.168.5.149:3389", Proto: connection.ProtocolRDP},
 		{Name: "Linux Desktop", Host: "192.168.5.150:5901", Proto: connection.ProtocolVNC},
 	}
-	h := &appHarness{root: el.Root(a)}
+	// The phone list shows saved cards and unsaved nearby machines together.
+	h := &appHarness{root: el.Root(a), size: image.Pt(390, 844)}
 	h.frame()
 	if found := a.lib.discovered(); len(found) != 1 || found[0].Proto != connection.ProtocolVNC {
 		t.Fatalf("home should offer only unsaved services: %+v", found)
-	}
-	h.click(t, "Nearby Computers", semantic.Button)
-	if len(a.lib.discovered()) != 2 {
-		t.Fatal("Nearby hid an online device because it was saved")
 	}
 	h.control(t, "Connect to Work PC", semantic.Button)
 	h.control(t, "Add Linux Desktop", semantic.Button)

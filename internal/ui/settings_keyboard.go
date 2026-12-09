@@ -747,7 +747,7 @@ func (s *settings) keyboardPage(cx *el.Context) el.Element {
 
 	page := s.sheetFrame(cx, "Keyboard layout settings",
 		header,
-		el.Div().ID("keyboard-layout-scroll").Name("Keyboard layout content").H(el.Dp(0)).Grow().ScrollY().Px(padX).Pt(6).Pb(24 + s.a.safeBottom).Gap(spacing).Child(bodyChildren...),
+		el.Div().ID("keyboard-layout-scroll").Name("Keyboard layout content").H(el.Dp(0)).Grow().ScrollY().Pl(padX + s.a.safeLeft).Pr(padX + s.a.safeRight).Pt(6).Pb(24 + s.a.safeBottom).Gap(spacing).Child(bodyChildren...),
 	)
 	return el.Div().Decorate(func(gtx core.C, draw func()) {
 		draw()

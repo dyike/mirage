@@ -21,7 +21,7 @@ func (settings *settings) privacyPage(cx *el.Context) el.Element {
 		paragraphs = paragraphs[1:]
 	}
 
-	body := el.Div().Name("Privacy policy content").H(el.Dp(0)).Grow().ScrollY().Px(padX).Pb(16 + settings.a.safeBottom).Gap(16)
+	body := el.Div().Name("Privacy policy content").H(el.Dp(0)).Grow().ScrollY().Pl(padX + settings.a.safeLeft).Pr(padX + settings.a.safeRight).Pb(16 + settings.a.safeBottom).Gap(16)
 	sections := el.Div().Rounded(12).Bg(colSurface).Border(1, colLine)
 	sectionCount := 0
 

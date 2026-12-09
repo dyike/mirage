@@ -25,8 +25,9 @@ func TestEnglishConnectionControlsFit(t *testing.T) {
 					t.Fatalf("%q outside viewport: %v", name, bounds)
 				}
 			}
+			harness.openLibraryMenu(t)
 			check("New Connection", semantic.Button)
-			harness.click(t, "New Connection", semantic.Button)
+			harness.newConnection(t)
 			for _, label := range []string{"Cancel", "Save", "Save & Connect", "Mac", "Linux", "Windows"} {
 				check(label, semantic.Button)
 			}
@@ -37,11 +38,15 @@ func TestEnglishConnectionControlsFit(t *testing.T) {
 			harness.click(t, "Cancel", semantic.Button)
 			a.openSettings()
 			harness.frame()
-			for _, label := range []string{"Auto", "Fast", "Lossless", "Cancel", "Save"} {
+			check("Close settings", semantic.Button)
+			harness.revealControl(t, "Settings content", "Display & Quality", semantic.Button)
+			harness.click(t, "Display & Quality", semantic.Button)
+			for _, label := range []string{"Auto", "Fast", "Lossless"} {
 				check(label, semantic.Button)
 			}
 			harness.click(t, "Lossless", semantic.Button)
-			harness.click(t, "Save", semantic.Button)
+			harness.click(t, "Back to Settings", semantic.Button)
+			harness.click(t, "Close settings", semantic.Button)
 			if a.store.Preferences().Quality != connection.QualityClear {
 				t.Fatal("English quality label changed the stored quality value")
 			}

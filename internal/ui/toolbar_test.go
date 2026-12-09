@@ -154,7 +154,7 @@ func TestToolbarDragCancellationDocksLastPosition(t *testing.T) {
 	before := h.control(t, "Session toolbar", semantic.Unknown)
 	h.router.Queue(pointer.Event{Kind: pointer.Cancel, Source: pointer.Touch})
 	h.frame()
-	if after := h.control(t, "Session toolbar", semantic.Unknown); s.barDrag.active || after.Min.X != before.Min.X || after.Min.Y != 12 || s.barEdge != toolbarTop {
+	if after := h.control(t, "Session toolbar", semantic.Unknown); s.barDrag.active || after.Min.X != before.Min.X || after.Min.Y != int(s.floatingChromeInset()) || s.barEdge != toolbarTop {
 		t.Fatalf("cancel moved the toolbar or left a drag active: before=%v after=%v", before, after)
 	}
 }

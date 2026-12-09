@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"strings"
 	"testing"
 
 	"github.com/dyike/keel/gio/f32"
@@ -14,13 +15,15 @@ import (
 	"github.com/dyike/mirage/internal/connection"
 )
 
-func TestChoiceCardsUseContrastingFillsWithoutOutlines(t *testing.T) {
+func TestChoiceCardsKeepOneSelectedAccent(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		t.Run(fmt.Sprintf("dark=%v", dark), func(t *testing.T) {
-			background, selectedFill, inactiveFill := colSurface, colInk, colField
+			background := colSurface
 			if dark {
-				background, selectedFill, inactiveFill = colChrome, colOnChrome, colChromeKey
+				background = colChrome
 			}
+			selectedFill, selectedBorder, _, _ := nativeSelectionColors(true, dark)
+			inactiveFill, _, _, _ := nativeSelectionColors(false, dark)
 			video, scale := connection.VideoAuto, uint32(0)
 			h := &appHarness{root: el.Root(el.ViewFunc(func(cx *el.Context) el.Element {
 				return el.Div().W(el.Dp(500)).P(16).Gap(16).Bg(background).Child(
@@ -33,9 +36,18 @@ func TestChoiceCardsUseContrastingFillsWithoutOutlines(t *testing.T) {
 				t.Helper()
 				bounds := h.control(t, name, semantic.Button)
 				pixels := snapshotHarness(t, h)
-				wantFill := inactiveFill
+				wantFill, wantBorder := inactiveFill, color.NRGBA{}
 				if selected {
-					wantFill = selectedFill
+					wantFill, wantBorder = selectedFill, selectedBorder
+				}
+				if strings.HasPrefix(name, "Windows scale:") {
+					// The scale picker keeps solid palette fills instead of the
+					// tinted native selection used for video profiles.
+					wantFill, _, _ = choiceColors(selected, dark)
+					wantBorder = color.NRGBA{}
+					if selected {
+						wantBorder = wantFill
+					}
 				}
 				y := bounds.Min.Y + bounds.Dy()/2
 				got := color.NRGBAModel.Convert(pixels.At(bounds.Min.X+5, y)).(color.NRGBA)
@@ -43,10 +55,19 @@ func TestChoiceCardsUseContrastingFillsWithoutOutlines(t *testing.T) {
 				if dr*dr+dg*dg+db*db > 12 {
 					t.Fatalf("%s selected=%v fill: got %v want %v", name, selected, got, wantFill)
 				}
+				// Selection is marked by the accent hairline; unselected cards
+				// keep a plain fill so only one card ever reads as chosen.
 				edge := color.NRGBAModel.Convert(pixels.At(bounds.Min.X+1, y)).(color.NRGBA)
-				r, g, b := int(edge.R)-int(wantFill.R), int(edge.G)-int(wantFill.G), int(edge.B)-int(wantFill.B)
-				if r*r+g*g+b*b > 12 {
-					t.Fatalf("%s selected=%v has an outline: edge=%v fill=%v", name, selected, edge, wantFill)
+				if selected {
+					dr, dg, db := int(edge.R)-int(wantBorder.R), int(edge.G)-int(wantBorder.G), int(edge.B)-int(wantBorder.B)
+					if dr*dr+dg*dg+db*db > 400 {
+						t.Fatalf("%s selected but missing its accent border: edge=%v want=%v", name, edge, wantBorder)
+					}
+				} else {
+					r, g, b := int(edge.R)-int(wantFill.R), int(edge.G)-int(wantFill.G), int(edge.B)-int(wantFill.B)
+					if r*r+g*g+b*b > 12 {
+						t.Fatalf("%s unselected but drawn with an outline: edge=%v fill=%v", name, edge, wantFill)
+					}
 				}
 				assertControlSelected(t, h, name, selected)
 			}
@@ -69,12 +90,11 @@ func TestVideoPresetDefaultsAndConnectionEditor(t *testing.T) {
 	a.openSettings()
 	h := &appHarness{root: el.Root(a)}
 	h.frame()
-	settingsBody := h.control(t, "Settings content", semantic.Unknown)
-	h.router.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse,
-		Position: f32.Pt(float32(settingsBody.Min.X+settingsBody.Dx()/2), float32(settingsBody.Min.Y+settingsBody.Dy()/2)), Scroll: f32.Pt(0, 140)})
-	h.frame()
+	// Video presets live in the Display & Quality subpage and persist on tap.
+	h.click(t, "Display & Quality", semantic.Button)
 	h.click(t, "Video profile: Balanced", semantic.Button)
-	h.click(t, "Save", semantic.Button)
+	h.click(t, "Back to Settings", semantic.Button)
+	h.click(t, "Close settings", semantic.Button)
 	if a.store.Preferences().VideoPreset != connection.VideoBalanced {
 		t.Fatal("video default was not saved")
 	}

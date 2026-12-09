@@ -10,7 +10,6 @@ import (
 	"github.com/dyike/keel/gio/io/input"
 	"github.com/dyike/keel/gio/io/key"
 	"github.com/dyike/keel/gio/io/pointer"
-	"github.com/dyike/keel/gio/io/semantic"
 	"github.com/dyike/keel/gio/unit"
 	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/internal/rfb"
@@ -120,7 +119,7 @@ func TestLibraryEditorDoesNotInheritRemoteKeyboardRetention(t *testing.T) {
 	tapToolbarControl(t, h, "Disconnect")
 	h.size, h.metric = image.Pt(1194, 834), unit.Metric{PxPerDp: 1, PxPerSp: 1}
 	h.frame()
-	h.click(t, "New Connection", semantic.Button)
+	h.newConnection(t)
 	h.typeIn(t, "Name", "synthetic name")
 	if s.a.editor == nil || s.a.editor.c.Name != "synthetic name" {
 		t.Fatal("remote retention stole editor input")

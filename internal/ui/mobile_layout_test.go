@@ -17,7 +17,9 @@ import (
 )
 
 func TestLibraryScrollKeepsTitleAndActionsFixed(t *testing.T) {
-	for _, size := range []image.Point{{320, 600}, {390, 700}, {834, 600}} {
+	// Phone widths use the scrolling card list; wider layouts show the
+	// dashboard behind the overlay drawer instead.
+	for _, size := range []image.Point{{320, 600}, {390, 700}} {
 		for _, density := range []int{1, 2} {
 			t.Run(fmt.Sprintf("%v/%dx", size, density), func(t *testing.T) {
 				a := testApp(t)
@@ -29,10 +31,9 @@ func TestLibraryScrollKeepsTitleAndActionsFixed(t *testing.T) {
 				}
 				h := &appHarness{root: el.Root(a), size: size.Mul(density), metric: unit.Metric{PxPerDp: float32(density), PxPerSp: float32(density)}}
 				h.frame()
-				fixed := map[string]image.Rectangle{}
-				for _, name := range []string{"New Connection", "Settings"} {
-					fixed[name] = h.control(t, name, semantic.Button)
-				}
+				// The ••• menu owns New Connection and Settings; the title and the
+				// menu button stay pinned while the cards scroll beneath them.
+				fixed := map[string]image.Rectangle{"Library options": h.control(t, "Library options", semantic.Button)}
 				title := h.control(t, "Connection section title", semantic.Unknown)
 				body := h.control(t, "Connection list", semantic.Unknown)
 				at := f32.Pt(float32(body.Min.X+body.Dx()/2), float32(body.Min.Y+body.Dy()/2))
@@ -47,6 +48,13 @@ func TestLibraryScrollKeepsTitleAndActionsFixed(t *testing.T) {
 						t.Fatalf("%s moved with the list: before=%v after=%v", name, before, after)
 					}
 				}
+				h.click(t, "Library options", semantic.Button)
+				for _, name := range []string{"New Connection", "Settings"} {
+					if bounds := h.control(t, name, semantic.Button); !bounds.In(image.Rectangle{Max: size.Mul(density)}) {
+						t.Fatalf("%s menu row outside viewport: %v", name, bounds)
+					}
+				}
+				h.click(t, "Library options", semantic.Button)
 				if after := h.control(t, "Connection section title", semantic.Unknown); after != title {
 					t.Fatalf("title scrolled out of place: %v -> %v", title, after)
 				}
@@ -69,10 +77,10 @@ func TestSettingsScrollKeepsTitleAndSaveReachable(t *testing.T) {
 		h := &appHarness{root: el.Root(a), size: size}
 		h.frame()
 		header := h.control(t, "Settings header", semantic.Unknown)
-		actions := h.control(t, "Settings actions", semantic.Unknown)
+		closeBtn := h.control(t, "Close settings", semantic.Button)
 		body := h.control(t, "Settings content", semantic.Unknown)
-		if header.Overlaps(body) || actions.Overlaps(body) || !actions.In(image.Rectangle{Max: size}) {
-			t.Fatalf("settings content overlaps fixed controls: header=%v body=%v actions=%v", header, body, actions)
+		if header.Overlaps(body) || closeBtn.Overlaps(body) || !closeBtn.In(image.Rectangle{Max: size}) {
+			t.Fatalf("settings content overlaps fixed controls: header=%v body=%v close=%v", header, body, closeBtn)
 		}
 		at := f32.Pt(float32(body.Min.X+body.Dx()/2), float32(body.Min.Y+body.Dy()/2))
 		for i, delta := range []float32{0, -20, -40, -60} {
@@ -87,12 +95,12 @@ func TestSettingsScrollKeepsTitleAndSaveReachable(t *testing.T) {
 		h.frame()
 		h.router.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: at, Scroll: f32.Pt(0, 10000)})
 		h.frame()
-		if h.control(t, "Settings header", semantic.Unknown) != header || h.control(t, "Settings actions", semantic.Unknown) != actions {
-			t.Fatal("scrolling settings moved its title or actions")
+		if h.control(t, "Settings header", semantic.Unknown) != header || h.control(t, "Close settings", semantic.Button) != closeBtn {
+			t.Fatal("scrolling settings moved its title or close button")
 		}
-		h.click(t, "Save", semantic.Button)
+		h.click(t, "Close settings", semantic.Button)
 		if a.settings != nil {
-			t.Fatal("save became unreachable after scrolling")
+			t.Fatal("close became unreachable after scrolling")
 		}
 	}
 }
@@ -147,27 +155,43 @@ func TestPhoneSafeAreasAndSystemBarsFollowFullScreenPages(t *testing.T) {
 		}
 		return snapshotHarness(t, h)
 	}
-	check := func(want color.NRGBA) {
+	// The native system bar and the exposed safe bands must agree with the
+	// page. Modal sheets dim the page once, so their bands keep one colour
+	// while staying darker than the clean page.
+	check := func(page color.NRGBA, dimmed bool) {
 		t.Helper()
 		pixels := frame()
-		if barColor != want {
-			t.Fatalf("native system-bar background=%v want=%v", barColor, want)
+		top, bottom := image.Pt(20, 0), image.Pt(20, 699)
+		for _, pair := range [][2]image.Point{{{top.X, top.Y}, {370, 10}}, {{bottom.X, bottom.Y}, {370, 690}}} {
+			if got, want := pixels.RGBAAt(pair[0].X, pair[0].Y), pixels.RGBAAt(pair[1].X, pair[1].Y); got != want {
+				t.Fatalf("safe area %v disagrees with %v: got=%v want=%v", pair[0], pair[1], got, want)
+			}
 		}
-		for _, at := range []image.Point{{20, 0}, {370, 10}, {20, 699}, {370, 690}} {
-			if got := color.NRGBAModel.Convert(pixels.At(at.X, at.Y)); got != want {
-				t.Fatalf("safe area %v does not match page: got=%v want=%v", at, got, want)
+		band := pixels.RGBAAt(top.X, top.Y)
+		if dimmed {
+			if barColor == page || int(band.R) >= int(page.R) {
+				t.Fatalf("modal did not dim the page: bar=%v band=%v page=%v", barColor, band, page)
+			}
+			return
+		}
+		if barColor != page {
+			t.Fatalf("native system-bar background=%v want=%v", barColor, page)
+		}
+		for _, at := range []image.Point{top, bottom} {
+			if got := color.NRGBAModel.Convert(pixels.At(at.X, at.Y)); got != page {
+				t.Fatalf("safe area %v does not match page: got=%v want=%v", at, got, page)
 			}
 		}
 	}
-	check(colGround)
+	check(colEditor, false)
 	a.openEditor(connection.Profile{})
-	check(colEditor)
+	check(colEditor, true)
 	a.editor = nil
 	a.openSettings()
-	check(colGround)
+	check(colEditor, true)
 	a.settings = nil
 	a.sess = &sessionView{a: a, screen: touchScreen(), connecting: true}
-	check(black)
+	check(black, false)
 	a.sess = nil
-	check(colGround)
+	check(colEditor, false)
 }

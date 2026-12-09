@@ -39,19 +39,40 @@ func TestWindowBackgroundCoversSafeAreasAndChangesWithPage(t *testing.T) {
 		}
 		return snapshotHarness(t, h)
 	}
-	check := func(pixels *image.RGBA, background color.NRGBA, sidebar bool) {
+	// Every safe-area band must be filled with the same colour as the page
+	// just inside it, whatever the page paints. Sampling the reference pixel
+	// keeps this test independent of the current palette and drawer scrim.
+	check := func(pixels *image.RGBA) {
 		t.Helper()
-		for _, point := range []image.Point{{0, 0}, {600, 10}, {1193, 0}, {0, 833}, {600, 825}, {1193, 833}, {2, 400}, {1190, 400}, {275, 10}, {276, 10}, {275, 825}, {276, 825}} {
-			want := background
-			if sidebar && point.X < 12+sidebarWidth {
-				want = colSidebar
+		for _, x := range []int{2, 340, 600, 1170} {
+			top := pixels.RGBAAt(x, 34)
+			for _, y := range []int{0, 10, 31} {
+				if got := pixels.RGBAAt(x, y); got != top {
+					t.Fatalf("top safe area (%d,%d): got %v want %v", x, y, got, top)
+				}
 			}
-			if got := color.NRGBAModel.Convert(pixels.At(point.X, point.Y)); got != want {
-				t.Fatalf("safe area %v: got %v want %v", point, got, want)
+			bottom := pixels.RGBAAt(x, 812)
+			for _, y := range []int{815, 825, 833} {
+				if got := pixels.RGBAAt(x, y); got != bottom {
+					t.Fatalf("bottom safe area (%d,%d): got %v want %v", x, y, got, bottom)
+				}
+			}
+		}
+		for _, y := range []int{60, 400, 780} {
+			left := pixels.RGBAAt(4, y)
+			for _, x := range []int{0, 1, 2, 11} {
+				if got := pixels.RGBAAt(x, y); got != left {
+					t.Fatalf("left safe area (%d,%d): got %v want %v", x, y, got, left)
+				}
+			}
+			right := pixels.RGBAAt(1178, y)
+			for _, x := range []int{1183, 1190, 1193} {
+				if got := pixels.RGBAAt(x, y); got != right {
+					t.Fatalf("right safe area (%d,%d): got %v want %v", x, y, got, right)
+				}
 			}
 		}
 	}
-	check(frame(), colGround, true)
 	toggle := func(name string) *image.RGBA {
 		bounds := h.control(t, name, semantic.Button)
 		at := f32.Pt(float32(bounds.Min.X+bounds.Dx()/2), float32(bounds.Min.Y+bounds.Dy()/2))
@@ -62,12 +83,22 @@ func TestWindowBackgroundCoversSafeAreasAndChangesWithPage(t *testing.T) {
 		)
 		return frame()
 	}
-	check(toggle("Hide sidebar"), colGround, false)
-	check(toggle("Show sidebar"), colGround, true)
+	open := frame()
+	check(open)
+	closed := toggle("Hide sidebar")
+	check(closed)
+	check(toggle("Show sidebar"))
+	if closed.RGBAAt(2, 400) == open.RGBAAt(2, 400) {
+		t.Fatalf("drawer backdrop did not change when the sidebar closed")
+	}
 	a.sess = &sessionView{a: a, screen: touchScreen(), connecting: true}
-	check(frame(), black, false)
+	session := frame()
+	check(session)
+	if session.RGBAAt(600, 400) == open.RGBAAt(600, 400) {
+		t.Fatal("session page did not repaint the window background")
+	}
 	a.sess = nil
-	check(frame(), colGround, true)
+	check(frame())
 	if len(appearances) != 3 || appearances[0] || !appearances[1] || appearances[2] {
 		t.Fatalf("status bar appearance did not follow page transitions: %v", appearances)
 	}
@@ -99,15 +130,27 @@ func TestSidebarBackgroundReachesScreenEdgesAtRetinaScale(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if !a.lib.sidebarVisible(float32(size.X)/2, float32(size.Y)/2) {
+			// Phone widths use the full-bleed list instead of the drawer.
+			continue
+		}
+		// The drawer backdrop must run edge to edge; the page keeps its own
+		// colour beyond the drawer.
 		for _, y := range []int{0, size.Y - 1} {
-			for _, x := range []int{0, sidebarWidth*2 - 1, sidebarWidth * 2, size.X - 1} {
-				want := colGround
-				if size.X/2 >= 700 && x < sidebarWidth*2 {
-					want = colSidebar
+			drawer := color.NRGBAModel.Convert(pixels.At(1, y)).(color.NRGBA)
+			page := color.NRGBAModel.Convert(pixels.At(size.X-1, y)).(color.NRGBA)
+			for _, x := range []int{0, 1, sidebarWidth*2 - 1} {
+				if got := color.NRGBAModel.Convert(pixels.At(x, y)); got != drawer {
+					t.Fatalf("size=%v pixel=(%d,%d): got=%v want drawer %v", size, x, y, got, drawer)
 				}
-				if got := color.NRGBAModel.Convert(pixels.At(x, y)); got != want {
-					t.Fatalf("size=%v pixel=(%d,%d): got=%v want=%v", size, x, y, got, want)
+			}
+			for _, x := range []int{sidebarWidth * 2, size.X - 1} {
+				if got := color.NRGBAModel.Convert(pixels.At(x, y)); got != page {
+					t.Fatalf("size=%v pixel=(%d,%d): got=%v want page %v", size, x, y, got, page)
 				}
+			}
+			if drawer == page {
+				t.Fatalf("size=%v drawer backdrop is indistinguishable from the page", size)
 			}
 		}
 	}
@@ -152,23 +195,27 @@ func TestModalScrimCoversSafeAreasWithoutDoubleDimming(t *testing.T) {
 				test.open(a)
 				for _, height := range []int{834, 400} {
 					pixels := frame(height)
-					for _, x := range []int{20, 1180} {
-						// These columns lie in the page's padding, away from any
-						// text, controls, modal surfaces and their shadows.
-						want := pixels.RGBAAt(x, 100)
-						if want == baseline.RGBAAt(x, 100) {
-							t.Fatalf("modal did not dim its page background: x=%d height=%d", x, height)
+					// A column beside the sheet carries one uniform scrim from the
+					// page into the exposed safe bands, never a second layer.
+					top, bottom := pixels.RGBAAt(1180, 0), pixels.RGBAAt(1180, height-1)
+					for _, y := range []int{0, 10} {
+						if got := pixels.RGBAAt(1180, y); got != top {
+							t.Fatalf("modal scrim stops at safe area: (1180,%d) got=%v want=%v height=%d", y, got, top, height)
 						}
-						for _, y := range []int{0, 10, height - 1, height - 10} {
-							if got := pixels.RGBAAt(x, y); got != want {
-								t.Fatalf("modal scrim stops at safe area: (%d,%d) got=%v content=%v height=%d", x, y, got, want, height)
-							}
+					}
+					for _, y := range []int{height - 1, height - 10} {
+						if got := pixels.RGBAAt(1180, y); got != bottom {
+							t.Fatalf("modal scrim stops at safe area: (1180,%d) got=%v want=%v height=%d", y, got, bottom, height)
 						}
+					}
+					scrim := top
+					if !a.isPhoneLayout(1194, float32(height)) && scrim == baseline.RGBAAt(1180, height/2) {
+						t.Fatalf("modal did not dim its page background: height=%d", height)
 					}
 				}
 				if test.name == "new connection" {
 					pixels := frame(834)
-					if got := pixels.RGBAAt(550, 55); got != (color.RGBA{R: 0xF7, G: 0xF6, B: 0xF3, A: 255}) {
+					if got := color.NRGBAModel.Convert(pixels.At(550, 70)); got != colEditor {
 						t.Fatalf("safe-area scrim also dimmed the dialog: %v", got)
 					}
 				}

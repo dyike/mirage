@@ -60,12 +60,15 @@ func TestTerminalAppearanceControlsPersistAndResize(t *testing.T) {
 	key := term.rowPaints[0].key
 	h.click(t, "Show connections", semantic.Button)
 	h.click(t, "Settings", semantic.Button)
+	h.click(t, "SSH Terminal", semantic.Button)
 	h.click(t, "Increase terminal font size", semantic.Button)
 	h.click(t, "Light terminal theme", semantic.Button)
-	if term.fontSize() != 16 || a.store.Preferences().TerminalTheme != "" {
-		t.Fatal("unsaved appearance leaked into terminal")
+	// Terminal appearance applies and persists on tap.
+	if term.fontSize() != 17 || a.store.Preferences().TerminalTheme != "light" {
+		t.Fatal("appearance change was not applied")
 	}
-	h.click(t, "Save", semantic.Button)
+	h.click(t, "Back to Settings", semantic.Button)
+	h.click(t, "Close settings", semantic.Button)
 	if term.fontSize() != 17 || term.frame.Columns >= cols || term.rowPaints[0].key == key {
 		t.Fatal("font change did not resize/invalidate terminal")
 	}
@@ -78,19 +81,16 @@ func TestTerminalAppearanceControlsPersistAndResize(t *testing.T) {
 	}
 	a.openSettings()
 	h.frame()
+	h.click(t, "SSH Terminal", semantic.Button)
 	h.click(t, "Reset terminal font size", semantic.Button)
-	h.click(t, "Cancel", semantic.Button)
-	if term.fontSize() != 17 {
-		t.Fatal("cancel saved font setting")
+	if term.fontSize() != 16 {
+		t.Fatal("reset was not applied")
 	}
+	h.click(t, "Back to Settings", semantic.Button)
+	h.click(t, "Close settings", semantic.Button)
 	a.openSettings()
 	h.frame()
-	h.click(t, "Reset terminal font size", semantic.Button)
-	h.click(t, "Save", semantic.Button)
-	if term.fontSize() != 16 {
-		t.Fatal("reset was not saved")
-	}
-	a.openSettings()
+	h.click(t, "SSH Terminal", semantic.Button)
 
 	for _, size := range []image.Point{{320, 480}, {390, 600}} {
 		h.size = size

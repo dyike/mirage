@@ -8,8 +8,6 @@ import (
 	"github.com/dyike/mirage/internal/connection"
 )
 
-const inactiveDesktopParkTimeout = 2 * time.Minute
-
 func (a *App) allSessions() []*sessionView {
 	result := slices.Clone(a.sessions)
 	for _, s := range append(slices.Clone(a.sshTabs), a.sess) {
@@ -66,9 +64,6 @@ func (a *App) selectSession(s *sessionView) {
 	if a.lib != nil {
 		a.lib.sessionTarget = nil
 	}
-	if s.idleParked && !s.connecting {
-		a.wakeIdleParkedSession(s)
-	}
 }
 func (a *App) revealSessionPager() {
 	a.pagerVisibleUntil = time.Now().Add(3 * time.Second)
@@ -113,14 +108,8 @@ func (a *App) sessionPickerButton() el.Element {
 }
 
 func (a *App) updateSessionRendering() {
-	now := time.Now()
 	for _, s := range a.allSessions() {
 		visible := s == a.sess && !a.inBackground
-		if visible {
-			s.hiddenSince = time.Time{}
-		} else if s.hiddenSince.IsZero() {
-			s.hiddenSince = now
-		}
 		if s.client != nil {
 			if !a.desktop && !visible {
 				s.client.StopMicrophone()
@@ -131,46 +120,4 @@ func (a *App) updateSessionRendering() {
 			s.screen.setRendering(visible)
 		}
 	}
-}
-
-// parkIdleDesktopSessions closes hidden desktop streams that have been inactive
-// beyond inactiveDesktopParkTimeout, keeping their pager slot intact so swiping
-// back seamlessly reconnects without draining battery while unused.
-func (a *App) parkIdleDesktopSessions(now time.Time) bool {
-	changed := false
-	for _, s := range a.allSessions() {
-		if s == a.sess || s.conn.Proto == connection.ProtocolSSH || s.idleParked || s.connecting || s.client == nil {
-			continue
-		}
-		if s.hiddenSince.IsZero() {
-			s.hiddenSince = now
-			continue
-		}
-		if now.Sub(s.hiddenSince) < inactiveDesktopParkTimeout {
-			continue
-		}
-		client := s.client
-		s.client = nil
-		s.idleParked = true
-		go client.Close()
-		changed = true
-	}
-	if changed {
-		a.updateKeepAlive()
-	}
-	return changed
-}
-
-func (a *App) wakeIdleParkedSession(s *sessionView) {
-	profile, password := s.conn, s.password
-	s.idleParked = false
-	a.forgetSession(s)
-	if a.sess == s {
-		a.sess = nil
-	}
-	if password != "" || !profile.Remember {
-		a.dial(profile, password)
-		return
-	}
-	a.connect(profile)
 }

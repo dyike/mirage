@@ -51,14 +51,14 @@ func (e *editor) Render(cx *el.Context) el.Element {
 	if e.c.ID != "" {
 		title = "Edit Connection"
 	}
-	header := el.Div().Row().Items(el.Center).H(el.Dp(52)).NoShrink().Px(16).Child(
+	header := el.Div().Row().Items(el.Center).H(el.Dp(52)).NoShrink().Pl(16 + e.a.safeLeft).Pr(16 + e.a.safeRight).Child(
 		control().ID("ed-cancel").H(el.Dp(36)).Px(8).Rounded(10).Center().TextColor(colAccent).CursorPointer().Name("Cancel").
 			OnClick(e.a.closeEditor).Child(el.Text("Cancel").TextSize(16)),
 		el.Div().Grow().Center().Child(el.Text(title).TextSize(17).Bold()),
 		control().ID("ed-save").H(el.Dp(36)).Px(8).Rounded(10).Center().TextColor(colAccent).CursorPointer().Name("Save").
 			OnClick(func() { e.save(false) }).Child(el.Text("Save").TextSize(16).Bold()),
 	)
-	body := el.Div().ID("editor-body").Name("Connection form").H(el.Dp(0)).Grow().ScrollY().P(20).Pt(18).Gap(18)
+	body := el.Div().ID("editor-body").Name("Connection form").H(el.Dp(0)).Grow().ScrollY().Pl(20 + e.a.safeLeft).Pr(20 + e.a.safeRight).Pt(18).Pb(20).Gap(18)
 	var fields []editorField
 	field := func(label, hint string, value *string, password bool) el.Element {
 		row := e.field(cx, label, hint, value, password)
@@ -160,12 +160,12 @@ func (e *editor) Render(cx *el.Context) el.Element {
 	if !connectAfterSave {
 		saveLabel = "Save connection"
 	}
-	footer := el.Div().NoShrink().Px(20).Pt(12).Pb(16 + e.a.safeBottom).Child(
+	footer := el.Div().NoShrink().Pl(20 + e.a.safeLeft).Pr(20 + e.a.safeRight).Pt(12).Pb(16 + e.a.safeBottom).Child(
 		primaryButton(el.Div().ID("ed-connect").H(el.Dp(48)).Rounded(14).Center()).
 			CursorPointer().Name(saveLabel).FocusStyle(noFocusOutline).OnClick(func() { e.save(connectAfterSave) }).
 			Child(el.Text(saveLabel).TextSize(15).Medium()),
 	)
-	compact := width < 600
+	compact := e.a.isPhoneLayout(width, height)
 	w, h, radius := min(640, width-40), min(860, height-48), float32(26)
 	if compact {
 		w, h, radius = width, max(240, height-(e.a.safeTop+14)), 26

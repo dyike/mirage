@@ -99,7 +99,7 @@ func TestSessionPagerPillSwipeAndDots(t *testing.T) {
 	}
 }
 
-func TestInactiveDesktopSessionIdleParksAndRetainsPagerSlot(t *testing.T) {
+func TestInactiveDesktopSessionPausesMediaWithoutDroppingConnection(t *testing.T) {
 	a := testApp(t)
 	desktop := &sessionView{a: a, conn: connection.Profile{ID: "mac", Name: "Studio Mac", Proto: connection.ProtocolMac, Host: "mac.test"}, screen: newScreen()}
 	a.sess = desktop
@@ -107,17 +107,15 @@ func TestInactiveDesktopSessionIdleParksAndRetainsPagerSlot(t *testing.T) {
 	if a.sess != sshTab {
 		t.Fatal("expected SSH tab to be active")
 	}
-	if desktop.hiddenSince.IsZero() {
-		t.Fatal("hidden desktop session did not record hiddenSince")
+	if !desktop.screen.renderSuspended.Load() {
+		t.Fatal("hidden desktop session should suspend rendering while inactive")
 	}
-	// Before timeout, desktop session stays live (not parked).
-	if a.parkIdleDesktopSessions(desktop.hiddenSince.Add(inactiveDesktopParkTimeout - time.Second)) {
-		t.Fatal("desktop session parked before timeout")
+	if len(a.allSessions()) != 2 {
+		t.Fatalf("hidden desktop session was dropped from pager: %d", len(a.allSessions()))
 	}
-	// Selecting desktop again clears hiddenSince.
 	a.selectSession(desktop)
-	if !desktop.hiddenSince.IsZero() {
-		t.Fatal("active desktop session retained hiddenSince")
+	if desktop.screen.renderSuspended.Load() {
+		t.Fatal("active desktop session did not resume rendering")
 	}
 }
 

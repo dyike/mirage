@@ -49,8 +49,11 @@ func TestToolPanelsShareCompactGeometry(t *testing.T) {
 							}
 						}
 						if panel.id == "display" && protocol == connection.ProtocolMac {
-							if button := h.control(t, "Video profile: Auto", semantic.Button); button.Dy() != 44*density || !button.In(bounds) {
-								t.Fatalf("two-line video option is oversized or clipped: %v", button)
+							// Video profiles are two-line cards, taller than the
+							// single-line choices above them.
+							option := h.control(t, "Video profile: Auto", semantic.Button)
+							if option.Dy() < 44*density || option.Dy() > 56*density || !option.In(bounds) {
+								t.Fatalf("two-line video option is oversized or clipped: %v", option)
 							}
 						}
 					}

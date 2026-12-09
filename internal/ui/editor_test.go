@@ -41,7 +41,7 @@ func TestEditorCancelHasNoFocusOutline(t *testing.T) {
 	a := testApp(t)
 	harness := &appHarness{root: el.Root(a)}
 	harness.frame()
-	harness.click(t, "New Connection", semantic.Button)
+	harness.newConnection(t)
 	bounds := harness.control(t, "Cancel", semantic.Button)
 	var resting color.Color
 	for i := range 2 {
@@ -193,7 +193,7 @@ func TestConnectionEditorIgnoresOutsidePress(t *testing.T) {
 			a := testApp(t)
 			h := &appHarness{root: el.Root(a)}
 			h.frame()
-			h.click(t, "New Connection", semantic.Button)
+			h.newConnection(t)
 			draft := a.editor
 			draft.c.Host = "server.example.com"
 			draft.password = "unfinished password"

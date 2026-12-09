@@ -82,7 +82,7 @@ func (a *App) closeSettings() {
 //     and slide-up presentation.
 func (s *settings) sheetFrame(cx *el.Context, name string, header el.Element, body ...el.Element) el.Element {
 	width, height := cx.ViewportSize()
-	compact := width < 600
+	compact := s.a.isPhoneLayout(width, height)
 	w, h, radius := min(680, width-40), min(880, height-48), float32(26)
 	if compact {
 		w, h, radius = width, max(240, height-(s.a.safeTop+14)), 26
@@ -151,7 +151,7 @@ func (settings *settings) sheetNavHeader(cx *el.Context, name, title string, bac
 	}
 	leftBtn := regularGlass(control().ID(btnID).Name(btnName).Size(el.Dp(38)).NoShrink().Rounded(19)).
 		Center().CursorPointer().OnClick(onTap).Child(icon(cx, glyph, 17, colInk))
-	return el.Div().Name(name).NoShrink().Px(18).Pt(8).Pb(12).Row().Items(el.Center).Child(
+	return el.Div().Name(name).NoShrink().Pl(18 + settings.a.safeLeft).Pr(18 + settings.a.safeRight).Pt(8).Pb(12).Row().Items(el.Center).Child(
 		leftBtn,
 		el.Div().Grow().Center().Child(el.Text(title).TextSize(17).Bold().MaxLines(1)),
 		el.Div().Size(el.Dp(38)).NoShrink(),
@@ -305,7 +305,7 @@ func (settings *settings) Render(cx *el.Context) el.Element {
 		settingsNavRow(cx, "Privacy Policy", "Privacy Policy", "", func() { settings.privacy = true }),
 	}
 
-	body := el.Div().ID("settings-content").Name("Settings content").H(el.Dp(0)).Grow().ScrollY().Px(18).Pt(6).Pb(28 + settings.a.safeBottom).Gap(22).Child(
+	body := el.Div().ID("settings-content").Name("Settings content").H(el.Dp(0)).Grow().ScrollY().Pl(18 + settings.a.safeLeft).Pr(18 + settings.a.safeRight).Pt(6).Pb(28 + settings.a.safeBottom).Gap(22).Child(
 		settingsSection("", "Customize Mirage’s theme, SSH terminal appearance, and on-screen keyboard layout.",
 			settings.appearanceRow(),
 			settingsNavRow(cx, "SSH Terminal", "SSH Terminal", settings.terminalSummary(), func() { settings.subpage = "terminal" }),
@@ -331,7 +331,7 @@ func (settings *settings) Render(cx *el.Context) el.Element {
 
 func (settings *settings) subpageShell(cx *el.Context, name, title string, content ...el.Element) el.Element {
 	back := func() { settings.subpage = "" }
-	body := el.Div().ID("settings-content").Name("Settings content").H(el.Dp(0)).Grow().ScrollY().Px(18).Pt(6).Pb(28 + settings.a.safeBottom).Gap(20).Child(content...)
+	body := el.Div().ID("settings-content").Name("Settings content").H(el.Dp(0)).Grow().ScrollY().Pl(18 + settings.a.safeLeft).Pr(18 + settings.a.safeRight).Pt(6).Pb(28 + settings.a.safeBottom).Gap(20).Child(content...)
 	page := settings.sheetFrame(cx, name,
 		settings.sheetNavHeader(cx, name+" header", title, back),
 		body,

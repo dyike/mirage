@@ -17,6 +17,7 @@ import (
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/keel/ui/kit"
 	"github.com/dyike/keel/ui/theme"
+	"github.com/dyike/keel/ui/window"
 )
 
 // WindowContent paints outside el.Root's safe-area clip as well as inside it.
@@ -375,8 +376,12 @@ func (w *appWindow) Layout(gtx core.C) core.D {
 	// drawing first so the backdrop uses the destination page in this frame.
 	w.app.viewPx, w.app.pxPerDp = gtx.Constraints.Max, gtx.Metric.PxPerDp
 	focused := true
-	if window := core.CurrentWindow(); window != nil {
-		focused = window.Focused()
+	if win := core.CurrentWindow(); win != nil {
+		focused = win.Focused()
+		if si, ok := win.(interface{ SafeInsets() window.SafeInsets }); ok {
+			in := si.SafeInsets()
+			w.app.safeTop, w.app.safeBottom, w.app.safeLeft, w.app.safeRight = in.Top, in.Bottom, in.Left, in.Right
+		}
 	}
 	w.activationChanged(focused)
 	w.handleBack(gtx)
@@ -397,27 +402,32 @@ func (w *appWindow) Layout(gtx core.C) core.D {
 	sessionActive := w.app.sess != nil
 	dark := sessionActive || w.app.isDarkTheme()
 	width := float32(gtx.Metric.PxToDp(gtx.Constraints.Max.X))
-	fullForm := width < 600 && (w.app.editor != nil || w.app.settings != nil)
-	bg := colGround
+	fullForm := false
+	bg := colEditor
 	if sessionActive {
-		bg = black
-	}
-	if fullForm {
-		bg = colGround
-		if w.app.settings == nil {
-			bg = colEditor
+		if w.app.sess.terminalView != nil {
+			bg = w.app.sess.terminalView.palette().background
+			dark = w.app.store.Preferences().TerminalTheme != "light"
+		} else {
+			bg = black
 		}
 	}
+	if fullForm {
+		bg = colEditor
+	}
 	paint.Fill(gtx.Ops, bg)
-	if sidebar := w.app.lib.sidebarMotion.Get(); w.app.desktop && !sessionActive && sidebar > 0 {
+	if sidebar := w.app.lib.sidebarMotion.Get(); !sessionActive && sidebar > 0 {
 		// The drawing origin is already shifted into the safe area. Extend
 		// this background strip beyond it on the left, top and bottom; the
-		// framebuffer clips it to the physical screen. Its right edge uses
-		// exactly the same width/rounding as the sidebar's actual layout.
+		// framebuffer clips it to the physical screen.
 		const extent = 1 << 20
-		strip := clip.Rect(image.Rect(-extent, -extent, gtx.Dp(unit.Dp(sidebar)), extent)).Push(gtx.Ops)
-		paint.Fill(gtx.Ops, colSidebar)
+		edge := gtx.Dp(unit.Dp(sidebar))
+		strip := clip.Rect(image.Rect(-extent, -extent, edge, extent)).Push(gtx.Ops)
+		paint.Fill(gtx.Ops, colWeatherSidebar)
 		strip.Pop()
+		scrimArea := clip.Rect(image.Rect(edge, -extent, extent, extent)).Push(gtx.Ops)
+		paint.Fill(gtx.Ops, color.NRGBA{R: 0, G: 0, B: 0, A: 72})
+		scrimArea.Pop()
 	}
 	// el.Modal dims only the safe content rectangle. Paint the same scrims
 	// behind that content too, so the exposed status/home-indicator regions
@@ -433,6 +443,12 @@ func (w *appWindow) Layout(gtx core.C) core.D {
 			blend := func(fg, base uint8) uint8 { return uint8((uint32(fg)*a + uint32(base)*(255-a) + 127) / 255) }
 			bg = color.NRGBA{R: blend(theme.Scrim.R, bg.R), G: blend(theme.Scrim.G, bg.G), B: blend(theme.Scrim.B, bg.B), A: 255}
 		}
+	}
+	if width < 600 && (w.app.settings != nil || w.app.editor != nil) {
+		const extent = 1 << 20
+		bottomSafe := clip.Rect(image.Rect(-extent, gtx.Constraints.Max.Y, extent, extent)).Push(gtx.Ops)
+		paint.Fill(gtx.Ops, colEditor)
+		bottomSafe.Pop()
 	}
 	content.Add(gtx.Ops)
 	w.addBackGesture(gtx)

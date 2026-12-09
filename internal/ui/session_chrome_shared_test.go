@@ -30,18 +30,14 @@ func TestMobileSessionChrome(t *testing.T) {
 			}
 			h := &appHarness{root: el.Root(a), size: image.Pt(390, 844)}
 			h.frame()
-			if proto == connection.ProtocolSSH {
-				nav := h.control(t, "Session navigation", semantic.Unknown)
-				if nav.Min.Y != 0 || nav.Dy() != 44 {
-					t.Fatalf("unexpected navigation: %v", nav)
-				}
-			} else if hasSessionControl(h, "Session navigation") {
-				t.Fatal("remote desktop gained a header")
+			if hasSessionControl(h, "Session navigation") {
+				t.Fatal("mobile session should use unified floating chrome instead of a fixed header")
 			}
+			h.control(t, "Active session pill", semantic.Unknown)
 			left := h.control(t, "Switch sessions", semantic.Button)
 			settingsBtn := h.control(t, "Settings", semantic.Button)
 			right := h.control(t, "Disconnect", semantic.Button)
-			if left.Min.X != 4 || right.Max.X != 386 || left.Min.Y != right.Min.Y || settingsBtn.Max.X != right.Min.X || settingsBtn.Min.Y != right.Min.Y {
+			if left.Min.X != 6 || right.Max.X < 382 || right.Max.X > 386 || left.Min.Y != right.Min.Y || settingsBtn.Min.Y != right.Min.Y {
 				t.Fatalf("corners: %v %v %v", left, settingsBtn, right)
 			}
 			h.click(t, "Settings", semantic.Button)
@@ -58,6 +54,15 @@ func TestMobileSessionChrome(t *testing.T) {
 				tapToolbarControl(t, h, "Show toolbar")
 				h.control(t, "Input mode", semantic.Button)
 				tapToolbarControl(t, h, "Hide toolbar")
+
+				// VNC top chrome collapses cleanly into a minimal top-center handle and can be revealed on tap.
+				s.hideDesktopTopBar()
+				h.frame()
+				if hasSessionControl(h, "Disconnect") {
+					t.Fatal("expected VNC top bar to collapse when hidden")
+				}
+				h.click(t, "Show top controls", semantic.Button)
+				h.control(t, "Disconnect", semantic.Button)
 			}
 			if dir := os.Getenv("MIRAGE_TEST_SCREENSHOTS"); dir != "" {
 				f, err := os.Create(filepath.Join(dir, "mobile-"+proto+".png"))

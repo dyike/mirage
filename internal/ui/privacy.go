@@ -5,17 +5,15 @@ import (
 
 	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/el"
-	"github.com/dyike/keel/ui/kit"
 
 	"github.com/dyike/mirage/internal/privacy"
 )
 
 func (settings *settings) privacyPage(cx *el.Context) el.Element {
-	width, height := cx.ViewportSize()
-	w, h, radius := min(580, width-32), min(760, height-32), float32(16)
-	padX := float32(24)
+	width, _ := cx.ViewportSize()
+	padX := float32(20)
 	if width < 600 {
-		w, h, radius, padX = width, height, 0, 16
+		padX = 16
 	}
 
 	paragraphs := strings.Split(strings.TrimSpace(privacy.Policy), "\n\n")
@@ -23,7 +21,7 @@ func (settings *settings) privacyPage(cx *el.Context) el.Element {
 		paragraphs = paragraphs[1:]
 	}
 
-	body := el.Div().Name("Privacy policy content").H(el.Dp(0)).Grow().ScrollY().Px(padX).Pb(16).Gap(16)
+	body := el.Div().Name("Privacy policy content").H(el.Dp(0)).Grow().ScrollY().Px(padX).Pb(16 + settings.a.safeBottom).Gap(16)
 	sections := el.Div().Rounded(12).Bg(colSurface).Border(1, colLine)
 	sectionCount := 0
 
@@ -59,16 +57,13 @@ func (settings *settings) privacyPage(cx *el.Context) el.Element {
 		body.Child(sections)
 	}
 
-	page := el.Div().Name("Privacy policy page").W(el.Dp(w)).H(el.Dp(h)).Rounded(radius).Bg(colGround).TextColor(colInk).Child(
-		settings.header(cx, "Privacy policy header", "Privacy Policy"),
+	back := func() { settings.privacy = false }
+	page := settings.sheetFrame(cx, "Privacy policy page",
+		settings.sheetNavHeader(cx, "Privacy policy header", "Privacy Policy", back),
 		body,
-		el.Div().Name("Privacy policy actions").NoShrink().Px(padX).Pt(12).Pb(24).Row().Justify(el.End).Child(
-			kit.Button("Back to Settings", func() { settings.privacy = false }).Variant(kit.ButtonSecondary).Appearance(quietButtonAppearance).Render(cx),
-		),
 	)
-	page.Decorate(func(gtx core.C, draw func()) {
+	return el.Div().Decorate(func(gtx core.C, draw func()) {
 		draw()
-		settings.observeEdgeSwipeBack(gtx, func() { settings.privacy = false })
-	})
-	return page
+		settings.observeEdgeSwipeBack(gtx, back)
+	}).Child(page)
 }

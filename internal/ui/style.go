@@ -298,18 +298,59 @@ func choiceColors(selected, dark bool) (fill, ink, secondary color.NRGBA) {
 }
 
 func formGroup(title string, rows ...el.Element) el.Element {
-	box := el.Div().Rounded(12).Bg(colSurface).Border(1, colLine)
+	box := el.Div().Rounded(14).Bg(colSurface)
+	if activeDarkTheme {
+		box.Border(1, colDivider)
+	}
 	for i, r := range rows {
 		if i > 0 {
 			box.Child(el.Div().H(el.Dp(1)).Ml(16).Bg(colDivider))
 		}
 		box.Child(r)
 	}
-	return el.Div().Gap(8).Child(el.Text(title).TextSize(13).Medium().TextColor(colMuted).Pl(4), box)
+	return el.Div().Gap(8).Child(el.Text(title).TextSize(13).Medium().TextColor(colMuted).Pl(16), box)
 }
 
 func formRow(label string, value el.Element) el.Element {
 	return el.Div().Row().MinH(el.Dp(50)).Px(16).Child(el.Text(label).TextSize(16).Grow(), value)
+}
+
+func segmentedTrack() *el.DivEl {
+	return el.Div().Row().P(3).Gap(2).Rounded(10).Bg(colViewTrack)
+}
+
+func segmentControl(selected bool) *el.DivEl {
+	c := control().Selected(selected).H(el.Dp(30)).Px(12).Rounded(7).Center().CursorPointer()
+	if selected {
+		fill := colSurface
+		if activeDarkTheme {
+			fill = theme.RGB(0x323640)
+		}
+		return c.Bg(fill).TextColor(colInk).Shadow(theme.ElevationSm)
+	}
+	return c.TextColor(colMuted)
+}
+
+func nativeSelectionColors(selected, dark bool) (fill, border, ink, caption color.NRGBA) {
+	if dark {
+		fill, border, ink, caption = colChromeKey, color.NRGBA{}, colOnChrome, colChromeDim
+		if selected {
+			fill, border, ink, caption = theme.RGB(0x162C46), colAccent, colWhite, theme.RGB(0xA6CEFF)
+		}
+		return
+	}
+	if activeDarkTheme {
+		fill, border, ink, caption = colField, color.NRGBA{}, colInk, colMuted
+		if selected {
+			fill, border, ink, caption = theme.RGB(0x162C46), colAccent, theme.RGB(0x64B5FF), theme.RGB(0x9BCBFF)
+		}
+		return
+	}
+	fill, border, ink, caption = colEditor, color.NRGBA{}, colInk, colMuted
+	if selected {
+		fill, border, ink, caption = theme.RGB(0xE8F2FF), colAccent, colAccent, theme.RGB(0x3A78C9)
+	}
+	return
 }
 
 func choiceControl(selected, dark bool) *el.DivEl {

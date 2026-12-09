@@ -112,36 +112,84 @@ func sshSessionEndStyle() (bg, ink color.NRGBA) {
 	return theme.RGB(0xFDECEB), theme.RGB(0xC62828)
 }
 
-func (a *App) sshSessionCards(cx *el.Context, c connection.Profile, names []string) el.Element {
-	titleRow := el.Div().Row().Items(el.Center).Gap(6).Grow().Child(
-		el.Text("Sessions").TextSize(13).Medium().TextColor(colMuted),
-	)
-	if len(names) > 0 {
-		titleRow.Child(el.Div().Px(7).Py(2).Rounded(10).Bg(colField).Child(
-			el.Text(fmt.Sprint(len(names))).TextSize(11).Medium().TextColor(colMuted),
-		))
+// sshSessionSubtitle returns a meaningful path subtitle for a session row.
+// When the shell title carries "user@host:<dir>" (the live cwd), prefer that
+// over the session's initial spawn directory; omit bare home ("~") so rows
+// don't display stale or meaningless "~" lines.
+func sshSessionSubtitle(rawTitle, dir string) string {
+	title := strings.TrimSpace(rawTitle)
+	if at := strings.IndexByte(title, '@'); at > 0 {
+		if colon := strings.IndexByte(title[at:], ':'); colon > 0 {
+			if liveDir := strings.TrimSpace(title[at+colon+1:]); liveDir != "" {
+				dir = liveDir
+			}
+		}
 	}
+	short := sshSessionShortPath(dir)
+	if short == "" || short == "~" || short == "/" {
+		return ""
+	}
+	return short
+}
+
+func sshSessionShortPath(dir string) string {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return ""
+	}
+	if strings.HasPrefix(dir, "/Users/") {
+		if rest := dir[len("/Users/"):]; strings.Contains(rest, "/") {
+			dir = "~" + rest[strings.IndexByte(rest, '/'):]
+		} else {
+			dir = "~"
+		}
+	} else if strings.HasPrefix(dir, "/home/") {
+		if rest := dir[len("/home/"):]; strings.Contains(rest, "/") {
+			dir = "~" + rest[strings.IndexByte(rest, '/'):]
+		} else {
+			dir = "~"
+		}
+	}
+	return dir
+}
+
+func (a *App) sshSessionCards(cx *el.Context, c connection.Profile, names []string) el.Element {
 	refreshIcon := icon(cx, "refresh", 13, colAccent)
 	if a.sshSessionBrowser.loading {
 		refreshIcon = kit.Spinner().Size(12).Label("").Color(colAccent).Render(cx)
 	}
-	header := el.Div().Row().Items(el.Center).Px(2).Child(
-		titleRow,
-		control().Name("Refresh SSH sessions").Row().Items(el.Center).Gap(5).Px(8).Py(4).Rounded(8).
-			OnClick(a.loadSSHSessionDetails).Child(
-			refreshIcon,
-			el.Text("Refresh").TextSize(12).Medium().TextColor(colAccent),
-		),
+	refreshBtn := control().Name("Refresh SSH sessions").Row().Items(el.Center).Gap(5).Px(8).Py(4).Rounded(8).
+		CursorPointer().OnClick(a.loadSSHSessionDetails).Child(
+		refreshIcon,
+		el.Text("Refresh").TextSize(12).Medium().TextColor(colAccent),
 	)
-	section := el.Div().Gap(10).Child(header)
+
+	section := el.Div().Gap(16)
 	if a.sshSessionBrowser.err != "" {
-		section.Child(el.Div().Row().Items(el.Center).Gap(8).Px(12).Py(9).Rounded(10).Bg(colStatusBg).Child(
+		section.Child(el.Div().Row().Items(el.Center).Gap(8).Px(12).Py(9).Rounded(12).Bg(colStatusBg).Child(
 			el.Div().NoShrink().Child(icon(cx, "info", 14, colStatusInk)),
 			el.Text(a.sshSessionBrowser.err).TextSize(12).TextColor(colStatusInk).Grow(),
 		))
 	}
-	cards := make([]sshSessionCardData, 0, len(names))
+
+	// Collect all tabs currently open in Mirage for this host (both persistent and temporary).
+	var openTabs []*sessionView
+	openPersistent := map[string]*sessionView{}
+	for _, s := range a.sshTabList() {
+		if s.conn.Host == c.Host && s.conn.User == c.User && s.conn.Tunnel == c.Tunnel && s.sshEnded == "" {
+			openTabs = append(openTabs, s)
+			if s.conn.SSHKeepSession && s.conn.SSHSession != "" {
+				openPersistent[s.conn.SSHSession] = s
+			}
+		}
+	}
+
+	// Collect background (detached / saved) persistent sessions not currently open in Mirage.
+	var background []sshSessionCardData
 	for _, name := range names {
+		if _, isOpen := openPersistent[name]; isOpen {
+			continue
+		}
 		info := sshclient.SessionInfo{Name: name}
 		known := false
 		for _, v := range a.sshSessionBrowser.items {
@@ -151,107 +199,190 @@ func (a *App) sshSessionCards(cx *el.Context, c connection.Profile, names []stri
 				break
 			}
 		}
-		subject, status, priority := name, "Saved", 3
+		subject, status, priority := name, "Saved", 2
 		if strings.HasPrefix(name, "mirage-") {
 			subject = "Saved terminal"
 		}
 		if known {
 			subject = sshSessionSubject(info)
 			status = "Detached"
-			priority = 2
+			priority = 1
 			if info.Attached {
 				status = "Attached"
-				priority = 1
-			}
-		}
-		openHere := false
-		for _, s := range a.sshTabList() {
-			if s.conn.Host == c.Host && s.conn.User == c.User && s.conn.Tunnel == c.Tunnel && s.conn.SSHKeepSession && s.conn.SSHSession == name && s.sshEnded == "" {
-				status = "Open in Mirage"
-				openHere = true
 				priority = 0
-				break
 			}
 		}
-		cards = append(cards, sshSessionCardData{
+		background = append(background, sshSessionCardData{
 			name:     name,
 			info:     info,
 			known:    known,
-			subject:  subject,
+			subject:  shortSSHTabTitle(subject, "Terminal"),
 			status:   status,
-			openHere: openHere,
 			priority: priority,
 		})
 	}
-	sort.SliceStable(cards, func(i, j int) bool {
-		return cards[i].priority < cards[j].priority
+	sort.SliceStable(background, func(i, j int) bool {
+		return background[i].priority < background[j].priority
 	})
 
 	endBg, endInk := sshSessionEndStyle()
+	_, currentBg, currentInk := sshSessionBadgeStyle("Open in Mirage")
+	refreshPlaced := false
 
-	for _, item := range cards {
-		name := item.name
-		dotCol, badgeBg, badgeInk := sshSessionBadgeStyle(item.status)
-		badge := el.Div().Px(8).Py(3).Rounded(6).Bg(badgeBg).NoShrink().Child(
-			el.Text(item.status).TextSize(10).Medium().TextColor(badgeInk),
+	sectionHeader := func(title string, count int, withRefresh bool) el.Element {
+		left := el.Div().Row().Items(el.Center).Gap(6).Grow().Child(
+			el.Text(title).TextSize(13).Medium().TextColor(colMuted),
 		)
-		resumeBody := control().Name("Resume: "+name).Px(14).Pt(12).Pb(10).Gap(6).
-			OnClick(func() { a.openChosenSSHTab(c, "resume", name) }).Child(
-			el.Div().Row().Gap(8).Items(el.Center).Child(
-				el.Div().Size(el.Dp(8)).NoShrink().Rounded(4).Bg(dotCol),
-				el.Text(item.subject).TextSize(15).Medium().MaxLines(1).Grow(),
-				badge,
-			),
-		)
-		if item.info.Directory != "" {
-			resumeBody.Child(el.Div().Row().Items(el.Center).Gap(6).Pl(16).Child(
-				el.Div().NoShrink().Child(icon(cx, "folder", 12, colMuted)),
-				el.Text(item.info.Directory).TextSize(12).TextColor(colMuted).MaxLines(1).Grow(),
+		if count > 0 {
+			left.Child(el.Div().Px(7).Py(2).Rounded(10).Bg(colField).Child(
+				el.Text(fmt.Sprint(count)).TextSize(11).Medium().TextColor(colMuted),
 			))
 		}
-
-		meta := name
-		if item.info.Command != "" {
-			meta = item.info.Command + " · " + name
+		row := el.Div().Row().Items(el.Center).Px(4).Child(left)
+		if withRefresh {
+			refreshPlaced = true
+			row.Child(refreshBtn)
 		}
-		actionLabel := "Resume"
-		if item.openHere {
-			actionLabel = "Switch"
-		}
-		footerActions := el.Div().Row().Items(el.Center).Gap(8).NoShrink()
-		if item.known {
-			footerActions.Child(
-				control().Name("End remote session: "+name).Row().Items(el.Center).Gap(4).Px(8).Py(5).Rounded(7).Bg(endBg).
-					OnClick(func() { a.sshSessionBrowser.pendingEnd = name }).Child(
-					icon(cx, "trash", 12, endInk),
-					el.Text("End").TextSize(11).Medium().TextColor(endInk),
-				),
-			)
-		}
-		footerActions.Child(
-			control().Row().Items(el.Center).Gap(2).Px(8).Py(5).Rounded(7).
-				OnClick(func() { a.openChosenSSHTab(c, "resume", name) }).Child(
-				el.Text(actionLabel).TextSize(12).Medium().TextColor(colAccent),
-				icon(cx, "hide-toolbar-right", 13, colAccent),
-			),
-		)
-		cardFooter := el.Div().Row().Items(el.Center).Gap(8).Px(14).Py(8).Child(
-			el.Text(meta).TextSize(11).Mono().TextColor(colMuted).MaxLines(1).Grow(),
-			footerActions,
-		)
-
-		card := el.Div().NoShrink().Rounded(14).Bg(colSurface).Border(1, colLine).Child(
-			resumeBody,
-			el.Div().H(el.Dp(1)).Mx(14).Bg(colDivider),
-			cardFooter,
-		)
-		section.Child(card)
+		return row
 	}
-	if len(names) == 0 {
-		section.Child(el.Div().P(20).Rounded(14).Bg(colSurface).Border(1, colLine).Center().Gap(6).Child(
-			icon(cx, "terminal", 24, colMuted),
-			el.Text("No persistent sessions").TextSize(14).Medium(),
-			el.Text("Start a persistent terminal above to return to your work later.").TextSize(12).TextColor(colMuted),
+
+	// 1. Open tabs (both Persistent and Temporary, unified in one native grouped card).
+	if len(openTabs) > 0 {
+		card := el.Div().Rounded(16).Bg(colSurface)
+		if activeDarkTheme {
+			card.Border(1, colDivider)
+		}
+		for i, tab := range openTabs {
+			t := tab
+			isCurrent := t == a.sess
+			rawTitle, dir := t.terminalTabDetails()
+			caption, _ := terminalTabActivity(rawTitle)
+			title := shortSSHTabTitle(caption, t.conn.Title())
+			sub := sshSessionSubtitle(caption, dir)
+
+			dotCol := colAccent
+			if isCurrent {
+				dotCol = colOnline
+			} else if !t.conn.SSHKeepSession {
+				dotCol = colMuted
+			}
+
+			rowName := "Switch to SSH tab: " + title
+			if t.conn.SSHKeepSession && t.conn.SSHSession != "" {
+				rowName = "Resume: " + t.conn.SSHSession
+			}
+			titleLine := el.Div().Row().Items(el.Center).Gap(7).Child(
+				el.Div().Size(el.Dp(7)).NoShrink().Rounded(3.5).Bg(dotCol),
+				el.Text(title).TextSize(15).Medium().MaxLines(1).Grow(),
+			)
+
+			body := control().Name(rowName).Grow().W(el.Dp(0)).Pl(14).Pr(8).Py(12).Gap(3).CursorPointer().
+				OnClick(func() {
+					a.sshNewTab, a.sshNewTabHost = false, nil
+					a.activateSSHTab(t)
+				}).Child(titleLine)
+			if sub != "" {
+				body.Child(el.Div().Pl(14).Child(
+					el.Text(sub).TextSize(12).TextColor(colMuted).MaxLines(1),
+				))
+			}
+
+			row := el.Div().Row().Items(el.Center).Child(body)
+			if !t.conn.SSHKeepSession {
+				row.Child(el.Div().H(el.Dp(22)).Px(8).Mr(8).Rounded(7).Bg(colField).NoShrink().Center().Child(
+					el.Text("Temp").TextSize(11).Medium().TextColor(colMuted),
+				))
+			} else if isCurrent {
+				row.Child(el.Div().H(el.Dp(22)).Px(8).Mr(8).Rounded(7).Bg(currentBg).NoShrink().Center().Child(
+					el.Text("Current").TextSize(11).Medium().TextColor(currentInk),
+				))
+			}
+			if !t.conn.SSHKeepSession {
+				row.Child(control().Name("Close temporary SSH tab: "+title).Size(el.Dp(32)).Mr(10).NoShrink().Rounded(10).Bg(colField).
+					Center().CursorPointer().OnClick(func() { a.closeSSHTab(t) }).
+					Child(icon(cx, "close", 14, colMuted)))
+			} else if t.conn.SSHSession != "" {
+				sessName := t.conn.SSHSession
+				knownRemote := false
+				for _, v := range a.sshSessionBrowser.items {
+					if v.Name == sessName {
+						knownRemote = true
+						break
+					}
+				}
+				if knownRemote {
+					row.Child(control().Name("End remote session: "+sessName).Size(el.Dp(32)).Mr(10).NoShrink().Rounded(10).Bg(endBg).
+						Center().CursorPointer().OnClick(func() { a.sshSessionBrowser.pendingEnd = sessName }).
+						Child(icon(cx, "trash", 14, endInk)))
+				}
+			}
+			if i > 0 {
+				card.Child(el.Div().H(el.Dp(1)).Ml(28).Bg(colDivider))
+			}
+			card.Child(row)
+		}
+		section.Child(el.Div().Gap(8).Child(
+			sectionHeader("Open", len(openTabs), true),
+			card,
+		))
+	}
+
+	// 2. Background (detached / saved persistent sessions on this host).
+	if len(background) > 0 {
+		card := el.Div().Rounded(16).Bg(colSurface)
+		if activeDarkTheme {
+			card.Border(1, colDivider)
+		}
+		for i, item := range background {
+			name := item.name
+			dotCol, _, _ := sshSessionBadgeStyle(item.status)
+			sub := sshSessionSubtitle(item.info.Title, item.info.Directory)
+
+			titleLine := el.Div().Row().Items(el.Center).Gap(7).Child(
+				el.Div().Size(el.Dp(7)).NoShrink().Rounded(3.5).Bg(dotCol),
+				el.Text(item.subject).TextSize(15).Medium().MaxLines(1).Grow(),
+			)
+
+			body := control().Name("Resume: "+name).Grow().W(el.Dp(0)).Pl(14).Pr(8).Py(12).Gap(3).CursorPointer().
+				OnClick(func() { a.openChosenSSHTab(c, "resume", name) }).Child(titleLine)
+			if sub != "" {
+				body.Child(el.Div().Pl(14).Child(
+					el.Text(sub).TextSize(12).TextColor(colMuted).MaxLines(1),
+				))
+			}
+
+			row := el.Div().Row().Items(el.Center).Child(body)
+			if item.status == "Attached" {
+				_, badgeBg, badgeInk := sshSessionBadgeStyle(item.status)
+				row.Child(el.Div().H(el.Dp(22)).Px(8).Mr(8).Rounded(7).Bg(badgeBg).NoShrink().Center().Child(
+					el.Text("Elsewhere").TextSize(11).Medium().TextColor(badgeInk),
+				))
+			}
+			if item.known {
+				row.Child(control().Name("End remote session: "+name).Size(el.Dp(32)).NoShrink().Rounded(10).Bg(endBg).
+					Center().CursorPointer().OnClick(func() { a.sshSessionBrowser.pendingEnd = name }).
+					Child(icon(cx, "trash", 14, endInk)))
+			}
+			row.Child(el.Div().Pl(4).Pr(10).NoShrink().Child(icon(cx, "hide-toolbar-right", 14, colMuted)))
+			if i > 0 {
+				card.Child(el.Div().H(el.Dp(1)).Ml(28).Bg(colDivider))
+			}
+			card.Child(row)
+		}
+		section.Child(el.Div().Gap(8).Child(
+			sectionHeader("Background", len(background), !refreshPlaced),
+			card,
+		))
+	}
+
+	if len(openTabs) == 0 && len(background) == 0 {
+		section.Child(el.Div().Gap(8).Child(
+			sectionHeader("Sessions", 0, !refreshPlaced),
+			el.Div().P(20).Rounded(16).Bg(colSurface).Center().Gap(6).Child(
+				icon(cx, "terminal", 22, colMuted),
+				el.Text("No active sessions").TextSize(14).Medium(),
+				el.Text("Start a session above to connect to this host.").TextSize(12).TextColor(colMuted),
+			),
 		))
 	}
 	return section

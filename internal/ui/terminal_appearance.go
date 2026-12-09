@@ -44,19 +44,25 @@ func (s *settings) terminalAppearance() el.Element {
 	if size < minTerminalFontSize || size > maxTerminalFontSize {
 		size = defaultTerminalFontSize
 	}
-	button := func(id, label, text string, on, disabled bool, fn func()) el.Element {
-		return choiceControl(on, false).ID(id).Name(label).Disabled(disabled).H(el.Dp(36)).MinW(el.Dp(36)).Px(10).Rounded(7).Center().CursorPointer().OnClick(fn).Child(el.Text(text).TextSize(14))
+	fontBtn := func(id, label, text string, disabled bool, fn func()) el.Element {
+		return secondaryButton(control().ID(id).Name(label).Disabled(disabled).H(el.Dp(32)).MinW(el.Dp(36)).Px(10).Rounded(8).Center().CursorPointer()).
+			OnClick(fn).Child(el.Text(text).TextSize(13).Medium())
 	}
 	font := el.Div().Row().Gap(6).Child(
-		button("settings-ssh-smaller", "Decrease terminal font size", "A−", false, size <= minTerminalFontSize, func() { s.prefs.TerminalFontSize = size - 1 }),
-		button("settings-ssh-reset", "Reset terminal font size", strconv.Itoa(size)+" px", false, false, func() { s.prefs.TerminalFontSize = defaultTerminalFontSize }),
-		button("settings-ssh-larger", "Increase terminal font size", "A+", false, size >= maxTerminalFontSize, func() { s.prefs.TerminalFontSize = size + 1 }),
+		fontBtn("settings-ssh-smaller", "Decrease terminal font size", "A−", size <= minTerminalFontSize, func() { s.prefs.TerminalFontSize = size - 1; s.persistNow() }),
+		fontBtn("settings-ssh-reset", "Reset terminal font size", strconv.Itoa(size)+" px", false, func() { s.prefs.TerminalFontSize = defaultTerminalFontSize; s.persistNow() }),
+		fontBtn("settings-ssh-larger", "Increase terminal font size", "A+", size >= maxTerminalFontSize, func() { s.prefs.TerminalFontSize = size + 1; s.persistNow() }),
 	)
-	colors := el.Div().Row().Gap(6).Child(
-		button("settings-ssh-dark", "Dark terminal theme", "Dark", s.prefs.TerminalTheme != "light", false, func() { s.prefs.TerminalTheme = "dark" }),
-		button("settings-ssh-light", "Light terminal theme", "Light", s.prefs.TerminalTheme == "light", false, func() { s.prefs.TerminalTheme = "light" }),
+	colors := segmentedTrack().Child(
+		segmentControl(s.prefs.TerminalTheme != "light").ID("settings-ssh-dark").Name("Dark terminal theme").MinW(el.Dp(58)).
+			OnClick(func() { s.prefs.TerminalTheme = "dark"; s.persistNow() }).Child(el.Text("Dark").TextSize(13).Medium()),
+		segmentControl(s.prefs.TerminalTheme == "light").ID("settings-ssh-light").Name("Light terminal theme").MinW(el.Dp(58)).
+			OnClick(func() { s.prefs.TerminalTheme = "light"; s.persistNow() }).Child(el.Text("Light").TextSize(13).Medium()),
 	)
-	return formGroup("SSH Terminal", formRow("Font size", font), formRow("Terminal colors", colors), el.Text("Applies to all SSH tabs. Save to remember on this device. Click the size to reset to 16.").TextSize(12).TextColor(colMuted).P(16))
+	return settingsSection("", "Applies to all SSH tabs on this device. Tap the size to reset to 16 px.",
+		el.Div().Row().Items(el.Center).MinH(el.Dp(54)).Px(18).Child(el.Text("Font size").TextSize(16).Grow(), font),
+		el.Div().Row().Items(el.Center).MinH(el.Dp(54)).Px(18).Child(el.Text("Terminal colors").TextSize(16).Grow(), colors),
+	)
 }
 
 func terminalLuminance(c color.NRGBA) float64 {

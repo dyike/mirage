@@ -29,7 +29,7 @@ func (a *App) updateKeepAlive() {
 		}
 	}
 	for _, s := range a.sessions {
-		if s.conn.Proto != connection.ProtocolSSH {
+		if s.conn.Proto != connection.ProtocolSSH && !s.idleParked {
 			active = true
 		}
 	}

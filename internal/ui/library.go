@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"image/color"
 	"net"
-	"slices"
 	"strings"
 	"time"
 
@@ -14,182 +13,374 @@ import (
 	"github.com/dyike/keel/ui/motion"
 	"github.com/dyike/keel/ui/theme"
 
-	"github.com/dyike/mirage"
 	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/internal/discovery"
 )
 
-const sidebarWidth = 264
+const sidebarWidth = 316
 
-// library is the home screen: saved connections as cards, by section.
+var colWeatherSidebar = theme.RGB(0x25323C)
+
+// library follows Apple Weather's iPadOS & iOS interaction model:
+//   - iPad / wide: full-bleed detail canvas underneath, with an edge-to-edge
+//     non-rounded overlay drawer sliding in from the left + dimmed right scrim.
+//     Top of drawer has only two right-aligned circular buttons (••• menu and
+//     sidebar toggle) above a pill search bar and tall 4-corner atmospheric cards.
+//   - iPhone / compact: quiet header with ••• menu, pill search bar (also used
+//     for quick-add), and vertical stack of tall 4-corner atmospheric cards.
 type library struct {
 	a                    *App
-	section              string // "all", "recent", or "group:<name>"
+	section              string
 	query                string
-	menuFor              string // connection whose card menu is open
+	selectedID           string
+	menuFor              string
+	topMenuOpen          bool
 	homeSidebarCollapsed bool
 	sidebarMotion        motion.Value
-	// tunnelMenu shows the default WireGuard tunnel's quick switch.
-	tunnelMenu bool
-	// Selection is navigation state, separate from the active protocol view.
-	sessionTarget *connection.Profile
+	tunnelMenu           bool
+	sessionTarget        *connection.Profile
 }
 
 func (l *library) Render(cx *el.Context) el.Element {
 	w, _ := cx.ViewportSize()
 	conns := l.a.store.List()
-	root := el.Div().Row().Items(el.Stretch).Grow().TextColor(colInk).Bg(colGround)
 	extent := l.homeSidebarExtent(cx, w)
+	root := el.Div().Grow().TextColor(colInk).Bg(colEditor).Child(
+		l.main(cx, conns, w, extent),
+	)
 	if extent > 0 {
-		if l.a.desktop {
-			root.Child(sidebarViewport(extent).Child(l.sidebar(cx, conns).
-				Absolute().Left(extent - sidebarWidth).Top(0).Bottom(0)))
-		} else {
-			root.Child(el.Div().W(el.Dp(sidebarWidth+16)).NoShrink().P(12).Pr(4).Child(l.sidebar(cx, conns).Grow()))
-		}
+		scrim := control().Name("Dismiss sidebar").Absolute().Top(0).Bottom(0).Left(extent).Right(0).
+			Bg(color.NRGBA{R: 0, G: 0, B: 0, A: 72}).
+			OnClick(l.collapseSidebar)
+		drawer := sidebarViewport(extent).Absolute().Top(0).Bottom(0).Left(0).Child(
+			l.sidebar(cx, conns, w).Absolute().Left(extent - sidebarWidth).Top(0).Bottom(0),
+		)
+		root.Child(scrim, drawer)
 	}
-	return root.Child(l.main(cx, conns, w, extent))
+	return root
 }
 
 func (l *library) sidebarVisible(width float32) bool {
 	return width >= 700 && !l.sidebarCollapsed()
 }
 
-func (l *library) toggleSidebar(cx *el.Context, width float32) el.Element {
-	label := "Show sidebar"
-	if l.sidebarVisible(width) {
-		label = "Hide sidebar"
+func (l *library) setSidebarCollapsed(collapsed bool) {
+	if l.a.titleNavigation {
+		l.homeSidebarCollapsed = collapsed
+		return
 	}
-	return regularGlass(control().ID("toggle-sidebar").Size(el.Dp(44)).NoShrink().Rounded(22)).Center().
-		CursorPointer().Name(label).OnClick(func() {
-		if l.a.titleNavigation {
-			l.toggleSessionSidebar()
-			return
-		}
-		prefs := l.a.store.Preferences()
-		prefs.SidebarCollapsed = !prefs.SidebarCollapsed
-		if err := l.a.store.SetPreferences(prefs); err != nil {
-			l.a.status = "Couldn't save your sidebar preference: " + err.Error()
-		}
-	}).Child(icon(cx, "sidebar", 20, colInk))
+	prefs := l.a.store.Preferences()
+	if prefs.SidebarCollapsed == collapsed {
+		return
+	}
+	prefs.SidebarCollapsed = collapsed
+	if err := l.a.store.SetPreferences(prefs); err != nil {
+		l.a.status = "Couldn't save your sidebar preference: " + err.Error()
+	}
 }
 
-func (l *library) search(cx *el.Context) el.Element {
-	bg := colField
-	radius := float32(10)
-	var box *el.DivEl
-	if nativeGlassActive() {
-		radius = 20
-		fill := color.NRGBA{R: 118, G: 118, B: 128, A: 34}
-		edge := color.NRGBA{R: 0, G: 0, B: 0, A: 14}
-		if activeDarkTheme {
-			fill = color.NRGBA{R: 255, G: 255, B: 255, A: 26}
-			edge = color.NRGBA{R: 255, G: 255, B: 255, A: 22}
-		}
-		bg = color.NRGBA{}
-		box = el.Div().Row().Items(el.Center).Gap(8).H(el.Dp(40)).Px(14).Rounded(radius).Bg(fill).Border(1, edge)
-	} else {
-		box = el.Div().Row().Items(el.Center).Gap(8).H(el.Dp(40)).Px(12).Rounded(radius).Bg(bg)
+func (l *library) collapseSidebar() {
+	l.topMenuOpen = false
+	l.setSidebarCollapsed(true)
+}
+
+func (l *library) toggleSidebarAction() {
+	if l.a.titleNavigation {
+		l.toggleSessionSidebar()
+		return
 	}
-	box.ID("search-box").FocusOnPress("search").Child(
-		icon(cx, "search", 16, colMuted),
-		el.Input().ID("search").Name("Search connections").Placeholder("Search connections").Bind(&l.query).Border(0, bg).Bg(bg).Grow(),
+	l.setSidebarCollapsed(!l.sidebarCollapsed())
+}
+
+func (l *library) circleChromeButton(cx *el.Context, id, name, glyph string, onDark bool, fn func()) el.Element {
+	ink := colInk
+	btn := control().ID(id).Name(name).Size(el.Dp(38)).NoShrink().Rounded(19).Center().CursorPointer().OnClick(fn)
+	if onDark {
+		ink = colWhite
+		applyGlass(btn, el.GlassRegular, color.NRGBA{R: 255, G: 255, B: 255, A: 28}).
+			Border(1, color.NRGBA{R: 255, G: 255, B: 255, A: 42})
+	} else {
+		regularGlass(btn)
+	}
+	return btn.Child(icon(cx, glyph, 18, ink))
+}
+
+func (l *library) topMenuPopover(cx *el.Context) el.Element {
+	row := func(id, label, glyph string, fn func()) el.Element {
+		return control().ID(id).Name(label).H(el.Dp(44)).Px(14).Row().Items(el.Center).Gap(10).CursorPointer().
+			Hover(func(s *el.Style) { s.Bg(colEditor) }).
+			OnClick(func() { l.topMenuOpen = false; fn() }).Child(
+			icon(cx, glyph, 16, colInk),
+			el.Text(label).TextSize(14).Medium().Grow(),
+		)
+	}
+	return el.Div().Name("Library menu").W(el.Dp(210)).Py(6).Rounded(14).Bg(colSurface).Border(1, colLine).Shadow(theme.ElevationMd).Child(
+		row("new", "New Connection", "plus", func() { l.a.openEditor(connection.Profile{}) }),
+		row("scan-again", "Scan Nearby", "refresh", l.a.scan),
+		el.Div().H(el.Dp(1)).Mx(12).Bg(colDivider),
+		row("menu-settings", "Settings", "settings", l.a.openSettings),
+	)
+}
+
+func (l *library) search(cx *el.Context, onDark bool) el.Element {
+	var box *el.DivEl
+	transparent := color.NRGBA{}
+	iconInk := colMuted
+	textInk := colInk
+	if onDark {
+		iconInk = color.NRGBA{R: 225, G: 235, B: 242, A: 215}
+		textInk = colWhite
+	}
+	if nativeGlassActive() {
+		tint := color.NRGBA{R: 120, G: 120, B: 128, A: 30}
+		if onDark || activeDarkTheme {
+			tint = color.NRGBA{R: 255, G: 255, B: 255, A: 26}
+		}
+		box = surfaceGlass(el.Div().ID("search-box").FocusOnPress("search").Row().Items(el.Center).Gap(8).
+			H(el.Dp(38)).Px(14).Rounded(19).TextColor(textInk), tint)
+		if onDark {
+			box.Border(1, color.NRGBA{R: 255, G: 255, B: 255, A: 48})
+		}
+	} else {
+		fill := colField
+		if onDark {
+			fill = color.NRGBA{R: 255, G: 255, B: 255, A: 28}
+		}
+		box = el.Div().ID("search-box").FocusOnPress("search").Row().Items(el.Center).Gap(8).
+			H(el.Dp(38)).Px(14).Rounded(19).Bg(fill).TextColor(textInk)
+	}
+	box.Child(
+		icon(cx, "search", 15, iconInk),
+		el.Input().ID("search").Name("Search connections").Placeholder("Search or add host").Bind(&l.query).Border(0, transparent).Bg(transparent).TextColor(textInk).Grow(),
 	)
 	if l.query != "" {
-		box.Child(control().ID("clear-search").Name("Clear search").Size(el.Dp(24)).NoShrink().Rounded(6).Center().CursorPointer().
-			OnClick(func() { l.query = "" }).Child(icon(cx, "close", 14, colMuted)))
+		box.Child(control().ID("clear-search").Name("Clear search").Size(el.Dp(22)).NoShrink().Rounded(11).Center().CursorPointer().
+			OnClick(func() { l.query = "" }).Child(icon(cx, "close", 13, iconInk)))
 	}
 	return box
 }
 
-func (l *library) sidebar(cx *el.Context, conns []connection.Profile) *el.DivEl {
-	floating := !l.a.desktop
-	var nav *el.DivEl
-	if floating {
-		sideTint := color.NRGBA{R: 242, G: 242, B: 247, A: 215}
-		if activeDarkTheme {
-			sideTint = color.NRGBA{R: 28, G: 28, B: 30, A: 215}
+func (l *library) activeSessionIDs() map[string]bool {
+	activeSessions := l.a.allSessions()
+	activeIDs := make(map[string]bool, len(activeSessions))
+	for _, s := range activeSessions {
+		if s != nil && s.conn.ID != "" {
+			activeIDs[s.conn.ID] = true
 		}
-		nav = surfaceGlass(el.Div().W(el.Dp(sidebarWidth)).NoShrink().Rounded(26).Pt(20).Pb(18).Px(14).Gap(20), sideTint)
+	}
+	return activeIDs
+}
+
+// weatherCardColors returns atmospheric backdrop tones per protocol so cards
+// carry the rich, calm depth of Apple Weather's location cards.
+func weatherCardColors(proto string) (bg, subInk color.NRGBA) {
+	switch proto {
+	case connection.ProtocolSSH:
+		return theme.RGB(0x315460), theme.RGB(0xCDE3EA)
+	case connection.ProtocolMac:
+		return theme.RGB(0x3D628A), theme.RGB(0xD4E5F7)
+	case connection.ProtocolRDP:
+		return theme.RGB(0x52466E), theme.RGB(0xDDD5EE)
+	default: // VNC & generic
+		return theme.RGB(0x495D6F), theme.RGB(0xD5E1EC)
+	}
+}
+
+// weatherLocationCard renders Apple Weather's signature 4-corner card:
+//   - Top-left: bold machine title + subtle subtitle (user@host)
+//   - Top-right: crisp hero status / protocol glyph
+//   - Bottom-left: live condition / status summary
+//   - Bottom-right: secondary metadata (last used / protocol)
+func (l *library) weatherLocationCard(cx *el.Context, c connection.Profile, active, selected, inDrawer bool) el.Element {
+	bg, subInk := weatherCardColors(c.Proto)
+	endpoint := c.Host
+	if c.User != "" {
+		endpoint = c.User + "@" + c.Host
+	}
+	condition := protoLabel[c.Proto]
+	rightHero := shortProtoLabel(c.Proto)
+	if active {
+		condition = "Connected"
+		rightHero = "Live"
+	}
+	bottomRight := "Ready"
+	if !c.LastUsed.IsZero() {
+		bottomRight = sinceText(c.LastUsed)
+	}
+
+	onTap := func() {
+		if inDrawer {
+			if active && selected {
+				l.a.openOrSelectSession(c)
+				return
+			}
+			l.selectedID = c.ID
+			l.collapseSidebar()
+			return
+		}
+		if active {
+			l.a.openOrSelectSession(c)
+			return
+		}
+		l.a.connect(c)
+	}
+
+	id := "card-" + c.ID
+	if inDrawer {
+		id = "sidebar-card-" + c.ID
+	}
+	name := "Connect to " + c.Title()
+	if inDrawer {
+		name = "Select " + c.Title()
+	}
+
+	card := control().ID(id).Name(name).NoShrink().MinH(el.Dp(98)).Px(15).Py(12).Rounded(18).
+		Bg(bg).TextColor(colWhite).CursorPointer().
+		OnClick(onTap).OnContextMenu(func() { l.menuFor = c.ID })
+	if selected {
+		card.Border(2, color.NRGBA{R: 255, G: 255, B: 255, A: 205})
 	} else {
-		nav = el.Div().W(el.Dp(sidebarWidth)).NoShrink().Bg(colSidebar).Border(0, colLine).
-			Pt(28).Pb(20).Px(16).Gap(22)
+		card.Border(1, color.NRGBA{R: 255, G: 255, B: 255, A: 28})
 	}
-	nav.Child(
-		el.Div().ID("sidebar-brand").Name("Mirage sidebar header").Row().H(el.Dp(44)).Items(el.Center).Gap(10).Px(8).Child(
-			kit.Image(mirage.AppIcon(), "Mirage app icon").Size(30, 30).Fit(kit.ImageContain).Rounded(8).Render(cx),
-			el.Text("Mirage").TextSize(20).Bold(),
+
+	heroBadge := el.Div().Row().Items(el.Center).Gap(5).NoShrink()
+	if active {
+		heroBadge.Child(el.Div().Size(el.Dp(8)).Rounded(4).Bg(colOnline))
+	}
+	heroBadge.Child(el.Text(rightHero).TextSize(22).Medium().TextColor(colWhite))
+
+	topRow := el.Div().Row().Items(el.Start).Gap(8).Child(
+		el.Div().Grow().W(el.Dp(0)).Gap(2).Child(
+			el.Text(c.Title()).TextSize(18).Bold().TextColor(colWhite).MaxLines(1),
+			el.Text(endpoint).TextSize(11).Mono().TextColor(subInk).MaxLines(1),
 		),
-		l.search(cx),
+		heroBadge,
 	)
-	item := func(id, label, ic string, count int) el.Element {
-		on := l.section == id || l.section == "" && id == "all"
-		if floating {
-			fg := colInk
-			row := control().ID("nav-"+id).Row().Gap(12).H(el.Dp(44)).Px(14).Rounded(22).CursorPointer().
-				OnClick(func() { l.section = id }).Name(label).Selected(on)
-			if on {
-				fg = colAccent
-				row.Bg(color.NRGBA{R: 120, G: 120, B: 128, A: 34}).TextColor(fg)
-			} else {
-				row.TextColor(fg)
-			}
-			row.Child(icon(cx, ic, 18, fg), el.Text(label).TextSize(15).Medium().Grow())
-			if count > 0 {
-				row.Child(el.Text(fmt.Sprint(count)).TextSize(13).Mono())
-			}
-			return row
-		}
-		bg, fg := colSidebar, colInk
-		if on {
-			bg, fg = colInk, colGround
-		}
-		row := control().ID("nav-"+id).Row().Gap(12).H(el.Dp(44)).Px(12).Rounded(10).Bg(bg).TextColor(fg).
-			CursorPointer().OnClick(func() { l.section = id }).Name(label).Selected(on).
-			Child(icon(cx, ic, 18, fg), el.Text(label).TextSize(15).Grow())
-		if count > 0 {
-			row.Child(el.Text(fmt.Sprint(count)).TextSize(13).Mono())
-		}
-		return row
-	}
-	recentCount, favoriteCount := 0, 0
-	groupCounts := make(map[string]int)
-	var groups []string
-	for _, c := range conns {
-		if !c.LastUsed.IsZero() {
-			recentCount++
-		}
-		if c.Favorite {
-			favoriteCount++
-		}
-		if c.Group != "" {
-			if groupCounts[c.Group] == 0 {
-				groups = append(groups, c.Group)
-			}
-			groupCounts[c.Group]++
-		}
-	}
-	nav.Child(el.Div().Gap(2).Child(
-		el.Text("Connections").TextSize(12).Medium().TextColor(colMuted).Px(12).Pb(6),
-		item("all", "All Connections", "grid", len(conns)),
-		item("recent", "Recent", "clock", recentCount),
-		item("favorites", "Favorites", "star", favoriteCount),
-	))
-	slices.Sort(groups)
-	if len(groups) > 0 {
-		g := el.Div().Gap(2).Child(el.Text("Groups").TextSize(12).Medium().TextColor(colMuted).Px(12).Pb(6))
-		for _, name := range groups {
-			g.Child(item("group:"+name, name, "folder", groupCounts[name]))
-		}
-		nav.Child(g)
-	}
-	nav.Child(el.Div().Gap(2).Child(
-		el.Text("Discovery").TextSize(12).Medium().TextColor(colMuted).Px(12).Pb(6),
-		item("nearby", "Nearby Computers", "nearby", len(l.a.found)),
-	), el.Div().Grow(),
-		control().Row().Gap(12).H(el.Dp(40)).Px(12).Rounded(10).Hover(func(s *el.Style) { s.Bg(colField) }).CursorPointer().Name("Settings").OnClick(l.a.openSettings).Child(icon(cx, "settings", 18, colMuted), el.Text("Settings").TextSize(15).Medium()),
+	bottomRow := el.Div().Row().Items(el.Center).Gap(8).Pt(12).Child(
+		el.Text(condition).TextSize(12).Medium().TextColor(subInk).MaxLines(1).Grow(),
+		el.Text(bottomRight).TextSize(12).TextColor(subInk).NoShrink(),
 	)
+	card.Child(topRow, bottomRow)
+	if l.menuFor == c.ID {
+		cx.Overlay("card-menu", el.Anchored(id, l.cardMenu(c)).OnDismiss(func() { l.menuFor = "" }))
+	}
+	return card
+}
+
+func (l *library) weatherNearbyCard(cx *el.Context, cand discovery.Service, savedByEndpoint map[string]connection.Profile) el.Element {
+	bg, subInk := weatherCardColors(cand.Proto)
+	name, rightLabel, actionName := cand.Name, "Add", "Add "+cand.Name
+	action := func() {
+		prefs := l.a.store.Preferences()
+		l.a.openEditor(connection.Profile{Name: cand.Name, Host: cand.Host, Proto: cand.Proto, Quality: prefs.Quality, Clip: prefs.Clipboard})
+	}
+	if profile, saved := savedByEndpoint[discoveryEndpoint(cand.Host, cand.Proto)]; saved {
+		name, rightLabel, actionName = profile.Title(), "Open", "Connect to "+profile.Title()
+		action = func() { l.a.connect(profile) }
+	}
+	return control().Name(actionName).NoShrink().MinH(el.Dp(92)).Px(15).Py(12).Rounded(18).
+		Bg(bg).Border(1, color.NRGBA{R: 255, G: 255, B: 255, A: 28}).TextColor(colWhite).CursorPointer().
+		OnClick(action).Child(
+		el.Div().Row().Items(el.Start).Gap(8).Child(
+			el.Div().Grow().W(el.Dp(0)).Gap(2).Child(
+				el.Text(name).TextSize(17).Bold().TextColor(colWhite).MaxLines(1),
+				el.Text(cand.Host).TextSize(11).Mono().TextColor(subInk).MaxLines(1),
+			),
+			el.Text(rightLabel).TextSize(13).Medium().TextColor(colWhite).NoShrink(),
+		),
+		el.Div().Row().Items(el.Center).Gap(8).Pt(10).Child(
+			el.Text("Nearby · "+protoLabel[cand.Proto]).TextSize(12).TextColor(subInk).MaxLines(1).Grow(),
+			icon(cx, "nearby", 13, subInk),
+		),
+	)
+}
+
+func (l *library) quickAddRow(cx *el.Context) el.Element {
+	q := strings.TrimSpace(l.query)
+	if q == "" {
+		return nil
+	}
+	return control().Name("Quick add "+q).NoShrink().Row().Items(el.Center).Gap(10).Px(14).Py(11).Rounded(14).
+		Bg(colSurface).Border(1, colLine).CursorPointer().OnClick(func() {
+		host := q
+		l.query = ""
+		l.a.openEditor(connection.Profile{Host: host})
+	}).Child(
+		icon(cx, "plus", 15, colAccent),
+		el.Text("Add “"+q+"”…").TextSize(13).Medium().TextColor(colAccent).MaxLines(1).Grow(),
+	)
+}
+
+// sidebar renders Apple Weather's edge-to-edge overlay drawer:
+// no app title, no outer rounding, right-aligned (•••) and (sidebar) glass buttons,
+// floating Liquid Glass search bar, and a scrollable card list passing underneath.
+func (l *library) sidebar(cx *el.Context, conns []connection.Profile, width float32) *el.DivEl {
+	nav := el.Div().W(el.Dp(sidebarWidth)).NoShrink().Bg(colWeatherSidebar).TextColor(colWhite)
+
+	moreBtn := l.circleChromeButton(cx, "library-more", "Library options", "more", true, func() { l.topMenuOpen = !l.topMenuOpen })
+	topBar := el.Div().ID("sidebar-brand").Name("Mirage sidebar header").Row().H(el.Dp(42)).Items(el.Center).Justify(el.End).Gap(10).Child(
+		moreBtn,
+		l.circleChromeButton(cx, "toggle-sidebar", "Hide sidebar", "sidebar", true, l.toggleSidebarAction),
+	)
+	if l.topMenuOpen {
+		cx.Overlay("library-top-menu", el.Anchored("library-more", l.topMenuPopover(cx)).OnDismiss(func() { l.topMenuOpen = false }))
+	}
+	floatingHeader := el.Div().Absolute().Top(0).Left(0).Right(0).Pt(10 + l.a.safeTop).Px(14).Pb(12).Gap(10).ScrollEdge(false).Child(
+		topBar,
+		l.search(cx, true),
+	)
+
+	activeIDs := l.activeSessionIDs()
+	shown := l.visible(conns)
+	selected := l.resolveSelected(shown)
+	savedByEndpoint := savedEndpoints(conns)
+	discovered := l.discoveredWith(savedByEndpoint)
+
+	deck := el.Div().Grow().ScrollY().Pt(110 + l.a.safeTop).Pb(20 + l.a.safeBottom).Px(14).Gap(10)
+	if qa := l.quickAddRow(cx); qa != nil {
+		deck.Child(qa)
+	}
+	for _, c := range shown {
+		deck.Child(l.weatherLocationCard(cx, c, activeIDs[c.ID], selected != nil && selected.ID == c.ID, true))
+	}
+	for _, cand := range discovered {
+		if q := strings.ToLower(strings.TrimSpace(l.query)); q != "" && !strings.Contains(strings.ToLower(cand.Name+" "+cand.Host), q) {
+			continue
+		}
+		deck.Child(l.weatherNearbyCard(cx, cand, savedByEndpoint))
+	}
+	if len(shown) == 0 && len(discovered) == 0 {
+		deck.Child(el.Div().Py(28).Center().Child(el.Text("Search a host or tap ••• to add").TextSize(13).TextColor(colMuted)))
+	}
+
+	nav.Child(deck, floatingHeader)
 	return nav
+}
+
+func shortProtoLabel(proto string) string {
+	switch proto {
+	case connection.ProtocolMac:
+		return "Mac"
+	case connection.ProtocolRDP:
+		return "RDP"
+	case connection.ProtocolSSH:
+		return "SSH"
+	default:
+		return "VNC"
+	}
+}
+
+func (l *library) resolveSelected(shown []connection.Profile) *connection.Profile {
+	if len(shown) == 0 {
+		return nil
+	}
+	for i := range shown {
+		if shown[i].ID == l.selectedID {
+			return &shown[i]
+		}
+	}
+	l.selectedID = shown[0].ID
+	return &shown[0]
 }
 
 // visible filters by section and search.
@@ -213,132 +404,290 @@ func (l *library) visible(conns []connection.Profile) []connection.Profile {
 }
 
 func (l *library) main(cx *el.Context, conns []connection.Profile, width, sidebarExtent float32) el.Element {
-	title := "All Connections"
-	switch {
-	case l.section == "recent":
-		title = "Recent"
-	case l.section == "favorites":
-		title = "Favorites"
-	case l.section == "nearby":
-		title = "Nearby Computers"
-	case strings.HasPrefix(l.section, "group:"):
-		title = strings.TrimPrefix(l.section, "group:")
-	}
-	page := el.Div().Grow().W(el.Dp(0))
-	padding := float32(32)
-	if width < 700 {
-		padding = 20
-	}
-	body := el.Div().ID("library-content").Name("Connection list").H(el.Dp(0)).Grow().ScrollY().Px(padding).Pb(24).Gap(22)
-	actions := el.Div().Row().Gap(12)
-	if sw := l.tunnelSwitch(cx, width < 700); sw != nil {
-		actions.Child(sw)
-	}
-	if width >= 700 {
-		actions.Child(l.viewPicker(cx))
-	}
-	accentInk := theme.RGB(0xFFFFFF)
-	newConnection := prominentGlass(control().ID("new").Row().Gap(8).H(el.Dp(44)).Px(18).Rounded(22).TextColor(accentInk), colAccent).
-		CursorPointer().Name("New Connection").OnClick(func() { l.a.openEditor(connection.Profile{}) }).
-		Child(icon(cx, "plus", 20, accentInk))
-	if width >= 700 {
-		newConnection.Child(el.Text("New Connection").TextSize(15).Medium())
-	} else {
-		newConnection.Size(el.Dp(44)).Px(0).Center().NoShrink()
-	}
-	actions.Child(newConnection)
-	header := el.Div().Name("Connection header").NoShrink().Pt(28).Px(padding).Pb(22).Gap(16)
-	if !nativeGlassActive() {
-		header.Bg(colGround)
-	}
-	if width >= 700 {
-		row := el.Div().Row().Gap(12)
-		if !l.a.titleNavigation {
-			row.Child(l.toggleSidebar(cx, width))
+	compact := width < 700
+	page := el.Div().Grow()
+	activeIDs := l.activeSessionIDs()
+	shown := l.visible(conns)
+
+	// iPad / wide full-bleed detail view (always 100% width underneath the overlay drawer).
+	if !compact {
+		body := el.Div().ID("library-content").Name("Connection list").H(el.Dp(0)).Grow().ScrollY().Px(32).Pt(64 + l.a.safeTop).Pb(40 + l.a.safeBottom).Gap(18)
+		if s := l.a.status; s != "" {
+			body.Child(l.statusBanner(cx, s))
 		}
-		header.Child(row.Child(el.Div().Grow(), actions))
+		if sel := l.resolveSelected(shown); sel != nil {
+			body.Child(l.machineDashboard(cx, *sel, activeIDs[sel.ID]))
+		} else {
+			body.Child(l.emptyDashboard(cx, conns))
+		}
+		page.Child(body)
+		if l.a.safeTop > 0 {
+			page.Child(el.Div().Absolute().Top(0).Left(0).Right(0).H(el.Dp(l.a.safeTop + 24)).ScrollEdge(false))
+		}
+
+		// When the overlay drawer is closed, show quiet floating glass buttons at top-left and top-right.
+		if sidebarExtent == 0 {
+			if !l.a.titleNavigation {
+				topLeft := el.Div().Absolute().Top(12 + l.a.safeTop).Left(16).Row().Items(el.Center).Gap(10).Child(
+					l.circleChromeButton(cx, "toggle-sidebar", "Show sidebar", "sidebar", false, l.toggleSidebarAction),
+				)
+				page.Child(topLeft)
+			}
+			topRight := el.Div().Absolute().Top(12 + l.a.safeTop).Right(16).Row().Items(el.Center).Gap(10)
+			if sw := l.tunnelSwitch(cx, false); sw != nil {
+				topRight.Child(sw)
+			}
+			topRight.Child(l.circleChromeButton(cx, "library-more", "Library options", "more", false, func() { l.topMenuOpen = !l.topMenuOpen }))
+			if l.topMenuOpen {
+				cx.Overlay("library-top-menu", el.Anchored("library-more", l.topMenuPopover(cx)).OnDismiss(func() { l.topMenuOpen = false }))
+			}
+			page.Child(topRight)
+		}
+		if sidebarExtent == 0 {
+			if pill := l.floatingActiveSessionPill(cx); pill != nil {
+				page.Child(pill)
+			}
+		}
+		return page
 	}
-	titleSize := float32(28)
-	if width < 700 {
-		titleSize = 22
-		header.Pt(12).Pb(16)
+
+	// iPhone compact screen: Apple Weather locations list.
+	// Top-right has a single quiet ••• button (subtle add/settings), above a pill search bar and 4-corner cards.
+	moreBtn := l.circleChromeButton(cx, "library-more", "Library options", "more", false, func() { l.topMenuOpen = !l.topMenuOpen })
+	if l.topMenuOpen {
+		cx.Overlay("library-top-menu", el.Anchored("library-more", l.topMenuPopover(cx)).OnDismiss(func() { l.topMenuOpen = false }))
 	}
-	titleRow := el.Div().Row().Gap(8).MinH(el.Dp(44)).Child(
-		el.Text(title).Name("Connection section title").TextSize(titleSize).Bold().Grow().W(el.Dp(0)).MaxLines(1),
+	rightActions := el.Div().Row().Items(el.Center).Gap(8)
+	if sw := l.tunnelSwitch(cx, true); sw != nil {
+		rightActions.Child(sw)
+	}
+	rightActions.Child(moreBtn)
+
+	titleBlock := el.Div().Grow().W(el.Dp(0)).Gap(2).Child(
+		el.Text("Mirage").Name("Connection section title").TextSize(28).Bold().MaxLines(1),
 	)
-	if width < 700 {
-		titleRow.Child(actions)
+	if len(conns) > 0 {
+		sub := fmt.Sprintf("%d Computers", len(conns))
+		if len(conns) == 1 {
+			sub = "1 Computer"
+		}
+		if n := len(l.a.allSessions()); n > 0 {
+			sub += fmt.Sprintf(" · %d Active", n)
+		}
+		titleBlock.Child(el.Text(sub).TextSize(12).TextColor(colMuted).MaxLines(1))
 	}
-	if !l.sidebarVisible(width) {
-		titleRow.Child(regularGlass(control().ID("compact-settings").NoShrink().Size(el.Dp(44)).Rounded(22)).
-			Center().CursorPointer().
-			Name("Settings").OnClick(l.a.openSettings).Child(icon(cx, "settings", 20, colInk)))
-	}
-	header.Child(titleRow)
+
+	header := el.Div().Name("Connection header").NoShrink().Pt(10 + l.a.safeTop).Px(18).Pb(8).Gap(10).Child(
+		el.Div().Row().Items(el.Center).Gap(10).MinH(el.Dp(42)).Child(
+			titleBlock,
+			rightActions,
+		),
+		l.search(cx, false),
+	)
+
+	body := el.Div().ID("library-content").Name("Connection list").H(el.Dp(0)).Grow().ScrollY().Px(18).Pb(84 + l.a.safeBottom).Gap(12)
 	if !l.a.desktop {
-		topPad := float32(138)
-		if width < 700 {
-			topPad = 76
+		topPad := float32(114) + l.a.safeTop
+		if len(conns) > 0 {
+			topPad = 126 + l.a.safeTop
 		}
 		body.Pt(topPad)
 		header.OnScroll(el.ScrollRange{Min: -1, Max: 1}, el.ScrollRange{Min: -1, Max: 1}, func(el.ScrollEvent) {})
-		page.Child(body, header.Absolute().Top(0).Left(0).Right(0))
+		page.Child(body, header.Absolute().Top(0).Left(0).Right(0).Pb(14).ScrollEdge(false))
 	} else {
 		page.Child(header, body)
 	}
-	if !l.sidebarVisible(width) {
-		body.Child(l.search(cx), l.compactNavigation(conns))
-		if width < 700 {
-			body.Child(l.viewPicker(cx))
-		}
-	}
+
 	if s := l.a.status; s != "" {
-		body.Child(el.Div().Row().Gap(10).P(12).Rounded(10).Bg(colStatusBg).TextColor(colStatusInk).Child(
-			el.Text(s).TextSize(14).Grow(),
-			control().ID("dismiss-status").CursorPointer().OnClick(func() { l.a.status = "" }).Name("Dismiss message").Child(icon(cx, "close", 16, colStatusInk)),
-		))
+		body.Child(l.statusBanner(cx, s))
 	}
-	if l.section == "" || l.section == "all" || l.section == "nearby" {
-		body.Child(l.discoverySection(cx, conns, width))
-		if l.section == "nearby" {
-			return page
-		}
+	if qa := l.quickAddRow(cx); qa != nil {
+		body.Child(qa)
 	}
-	shown := l.visible(conns)
-	if len(shown) == 0 {
-		msg := "Your computers will appear here. Choose New Connection to get started."
-		if len(conns) > 0 {
-			msg = "No connections found."
-		}
-		body.Child(el.Div().Py(80).Center().Child(el.Text(msg).TextSize(15).TextColor(colMuted)))
-		return page
-	}
-	activeSessions := l.a.allSessions()
-	activeIDs := make(map[string]bool, len(activeSessions))
-	for _, s := range activeSessions {
-		if s != nil && s.conn.ID != "" {
-			activeIDs[s.conn.ID] = true
-		}
-	}
-	if l.a.store.PreferencesSnapshot().View == "list" {
-		list := el.Div().Gap(8)
-		for _, profile := range shown {
-			list.Child(l.listCard(cx, profile, activeIDs[profile.ID]))
-		}
-		body.Child(list)
-		return page
-	}
-	available := width - 2*padding - sidebarExtent
-	cols := max(1, int((available+18)/258))
-	grid := el.Div().Grid(cols).Gap(18).MaxW(el.Dp(float32(cols*360 + (cols-1)*18)))
+
 	for _, c := range shown {
-		grid.Child(l.card(cx, c, activeIDs[c.ID]))
+		body.Child(l.weatherLocationCard(cx, c, activeIDs[c.ID], false, false))
 	}
-	body.Child(grid)
+	savedByEndpoint := savedEndpoints(conns)
+	discovered := l.discoveredWith(savedByEndpoint)
+	for _, cand := range discovered {
+		if q := strings.ToLower(strings.TrimSpace(l.query)); q != "" && !strings.Contains(strings.ToLower(cand.Name+" "+cand.Host), q) {
+			continue
+		}
+		body.Child(l.weatherNearbyCard(cx, cand, savedByEndpoint))
+	}
+	if len(shown) == 0 && len(discovered) == 0 {
+		body.Child(l.emptyDashboard(cx, conns))
+	}
+	if pill := l.floatingActiveSessionPill(cx); pill != nil {
+		page.Child(pill)
+	}
 	return page
 }
 
-func (l *library) card(cx *el.Context, c connection.Profile, active bool) el.Element {
+func (l *library) statusBanner(cx *el.Context, message string) el.Element {
+	return el.Div().Row().Items(el.Center).Gap(10).P(12).Rounded(14).Bg(colStatusBg).TextColor(colStatusInk).Child(
+		el.Text(message).TextSize(13).Grow(),
+		control().ID("dismiss-status").CursorPointer().OnClick(func() { l.a.status = "" }).Name("Dismiss message").Child(icon(cx, "close", 16, colStatusInk)),
+	)
+}
+
+// machineDashboard renders Apple Weather's centered hero + modular Bento grid.
+func (l *library) machineDashboard(cx *el.Context, c connection.Profile, active bool) el.Element {
+	badge := protoBadge[c.Proto]
+	endpoint := c.Host
+	if c.User != "" {
+		endpoint = c.User + "@" + c.Host
+	}
+	eyebrow := strings.ToUpper(protoLabel[c.Proto])
+	if c.Favorite {
+		eyebrow = "FAVORITE · " + eyebrow
+	}
+	statusLine, statusBg, statusInk := "Ready to connect", colField, colMuted
+	if active {
+		statusLine = "Connected now"
+		if activeDarkTheme {
+			statusBg, statusInk = theme.RGB(0x163122), theme.RGB(0x6EE096)
+		} else {
+			statusBg, statusInk = theme.RGB(0xE6F6EC), theme.RGB(0x1B7339)
+		}
+	} else if !c.LastUsed.IsZero() {
+		statusLine = "Last connected " + sinceText(c.LastUsed)
+	}
+
+	heroID := "card-" + c.ID
+	ctaRow := el.Div().Row().Items(el.Center).Center().Gap(10).Pt(10)
+	if c.Proto == connection.ProtocolSSH {
+		primaryLabel := "Open Terminal"
+		if active {
+			primaryLabel = "Switch to Terminal"
+		}
+		ctaRow.Child(
+			primaryButton(control().Name("Connect to "+c.Title()).Row().Items(el.Center).Center().Gap(7).H(el.Dp(42)).Px(20).Rounded(21)).
+				CursorPointer().OnClick(func() {
+				if active {
+					l.a.openOrSelectSession(c)
+					return
+				}
+				l.a.openChosenSSHTab(c, "new", "")
+			}).Child(icon(cx, "terminal", 16, colWhite), el.Text(primaryLabel).TextSize(14).Medium()),
+			secondaryButton(control().Name("Temporary SSH shell").H(el.Dp(42)).Px(16).Rounded(21)).Center().CursorPointer().
+				OnClick(func() { l.a.openChosenSSHTab(c, "plain", "") }).Child(el.Text("Temporary").TextSize(13).Medium()),
+			secondaryButton(control().ID("card-more-"+c.ID).Name("Options for "+c.Title()).Size(el.Dp(42)).Rounded(21)).Center().CursorPointer().
+				OnClick(func() { l.menuFor = c.ID }).Child(icon(cx, "more", 17, colInk)),
+		)
+	} else {
+		primaryLabel := "Connect"
+		if active {
+			primaryLabel = "Resume"
+		}
+		ctaRow.Child(
+			primaryButton(control().Name("Connect to "+c.Title()).Row().Items(el.Center).Center().Gap(7).H(el.Dp(42)).Px(24).Rounded(21)).
+				CursorPointer().OnClick(func() {
+				if active {
+					l.a.openOrSelectSession(c)
+					return
+				}
+				l.a.connect(c)
+			}).Child(icon(cx, protoIcon(c.Proto), 16, colWhite), el.Text(primaryLabel).TextSize(14).Medium()),
+			secondaryButton(control().ID("card-more-"+c.ID).Name("Options for "+c.Title()).Size(el.Dp(42)).Rounded(21)).Center().CursorPointer().
+				OnClick(func() { l.menuFor = c.ID }).Child(icon(cx, "more", 17, colInk)),
+		)
+	}
+
+	statusPill := el.Div().Row().Items(el.Center).Gap(5).Px(10).Py(4).Rounded(12).Bg(statusBg).Child(
+		el.Div().Size(el.Dp(6)).Rounded(3).Bg(statusInk),
+		el.Text(statusLine).TextSize(11).Medium().TextColor(statusInk),
+	)
+
+	hero := el.Div().ID(heroID).Center().Pt(6).Pb(10).Gap(6).Child(
+		el.Div().Size(el.Dp(52)).Rounded(15).Bg(theme.RGB(badge[1])).Center().Child(icon(cx, protoIcon(c.Proto), 26, theme.RGB(badge[0]))),
+		el.Text(eyebrow).TextSize(11).Medium().TextColor(colMuted),
+		el.Text(c.Title()).Name("Connection section title").TextSize(34).Bold().MaxLines(1),
+		el.Text(endpoint).TextSize(13).Mono().TextColor(colMuted).MaxLines(1),
+		statusPill,
+		ctaRow,
+	)
+	if l.menuFor == c.ID {
+		cx.Overlay("card-menu", el.Anchored(heroID, l.cardMenu(c)).OnDismiss(func() { l.menuFor = "" }))
+	}
+
+	dash := el.Div().Gap(16).MaxW(el.Dp(780)).Child(hero)
+	if c.Proto == connection.ProtocolSSH {
+		dash.Child(l.sshDashboardModule(cx, c))
+	} else {
+		dash.Child(l.previewDashboardModule(cx, c, active))
+	}
+
+	quality := c.Quality
+	if quality == "" {
+		quality = "Auto"
+	} else {
+		quality = strings.ToUpper(quality[:1]) + quality[1:]
+	}
+	tunnelLabel := "Direct"
+	if c.Tunnel != "" {
+		tunnelLabel = "WireGuard"
+		for _, t := range l.a.store.Tunnels() {
+			if t.ID == c.Tunnel && t.Name != "" {
+				tunnelLabel = t.Name
+				break
+			}
+		}
+	}
+	clipLabel := "Off"
+	if c.Clip {
+		clipLabel = "On"
+	}
+	bentoRows := func(pairs ...[2]string) []el.Element {
+		out := make([]el.Element, 0, len(pairs)*2)
+		for i, pair := range pairs {
+			if i > 0 {
+				out = append(out, el.Div().H(el.Dp(1)).Bg(colDivider))
+			}
+			out = append(out, el.Div().Row().Items(el.Center).Py(9).Gap(8).Child(
+				el.Text(pair[0]).TextSize(13).TextColor(colMuted).Grow(),
+				el.Text(pair[1]).TextSize(13).Medium().MaxLines(1),
+			))
+		}
+		return out
+	}
+	connTile := el.Div().Rounded(20).Bg(colSurface).Px(16).Pt(14).Pb(6)
+	if activeDarkTheme {
+		connTile.Border(1, colDivider)
+	}
+	connTile.Child(
+		el.Div().Row().Items(el.Center).Gap(6).Pb(6).Child(
+			icon(cx, "info", 13, colMuted),
+			el.Text("CONNECTION").TextSize(11).Medium().TextColor(colMuted),
+		),
+	)
+	connTile.Child(bentoRows([2]string{"Host", c.Host}, [2]string{"Protocol", protoLabel[c.Proto]}, [2]string{"Network", tunnelLabel})...)
+
+	prefsTile := el.Div().Rounded(20).Bg(colSurface).Px(16).Pt(14).Pb(6)
+	if activeDarkTheme {
+		prefsTile.Border(1, colDivider)
+	}
+	prefsTile.Child(
+		el.Div().Row().Items(el.Center).Gap(6).Pb(6).Child(
+			icon(cx, "settings", 13, colMuted),
+			el.Text("PREFERENCES").TextSize(11).Medium().TextColor(colMuted),
+		),
+	)
+	prefsTile.Child(bentoRows([2]string{"Quality", quality}, [2]string{"Clipboard", clipLabel}, [2]string{"Saved Password", boolLabel(c.Remember)})...)
+
+	dash.Child(el.Div().Grid(2).Gap(14).Child(connTile, prefsTile))
+	return el.Div().Center().Child(dash)
+}
+
+func boolLabel(v bool) string {
+	if v {
+		return "Yes"
+	}
+	return "No"
+}
+
+func (l *library) previewDashboardModule(cx *el.Context, c connection.Profile, active bool) el.Element {
 	openCard := func() {
 		if active {
 			l.a.openOrSelectSession(c)
@@ -346,68 +695,148 @@ func (l *library) card(cx *el.Context, c connection.Profile, active bool) el.Ele
 		}
 		l.a.connect(c)
 	}
-	thumb := control().H(el.Dp(158)).Rounded(12).Bg(theme.RGB(0x3E5C6E)).Border(1, colLine).
-		Hover(func(s *el.Style) { s.BorderColor(colMuted) }).
-		CursorPointer().Name("Connect to " + c.Title()).OnClick(openCard)
-	if c.Proto == connection.ProtocolSSH {
-		thumb.Bg(theme.RGB(0x19262B)).Child(el.Div().Grow().Center().Gap(8).Child(icon(cx, "terminal", 28, theme.RGB(0x9BD2BC)), el.Text("Open SSH terminal").TextSize(12).TextColor(theme.RGB(0xD0DCE3))))
-	} else if img := l.a.store.ThumbnailAsync(c.ID, func() { core.Update(func() {}) }); img != nil {
-		thumb.Child(kit.Image(img, "Preview of "+c.Title()).Size(0, 158).Fit(kit.ImageContain).Rounded(12).Render(cx))
+	preview := control().H(el.Dp(220)).Rounded(14).Bg(theme.RGB(0x1E2A34)).Center().CursorPointer().
+		Name("Open preview of " + c.Title()).OnClick(openCard)
+	if img := l.a.store.ThumbnailAsync(c.ID, func() { core.Update(func() {}) }); img != nil {
+		preview.Child(kit.Image(img, "Preview of "+c.Title()).Size(0, 220).Fit(kit.ImageContain).Rounded(14).Render(cx))
 	} else {
-		thumb.Child(el.Div().Grow().Center().Gap(8).Child(icon(cx, protoIcon(c.Proto), 28, theme.RGB(0xD0DCE3)), el.Text("Connect to see a preview").TextSize(12).TextColor(theme.RGB(0xD0DCE3))))
+		preview.Child(el.Div().Grow().Center().Gap(8).Child(
+			icon(cx, protoIcon(c.Proto), 30, theme.RGB(0xB8C7D1)),
+			el.Text("Connect to see a live preview").TextSize(13).TextColor(theme.RGB(0xB8C7D1)),
+		))
 	}
+	pillLabel := "Tap to connect ›"
 	if active {
-		thumb.Child(el.Div().Absolute().Left(8).Top(8).Row().Items(el.Center).Gap(5).Px(8).Py(3).Rounded(6).
-			Bg(colOnline).TextColor(colSurface).Child(
-			el.Div().Size(el.Dp(6)).Rounded(3).Bg(colSurface),
-			el.Text("Connected").TextSize(11).Medium(),
+		pillLabel = "Resume session ›"
+	}
+	preview.Child(
+		el.Div().Absolute().Right(10).Bottom(10).Px(10).Py(5).Rounded(12).Bg(color.NRGBA{R: 16, G: 20, B: 26, A: 185}).Child(
+			el.Text(pillLabel).TextSize(11).Medium().TextColor(colWhite),
+		),
+	)
+	module := el.Div().Rounded(20).Bg(colSurface).P(16).Gap(10)
+	if activeDarkTheme {
+		module.Border(1, colDivider)
+	}
+	return module.Child(
+		el.Div().Row().Items(el.Center).Gap(6).Child(
+			icon(cx, "monitor", 13, colMuted),
+			el.Text("SCREEN PREVIEW").TextSize(11).Medium().TextColor(colMuted).Grow(),
+		),
+		preview,
+	)
+}
+
+func (l *library) sshDashboardModule(cx *el.Context, c connection.Profile) el.Element {
+	module := el.Div().Rounded(20).Bg(colSurface).P(16).Gap(10)
+	if activeDarkTheme {
+		module.Border(1, colDivider)
+	}
+	module.Child(
+		el.Div().Row().Items(el.Center).Gap(6).Child(
+			icon(cx, "sessions", 13, colMuted),
+			el.Text("REMOTE SESSIONS").TextSize(11).Medium().TextColor(colMuted).Grow(),
+			control().Name("Browse remote sessions").Px(8).Py(4).Rounded(8).CursorPointer().OnClick(func() {
+				host := c
+				l.a.sshNewTab = true
+				l.a.sshNewTabHost = &host
+				l.a.loadSSHSessionDetails()
+			}).Child(el.Text("Manage ›").TextSize(12).Medium().TextColor(colAccent)),
+		),
+	)
+	var rows []el.Element
+	for _, tab := range l.a.sshTabList() {
+		if tab.conn.Host == c.Host && tab.conn.User == c.User && tab.conn.Tunnel == c.Tunnel && tab.sshEnded == "" {
+			s := tab
+			title, dir := s.terminalTabDetails()
+			if title == "" {
+				title = s.conn.Title()
+			}
+			rows = append(rows, control().Row().Items(el.Center).Gap(10).Px(12).Py(10).Rounded(12).Bg(colEditor).CursorPointer().
+				OnClick(func() { l.a.activateSSHTab(s) }).Child(
+				el.Div().Size(el.Dp(8)).Rounded(4).Bg(colOnline),
+				el.Div().Grow().Gap(2).Child(
+					el.Text(title).TextSize(14).Medium().MaxLines(1),
+					el.Text(dir).TextSize(11).Mono().TextColor(colMuted).MaxLines(1),
+				),
+				el.Text("Switch ›").TextSize(12).Medium().TextColor(colAccent),
+			))
+		}
+	}
+	if len(rows) == 0 && c.SSHSession != "" {
+		rows = append(rows, control().Row().Items(el.Center).Gap(10).Px(12).Py(10).Rounded(12).Bg(colEditor).CursorPointer().
+			OnClick(func() { l.a.openChosenSSHTab(c, "resume", c.SSHSession) }).Child(
+			el.Div().Size(el.Dp(8)).Rounded(4).Bg(colOffline),
+			el.Div().Grow().Gap(2).Child(
+				el.Text("Last persistent session").TextSize(14).Medium().MaxLines(1),
+				el.Text(c.SSHSession).TextSize(11).Mono().TextColor(colMuted).MaxLines(1),
+			),
+			el.Text("Resume ›").TextSize(12).Medium().TextColor(colAccent),
 		))
 	}
-	if c.Favorite {
-		thumb.Child(el.Div().Absolute().Top(10).Right(10).Size(el.Dp(28)).Rounded(8).Bg(colSurface).Center().Child(icon(cx, "star", 16, colAccent)))
-	}
-	badge := protoBadge[c.Proto]
-	thumb.Child(el.Div().Absolute().Left(8).Bottom(8).Px(8).Py(2).Rounded(6).
-		Bg(theme.RGB(badge[1])).TextColor(theme.RGB(badge[0])).Child(el.Text(protoLabel[c.Proto]).TextSize(11).Medium()))
-	when := "Not yet connected"
-	if !c.LastUsed.IsZero() {
-		when = sinceText(c.LastUsed)
-	}
-	id := "card-" + c.ID
-	card := el.Div().ID(id).Gap(10).Name(c.Title()).
-		OnContextMenu(func() { l.menuFor = c.ID }).
-		Child(thumb, el.Div().Row().Items(el.Start).Gap(8).Child(
-			control().Grow().Gap(2).CursorPointer().Name("Connect to "+c.Title()).OnClick(openCard).Child(
-				el.Text(c.Title()).TextSize(15).Medium().MaxLines(1),
-				el.Text(c.Host).TextSize(12).Mono().TextColor(colMuted).MaxLines(1),
-			),
-			el.Div().Gap(3).Items(el.End).Child(
-				control().ID("card-more-"+c.ID).W(el.Dp(44)).H(el.Dp(32)).Center().CursorPointer().Name("Options for "+c.Title()).
-					OnClick(func() { l.menuFor = c.ID }).Child(icon(cx, "more", 18, colMuted)),
-				el.Text(when).TextSize(12).TextColor(colMuted),
-			),
+	if len(rows) == 0 {
+		module.Child(el.Div().Px(12).Py(14).Rounded(12).Bg(colEditor).Center().Child(
+			el.Text("No active terminals on this host.").TextSize(12).TextColor(colMuted),
 		))
-	if l.menuFor == c.ID {
-		cx.Overlay("card-menu", el.Anchored(id, l.cardMenu(c)).OnDismiss(func() { l.menuFor = "" }))
+	} else {
+		module.Child(rows...)
 	}
-	return card
+	return module
+}
+
+func (l *library) emptyDashboard(cx *el.Context, conns []connection.Profile) el.Element {
+	title := "No Saved Computers"
+	subtitle := "Search for a host or tap ••• to add one."
+	if len(conns) > 0 {
+		title = "No Matching Computers"
+		subtitle = "Try another search term."
+	}
+	return el.Div().Py(80).Center().Gap(8).Child(
+		icon(cx, "monitor", 34, colMuted),
+		el.Text(title).TextSize(18).Medium().TextColor(colInk),
+		el.Text(subtitle).TextSize(13).TextColor(colMuted),
+	)
+}
+
+func (l *library) floatingActiveSessionPill(cx *el.Context) el.Element {
+	sessions := l.a.allSessions()
+	if len(sessions) == 0 {
+		return nil
+	}
+	label := fmt.Sprintf("%d Active Session", len(sessions))
+	if len(sessions) > 1 {
+		label = fmt.Sprintf("%d Active Sessions", len(sessions))
+	}
+	pill := regularGlass(control().Name("Return to active session").Row().Items(el.Center).Gap(8).H(el.Dp(42)).Px(16).Rounded(21)).
+		CursorPointer().OnClick(func() {
+		if len(sessions) == 1 {
+			l.a.selectSession(sessions[0])
+			return
+		}
+		l.a.openSessionPicker()
+	}).Child(
+		el.Div().Size(el.Dp(8)).Rounded(4).Bg(colOnline),
+		el.Text(label).TextSize(13).Medium(),
+		el.Text("Switch ›").TextSize(13).Medium().TextColor(colAccent),
+	)
+	return el.Div().Absolute().Bottom(18 + l.a.safeBottom).Left(0).Right(0).Center().Child(pill)
 }
 
 func (l *library) cardMenu(c connection.Profile) el.Element {
 	row := func(id, label string, danger bool, fn func()) el.Element {
 		fg := colInk
 		if danger {
-			fg = theme.RGB(0xB3261E)
+			fg = theme.RGB(0xFF3B30)
 		}
-		return control().ID(id).H(el.Dp(44)).Px(16).Row().TextColor(fg).CursorPointer().Name(label).
-			Hover(func(s *el.Style) { s.Bg(colGround) }).
+		return control().ID(id).H(el.Dp(44)).Px(16).Row().Items(el.Center).TextColor(fg).CursorPointer().Name(label).
+			Hover(func(s *el.Style) { s.Bg(colEditor) }).
 			OnClick(func() { l.menuFor = ""; fn() }).Child(el.Text(label).TextSize(15))
 	}
 	favorite := "Add to Favorites"
 	if c.Favorite {
 		favorite = "Remove from Favorites"
 	}
-	return el.Div().W(el.Dp(220)).Py(6).Rounded(12).Bg(colSurface).Border(1, colLine).Shadow(theme.ElevationMd).Child(
+	return el.Div().W(el.Dp(220)).Py(6).Rounded(14).Bg(colSurface).Border(1, colLine).Shadow(theme.ElevationMd).Child(
 		row("menu-connect", "Connect", false, func() { l.a.connect(c) }),
 		row("menu-edit", "Edit", false, func() { l.a.openEditor(c) }),
 		row("menu-favorite", favorite, false, func() {
@@ -418,90 +847,9 @@ func (l *library) cardMenu(c connection.Profile) el.Element {
 				}
 			}
 		}),
+		el.Div().H(el.Dp(1)).Mx(12).Bg(colDivider),
 		row("menu-delete", "Delete", true, func() { l.a.deleting = &c }),
 	)
-}
-
-func (l *library) viewPicker(cx *el.Context) el.Element {
-	currentView := l.a.store.PreferencesSnapshot().View
-	setView := func(id string) {
-		prefs := l.a.store.Preferences()
-		prefs.View = id
-		if err := l.a.store.SetPreferences(prefs); err != nil {
-			l.a.status = "Couldn't save your view preference: " + err.Error()
-		}
-	}
-	row := el.Div().Name("View layout").Row().W(el.Dp(96)).H(el.Dp(36)).NoShrink().P(3).Gap(2).Rounded(18).Bg(colViewTrack)
-	for _, view := range []struct{ id, label string }{{"grid", "Grid view"}, {"list", "List view"}} {
-		on := currentView == view.id || currentView == "" && view.id == "grid"
-		button := control().Selected(on).ID("view-" + view.id).W(el.Dp(44)).H(el.Dp(30)).Rounded(15).Center().CursorPointer().Name(view.label).OnClick(func() {
-			setView(view.id)
-		}).Child(icon(cx, view.id, 17, colInk))
-		if on {
-			button.Bg(colSurface)
-		}
-		row.Child(button)
-	}
-	return row
-}
-
-func (l *library) compactNavigation(conns []connection.Profile) el.Element {
-	row := el.Div().Row().Gap(10)
-	sections := [][2]string{{"all", "All"}, {"recent", "Recent"}, {"favorites", "Favorites"}, {"nearby", "Nearby"}}
-	for _, profile := range conns {
-		if profile.Group != "" && !slices.Contains(sections, [2]string{"group:" + profile.Group, profile.Group}) {
-			sections = append(sections, [2]string{"group:" + profile.Group, profile.Group})
-		}
-	}
-	for _, section := range sections {
-		on := l.section == section[0] || l.section == "" && section[0] == "all"
-		button := choiceControl(on, false).ID("compact-" + section[0]).NoShrink().H(el.Dp(36)).Px(16).Rounded(18).Center().CursorPointer().Name(section[1]).
-			OnClick(func() { l.section = section[0] }).Child(el.Text(section[1]).TextSize(14).Medium())
-		row.Child(button)
-	}
-	return el.Div().ScrollX().Scrollbars(el.ScrollbarHidden).Child(row)
-}
-
-func (l *library) listCard(cx *el.Context, c connection.Profile, active bool) el.Element {
-	symbol := protoIcon(c.Proto)
-	openCard := func() {
-		if active {
-			l.a.openOrSelectSession(c)
-			return
-		}
-		l.a.connect(c)
-	}
-	id := "card-" + c.ID
-	badge := protoBadge[c.Proto]
-	meta := el.Div().Row().Items(el.Center).Gap(8).Child(
-		el.Text(c.Host).TextSize(12).Mono().TextColor(colMuted).MaxLines(1),
-		el.Div().Px(6).Py(1).Rounded(5).Bg(theme.RGB(badge[1])).TextColor(theme.RGB(badge[0])).Child(el.Text(protoLabel[c.Proto]).TextSize(10).Medium()),
-	)
-	if !c.LastUsed.IsZero() {
-		meta.Child(el.Text("· "+sinceText(c.LastUsed)).TextSize(11).TextColor(colMuted).MaxLines(1))
-	}
-	card := control().ID(id).Row().Items(el.Center).Gap(14).P(14).Rounded(12).Bg(colSurface).Border(1, colLine).
-		Hover(func(s *el.Style) { s.BorderColor(colMuted) }).
-		Name(c.Title()).OnContextMenu(func() { l.menuFor = c.ID }).Child(
-		control().Grow().Row().Items(el.Center).Gap(14).CursorPointer().Name("Connect to "+c.Title()).OnClick(openCard).Child(
-			el.Div().Size(el.Dp(44)).Rounded(10).Bg(colGround).Center().Child(icon(cx, symbol, 22, colMuted)),
-			el.Div().Grow().Gap(3).Child(el.Text(c.Title()).TextSize(15).Medium().MaxLines(1), meta),
-		),
-	)
-	if active {
-		card.Child(el.Div().Row().Items(el.Center).Gap(5).Px(8).Py(3).Rounded(6).Bg(colOnline).TextColor(colSurface).Child(
-			el.Div().Size(el.Dp(6)).Rounded(3).Bg(colSurface),
-			el.Text("Connected").TextSize(11).Medium(),
-		))
-	}
-	if c.Favorite {
-		card.Child(icon(cx, "star", 18, colAccent))
-	}
-	card.Child(control().ID("card-more-" + c.ID).Size(el.Dp(44)).Center().CursorPointer().Name("Options for " + c.Title()).OnClick(func() { l.menuFor = c.ID }).Child(icon(cx, "more", 18, colMuted)))
-	if l.menuFor == c.ID {
-		cx.Overlay("card-menu", el.Anchored(id, l.cardMenu(c)).OnDismiss(func() { l.menuFor = "" }))
-	}
-	return card
 }
 
 func savedEndpoints(conns []connection.Profile) map[string]connection.Profile {
@@ -548,49 +896,6 @@ func discoveryEndpoint(host, protocol string) string {
 		name = ip.String()
 	}
 	return protocolKey + "/" + net.JoinHostPort(strings.TrimSuffix(strings.ToLower(name), "."), port)
-}
-
-func (l *library) discoverySection(cx *el.Context, conns []connection.Profile, width float32) el.Element {
-	label := "Available on your network"
-	if l.a.scanning {
-		label = "Looking for nearby computers…"
-	}
-	section := el.Div().Gap(10).Child(el.Div().Row().Child(el.Text(label).TextSize(13).Medium().TextColor(colMuted).Grow(),
-		control().ID("scan-again").H(el.Dp(36)).Px(10).Center().CursorPointer().Name("Scan again").Disabled(l.a.scanning).OnClick(l.a.scan).Child(icon(cx, "refresh", 16, colMuted))))
-	savedByEndpoint := savedEndpoints(conns)
-	discovered := l.discoveredWith(savedByEndpoint)
-	grid := el.Div().Grid(2).Gap(12)
-	if width < 900 {
-		grid.Grid(1)
-	}
-	for _, candidate := range discovered {
-		name, protocol := candidate.Name, protoLabel[candidate.Proto]
-		actionLabel, actionName := "Add", "Add "+candidate.Name
-		action := func() {
-			prefs := l.a.store.Preferences()
-			l.a.openEditor(connection.Profile{Name: candidate.Name, Host: candidate.Host, Proto: candidate.Proto, Quality: prefs.Quality, Clip: prefs.Clipboard})
-		}
-		if profile, saved := savedByEndpoint[discoveryEndpoint(candidate.Host, candidate.Proto)]; saved {
-			name, protocol = profile.Title(), protoLabel[profile.Proto]+" · Saved"
-			actionLabel, actionName = "Connect", "Connect to "+profile.Title()
-			action = func() { l.a.connect(profile) }
-		}
-		grid.Child(el.Div().Row().Gap(12).P(10).Rounded(12).Bg(colSurface).Border(1, colLine).BorderDashed(true).Child(
-			el.Div().Size(el.Dp(36)).Rounded(9).Bg(colGround).Center().Child(icon(cx, "monitor", 18, colMuted)),
-			el.Div().Grow().W(el.Dp(0)).Gap(3).Child(el.Text(name).TextSize(15).Medium().MaxLines(1), el.Text(candidate.Host).TextSize(12).Mono().TextColor(colMuted).MaxLines(1), el.Text(protocol).TextSize(11).TextColor(colMuted).MaxLines(1)),
-			secondaryButton(control().ID("add-found-"+candidate.Host).H(el.Dp(36)).Px(16).NoShrink().Rounded(18)).
-				Center().CursorPointer().Name(actionName).OnClick(action).
-				Child(el.Text(actionLabel).TextSize(14).Medium()),
-		))
-	}
-	if len(discovered) == 0 && !l.a.scanning {
-		message := "No new computers found. You can still add one with New Connection."
-		if l.section == "nearby" {
-			message = "No computers found. Enable remote desktop on the other computer, or add it manually."
-		}
-		section.Child(el.Text(message).TextSize(13).TextColor(colMuted))
-	}
-	return section.Child(grid)
 }
 
 func sinceText(t time.Time) string {

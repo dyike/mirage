@@ -32,6 +32,11 @@ type App struct {
 	sessions               []*sessionView
 	sessionPicker          bool
 	sessionWheel           sessionWheelState
+	pagerDragStartX        float32
+	pagerDragging          bool
+	pagerVisibleUntil      time.Time
+	pagerRevealRev         uint64
+	idleParkPoll           time.Time
 	sshRevealTab           bool
 	sshTabs                []*sessionView
 	sshTabSequence         uint64
@@ -64,8 +69,12 @@ type App struct {
 	haptic                 func()
 	// The window's content size in pixels and pixels per dp, from the last
 	// frame. RDP requests a desktop that fills it at native resolution.
-	viewPx  image.Point
-	pxPerDp float32
+	viewPx    image.Point
+	pxPerDp   float32
+	safeTop   float32
+	safeBottom float32
+	safeLeft  float32
+	safeRight float32
 	// A dropped session redials after a backoff; nil when none is pending.
 	pending *reconnect
 	// -connect: dialled once on Start, never saved.
@@ -331,7 +340,7 @@ func (a *App) Render(cx *el.Context) el.Element {
 		if a.inPiP() {
 			return root
 		}
-		if a.sess.conn.Proto == connection.ProtocolSSH {
+		if a.desktop && a.sess.conn.Proto == connection.ProtocolSSH {
 			width, _ := cx.ViewportSize()
 			extent := a.lib.sessionSidebarExtent(cx, width)
 			root = el.Div().Grow().Child(a.sess.sshHeader(cx), el.Div().Grow().Pl(extent).Child(root))
@@ -347,12 +356,17 @@ func (a *App) Render(cx *el.Context) el.Element {
 		}
 	} else {
 		root = a.lib.Render(cx)
-		if len(a.allSessions()) > 0 {
-			root = el.Div().Grow().Child(el.Div().Row().H(el.Dp(40)).Child(a.sessionPickerButton()), root)
-		}
 	}
 	if a.sess != nil {
+		if len(a.allSessions()) > 1 {
+			cx.Poll(&a.idleParkPoll, 15*time.Second, func() bool {
+				return a.parkIdleDesktopSessions(time.Now())
+			})
+		}
 		root = el.Div().Grow().Child(root, a.sess.sessionCorners(cx))
+		if pager := a.sess.sessionPagerPill(cx); pager != nil {
+			root = el.Div().Grow().Child(root, pager)
+		}
 	}
 
 	if a.titleNavigation && runtime.GOOS == "darwin" {

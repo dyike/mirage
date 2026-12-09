@@ -13,6 +13,9 @@ func (a *App) localField(cx *el.Context, id string, value *string, in *el.InputE
 	if !s.Dark && activeDarkTheme {
 		s.Dark = true
 	}
+	if s.Background.A == 0 {
+		s.Background = colSurface
+	}
 	if !s.Disabled && (runtime.GOOS == "android" || runtime.GOOS == "ios") {
 		in.Decorate(func(g core.C, draw func()) {
 			draw()

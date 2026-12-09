@@ -93,6 +93,9 @@ func (s *sessionView) sshSession(cx *el.Context) el.Element {
 		return el.Div().Grow().Bg(s.terminalView.palette().background).P(4).Child(el.Widget(s.terminalView).Grow())
 	}
 	terminal := el.Div().Name("Terminal canvas").Grow().Px(14).Py(10).Child(el.Widget(s.terminalView).Grow())
+	if !s.a.desktop {
+		terminal.Pt(52 + s.a.safeTop).Pb(10 + s.a.safeBottom)
+	}
 	if s.terminalView.selected {
 		terminal.Child(s.sshSelectionBar(cx))
 	}

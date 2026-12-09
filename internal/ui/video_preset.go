@@ -27,11 +27,14 @@ func videoPresetPicker(prefix, value string, dark, disabled bool, change func(st
 	hint := ""
 	for _, preset := range videoPresetOptions {
 		on := value == preset.id
-		_, _, captionInk := choiceColors(on, dark)
-		button := choiceControl(on, dark).ID(prefix+preset.id).Name("Video profile: "+preset.label).
-			MinH(el.Dp(44)).P(padding).Gap(2).Rounded(8).Center().
+		fill, border, ink, captionInk := nativeSelectionColors(on, dark)
+		button := control().Selected(on).ID(prefix+preset.id).Name("Video profile: "+preset.label).
+			MinH(el.Dp(46)).P(padding).Gap(2).Rounded(10).Center().Bg(fill).TextColor(ink).
 			CursorPointer().Disabled(disabled).
-			OnClick(func() { change(preset.id) }).Child(el.Text(preset.label).TextSize(textSize), el.Text(preset.rate).TextSize(captionSize).TextColor(captionInk))
+			OnClick(func() { change(preset.id) }).Child(el.Text(preset.label).TextSize(textSize).Medium(), el.Text(preset.rate).TextSize(captionSize).TextColor(captionInk))
+		if on {
+			button.Border(1.5, border)
+		}
 		if on {
 			hint = preset.hint
 		}

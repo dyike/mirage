@@ -5,6 +5,7 @@ package nativefield
 import (
 	"encoding/json"
 	"image"
+	"image/color"
 	"reflect"
 	"slices"
 	"strings"
@@ -22,6 +23,7 @@ type Style struct {
 	Password, Multiline, Mono, Dark bool
 	Disabled                        bool
 	Size, Padding                   int
+	Background                      color.NRGBA
 }
 type field struct {
 	Style

@@ -196,6 +196,24 @@ func (c *Client) Close() error {
 	return c.client.Close()
 }
 
+type pauseRemote interface {
+	SetPaused(bool)
+}
+
+// SetPaused pauses remote audio playback and framebuffer update requests while
+// this session is inactive, and refreshes the screen when resumed.
+func (c *Client) SetPaused(paused bool) {
+	if c == nil {
+		return
+	}
+	if c.audio != nil {
+		c.audio.setPaused(paused)
+	}
+	if p, ok := c.client.(pauseRemote); ok {
+		p.SetPaused(paused)
+	}
+}
+
 func (c *Client) Refresh() error { return c.client.Refresh() }
 
 func (c *Client) ReceivedBytes() int64 {

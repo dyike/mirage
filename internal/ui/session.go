@@ -72,8 +72,11 @@ type sessionView struct {
 	scaleSwitch       *kit.SwitchView
 	swapAltSwitch     *kit.SwitchView
 	scaleRemote       func(float64) error // tests; nil sends to the client
-	hideBar           bool
-	sidebarCollapsed  bool
+	hideBar               bool
+	topChromeVisibleUntil time.Time
+	topChromeRev          uint64
+	topChromeInit         bool
+	sidebarCollapsed      bool
 	sidebarMotion     motion.Value
 	autoHideBar       bool
 	chromeSpace       f32.Point
@@ -97,6 +100,8 @@ type sessionView struct {
 	dockRepeatAt      time.Time
 	dockPressTags     map[string]*byte
 	password          string
+	hiddenSince       time.Time
+	idleParked        bool
 	next              *connection.Profile
 	notice            string
 	noticeAutoHide    bool
@@ -193,7 +198,9 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 	if s.a.inPiP() {
 		return root.Child(el.Widget(s.screen).Grow())
 	}
-	canvas := el.Div().Name("Remote desktop canvas").Grow().Child(el.Widget(s.screen).Grow())
+	canvas := el.Div().Name("Remote desktop canvas").Grow().
+		Pt(s.a.safeTop).Pb(s.a.safeBottom).Pl(s.a.safeLeft).Pr(s.a.safeRight).
+		Child(el.Widget(s.screen).Grow())
 	root.Child(canvas)
 	s.microphoneControl(cx, root)
 	if b := s.selectionBubble(cx); b != nil {

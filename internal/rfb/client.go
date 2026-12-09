@@ -177,6 +177,7 @@ var DefaultEncodings = []int32{
 // Client is one RFB connection. Input methods are safe for concurrent use.
 type Client struct {
 	micSupported, micFailed atomic.Bool
+	paused                  atomic.Bool
 
 	audio            audioState
 	feedback         videoFeedback
@@ -1133,6 +1134,16 @@ func (c *Client) setEncodings(encs []int32) error {
 	return c.send(b)
 }
 
+// SetPaused suspends framebuffer update requests while a desktop session is
+// hidden behind another session or in the background, and requests a fresh
+// full frame + video keyframe when resumed.
+func (c *Client) SetPaused(paused bool) {
+	wasPaused := c.paused.Swap(paused)
+	if wasPaused && !paused {
+		go func() { _ = c.Refresh() }()
+	}
+}
+
 // Refresh asks the server to resend the whole screen. Safe from any
 // goroutine.
 func (c *Client) Refresh() error {
@@ -1150,6 +1161,9 @@ func (c *Client) Refresh() error {
 // requestUpdate asks for the whole screen; incremental asks only for
 // changes.
 func (c *Client) requestUpdate(incremental bool) error {
+	if c.paused.Load() {
+		return nil
+	}
 	size := c.size.Load()
 	return c.requestRect(incremental, image.Rect(0, 0, int(size>>32), int(size&0xFFFFFFFF)))
 }

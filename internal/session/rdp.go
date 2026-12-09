@@ -139,13 +139,27 @@ type pcmOutput struct {
 	onError         func(error)
 	rate, chs       int
 	received        int64
-	enabled, closed bool
-	err             error
+	enabled, closed, paused bool
+	err                     error
+}
+
+func (o *pcmOutput) setPaused(paused bool) {
+	o.mu.Lock()
+	o.paused = paused
+	var player pcmPlayback
+	if paused && o.player != nil {
+		player = o.player
+		o.player = nil
+	}
+	o.mu.Unlock()
+	if player != nil {
+		player.Close()
+	}
 }
 
 func (o *pcmOutput) push(rate, channels int, pcm []byte) {
 	o.mu.Lock()
-	if o.closed || len(pcm) == 0 {
+	if o.closed || o.paused || len(pcm) == 0 {
 		o.mu.Unlock()
 		return
 	}

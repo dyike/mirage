@@ -2,10 +2,13 @@ package ui
 
 import (
 	"slices"
+	"time"
 
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/mirage/internal/connection"
 )
+
+const inactiveDesktopParkTimeout = 2 * time.Minute
 
 func (a *App) allSessions() []*sessionView {
 	result := slices.Clone(a.sessions)
@@ -44,6 +47,7 @@ func (a *App) selectSession(s *sessionView) {
 		}
 	}
 	a.sess = s
+	a.revealSessionPager()
 	if isSSHSession(s) {
 		a.applySSHKeyboard(s)
 	}
@@ -62,7 +66,31 @@ func (a *App) selectSession(s *sessionView) {
 	if a.lib != nil {
 		a.lib.sessionTarget = nil
 	}
+	if s.idleParked && !s.connecting {
+		a.wakeIdleParkedSession(s)
+	}
 }
+func (a *App) revealSessionPager() {
+	a.pagerVisibleUntil = time.Now().Add(3 * time.Second)
+	a.pagerRevealRev++
+}
+
+func (a *App) stepActiveSession(delta int) {
+	list := a.allSessions()
+	if len(list) < 2 {
+		return
+	}
+	idx := slices.Index(list, a.sess)
+	if idx < 0 {
+		idx = 0
+	}
+	next := (idx + delta) % len(list)
+	if next < 0 {
+		next += len(list)
+	}
+	a.selectSession(list[next])
+}
+
 func (a *App) selectRemainingSession() {
 	if a.sess != nil {
 		return
@@ -85,13 +113,64 @@ func (a *App) sessionPickerButton() el.Element {
 }
 
 func (a *App) updateSessionRendering() {
+	now := time.Now()
 	for _, s := range a.allSessions() {
-		if s.screen != nil {
-			visible := s == a.sess && !a.inBackground
-			if !a.desktop && !visible && s.client != nil {
+		visible := s == a.sess && !a.inBackground
+		if visible {
+			s.hiddenSince = time.Time{}
+		} else if s.hiddenSince.IsZero() {
+			s.hiddenSince = now
+		}
+		if s.client != nil {
+			if !a.desktop && !visible {
 				s.client.StopMicrophone()
 			}
+			s.client.SetPaused(!visible)
+		}
+		if s.screen != nil {
 			s.screen.setRendering(visible)
 		}
 	}
+}
+
+// parkIdleDesktopSessions closes hidden desktop streams that have been inactive
+// beyond inactiveDesktopParkTimeout, keeping their pager slot intact so swiping
+// back seamlessly reconnects without draining battery while unused.
+func (a *App) parkIdleDesktopSessions(now time.Time) bool {
+	changed := false
+	for _, s := range a.allSessions() {
+		if s == a.sess || s.conn.Proto == connection.ProtocolSSH || s.idleParked || s.connecting || s.client == nil {
+			continue
+		}
+		if s.hiddenSince.IsZero() {
+			s.hiddenSince = now
+			continue
+		}
+		if now.Sub(s.hiddenSince) < inactiveDesktopParkTimeout {
+			continue
+		}
+		client := s.client
+		s.client = nil
+		s.idleParked = true
+		go client.Close()
+		changed = true
+	}
+	if changed {
+		a.updateKeepAlive()
+	}
+	return changed
+}
+
+func (a *App) wakeIdleParkedSession(s *sessionView) {
+	profile, password := s.conn, s.password
+	s.idleParked = false
+	a.forgetSession(s)
+	if a.sess == s {
+		a.sess = nil
+	}
+	if password != "" || !profile.Remember {
+		a.dial(profile, password)
+		return
+	}
+	a.connect(profile)
 }

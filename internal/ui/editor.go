@@ -3,11 +3,14 @@ package ui
 import (
 	"fmt"
 	"image"
+	"math"
 	"strings"
+	"time"
 
 	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/keel/ui/kit"
+	"github.com/dyike/keel/ui/motion"
 	"github.com/dyike/keel/ui/theme"
 
 	"github.com/dyike/mirage/internal/connection"
@@ -28,6 +31,10 @@ type editor struct {
 	focusedField    string
 	bodySize        image.Point
 	inputSwitchEdit inputSwitchEditor
+	sheetDragY      float32
+	sheetDragStartY float32
+	sheetDragging   bool
+	sheetMotion     motion.Value
 }
 
 func newEditor(a *App, c connection.Profile) *editor {
@@ -49,12 +56,12 @@ func (e *editor) Render(cx *el.Context) el.Element {
 	if e.c.ID != "" {
 		title = "Edit Connection"
 	}
-	header := el.Div().Row().Items(el.Center).H(el.Dp(58)).NoShrink().Px(16).Child(
-		secondaryButton(el.Div().ID("ed-cancel").W(el.Dp(76)).H(el.Dp(38)).Rounded(19).Center()).CursorPointer().Name("Cancel").
-			FocusStyle(noFocusOutline).OnClick(e.a.closeEditor).Child(el.Text("Cancel").TextSize(15)),
+	header := el.Div().Row().Items(el.Center).H(el.Dp(52)).NoShrink().Px(16).Child(
+		control().ID("ed-cancel").H(el.Dp(36)).Px(8).Rounded(10).Center().TextColor(colAccent).CursorPointer().Name("Cancel").
+			OnClick(e.a.closeEditor).Child(el.Text("Cancel").TextSize(16)),
 		el.Div().Grow().Center().Child(el.Text(title).TextSize(17).Bold()),
-		primaryButton(el.Div().ID("ed-save").W(el.Dp(76)).H(el.Dp(38)).Rounded(19).Center()).CursorPointer().Name("Save").
-			FocusStyle(noFocusOutline).OnClick(func() { e.save(false) }).Child(el.Text("Save").TextSize(15).Medium()),
+		control().ID("ed-save").H(el.Dp(36)).Px(8).Rounded(10).Center().TextColor(colAccent).CursorPointer().Name("Save").
+			OnClick(func() { e.save(false) }).Child(el.Text("Save").TextSize(16).Bold()),
 	)
 	body := el.Div().ID("editor-body").Name("Connection form").H(el.Dp(0)).Grow().ScrollY().P(20).Pt(18).Gap(18)
 	var fields []editorField
@@ -158,17 +165,65 @@ func (e *editor) Render(cx *el.Context) el.Element {
 	if !connectAfterSave {
 		saveLabel = "Save connection"
 	}
-	footer := el.Div().NoShrink().Px(20).Pt(12).Pb(16).Child(
+	footer := el.Div().NoShrink().Px(20).Pt(12).Pb(16 + e.a.safeBottom).Child(
 		primaryButton(el.Div().ID("ed-connect").H(el.Dp(48)).Rounded(14).Center()).
 			CursorPointer().Name(saveLabel).FocusStyle(noFocusOutline).OnClick(func() { e.save(connectAfterSave) }).
 			Child(el.Text(saveLabel).TextSize(15).Medium()),
 	)
-	w, h, radius := min(580, width-32), min(760, height-32), float32(16)
-	if width < 600 {
-		w, h, radius = width, height, 0
+	compact := width < 600
+	w, h, radius := min(640, width-40), min(860, height-48), float32(26)
+	if compact {
+		w, h, radius = width, max(240, height-(e.a.safeTop+14)), 26
 	}
-	return el.Div().ID("connection-editor").Name("Connection editor").W(el.Dp(w)).H(el.Dp(h)).Rounded(radius).Bg(colEditor).TextColor(colInk).
-		Shadow(theme.ElevationLg).Child(header, el.Div().H(el.Dp(1)).NoShrink().Bg(colDivider), body, el.Div().H(el.Dp(1)).NoShrink().Bg(colDivider), footer)
+	var offsetY float32
+	if e.sheetDragging {
+		e.sheetMotion.Set(max(0, e.sheetDragY))
+		offsetY = max(0, e.sheetDragY)
+	} else {
+		offsetY = max(0, e.sheetMotion.To(cx, 0, motion.Tween(220*time.Millisecond, motion.EaseOut)))
+	}
+	topHandle := el.Div().NoShrink().
+		DragAccept(func(dx, dy float32) bool { return dy > 0 && math.Abs(float64(dy)) > math.Abs(float64(dx)) }).
+		OnDrag(func(ev el.DragEvent) {
+			switch ev.Kind {
+			case el.DragStart:
+				e.sheetDragging = true
+				e.sheetDragStartY = ev.Y
+				e.sheetDragY = max(0, e.sheetMotion.Get())
+			case el.DragMove:
+				if e.sheetDragging {
+					e.sheetDragY = max(0, e.sheetDragY+(ev.Y-e.sheetDragStartY))
+				}
+			case el.DragEnd:
+				dismiss := e.sheetDragging && !ev.Canceled && e.sheetDragY > 80
+				e.sheetDragging = false
+				e.sheetDragY = 0
+				if dismiss {
+					e.a.closeEditor()
+				}
+			}
+		}).Child(
+		el.Div().Pt(10).Pb(4).Center().Child(el.Div().W(el.Dp(36)).H(el.Dp(5)).Rounded(3).Bg(colLine)),
+		header,
+	)
+	sheet := el.Div().ID("connection-editor").Name("Connection editor").W(el.Dp(w)).H(el.Dp(h)).Bg(colEditor).TextColor(colInk).
+		Translate(0, offsetY)
+	if compact {
+		sheet.RoundedCorners(radius, radius, 0, 0)
+	} else {
+		sheet.Rounded(radius).Shadow(theme.ElevationLg)
+		if activeDarkTheme {
+			sheet.Border(1, colDivider)
+		}
+	}
+	sheet.Child(topHandle, el.Div().H(el.Dp(1)).NoShrink().Bg(colDivider), body, el.Div().H(el.Dp(1)).NoShrink().Bg(colDivider), footer)
+	if compact {
+		return el.Div().W(el.Dp(width)).H(el.Dp(height)).Child(
+			el.Div().Grow(),
+			sheet,
+		)
+	}
+	return sheet
 }
 
 type editorField struct {
@@ -234,25 +289,21 @@ func (e *editor) protocols(cx *el.Context) el.Element {
 		{connection.ProtocolSSH, "Terminal", "SSH", "terminal"},
 	} {
 		on := e.c.Proto == p.id
-		_, ink, captionInk := choiceColors(on, false)
-		b := choiceControl(on, false).ID("proto-" + p.id).MinH(el.Dp(78)).Py(11).Px(6).Rounded(12).Center().Gap(4).Name(p.label)
+		fill, border, ink, captionInk := nativeSelectionColors(on, false)
+		b := control().Selected(on).ID("proto-" + p.id).MinH(el.Dp(76)).Py(10).Px(6).Rounded(14).Center().Gap(4).Name(p.label).TextColor(ink)
 		if on {
-			b.Border(1, colInk)
+			b.Bg(fill).Border(1.5, border)
 		} else {
-			b.Bg(colSurface).Border(1, colLine).Hover(func(s *el.Style) { s.Bg(colField).BorderColor(colLine) })
-		}
-		b.FocusStyle(func(s *el.Style) {
-			if on {
-				s.BorderColor(colInk)
-			} else {
-				s.BorderColor(colLine)
+			b.Bg(colSurface).Hover(func(s *el.Style) { s.Bg(colField) })
+			if activeDarkTheme {
+				b.Border(1, colDivider)
 			}
-		})
+		}
 		b.CursorPointer().OnClick(func() { e.c.Proto = p.id })
 		seg.Child(b.Child(
-			icon(cx, p.ic, 18, ink),
-			el.Text(p.label).TextSize(15).Bold(),
-			el.Text(p.sub).TextSize(11).TextColor(captionInk),
+			icon(cx, p.ic, 19, ink),
+			el.Text(p.label).TextSize(14).Medium(),
+			el.Text(p.sub).TextSize(10).TextColor(captionInk),
 		))
 	}
 	return seg
@@ -272,18 +323,18 @@ func (e *editor) field(cx *el.Context, label, hint string, v *string, password b
 		in.Password()
 	}
 	return el.Div().Row().Items(el.Center).MinH(el.Dp(50)).Px(16).Gap(8).ID("ed-row-"+label).FocusOnPress("ed-"+label).Child(
-		el.Text(label).TextSize(15).TextColor(colMuted).W(el.Dp(96)).NoShrink(), e.a.localField(cx, "ed-"+label, v, in, nativefield.Style{Label: label, Hint: hint, Password: password, Size: 15, Padding: 10}, nil))
+		el.Text(label).TextSize(15).TextColor(colInk).W(el.Dp(96)).NoShrink(), e.a.localField(cx, "ed-"+label, v, in, nativefield.Style{Label: label, Hint: hint, Password: password, Size: 15, Padding: 10}, nil))
 }
 
 func (e *editor) quality() el.Element {
-	seg := el.Div().Row().Gap(3).P(3).Rounded(9)
+	seg := segmentedTrack()
 	for _, q := range []struct{ id, label string }{{connection.QualityAuto, "Auto"}, {connection.QualitySmooth, "Fast"}, {connection.QualityClear, "Lossless"}} {
 		if e.c.Proto == connection.ProtocolRDP && q.id == connection.QualityClear {
 			q.label = "No H.264"
 		}
 		on := e.c.Quality == q.id
-		b := choiceControl(on, false).ID("q-" + q.id).Px(14).H(el.Dp(32)).Rounded(7).Center().CursorPointer().Name(q.label).
-			OnClick(func() { e.c.Quality = q.id }).Child(el.Text(q.label).TextSize(14))
+		b := segmentControl(on).ID("q-" + q.id).Name(q.label).
+			OnClick(func() { e.c.Quality = q.id }).Child(el.Text(q.label).TextSize(13).Medium())
 		seg.Child(b)
 	}
 	return e.row("Quality", seg)
@@ -491,9 +542,9 @@ func (p *prompt) Render(cx *el.Context) el.Element {
 		form.Child(el.Div().Gap(8).Child(
 			el.Text("Username").TextSize(13).Medium().TextColor(colMuted),
 			p.a.localField(cx, "pw-user", &p.c.User, el.Input().Mono().TextSize(16).
-				H(el.Dp(44)).Px(14).Rounded(10).Bg(colGround).Border(1, colLine).
-				FocusStyle(func(style *el.Style) { style.BorderColor(colLine) }),
-				nativefield.Style{Label: "Username", Hint: "VNC server account (optional)", Mono: true, Size: 16, Padding: 14}, nil),
+				H(el.Dp(44)).Px(14).Rounded(12).Bg(colField).Border(0, colField).
+				FocusStyle(noFocusOutline),
+				nativefield.Style{Label: "Username", Hint: "VNC server account (optional)", Mono: true, Size: 16, Padding: 14, Background: colField}, nil),
 		))
 		form.Child(el.Text("Use the account configured on the VNC server. Your Linux login works only if the server uses system-account authentication.").TextSize(12).TextColor(colMuted))
 	}
@@ -501,9 +552,9 @@ func (p *prompt) Render(cx *el.Context) el.Element {
 		el.Div().Gap(8).Child(
 			el.Text(passwordLabel).TextSize(13).Medium().TextColor(colMuted),
 			p.a.localField(cx, "pw", &p.password, el.Input().Password().Mono().TextSize(16).
-				H(el.Dp(44)).Px(14).Rounded(10).Bg(colGround).Border(1, colLine).
-				FocusStyle(func(style *el.Style) { style.BorderColor(colLine) }).
-				OnSubmit(func(password string) { p.password = password; go1() }), nativefield.Style{Label: passwordLabel, Hint: passwordHint, Password: true, Mono: true, Size: 16, Padding: 14}, go1),
+				H(el.Dp(44)).Px(14).Rounded(12).Bg(colField).Border(0, colField).
+				FocusStyle(noFocusOutline).
+				OnSubmit(func(password string) { p.password = password; go1() }), nativefield.Style{Label: passwordLabel, Hint: passwordHint, Password: true, Mono: true, Size: 16, Padding: 14, Background: colField}, go1),
 		),
 	)
 	if p.remember != nil {

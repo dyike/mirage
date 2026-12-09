@@ -83,7 +83,7 @@ func (s *sessionView) toolbarGeometry(cx *el.Context) toolbarBox {
 	}
 	anchor := s.barPosition
 	if !s.barPlaced {
-		anchor = f32.Pt(width/2, 72)
+		anchor = f32.Pt(width/2, 72+s.a.safeTop)
 	}
 	box := s.clampToolbar(cx, toolbarBox{at: f32.Pt(anchor.X-size.X/2, anchor.Y), size: size, columns: columns, collapsed: collapsed, scroll: scroll})
 	if !s.barDrag.active {
@@ -120,8 +120,11 @@ type floatingFabState struct {
 
 func (s *sessionView) fabViewport(cx *el.Context, avoidKeyBar bool) (width, height float32) {
 	width, height = cx.ViewportSize()
-	if s.terminalView != nil {
-		height = max(0, height-44) // SSH tab header sits above the session root
+	if s.a.desktop && s.terminalView != nil {
+		height = max(0, height-44) // Desktop SSH tab header sits above the session root
+	}
+	if !s.a.desktop && s.a.safeBottom > 0 {
+		height = max(0, height-s.a.safeBottom)
 	}
 	if avoidKeyBar && s.keyBarVisible() {
 		height = max(0, height-s.keyboardDockHeight(cx))

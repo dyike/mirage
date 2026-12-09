@@ -326,6 +326,8 @@ def keel_command(root: Path) -> list[str]:
     ).stdout.strip()
     installed = shutil.which("keel")
     if installed:
+        if not version:
+            return [installed]
         probe = subprocess.run([installed, "version"], text=True, capture_output=True)
         if probe.returncode == 0 and version in probe.stdout.split():
             return [installed]

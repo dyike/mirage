@@ -186,8 +186,11 @@ func (c *iosControl) style(active bool) {
 		ink = cls("UIColor").Send(sel("colorWithRed:green:blue:alpha:"), float64(0x1A)/255, float64(0x1B)/255, float64(0x1E)/255, float64(1))
 		paper = cls("UIColor").Send(sel("whiteColor"))
 		if c.spec.Dark {
-			ink = cls("UIColor").Send(sel("colorWithRed:green:blue:alpha:"), float64(0xF1)/255, float64(0xF3)/255, float64(0xF5)/255, float64(1))
-			paper = cls("UIColor").Send(sel("colorWithRed:green:blue:alpha:"), float64(0x20)/255, float64(0x24)/255, float64(0x2A)/255, float64(1))
+			ink = cls("UIColor").Send(sel("colorWithRed:green:blue:alpha:"), float64(0xF5)/255, float64(0xF6)/255, float64(0xF8)/255, float64(1))
+			paper = cls("UIColor").Send(sel("colorWithRed:green:blue:alpha:"), float64(0x1C)/255, float64(0x1E)/255, float64(0x24)/255, float64(1))
+		}
+		if bg := c.spec.Background; bg.A > 0 {
+			paper = cls("UIColor").Send(sel("colorWithRed:green:blue:alpha:"), float64(bg.R)/255, float64(bg.G)/255, float64(bg.B)/255, float64(bg.A)/255)
 		}
 	}
 	c.view.Send(sel("setTextColor:"), ink)

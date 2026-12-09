@@ -234,6 +234,12 @@ func TestSSHNewTabInteractiveModes(t *testing.T) {
 			}
 			h.click(t, "Open SSH host: Host", semantic.Button)
 			h.click(t, mode, semantic.Button)
+			if mode == "Resume: active-work" {
+				if a.prompt != nil || a.sshNewTab || a.sess != active || *cancelled != 0 {
+					t.Fatal("selecting already-open tab should switch directly without prompting")
+				}
+				return
+			}
 			if a.prompt == nil || a.sshNewTab || a.sess != active || *cancelled != 0 {
 				t.Fatal("mode selection disrupted active tab")
 			}

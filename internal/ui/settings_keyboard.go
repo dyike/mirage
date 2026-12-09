@@ -733,8 +733,8 @@ func (s *settings) keyboardPage(cx *el.Context) el.Element {
 		footerPt, footerPb = 8, 10
 	}
 	footer := el.Div().NoShrink().Px(padX).Pt(footerPt).Pb(footerPb).Row().Justify(el.End).Gap(10).Child(
-		kit.Button("Back to Settings", func() { s.keyboard = false }).Size(controlHeight).Variant(kit.ButtonGlass).Appearance(quietButtonAppearance).Render(cx),
-		kit.Button("Save", s.save).Size(controlHeight).Variant(kit.ButtonGlass).GlassTint(colAccent).Appearance(quietButtonAppearance).Render(cx),
+		kit.Button("Back to Settings", func() { s.keyboard = false }).Size(controlHeight).Variant(kit.ButtonSecondary).Appearance(quietButtonAppearance).Render(cx),
+		kit.Button("Save", s.save).Size(controlHeight).Variant(kit.ButtonPrimary).Appearance(quietButtonAppearance).Render(cx),
 	)
 
 	page := el.Div().Name("Keyboard layout settings").W(el.Dp(w)).H(el.Dp(h)).Rounded(radius).Bg(colGround).TextColor(colInk).Child(

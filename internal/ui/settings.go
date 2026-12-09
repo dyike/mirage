@@ -5,7 +5,6 @@ import (
 	"github.com/dyike/keel/gio/io/pointer"
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/keel/ui/kit"
-	"github.com/dyike/keel/ui/theme"
 	"reflect"
 	"slices"
 
@@ -143,7 +142,7 @@ func (settings *settings) Render(cx *el.Context) el.Element {
 		settings.wireguard(cx),
 		settings.aboutSection(),
 		el.Div().Row().Items(el.Center).Child(
-			kit.Button("Privacy Policy", func() { settings.privacy = true }).Variant(kit.ButtonGlass).Appearance(quietButtonAppearance).Render(cx),
+			kit.Button("Privacy Policy", func() { settings.privacy = true }).Variant(kit.ButtonSecondary).Appearance(quietButtonAppearance).Render(cx),
 		),
 		el.Text(settings.err).TextSize(13),
 	)
@@ -155,8 +154,8 @@ func (settings *settings) Render(cx *el.Context) el.Element {
 		settings.header(cx, "Settings header", "Settings"),
 		body,
 		el.Div().Name("Settings actions").NoShrink().Px(24).Pt(12).Pb(24).Row().Justify(el.End).Gap(10).Child(
-			kit.Button("Cancel", settings.a.closeSettings).Variant(kit.ButtonGlass).Appearance(quietButtonAppearance).Render(cx),
-			kit.Button("Save", settings.save).Variant(kit.ButtonGlass).GlassTint(colAccent).Appearance(quietButtonAppearance).Render(cx),
+			kit.Button("Cancel", settings.a.closeSettings).Variant(kit.ButtonSecondary).Appearance(quietButtonAppearance).Render(cx),
+			kit.Button("Save", settings.save).Variant(kit.ButtonPrimary).Appearance(quietButtonAppearance).Render(cx),
 		),
 	)
 }
@@ -182,7 +181,7 @@ func (a *App) deleteDialog(cx *el.Context) el.Element {
 		el.Text("Delete Connection?").TextSize(20).Bold(),
 		el.Text("Remove “"+profile.Title()+"” and its preview from Mirage? The remote computer won't be affected.").TextSize(15),
 		el.Div().Row().Justify(el.End).Gap(10).Child(
-			kit.Button("Cancel", func() { a.deleting = nil }).Variant(kit.ButtonGlass).Appearance(quietButtonAppearance).Render(cx),
+			kit.Button("Cancel", func() { a.deleting = nil }).Variant(kit.ButtonSecondary).Appearance(quietButtonAppearance).Render(cx),
 			kit.Button("Delete", func() {
 				if profile.Remember && a.vault != nil {
 					if err := a.vault.Delete(profile.ID); err != nil {
@@ -195,7 +194,7 @@ func (a *App) deleteDialog(cx *el.Context) el.Element {
 					a.status = "Couldn't delete this connection: " + err.Error()
 				}
 				a.deleting = nil
-			}).Variant(kit.ButtonGlass).GlassTint(theme.RGB(0xFF3B30)).Appearance(quietButtonAppearance).Render(cx),
+			}).Variant(kit.ButtonDanger).Appearance(quietButtonAppearance).Render(cx),
 		),
 	)
 }

@@ -269,9 +269,8 @@ func (a *App) endRemoteSSHSessionDialog(cx *el.Context) el.Element {
 		}
 	}
 	endBg, endInk := sshSessionEndStyle()
-	destructiveRed := theme.RGB(0xFF3B30)
 
-	confirmBtn := prominentGlass(control().Name("Confirm end remote session").Row().Items(el.Center).Gap(6).Px(16).Py(10).Rounded(18).TextColor(colWhite), destructiveRed).
+	confirmBtn := destructiveButton(control().Name("Confirm end remote session").Row().Items(el.Center).Gap(6).Px(16).Py(10).Rounded(12)).
 		OnClick(func() { a.endRemoteSSHSession(c, name) })
 	if a.sshSessionBrowser.ending {
 		confirmBtn.Child(kit.Spinner().Size(12).Label("").Color(colWhite).Render(cx))
@@ -289,7 +288,7 @@ func (a *App) endRemoteSSHSessionDialog(cx *el.Context) el.Element {
 		),
 		el.Text("This stops the shell and any programs running in it. Close the tab instead to keep them running.").TextSize(13).TextColor(colMuted),
 		el.Div().Row().Justify(el.End).Gap(10).Disabled(a.sshSessionBrowser.ending).Child(
-			regularGlass(control().Name("Cancel end remote session").Px(16).Py(10).Rounded(18)).
+			secondaryButton(control().Name("Cancel end remote session").Px(16).Py(10).Rounded(12)).
 				OnClick(func() { a.sshSessionBrowser.pendingEnd = "" }).Child(el.Text("Cancel").TextSize(13).Medium()),
 			confirmBtn,
 		),

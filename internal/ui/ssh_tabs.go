@@ -201,11 +201,11 @@ func (a *App) sshNewTabDialog(cx *el.Context) el.Element {
 			el.Text("New SSH tab").TextSize(18).Bold().MaxLines(1),
 			el.Text("Choose a host").TextSize(12).TextColor(colMuted).MaxLines(1),
 		),
-		regularGlass(control().Name("Cancel new SSH tab").Size(el.Dp(34)).NoShrink().Rounded(17)).Center().
+		secondaryButton(control().Name("Cancel new SSH tab").Size(el.Dp(34)).NoShrink().Rounded(17)).Center().
 			OnClick(func() { a.sshNewTab = false }).Child(icon(cx, "close", 16, colInk)),
 	)
 	footer := el.Div().Px(16).Py(12).Child(
-		prominentGlass(control().Name("Add SSH connection").Row().Items(el.Center).Center().Gap(6).P(12).Rounded(14).TextColor(colWhite), colAccent).
+		primaryButton(control().Name("Add SSH connection").Row().Items(el.Center).Center().Gap(6).P(12).Rounded(14)).
 			OnClick(func() { a.sshNewTab = false; a.openEditor(connection.Profile{Proto: connection.ProtocolSSH}) }).Child(
 			icon(cx, "plus", 16, colWhite),
 			el.Text("Add SSH connection").TextSize(14).Medium(),
@@ -221,9 +221,9 @@ func (a *App) sshNewTabDialog(cx *el.Context) el.Element {
 }
 func (s *sessionView) sshFailureView() el.Element {
 	return el.Div().Grow().Bg(colChrome).TextColor(colOnChrome).Center().P(24).Gap(16).Child(el.Text(s.conn.Title()).TextSize(20).Bold(), el.Text(s.sshEnded).TextSize(14),
-		darkGlass(control().Name("Reconnect SSH tab").P(12).Rounded(22)).
-			OnClick(s.reconnectSSH).Child(el.Text("Reconnect").TextSize(14)),
-		darkGlass(control().Name("Close SSH tab").P(12).Rounded(22)).
+		primaryButton(control().Name("Reconnect SSH tab").Px(20).Py(12).Rounded(12)).
+			OnClick(s.reconnectSSH).Child(el.Text("Reconnect").TextSize(14).Medium()),
+		control().Name("Close SSH tab").Px(20).Py(12).Rounded(12).Bg(colChromeKey).TextColor(colOnChrome).
 			OnClick(func() { s.a.closeSSHTab(s) }).Child(el.Text("Close tab").TextSize(14)))
 }
 
@@ -294,13 +294,13 @@ func (a *App) sshNewTabModeDialog(cx *el.Context) el.Element {
 		note,
 	)
 	header := el.Div().Row().Items(el.Center).Gap(10).Px(16).Pt(16).Pb(14).Child(
-		regularGlass(control().Name("Back to SSH hosts").Size(el.Dp(34)).NoShrink().Rounded(17)).Center().
+		secondaryButton(control().Name("Back to SSH hosts").Size(el.Dp(34)).NoShrink().Rounded(17)).Center().
 			OnClick(func() { a.sshNewTabHost = nil; a.sshSessionBrowser.pendingEnd = "" }).Child(icon(cx, "hide-toolbar-left", 16, colInk)),
 		el.Div().Grow().Gap(2).Child(
 			el.Text(c.Title()).TextSize(18).Bold().MaxLines(1),
 			el.Text(c.User+"@"+c.Host).TextSize(12).Mono().TextColor(colMuted).MaxLines(1),
 		),
-		regularGlass(control().Name("Cancel new SSH tab").Size(el.Dp(34)).NoShrink().Rounded(17)).Center().
+		secondaryButton(control().Name("Cancel new SSH tab").Size(el.Dp(34)).NoShrink().Rounded(17)).Center().
 			OnClick(func() { a.sshNewTab = false; a.sshNewTabHost = nil; a.sshSessionBrowser.pendingEnd = "" }).Child(icon(cx, "close", 16, colInk)),
 	)
 	return el.Div().Name("New SSH tab mode dialog").W(el.Dp(min(500, w-28))).MaxH(el.Dp(h-28)).Rounded(20).Bg(colEditor).Border(1, colLine).TextColor(colInk).Child(

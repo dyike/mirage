@@ -37,9 +37,9 @@ func (settings *settings) wireguard(cx *el.Context) el.Element {
 	}
 	actions := el.Div().Row().Gap(8).P(12)
 	if a.scanQR != nil {
-		actions.Child(kit.Button("Scan QR Code", settings.scanTunnel).Variant(kit.ButtonGlass).Appearance(quietButtonAppearance).Render(cx))
+		actions.Child(kit.Button("Scan QR Code", settings.scanTunnel).Variant(kit.ButtonSecondary).Appearance(quietButtonAppearance).Render(cx))
 	}
-	actions.Child(kit.Button("Paste Configuration", func() { a.tunnelImport = newTunnelImport(a, "") }).Variant(kit.ButtonGlass).Appearance(quietButtonAppearance).Render(cx))
+	actions.Child(kit.Button("Paste Configuration", func() { a.tunnelImport = newTunnelImport(a, "") }).Variant(kit.ButtonSecondary).Appearance(quietButtonAppearance).Render(cx))
 	rows = append(rows, actions)
 	rows = append(rows, el.Div().Px(16).Pb(14).Child(el.Text("The default tunnel carries connections to addresses it routes, except on a network this device is on. Mirage runs the tunnel itself, alongside any VPN app.").TextSize(12).TextColor(colMuted).LineHeight(1.4)))
 	return formGroup("WireGuard", rows...)
@@ -154,8 +154,8 @@ func (ti *tunnelImport) Render(cx *el.Context) el.Element {
 		))
 	}
 	return form.Child(el.Div().Row().Gap(10).Justify(el.End).Pt(4).Child(
-		kit.Button("Cancel", func() { ti.a.tunnelImport = nil }).Variant(kit.ButtonGlass).Appearance(quietButtonAppearance).Render(cx),
-		kit.Button("Import", ti.save).Variant(kit.ButtonGlass).GlassTint(colAccent).Appearance(quietButtonAppearance).Render(cx),
+		kit.Button("Cancel", func() { ti.a.tunnelImport = nil }).Variant(kit.ButtonSecondary).Appearance(quietButtonAppearance).Render(cx),
+		kit.Button("Import", ti.save).Variant(kit.ButtonPrimary).Appearance(quietButtonAppearance).Render(cx),
 	))
 }
 

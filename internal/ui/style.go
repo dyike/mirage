@@ -314,17 +314,19 @@ func formRow(label string, value el.Element) el.Element {
 
 func choiceControl(selected, dark bool) *el.DivEl {
 	fill, ink, _ := choiceColors(selected, dark)
-	if selected && !dark && nativeGlassActive() {
-		fill, ink = colAccent, theme.RGB(0xFFFFFF)
-	}
-	c := control().Selected(selected).TextColor(ink)
-	if selected {
-		return prominentGlass(c, fill)
-	}
-	if dark {
-		return darkGlass(c)
-	}
-	return regularGlass(c)
+	return control().Selected(selected).Bg(fill).TextColor(ink)
+}
+
+func secondaryButton(c *el.DivEl) *el.DivEl {
+	return c.Bg(colField).TextColor(colInk)
+}
+
+func primaryButton(c *el.DivEl) *el.DivEl {
+	return c.Bg(colAccent).TextColor(colWhite)
+}
+
+func destructiveButton(c *el.DivEl) *el.DivEl {
+	return c.Bg(theme.RGB(0xFF3B30)).TextColor(colWhite)
 }
 
 func quietButtonAppearance(appearance kit.ButtonAppearance) kit.ButtonAppearance {

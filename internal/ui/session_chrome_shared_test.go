@@ -39,10 +39,17 @@ func TestMobileSessionChrome(t *testing.T) {
 				t.Fatal("remote desktop gained a header")
 			}
 			left := h.control(t, "Switch sessions", semantic.Button)
+			settingsBtn := h.control(t, "Settings", semantic.Button)
 			right := h.control(t, "Disconnect", semantic.Button)
-			if left.Min.X != 4 || right.Max.X != 386 || left.Min.Y != right.Min.Y {
-				t.Fatalf("corners: %v %v", left, right)
+			if left.Min.X != 4 || right.Max.X != 386 || left.Min.Y != right.Min.Y || settingsBtn.Max.X != right.Min.X || settingsBtn.Min.Y != right.Min.Y {
+				t.Fatalf("corners: %v %v %v", left, settingsBtn, right)
 			}
+			h.click(t, "Settings", semantic.Button)
+			if a.settings == nil {
+				t.Fatal("settings did not open from session chrome")
+			}
+			a.closeSettings()
+			h.frame()
 			if proto == connection.ProtocolVNC {
 				handle := h.control(t, "Show toolbar", semantic.Button)
 				if handle.Min.X != 346 || handle.Min.Y != 72 {

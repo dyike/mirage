@@ -187,7 +187,7 @@ func (l *library) sidebar(cx *el.Context, conns []connection.Profile) *el.DivEl 
 		el.Text("Discovery").TextSize(12).Medium().TextColor(colMuted).Px(12).Pb(6),
 		item("nearby", "Nearby Computers", "nearby", len(l.a.found)),
 	), el.Div().Grow(),
-		regularGlass(control().Row().Gap(12).H(el.Dp(44)).Px(14).Rounded(14)).CursorPointer().Name("Settings").OnClick(l.a.openSettings).Child(icon(cx, "settings", 18, colInk), el.Text("Settings").TextSize(15).Medium()),
+		control().Row().Gap(12).H(el.Dp(40)).Px(12).Rounded(10).Hover(func(s *el.Style) { s.Bg(colField) }).CursorPointer().Name("Settings").OnClick(l.a.openSettings).Child(icon(cx, "settings", 18, colMuted), el.Text("Settings").TextSize(15).Medium()),
 	)
 	return nav
 }
@@ -578,7 +578,7 @@ func (l *library) discoverySection(cx *el.Context, conns []connection.Profile, w
 		grid.Child(el.Div().Row().Gap(12).P(10).Rounded(12).Bg(colSurface).Border(1, colLine).BorderDashed(true).Child(
 			el.Div().Size(el.Dp(36)).Rounded(9).Bg(colGround).Center().Child(icon(cx, "monitor", 18, colMuted)),
 			el.Div().Grow().W(el.Dp(0)).Gap(3).Child(el.Text(name).TextSize(15).Medium().MaxLines(1), el.Text(candidate.Host).TextSize(12).Mono().TextColor(colMuted).MaxLines(1), el.Text(protocol).TextSize(11).TextColor(colMuted).MaxLines(1)),
-			regularGlass(control().ID("add-found-"+candidate.Host).H(el.Dp(36)).Px(16).NoShrink().Rounded(18)).
+			secondaryButton(control().ID("add-found-"+candidate.Host).H(el.Dp(36)).Px(16).NoShrink().Rounded(18)).
 				Center().CursorPointer().Name(actionName).OnClick(action).
 				Child(el.Text(actionLabel).TextSize(14).Medium()),
 		))

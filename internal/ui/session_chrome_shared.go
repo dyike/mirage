@@ -8,7 +8,7 @@ import (
 
 // Terminals keep their tabs; remote desktops retain their full-bleed canvas.
 func (s *sessionView) sessionHeader(cx *el.Context, center el.Element) el.Element {
-	bar := el.Div().Name("Session navigation").Row().NoShrink().H(el.Dp(44)).Px(8).Pl(52).Pr(52).Gap(6).Items(el.Center).Bg(colChrome).TextColor(colOnChrome)
+	bar := el.Div().Name("Session navigation").Row().NoShrink().H(el.Dp(44)).Px(8).Pl(52).Pr(88).Gap(6).Items(el.Center).Bg(colChrome).TextColor(colOnChrome)
 	if s.a.desktop {
 		if s.a.titleNavigation {
 			bar.Pl(10).Pr(10)
@@ -32,7 +32,10 @@ func (s *sessionView) sessionCorners(cx *el.Context) el.Element {
 		bar.Justify(el.SpaceBetween).Child(button("Switch sessions", "sessions", s.a.openSessionPicker))
 	}
 	if !s.a.desktop || !s.a.titleNavigation {
-		bar.Child(button("Disconnect", "disconnect", s.a.disconnect))
+		bar.Child(el.Div().Row().Items(el.Center).Child(
+			button("Settings", "settings", s.a.openSettings),
+			button("Disconnect", "disconnect", s.a.disconnect),
+		))
 	}
 	return bar
 }

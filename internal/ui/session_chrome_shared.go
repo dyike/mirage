@@ -83,7 +83,6 @@ func (s *sessionView) sessionCorners(cx *el.Context) el.Element {
 	}
 	glassBtn := func(name, glyph string, fn func()) el.Element {
 		face := darkGlass(el.Div().Size(el.Dp(34)).Rounded(17).Center()).
-			Border(1, color.NRGBA{R: 255, G: 255, B: 255, A: 36}).
 			Child(icon(cx, glyph, 17, colOnChrome))
 		return control().Name(name).Size(el.Dp(38)).NoShrink().Center().CursorPointer().OnClick(fn).Child(face)
 	}
@@ -246,7 +245,7 @@ func (s *sessionView) floatingDesktopPill(cx *el.Context) el.Element {
 		dotCol = colOffline
 	}
 	return el.Div().Name("Active session pill").Child(darkGlass(control().Name("Session overview").Row().Items(el.Center).Gap(6).H(el.Dp(32)).Px(12).MaxW(el.Dp(180)).Rounded(16).TextColor(colOnChrome)).
-		Border(1, color.NRGBA{R: 255, G: 255, B: 255, A: 34}).CursorPointer().
+		CursorPointer().
 		OnClick(func() {
 			s.showInfo = !s.showInfo
 			s.showHelp = false
@@ -315,21 +314,22 @@ func (s *sessionView) sessionPagerPill(cx *el.Context) el.Element {
 
 	// Full-width bottom swipe strip so horizontal swiping anywhere along the
 	// bottom edge switches sessions 100% reliably (like iOS Home Indicator swipe).
-	strip := el.Div().Absolute().Bottom(bottom).Left(0).Right(0).H(el.Dp(30)).Center().
+	strip := el.Div().Absolute().Bottom(bottom).Left(0).Right(0).H(el.Dp(40)).Center().
 		DragAccept(func(dx, dy float32) bool { return math.Abs(float64(dx)) > math.Abs(float64(dy)) }).
 		OnDrag(onDrag)
 
 	if !visible {
-		// Subtle resting dots with low contrast so you always know you can swipe here,
-		// without visually cluttering the terminal or desktop.
-		restDots := el.Div().Name("Session pager wake").Row().Items(el.Center).Gap(4).Px(12).Py(8).CursorPointer().
-			OnClick(s.a.revealSessionPager)
+		// Subtle resting pill with clear dots legible on both light VNC and dark SSH,
+		// same height as the active pill so waking it never jumps or pops a focus ring.
+		restDots := control().Name("Session pager wake").Row().Items(el.Center).Gap(7).H(el.Dp(28)).Px(14).Rounded(14).
+			Bg(color.NRGBA{R: 20, G: 22, B: 26, A: 115}).
+			CursorPointer().OnClick(s.a.revealSessionPager)
 		for _, item := range sessions {
-			dot := el.Div().Rounded(2)
+			dot := el.Div().Rounded(2.5)
 			if item == s.a.sess {
-				dot.W(el.Dp(10)).H(el.Dp(3.5)).Bg(color.NRGBA{R: 255, G: 255, B: 255, A: 115})
+				dot.W(el.Dp(15)).H(el.Dp(5)).Bg(color.NRGBA{R: 255, G: 255, B: 255, A: 170})
 			} else {
-				dot.Size(el.Dp(3.5)).Bg(color.NRGBA{R: 255, G: 255, B: 255, A: 55})
+				dot.Size(el.Dp(5)).Bg(color.NRGBA{R: 255, G: 255, B: 255, A: 85})
 			}
 			restDots.Child(dot)
 		}
@@ -337,28 +337,25 @@ func (s *sessionView) sessionPagerPill(cx *el.Context) el.Element {
 	}
 
 	scrubbing := s.a.pagerDragging
-	activeDotCol := color.NRGBA{R: 255, G: 255, B: 255, A: 225}
-	inactiveDotCol := color.NRGBA{R: 255, G: 255, B: 255, A: 105}
-	borderCol := color.NRGBA{R: 255, G: 255, B: 255, A: 30}
+	activeDotCol := color.NRGBA{R: 255, G: 255, B: 255, A: 240}
+	inactiveDotCol := color.NRGBA{R: 255, G: 255, B: 255, A: 120}
 	if scrubbing {
 		activeDotCol = colWhite
-		inactiveDotCol = color.NRGBA{R: 255, G: 255, B: 255, A: 155}
-		borderCol = color.NRGBA{R: 255, G: 255, B: 255, A: 60}
+		inactiveDotCol = color.NRGBA{R: 255, G: 255, B: 255, A: 170}
 	}
-	dots := el.Div().Row().Items(el.Center).Gap(5)
+	dots := el.Div().Row().Items(el.Center).Gap(2)
 	for _, item := range sessions {
 		target := item
 		active := target == s.a.sess
-		dot := el.Div().Rounded(2.5)
+		dot := el.Div().Rounded(3)
 		if active {
-			dot.W(el.Dp(12)).H(el.Dp(5)).Bg(activeDotCol)
+			dot.W(el.Dp(16)).H(el.Dp(5.5)).Bg(activeDotCol)
 		} else {
-			dot.Size(el.Dp(5)).Bg(inactiveDotCol)
+			dot.Size(el.Dp(5.5)).Bg(inactiveDotCol)
 		}
-		dots.Child(control().Name("Session page: "+target.conn.Title()).H(el.Dp(22)).Px(2).Center().CursorPointer().
+		dots.Child(control().Name("Session page: "+target.conn.Title()).MinW(el.Dp(24)).H(el.Dp(28)).Px(5).Center().CursorPointer().
 			OnClick(func() { s.a.selectSession(target) }).Child(dot))
 	}
-	pill := darkGlass(el.Div().Name("Session pager").Row().Items(el.Center).H(el.Dp(22)).Px(8).Rounded(11)).
-		Border(1, borderCol).Child(dots)
+	pill := darkGlass(el.Div().Name("Session pager").Row().Items(el.Center).H(el.Dp(28)).Px(10).Rounded(14)).Child(dots)
 	return strip.Child(pill)
 }

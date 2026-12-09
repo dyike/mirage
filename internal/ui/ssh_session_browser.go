@@ -25,6 +25,7 @@ type sshSessionBrowser struct {
 	generation uint64
 	pendingEnd string
 	ending     bool
+	dismissing bool
 }
 
 func (a *App) loadSSHSessionDetails() {

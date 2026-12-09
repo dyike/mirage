@@ -97,8 +97,7 @@ func (l *library) circleChromeButton(cx *el.Context, id, name, glyph string, onD
 	btn := control().ID(id).Name(name).Size(el.Dp(38)).NoShrink().Rounded(19).Center().CursorPointer().OnClick(fn)
 	if onDark {
 		ink = colWhite
-		applyGlass(btn, el.GlassRegular, color.NRGBA{R: 255, G: 255, B: 255, A: 28}).
-			Border(1, color.NRGBA{R: 255, G: 255, B: 255, A: 42})
+		applyGlass(btn, el.GlassRegular, color.NRGBA{R: 255, G: 255, B: 255, A: 28})
 	} else {
 		regularGlass(btn)
 	}
@@ -138,9 +137,6 @@ func (l *library) search(cx *el.Context, onDark bool) el.Element {
 		}
 		box = surfaceGlass(el.Div().ID("search-box").FocusOnPress("search").Row().Items(el.Center).Gap(8).
 			H(el.Dp(38)).Px(14).Rounded(19).TextColor(textInk), tint)
-		if onDark {
-			box.Border(1, color.NRGBA{R: 255, G: 255, B: 255, A: 48})
-		}
 	} else {
 		fill := colField
 		if onDark {

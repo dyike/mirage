@@ -2,7 +2,6 @@ package ui
 
 import (
 	"fmt"
-	"math"
 	"reflect"
 	"slices"
 	"time"
@@ -12,7 +11,6 @@ import (
 	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/keel/ui/kit"
-	"github.com/dyike/keel/ui/motion"
 	"github.com/dyike/keel/ui/theme"
 
 	"github.com/dyike/mirage"
@@ -41,10 +39,7 @@ type settings struct {
 	swipeBackActive  bool
 	swipeBackID      pointer.ID
 	swipeBackStart   f32.Point
-	sheetDragY       float32
-	sheetDragStartY  float32
-	sheetDragging    bool
-	sheetMotion      motion.Value
+	sheetDismissing  bool
 }
 
 func (a *App) openSettings() {
@@ -92,44 +87,29 @@ func (s *settings) sheetFrame(cx *el.Context, name string, header el.Element, bo
 	if compact {
 		w, h, radius = width, max(240, height-(s.a.safeTop+14)), 26
 	}
-	var offsetY float32
-	if s.sheetDragging {
-		s.sheetMotion.Set(max(0, s.sheetDragY))
-		offsetY = max(0, s.sheetDragY)
-	} else {
-		offsetY = max(0, s.sheetMotion.To(cx, 0, motion.Tween(220*time.Millisecond, motion.EaseOut)))
-	}
-
-	// Attach pull-down-to-dismiss to the entire top handle + header bar (~66dp tall)
-	// so dragging anywhere on the top bar or grabber smoothly tracks 1:1 with the finger.
-	topHandle := el.Div().NoShrink().
-		DragAccept(func(dx, dy float32) bool { return dy > 0 && math.Abs(float64(dy)) > math.Abs(float64(dx)) }).
-		OnDrag(func(ev el.DragEvent) {
-			switch ev.Kind {
-			case el.DragStart:
-				s.sheetDragging = true
-				s.sheetDragStartY = ev.Y
-				s.sheetDragY = max(0, s.sheetMotion.Get())
-			case el.DragMove:
-				if s.sheetDragging {
-					// ev.Y is in topHandle's local coordinates, which move with card.Translate(0, offsetY).
-					// Accumulating (ev.Y - sheetDragStartY) tracks the finger 1:1 without oscillation.
-					s.sheetDragY = max(0, s.sheetDragY+(ev.Y-s.sheetDragStartY))
-				}
-			case el.DragEnd:
-				dismiss := s.sheetDragging && !ev.Canceled && s.sheetDragY > 80
-				s.sheetDragging = false
-				s.sheetDragY = 0
-				if dismiss {
-					s.a.closeSettings()
-				}
-			}
-		}).Child(
+	topHandle := el.Div().NoShrink().Child(
 		el.Div().Pt(10).Pb(4).Center().Child(el.Div().W(el.Dp(36)).H(el.Dp(5)).Rounded(3).Bg(colLine)),
 		header,
 	)
 
-	card := el.Div().Name(name).W(el.Dp(w)).H(el.Dp(h)).Bg(colEditor).TextColor(colInk).Translate(0, offsetY)
+	dismissY := max(h, 320)
+	card := el.Div().ID("settings-sheet").Name(name).W(el.Dp(w)).H(el.Dp(h)).Bg(colEditor).TextColor(colInk).
+		Draggable(el.DragOptions{
+			Axis:      el.DragVertical,
+			Bounds:    &el.DragBounds{MinY: 0, MaxY: dismissY},
+			Snap:      []el.DragPoint{{Y: 0}, {Y: dismissY}},
+			Elastic:   0.08,
+			Momentum:  true,
+			Animation: el.Spring(380, 34),
+			OnRelease: func(target el.DragPoint) {
+				if target.Y > 0 {
+					s.sheetDismissing = true
+				}
+			},
+		})
+	if s.sheetDismissing {
+		cx.After(s, 200*time.Millisecond, s.a.closeSettings)
+	}
 	if compact {
 		card.RoundedCorners(radius, radius, 0, 0)
 	} else {

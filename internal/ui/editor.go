@@ -3,14 +3,12 @@ package ui
 import (
 	"fmt"
 	"image"
-	"math"
 	"strings"
 	"time"
 
 	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/keel/ui/kit"
-	"github.com/dyike/keel/ui/motion"
 	"github.com/dyike/keel/ui/theme"
 
 	"github.com/dyike/mirage/internal/connection"
@@ -31,10 +29,7 @@ type editor struct {
 	focusedField    string
 	bodySize        image.Point
 	inputSwitchEdit inputSwitchEditor
-	sheetDragY      float32
-	sheetDragStartY float32
-	sheetDragging   bool
-	sheetMotion     motion.Value
+	sheetDismissing bool
 }
 
 func newEditor(a *App, c connection.Profile) *editor {
@@ -175,39 +170,28 @@ func (e *editor) Render(cx *el.Context) el.Element {
 	if compact {
 		w, h, radius = width, max(240, height-(e.a.safeTop+14)), 26
 	}
-	var offsetY float32
-	if e.sheetDragging {
-		e.sheetMotion.Set(max(0, e.sheetDragY))
-		offsetY = max(0, e.sheetDragY)
-	} else {
-		offsetY = max(0, e.sheetMotion.To(cx, 0, motion.Tween(220*time.Millisecond, motion.EaseOut)))
-	}
-	topHandle := el.Div().NoShrink().
-		DragAccept(func(dx, dy float32) bool { return dy > 0 && math.Abs(float64(dy)) > math.Abs(float64(dx)) }).
-		OnDrag(func(ev el.DragEvent) {
-			switch ev.Kind {
-			case el.DragStart:
-				e.sheetDragging = true
-				e.sheetDragStartY = ev.Y
-				e.sheetDragY = max(0, e.sheetMotion.Get())
-			case el.DragMove:
-				if e.sheetDragging {
-					e.sheetDragY = max(0, e.sheetDragY+(ev.Y-e.sheetDragStartY))
-				}
-			case el.DragEnd:
-				dismiss := e.sheetDragging && !ev.Canceled && e.sheetDragY > 80
-				e.sheetDragging = false
-				e.sheetDragY = 0
-				if dismiss {
-					e.a.closeEditor()
-				}
-			}
-		}).Child(
+	topHandle := el.Div().NoShrink().Child(
 		el.Div().Pt(10).Pb(4).Center().Child(el.Div().W(el.Dp(36)).H(el.Dp(5)).Rounded(3).Bg(colLine)),
 		header,
 	)
+	dismissY := max(h, 320)
 	sheet := el.Div().ID("connection-editor").Name("Connection editor").W(el.Dp(w)).H(el.Dp(h)).Bg(colEditor).TextColor(colInk).
-		Translate(0, offsetY)
+		Draggable(el.DragOptions{
+			Axis:      el.DragVertical,
+			Bounds:    &el.DragBounds{MinY: 0, MaxY: dismissY},
+			Snap:      []el.DragPoint{{Y: 0}, {Y: dismissY}},
+			Elastic:   0.08,
+			Momentum:  true,
+			Animation: el.Spring(380, 34),
+			OnRelease: func(target el.DragPoint) {
+				if target.Y > 0 {
+					e.sheetDismissing = true
+				}
+			},
+		})
+	if e.sheetDismissing {
+		cx.After(e, 200*time.Millisecond, e.a.closeEditor)
+	}
 	if compact {
 		sheet.RoundedCorners(radius, radius, 0, 0)
 	} else {

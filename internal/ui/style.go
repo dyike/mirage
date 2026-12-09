@@ -230,9 +230,11 @@ func control() *el.DivEl {
 }
 
 func applyGlass(c *el.DivEl, style el.GlassStyle, tint color.NRGBA) *el.DivEl {
-	c.GlassStyle(style).GlassMerge(12).
-		Hover(func(s *el.Style) { s.GlassBoost(0.45) }).
-		Active(func(s *el.Style) { s.GlassBoost(0.9) })
+	c.GlassStyle(style).GlassMerge(12)
+	if runtime.GOOS != "ios" && runtime.GOOS != "android" {
+		c.Hover(func(s *el.Style) { s.GlassBoost(0.35) })
+	}
+	c.Active(func(s *el.Style) { s.GlassBoost(0.55) })
 	if tint.A > 0 {
 		c.GlassTint(tint)
 	}
@@ -246,11 +248,6 @@ func surfaceGlass(c *el.DivEl, tint color.NRGBA) *el.DivEl {
 	if tint.A > 0 {
 		c.GlassTint(tint)
 	}
-	if activeDarkTheme {
-		c.Border(1, color.NRGBA{R: 255, G: 255, B: 255, A: 26})
-	} else {
-		c.Border(1, color.NRGBA{R: 0, G: 0, B: 0, A: 18})
-	}
 	return c
 }
 
@@ -260,14 +257,12 @@ func prominentGlass(c *el.DivEl, tint color.NRGBA) *el.DivEl {
 
 func regularGlass(c *el.DivEl) *el.DivEl {
 	if activeDarkTheme {
-		return applyGlass(c, el.GlassRegular, color.NRGBA{R: 255, G: 255, B: 255, A: 24}).
-			Border(1, color.NRGBA{R: 255, G: 255, B: 255, A: 28})
+		return applyGlass(c, el.GlassRegular, color.NRGBA{R: 255, G: 255, B: 255, A: 24})
 	}
 	// On a pure white Light canvas, untinted glass blends into #FFFFFF.
-	// A subtle cool-gray tint and hairline keep every button legible while
-	// preserving backdrop refraction when floating over content.
-	return applyGlass(c, el.GlassRegular, color.NRGBA{R: 120, G: 120, B: 128, A: 30}).
-		Border(1, color.NRGBA{R: 0, G: 0, B: 0, A: 20})
+	// A subtle cool-gray tint keeps every button legible while preserving
+	// Liquid Glass's own optical rim without a double border.
+	return applyGlass(c, el.GlassRegular, color.NRGBA{R: 120, G: 120, B: 128, A: 30})
 }
 
 func clearGlass(c *el.DivEl) *el.DivEl {

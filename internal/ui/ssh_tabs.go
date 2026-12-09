@@ -304,11 +304,33 @@ func (a *App) sshNewTabModeDialog(cx *el.Context) el.Element {
 	if compact {
 		sheetW, sheetH = w, max(240, h-(a.safeTop+14))
 	}
-	card := el.Div().Name("New SSH tab mode dialog").W(el.Dp(sheetW)).H(el.Dp(sheetH)).Bg(colEditor).TextColor(colInk).Child(
+	dismissY := max(sheetH, 320)
+	card := el.Div().ID("ssh-host-sheet").Name("New SSH tab mode dialog").W(el.Dp(sheetW)).H(el.Dp(sheetH)).Bg(colEditor).TextColor(colInk).
+		Draggable(el.DragOptions{
+			Axis:      el.DragVertical,
+			Bounds:    &el.DragBounds{MinY: 0, MaxY: dismissY},
+			Snap:      []el.DragPoint{{Y: 0}, {Y: dismissY}},
+			Elastic:   0.08,
+			Momentum:  true,
+			Animation: el.Spring(380, 34),
+			OnRelease: func(target el.DragPoint) {
+				if target.Y > 0 {
+					a.sshSessionBrowser.dismissing = true
+				}
+			},
+		}).Child(
 		el.Div().Pt(10).Pb(2).Center().NoShrink().Child(el.Div().W(el.Dp(36)).H(el.Dp(5)).Rounded(3).Bg(colLine)),
 		header,
 		el.Div().H(el.Dp(0)).Grow().ScrollY().Child(content),
 	)
+	if a.sshSessionBrowser.dismissing {
+		cx.After(&a.sshSessionBrowser, 200*time.Millisecond, func() {
+			a.sshSessionBrowser.dismissing = false
+			a.sshNewTab = false
+			a.sshNewTabHost = nil
+			a.sshSessionBrowser.pendingEnd = ""
+		})
+	}
 	if compact {
 		card.RoundedCorners(26, 26, 0, 0)
 		return el.Div().W(el.Dp(w)).H(el.Dp(h)).Child(

@@ -100,13 +100,13 @@ func (s *screen) holdReady() bool {
 		!t.secondTap && !t.pressedAt.IsZero() && !s.keyboardScroll.active
 }
 
-// startThreeDrag presses the left button at the trackpad pointer when a
-// third finger lands. Whatever two fingers started is dropped.
-func (s *screen) startThreeDrag() {
+// Start the drag at the remote pointer, measuring motion from the point
+// where all three fingers first touched.
+func (s *screen) startThreeDrag(origin f32.Point) {
 	t := &s.touch
 	t.threeDrag, t.dragging, t.selecting, t.moved = true, true, true, true
 	t.secondTap, t.pinching = false, false
-	t.selectFrom, t.scrollFrom = t.cursor, s.centroid()
+	t.selectFrom, t.scrollFrom = t.cursor, origin
 	p := imagePt(ptOf(t.cursor))
 	s.input.Pointer(0, p, true)
 	s.input.Pointer(rfb.ButtonLeft, p, false)

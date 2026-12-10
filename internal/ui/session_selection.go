@@ -29,10 +29,7 @@ func (s *sessionView) selectionBubble(cx *el.Context) el.Element {
 	if y < minY { // no room above the selection: place cleanly below the bottom handle
 		y = p.Y/scale + 30
 	}
-	modifier := uint32(rfb.XKControlL)
-	if s.conn.ShortcutKey() == connection.ShortcutCommand {
-		modifier = rfb.XKSuperL
-	}
+	modifier := s.editModifier()
 	action := func(id, label string, keys ...uint32) el.Element {
 		return control().ID(id).Name(label).Grow().H(el.Dp(bubbleHeight - 6)).Rounded(15).Center().CursorPointer().
 			OnClick(func() {
@@ -55,6 +52,13 @@ func (s *sessionView) selectionBubble(cx *el.Context) el.Element {
 		divider(),
 		action("bubble-delete", "Delete", rfb.XKBackSpace),
 	)
+}
+
+func (s *sessionView) editModifier() uint32 {
+	if s.conn.ShortcutKey() == connection.ShortcutCommand {
+		return rfb.XKSuperL
+	}
+	return rfb.XKControlL
 }
 
 func divider() el.Element {

@@ -162,8 +162,9 @@ type screen struct {
 	keyboardTopInset  int // keep the input point below the floating toolbar
 
 	// Text selection by touch (selection.go).
-	bubble *selectionBubble // Copy and Paste offered after a selection
-	haptic func()           // a tap of the Taptic Engine, when the device has one
+	onThreeFingerEdit func(uint32)
+	bubble            *selectionBubble // Copy and Paste offered after a selection
+	haptic            func()           // a tap of the Taptic Engine, when the device has one
 
 	// Clipboard. lastClip is the text most recently exchanged in either
 	// direction, so a value is not echoed back to where it came from.

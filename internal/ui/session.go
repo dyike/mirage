@@ -391,7 +391,14 @@ func (s *sessionView) mobileControlCenter(cx *el.Context) el.Element {
 			{"1 finger tap", "Left click"},
 			{"2 finger tap", "Right click"},
 			{"2 finger drag", "Scroll / pan"},
-			{"Pinch", "Zoom in or out"},
+			{"2 finger pinch", "Zoom in or out"},
+		}
+		if s.screen.onThreeFingerEdit != nil {
+			rows = append(rows,
+				[2]string{"3 finger drag", "Select text (Trackpad)"},
+				[2]string{"3 finger pinch", "Pinch in to copy, spread out to paste"},
+				[2]string{"3 finger tap", "Open the editing menu"},
+			)
 		}
 		list := el.Div().Name("Gestures help").Gap(8)
 		for _, r := range rows {
@@ -410,7 +417,13 @@ func (s *sessionView) mobileControlCenter(cx *el.Context) el.Element {
 			el.Div().Grow().Center().Child(el.Text(subpageTitle).TextSize(15).Bold().MaxLines(1)),
 			closeBtn,
 		)
-		card = sessionPanelSurface("Session toolbar").ID("session-toolbar").W(el.Dp(panelW)).MaxH(el.Dp(maxH)).P(14).Gap(12).Child(
+		card = sessionPanelSurface("Session toolbar").ID("session-toolbar").W(el.Dp(panelW)).MaxH(el.Dp(maxH)).P(14).Gap(12)
+		if short {
+			// Pin the surface to the measured height so its rounded corners are
+			// never clipped by the MaxH constraint; the body scrolls instead.
+			card.H(el.Dp(maxH))
+		}
+		card.Child(
 			subHeader,
 			el.Div().H(el.Dp(0.5)).NoShrink().Bg(color.NRGBA{R: 255, G: 255, B: 255, A: 18}),
 			el.Div().ScrollY().Scrollbars(el.ScrollbarHidden).Child(subpageBody),

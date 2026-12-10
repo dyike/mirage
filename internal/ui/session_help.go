@@ -86,7 +86,11 @@ func (s *sessionView) sessionHelp(cx *el.Context, bar toolbarBox) el.Element {
 	} else {
 		section("On-screen trackpad mode", "On the touchscreen, one finger moves the pointer; a tap clicks. Two-finger tap opens the remote context menu; two fingers scroll. Move three fingers on the screen to drag or select.")
 	}
-	section("Select, copy & paste", "Touch mode: touch and hold, then drag to select. On-screen trackpad mode: move three fingers on the screen. Use the Cut / Copy / Paste bubble. Input mode settings choose Command or Ctrl shortcuts for the remote computer.")
+	editHelp := "Touch and hold, then drag to select in touch mode. In trackpad mode, drag with three fingers. Tap Copy in the editing menu."
+	if s.screen.onThreeFingerEdit != nil {
+		editHelp += " Pinch three fingers together to copy, spread them apart to paste, or tap with three fingers to open the editing menu."
+	}
+	section("Select, copy & paste", editHelp+" Choose Command or Ctrl in Input mode settings.")
 	if runtime.GOOS == "ios" {
 		section("Input devices", "In Input mode, turn On-screen keyboard & touch on to request the system keyboard and use direct touch, or off for an external keyboard and trackpad. External devices remain available in both modes. If the iPad keyboard menu's Show Keyboard command does not work with hardware connected, enable Show Onscreen Keyboard in Settings > Accessibility > Touch > AssistiveTouch.")
 		section("External trackpad", "Click and hold, then move to drag or select on the remote computer. iPadOS reserves external trackpad three-finger gestures for system actions.")

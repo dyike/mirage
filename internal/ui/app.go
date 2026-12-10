@@ -467,6 +467,9 @@ func (a *App) dial(c connection.Profile, password string) {
 		a.dialSSH(s, ctx)
 		return
 	}
+	if !a.desktop && (c.Proto == connection.ProtocolVNC || c.Proto == connection.ProtocolMac) {
+		scr.onThreeFingerEdit = func(letter uint32) { scr.shortcut(s.editModifier(), letter) }
+	}
 	if c.Proto == connection.ProtocolVNC {
 		if c.VNCDisplayID != nil {
 			s.displayID, s.displaySelected = *c.VNCDisplayID, true

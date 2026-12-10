@@ -9,6 +9,7 @@ import (
 	"github.com/dyike/keel/gio/f32"
 	"github.com/dyike/keel/gio/io/key"
 	"github.com/dyike/keel/gio/io/pointer"
+	"github.com/dyike/keel/gio/op"
 	"github.com/dyike/keel/ui/core"
 
 	"github.com/dyike/mirage/internal/inputtrace"
@@ -84,6 +85,7 @@ type touchState struct {
 	selecting  bool      // a hold or a handle started this drag: magnifier on, actions on lift
 	selectFrom f32.Point // remote point where the selection's button went down
 	handle     int       // nonzero while a finger drags a selection handle
+	threeEdit  threeFingerGesture
 	threeDrag  bool      // a trackpad three-finger drag holds the button
 	grab       f32.Point // from the finger to the grabbed handle's end, widget pixels
 
@@ -116,7 +118,7 @@ func (s *screen) cancelTouch() {
 	s.touch.selecting = false
 	s.touch.pressedAt = time.Time{}
 	s.touch.handle, s.touch.grab = 0, f32.Point{}
-	s.touch.threeDrag = false
+	s.touch.threeDrag, s.touch.threeEdit = false, threeIdle
 	s.touch.lastTapAt = time.Time{}
 	s.touch.tapAt = time.Time{}
 	clear(s.touch.fingers)
@@ -363,6 +365,7 @@ func (s *screen) touchEvent(gtx core.C, ev pointer.Event) {
 				s.dismissSelection() // any other touch leaves the selection
 			}
 		}
+		previousMost := t.most
 		t.fingers[ev.PointerID] = finger{start: ev.Position, last: ev.Position, travelFrom: ev.Position}
 		t.most = max(t.most, len(t.fingers))
 		if len(t.fingers) == 2 {
@@ -381,12 +384,44 @@ func (s *screen) touchEvent(gtx core.C, ev pointer.Event) {
 			}
 			t.pinchAnchor = s.remoteF(t.scrollFrom)
 		}
-		if len(t.fingers) == 3 && s.mode == modeTrackpad && !t.threeDrag {
-			s.startThreeDrag()
+		if s.onThreeFingerEdit != nil && previousMost >= 3 {
+			t.threeEdit = threeIdle
+			if t.threeDrag {
+				s.endThreeDrag()
+			}
+			return
+		}
+		if len(t.fingers) == 3 {
+			if s.onThreeFingerEdit != nil && !t.moved {
+				t.threeEdit = threePending
+				t.scrollFrom = s.centroid()
+				for id, f := range t.fingers {
+					f.start = f.last
+					t.fingers[id] = f
+				}
+			} else if s.mode == modeTrackpad && !t.threeDrag {
+				s.startThreeDrag(s.centroid())
+			}
 		}
 	case pointer.Drag:
 		f, ok := t.fingers[ev.PointerID]
 		if !ok {
+			return
+		}
+		if s.onThreeFingerEdit != nil && t.most >= 3 && !t.threeDrag {
+			f.last = ev.Position
+			t.fingers[ev.PointerID] = f
+			if t.threeEdit == threePending {
+				d := f.last.Sub(f.start)
+				t.moved = t.moved || d.X*d.X+d.Y*d.Y > slop*slop
+				if len(t.fingers) == 3 {
+					t.threeEdit = t.classifyThreeFingers(slop)
+					if t.threeEdit == threeTranslate && s.mode == modeTrackpad {
+						s.startThreeDrag(t.scrollFrom)
+						s.moveThreeDrag()
+					}
+				}
+			}
 			return
 		}
 		if t.threeDrag {
@@ -544,6 +579,24 @@ func (s *screen) touchEvent(gtx core.C, ev pointer.Event) {
 		held := at.Sub(t.startAt)
 		x, y := ptOf(t.cursor)
 		switch {
+		case t.threeEdit == threeCopy || t.threeEdit == threePaste:
+			letter := 'c'
+			if t.threeEdit == threePaste {
+				letter = 'v'
+			}
+			s.onThreeFingerEdit(rfb.RuneKeysym(letter))
+			if s.haptic != nil {
+				s.haptic()
+			}
+		case t.threeEdit == threePending:
+			if !t.moved && held < trackpadTapTime {
+				anchor := t.cursor
+				if s.mode == modeTouch {
+					anchor = s.clampRemote(s.remoteF(t.scrollFrom))
+				}
+				s.offerSelection(anchor, anchor)
+				gtx.Execute(op.InvalidateCmd{})
+			}
 		case t.dragging:
 			s.input.Pointer(0, imagePt(x, y), false)
 			if t.selecting {
@@ -579,6 +632,7 @@ func (s *screen) touchEvent(gtx core.C, ev pointer.Event) {
 			t.cursor = p
 			s.click(rfb.ButtonLeft, p)
 		}
+		t.threeEdit = threeIdle
 		t.dragging = false
 		t.secondTap = false
 		t.selecting, t.handle, t.grab = false, 0, f32.Point{}

@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"image/color"
+
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/keel/ui/theme"
 
@@ -8,10 +10,10 @@ import (
 	"github.com/dyike/mirage/internal/rfb"
 )
 
-const bubbleWidth, bubbleHeight = 312, 44 // dp
+const bubbleWidth, bubbleHeight = 268, 36 // dp
 
-// selectionBubble offers remote editing actions where a touch selection ended.
-// Delete uses Backspace to remove the selection without changing the clipboard.
+// selectionBubble offers remote editing actions in a native iOS dark Liquid
+// Glass pill where a dragged touch selection ended.
 func (s *sessionView) selectionBubble(cx *el.Context) el.Element {
 	p, ok := s.screen.bubblePoint()
 	if !ok || s.screen.touch.selecting {
@@ -19,18 +21,20 @@ func (s *sessionView) selectionBubble(cx *el.Context) el.Element {
 	}
 	scale := cx.PixelScale()
 	width, _ := cx.ViewportSize()
-	barWidth := min(bubbleWidth, max(0, width-16))
-	x := max(8, min(width-barWidth-8, p.X/scale-barWidth/2))
-	y := p.Y/scale - bubbleHeight - 24
-	if y < 8 { // no room above the selection: below it
-		y = p.Y/scale + 24
+	padL, padR := max(10, s.a.safeLeft+8), max(10, s.a.safeRight+8)
+	barWidth := min(bubbleWidth, max(0, width-padL-padR))
+	x := max(padL, min(width-barWidth-padR, p.X/scale-barWidth/2))
+	minY := s.a.safeTop + 12
+	y := p.Y/scale - bubbleHeight - 30
+	if y < minY { // no room above the selection: place cleanly below the bottom handle
+		y = p.Y/scale + 30
 	}
 	modifier := uint32(rfb.XKControlL)
 	if s.conn.ShortcutKey() == connection.ShortcutCommand {
 		modifier = rfb.XKSuperL
 	}
 	action := func(id, label string, keys ...uint32) el.Element {
-		return control().ID(id).Name(label).Grow().H(el.Dp(bubbleHeight - 8)).Rounded(8).Center().CursorPointer().
+		return control().ID(id).Name(label).Grow().H(el.Dp(bubbleHeight - 6)).Rounded(15).Center().CursorPointer().
 			OnClick(func() {
 				s.screen.dismissSelection()
 				s.screen.chord(keys...)
@@ -38,11 +42,11 @@ func (s *sessionView) selectionBubble(cx *el.Context) el.Element {
 					s.screen.focusKeyboard()
 				}
 			}).
-			Child(el.Text(label).TextSize(15).Medium())
+			Child(el.Text(label).TextSize(13).Medium().TextColor(colWhite))
 	}
-	return el.Div().ID("selection-bubble").Name("Selection actions").Absolute().Left(x).Top(y).
-		W(el.Dp(barWidth)).H(el.Dp(bubbleHeight)).Row().P(4).Gap(4).Rounded(12).Bg(colChrome).
-		Border(1, theme.RGB(0x34363B)).Shadow(theme.ElevationLg).Child(
+	return darkGlass(el.Div().ID("selection-bubble").Name("Selection actions").Absolute().Left(x).Top(y).
+		W(el.Dp(barWidth)).H(el.Dp(bubbleHeight)).Row().Items(el.Center).Px(4).Gap(2).Rounded(18)).
+		Shadow(theme.ElevationMd).Child(
 		action("bubble-cut", "Cut", modifier, rfb.RuneKeysym('x')),
 		divider(),
 		action("bubble-copy", "Copy", modifier, rfb.RuneKeysym('c')),
@@ -54,5 +58,5 @@ func (s *sessionView) selectionBubble(cx *el.Context) el.Element {
 }
 
 func divider() el.Element {
-	return el.Div().W(el.Dp(1)).H(el.Dp(20)).Bg(theme.RGB(0x3A3D44))
+	return el.Div().W(el.Dp(1)).H(el.Dp(16)).NoShrink().Bg(color.NRGBA{R: 255, G: 255, B: 255, A: 28})
 }

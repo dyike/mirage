@@ -35,7 +35,7 @@ const (
 	handleBar       = 11  // dp from the selection point to each end of the bar
 	// bubbleLife is how long the actions and handles stay without use; a
 	// touch elsewhere, a key or the mouse dismisses them sooner.
-	bubbleLife = 8 * time.Second
+	bubbleLife = 5 * time.Second
 )
 
 // selectionBubble is the Cut, Copy, Paste and Delete bar offered after a
@@ -130,12 +130,16 @@ func (s *screen) moveThreeDrag() {
 	s.showCursor()
 }
 
-// endThreeDrag releases the button and offers the selection actions. The
-// fingers still down do nothing until all have lifted.
+// endThreeDrag releases the button and offers the selection actions if the
+// drag actually covered a selection distance. The fingers still down do
+// nothing until all have lifted.
 func (s *screen) endThreeDrag() {
 	t := &s.touch
 	s.input.Pointer(0, imagePt(ptOf(t.cursor)), false)
-	s.offerSelection(t.selectFrom, t.cursor)
+	d := t.cursor.Sub(t.selectFrom)
+	if d.X*d.X+d.Y*d.Y >= 36 {
+		s.offerSelection(t.selectFrom, t.cursor)
+	}
 	t.threeDrag, t.dragging, t.selecting = false, false, false
 	t.moved = true
 }

@@ -73,7 +73,7 @@ var keyboardItems = func() []keyboardItem {
 	return items
 }()
 
-var defaultKeyboardKeys = []string{"escape", "tab", "ctrl", "primary-modifier", "shift", "left", "up", "down", "right", "input-source", "extensions", "collapse", "keyboard"}
+var defaultKeyboardKeys = []string{"escape", "tab", "ctrl", "left", "down", "up", "right", "primary-modifier", "shift", "input-source", "extensions", "collapse", "keyboard"}
 var defaultSSHKeyboardKeys = []string{"escape", "tab", "ctrl", "left", "up", "down", "right", "char-7c", "char-2f", "char-2d", "char-7e", "shift", "primary-modifier", "input-source", "extensions", "collapse", "keyboard"}
 
 type keyboardPreset struct {

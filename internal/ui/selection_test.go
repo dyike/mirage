@@ -205,7 +205,7 @@ func TestDirectDoubleTapClicksSamePixel(t *testing.T) {
 			clicks = append(clicks, ev.pos)
 		}
 	}
-	if len(clicks) != 2 || clicks[0] != clicks[1] || s.bubble == nil || s.bubble.handles {
+	if len(clicks) != 2 || clicks[0] != clicks[1] || s.bubble != nil {
 		t.Fatalf("double tap clicked %v bubble=%v", clicks, s.bubble)
 	}
 }

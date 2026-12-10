@@ -328,7 +328,11 @@ func (s *sessionView) sessionPagerPill(cx *el.Context) el.Element {
 
 	bottom := float32(6) + s.a.safeBottom
 	if s.keyBarVisible() {
-		bottom = s.keyboardDockHeight(cx) + 4 + s.a.safeBottom
+		dockBottom := float32(0)
+		if !s.a.softwareKeyboardActive {
+			dockBottom = min(14, s.a.safeBottom)
+		}
+		bottom = s.keyboardDockHeight(cx) + 4 + dockBottom
 	}
 
 	// Full-width bottom swipe strip so horizontal swiping anywhere along the

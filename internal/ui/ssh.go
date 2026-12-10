@@ -94,7 +94,11 @@ func (s *sessionView) sshSession(cx *el.Context) el.Element {
 	}
 	terminal := el.Div().Name("Terminal canvas").Grow().Px(14).Py(10).Child(el.Widget(s.terminalView).Grow())
 	if !s.a.desktop {
-		terminal.Pl(max(14, s.a.safeLeft)).Pr(max(14, s.a.safeRight)).Pt(52 + s.a.safeTop).Pb(10 + s.a.safeBottom)
+		padBottom := 10 + s.a.safeBottom
+		if !s.keyboardCollapsed && s.sshEnded == "" {
+			padBottom = 6
+		}
+		terminal.Pl(max(14, s.a.safeLeft)).Pr(max(14, s.a.safeRight)).Pt(52 + s.a.safeTop).Pb(padBottom)
 	}
 	if s.terminalView.selected {
 		terminal.Child(s.sshSelectionBar(cx))

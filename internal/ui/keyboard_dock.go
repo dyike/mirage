@@ -299,14 +299,14 @@ func (s *sessionView) keyboardRow(cx *el.Context, prefs store.Preferences, layer
 
 func (s *sessionView) keyboardRowInteractive(cx *el.Context, prefs store.Preferences, layer string, width, height float32, preview bool, selectedItemID string, onSelectItem func(string)) el.Element {
 	buttonSize, rowHeight := keyboardDockMetrics(width)
-	keyWidth, keyGap, sideInset := float32(dockKeyWidth), float32(4), float32(4)
+	keyWidth, chromeWidth, keyGap, sideInset := float32(dockKeyWidth), float32(38), float32(6), float32(8)
 	if width < 600 {
-		keyGap, sideInset = 6, 3
-		keyWidth = float32(math.Floor(float64((width - 2*sideInset - 9*keyGap) / 10)))
+		// Termius / Prompt 3 ergonomics: 38dp main keys + compact 34dp trailing
+		// utility buttons so Esc, Tab, Ctrl and arrow keys are immediately reachable.
+		keyWidth, chromeWidth, keyGap, sideInset = 38, 34, 5, 6
 	} else if height > 0 && height < 420 {
-		// Landscape phones are wider than 600 dp but still phone-sized:
-		// keep key widths compact instead of stretching to tablet 44 dp tiles.
-		keyWidth = 36
+		// Landscape phones are wider than 600 dp but still phone-sized.
+		keyWidth, chromeWidth, keyGap, sideInset = 38, 34, 5, 8
 	}
 
 	var currentItemID string
@@ -317,39 +317,41 @@ func (s *sessionView) keyboardRowInteractive(cx *el.Context, prefs store.Prefere
 		itemID := currentItemID
 		kind := currentKind
 		pressed := s.dockPressedID == id
-		bg, fg := colChromeKey, colOnChrome
+		// Native iOS dark keyboard palette: clean borderless elevated keycaps (#3B3F4A)
+		// for keys, calmer utility tone (#262932) for chrome/page controls, and Apple
+		// Accent Blue for active/selected states.
+		bg, fg := theme.RGB(0x3B3F4A), colWhite
+		radius := float32(10)
+		h := buttonSize
 		if kind == "chrome" {
-			bg = theme.RGB(0x24262B)
+			bg, fg = theme.RGB(0x262932), colOnChrome
 		} else if kind == "page" {
-			bg = theme.RGB(0x343740)
+			bg, fg = color.NRGBA{}, colChromeDim
+			radius = 8
+			h = buttonSize - 6
 		}
 		if pressed && !on {
-			bg = colChromeHi
+			bg = theme.RGB(0x4F5462)
 		}
 		if on {
-			bg, fg = colOnChrome, colChrome
+			bg, fg = colAccent, colWhite
 		}
-		textSize := float32(12)
-		if w > 0 && w <= 38 {
+		textSize := float32(13.5)
+		if w > 0 && w <= 42 {
 			if runes := len([]rune(face)); runes >= 4 {
-				textSize = 10
+				textSize = 11.5
 			} else if runes == 3 {
-				textSize = 11
+				textSize = 12.5
 			}
 		}
 		var content el.Element = el.Text(face).TextSize(textSize).Medium().MaxLines(1)
 		if glyph != "" {
-			content = icon(cx, glyph, 16, fg)
+			content = icon(cx, glyph, 17, fg)
 		}
 		if name == "Keyboard" || name == "Hide keyboard" {
-			content = el.Div().Name("Keyboard button face").W(el.Dp(w)).H(el.Dp(buttonSize)).Center().Child(content)
+			content = el.Div().Name("Keyboard button face").W(el.Dp(w)).H(el.Dp(h)).Center().Child(content)
 		}
-		btn := control().ID(id).Name(name).H(el.Dp(buttonSize)).NoShrink().Rounded(8).Bg(bg).TextColor(fg).Center().Selected(on)
-		if kind == "page" && !on {
-			btn.Border(1, theme.RGB(0x454954))
-		} else if kind == "chrome" && !on {
-			btn.Border(1, theme.RGB(0x32353D))
-		}
+		btn := control().ID(id).Name(name).H(el.Dp(h)).NoShrink().Rounded(radius).Bg(bg).TextColor(fg).Center().Selected(on)
 		if preview {
 			btn.ID("preview-" + id).Name("Preview " + name)
 			if selectedItemID != "" && itemID == selectedItemID {
@@ -455,13 +457,19 @@ func (s *sessionView) keyboardRowInteractive(cx *el.Context, prefs store.Prefere
 					x0 := maxSz.X - (4-step)*fadeW/4
 					x1 := maxSz.X - (3-step)*fadeW/4
 					alpha := uint8(38 + step*36)
-					paint.FillShape(gtx.Ops, color.NRGBA{R: colChrome.R, G: colChrome.G, B: colChrome.B, A: alpha},
+					dockBg := theme.RGB(0x16181D)
+					paint.FillShape(gtx.Ops, color.NRGBA{R: dockBg.R, G: dockBg.G, B: dockBg.B, A: alpha},
 						clip.Rect(image.Rect(x0, 0, x1, maxSz.Y)).Op())
 				}
 			}
 		})
-		return el.Div().ID(idPrefix + "row-" + layerKey).Name(name).Row().Items(el.Center).NoShrink().H(el.Dp(rowHeight)).
-			Px(sideInset).Gap(keyGap).Child(strip).Child(trailing...)
+		rowEl := el.Div().ID(idPrefix + "row-" + layerKey).Name(name).Row().Items(el.Center).NoShrink().H(el.Dp(rowHeight)).
+			Px(sideInset).Gap(keyGap).Child(strip)
+		if len(trailing) > 0 {
+			rowEl.Child(el.Div().W(el.Dp(1)).H(el.Dp(22)).NoShrink().Bg(color.NRGBA{R: 255, G: 255, B: 255, A: 26}))
+			rowEl.Child(trailing...)
+		}
+		return rowEl
 	}
 
 	renderShortcutsRow := func() el.Element {
@@ -540,6 +548,15 @@ func (s *sessionView) keyboardRowInteractive(cx *el.Context, prefs store.Prefere
 			}
 		}
 		var trailing []el.Element
+		var pageTabs []el.Element
+		flushPageTabs := func() {
+			if len(pageTabs) == 0 {
+				return
+			}
+			seg := el.Div().Row().Items(el.Center).Gap(3).P(3).Rounded(11).Bg(color.NRGBA{R: 255, G: 255, B: 255, A: 12}).NoShrink().Child(pageTabs...)
+			keys.Child(seg)
+			pageTabs = nil
+		}
 		for index, id := range layout {
 			item, _ := keyboardItemByID(id)
 			currentItemID = id
@@ -571,7 +588,7 @@ func (s *sessionView) keyboardRowInteractive(cx *el.Context, prefs store.Prefere
 				}
 				rendered = keyButton(modifier)
 			case item.action == "input":
-				rendered = renderKey(layer, "Input source", "中/英", "", keyWidth, false, false, false, s.switchDockInput)
+				rendered = renderKey(layer, "Input source", "中/英", "", keyWidth+4, false, false, false, s.switchDockInput)
 			case item.action == "paste":
 				rendered = renderKey(layer, "Paste", "Paste", "paste", keyWidth, false, false, false, s.pasteDock)
 			case item.action == "pin":
@@ -581,16 +598,20 @@ func (s *sessionView) keyboardRowInteractive(cx *el.Context, prefs store.Prefere
 				}
 			case item.action == "extensions":
 				currentKind = "chrome"
-				rendered = renderKey(layer, "Keyboard extensions toggle", "", "more", keyWidth, s.showExtra, false, false, func() {
+				rendered = renderKey(layer, "Keyboard extensions toggle", "", "more", chromeWidth, s.showExtra, false, false, func() {
 					s.showExtra = !s.showExtra
 					if !s.showExtra {
 						s.showShortcuts, s.showNumbers, s.showSymbols, s.showFn, s.showMore = false, false, false, false, false
+					} else if !s.showShortcuts && !s.showNumbers && !s.showSymbols && !s.showFn && !s.showMore {
+						// 1-tap power shortcuts: expanding ••• immediately reveals
+						// protocol-appropriate shortcuts (^C/^D/^Z or ⌘C/⌘V/⌘Space).
+						s.showShortcuts = true
 					}
 					s.syncSSHKeyboard()
 				})
 			case item.action == "collapse":
 				currentKind = "chrome"
-				rendered = renderKey(layer, "Collapse key bar", "", "hide-toolbar-bottom", keyWidth, false, false, false, s.collapseKeyboardDock)
+				rendered = renderKey(layer, "Collapse key bar", "", "hide-toolbar-bottom", chromeWidth, false, false, false, s.collapseKeyboardDock)
 			case item.action == "keyboard":
 				currentKind = "chrome"
 				if !s.a.desktop {
@@ -602,7 +623,7 @@ func (s *sessionView) keyboardRowInteractive(cx *el.Context, prefs store.Prefere
 					if open {
 						name, glyph = "Hide keyboard", "hidekbd"
 					}
-					rendered = renderKey(layer, name, "", glyph, keyWidth, open, false, false, func() {
+					rendered = renderKey(layer, name, "", glyph, chromeWidth, open, false, false, func() {
 						if t := s.terminalView; t != nil {
 							if open {
 								t.keyboard = false
@@ -639,18 +660,26 @@ func (s *sessionView) keyboardRowInteractive(cx *el.Context, prefs store.Prefere
 					face = "Nav"
 				}
 				action := item.action
-				rendered = renderKey(layer, name, face, "", keyWidth, on, false, false, func() { s.toggleDockPage(action) })
+				rendered = renderKey(layer, name, face, "", 0, on, false, false, func() { s.toggleDockPage(action) })
 			default:
 				rendered = keyButton(item.key)
 			}
 			if rendered != nil {
 				if index >= split {
+					flushPageTabs()
 					trailing = append(trailing, rendered)
+				} else if currentKind == "page" && layer == "extra" {
+					pageTabs = append(pageTabs, rendered)
 				} else {
+					if len(pageTabs) > 0 {
+						flushPageTabs()
+						keys.Child(el.Div().W(el.Dp(1)).H(el.Dp(20)).Mx(2).NoShrink().Bg(color.NRGBA{R: 255, G: 255, B: 255, A: 26}))
+					}
 					keys.Child(rendered)
 				}
 			}
 		}
+		flushPageTabs()
 		if layer == "extra" && s.terminalView == nil && s.screen.manualClipboard {
 			keys.Child(control().ID("copy-to-phone").Name("Copy to phone").W(el.Dp(96)).H(el.Dp(buttonSize)).NoShrink().Rounded(8).Bg(colChromeKey).Center().OnClick(s.copyRemoteToPhone).Child(el.Text("Copy to phone").TextSize(12)))
 		}
@@ -684,17 +713,19 @@ func (s *sessionView) keyboardDock(cx *el.Context) *el.DivEl {
 			column.Pl(s.a.safeLeft).Pr(s.a.safeRight)
 		}
 		if s.a.safeBottom > 0 && !s.a.softwareKeyboardActive {
-			column.Pb(s.a.safeBottom)
+			// Clear the 5dp iPhone Home Indicator without leaving a giant 34dp dead slab below the keys.
+			column.Pb(min(14, s.a.safeBottom))
 		}
 	}
 	if floating {
-		// Tint the backing once so the key faces and labels stay opaque.
-		tint := colChromeHi
-		tint.A = 144
-		column.Bg(tint).Decorate(s.functionKeyBackground)
+		// Native iOS 26 frosted dock with soft top corners when floating over canvas.
+		tint := theme.RGB(0x16181D)
+		tint.A = 225
+		column.RoundedCorners(16, 16, 0, 0).Bg(tint).Decorate(s.functionKeyBackground)
 	} else {
-		column.Bg(colChrome)
+		column.Bg(theme.RGB(0x16181D))
 	}
+	column.Child(el.Div().H(el.Dp(0.5)).NoShrink().Bg(color.NRGBA{R: 255, G: 255, B: 255, A: 22}))
 	prefs := s.a.store.PreferencesSnapshot()
 	renderRow := func(layer string) el.Element { return s.keyboardRow(cx, prefs, layer, width, height, false) }
 	_, rowHeight := keyboardDockMetrics(width)
@@ -719,7 +750,8 @@ func (s *sessionView) keyboardDock(cx *el.Context) *el.DivEl {
 		if s.showExtra {
 			extra.Child(renderRow("extra"))
 		}
-		column.Child(el.Div().ID("dock-extra-scroll").Name("Additional keyboard rows").H(el.Dp(extraHeight)).NoShrink().ScrollY().Child(extra))
+		column.Child(el.Div().ID("dock-extra-scroll").Name("Additional keyboard rows").H(el.Dp(extraHeight)).NoShrink().ScrollY().Scrollbars(el.ScrollbarHidden).Child(extra))
+		column.Child(el.Div().H(el.Dp(0.5)).Mx(8).NoShrink().Bg(color.NRGBA{R: 255, G: 255, B: 255, A: 18}))
 	}
 	return column.Child(renderRow("main"))
 }

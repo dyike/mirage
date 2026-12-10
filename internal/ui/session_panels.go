@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"image/color"
 	"strings"
 	"time"
 
@@ -22,7 +23,7 @@ const (
 )
 
 func sessionPanelSurface(name string) *el.DivEl {
-	return el.Div().Name(name).Rounded(12).Bg(colChrome).Border(1, theme.RGB(0x34363B)).
+	return el.Div().Name(name).Rounded(20).Bg(theme.RGB(0x1C1E24)).Border(1, color.NRGBA{R: 255, G: 255, B: 255, A: 26}).
 		TextColor(colOnChrome).Shadow(theme.ElevationLg)
 }
 
@@ -34,9 +35,14 @@ func (s *sessionView) toolPanel(cx *el.Context, name, title string) *el.DivEl {
 		return el.Div().Name(name).W(el.Dp(min(384, width-16) - 26)).Gap(10).
 			Child(el.Text(title).TextSize(14).Bold())
 	}
-	return sessionPanelSurface(name).W(el.Dp(min(sessionPanelWidth, width-24))).
-		MaxH(el.Dp(s.panelHeight(cx))).ScrollY().P(12).Gap(10).
-		Child(el.Text(title).TextSize(14).Bold())
+	if !s.hideBar && !s.autoHideBar {
+		// Embedded inline inside mobileControlCenter (which already provides
+		// the card surface, scroll container, back button, and title).
+		return el.Div().Name(name).Gap(12)
+	}
+	return sessionPanelSurface(name).W(el.Dp(min(320, width-28))).
+		MaxH(el.Dp(s.panelHeight(cx))).ScrollY().P(16).Gap(12).
+		Child(el.Text(title).TextSize(15).Bold())
 }
 
 func (s *sessionView) copyButton(cx *el.Context, id, name string, text func() string) *el.DivEl {

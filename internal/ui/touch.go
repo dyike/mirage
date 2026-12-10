@@ -559,9 +559,6 @@ func (s *screen) touchEvent(gtx core.C, ev pointer.Event) {
 		case t.most == 1 && s.mode == modeTrackpad && held < trackpadTapTime:
 			t.cursor = t.tapCursor
 			s.click(rfb.ButtonLeft, t.cursor)
-			if t.secondTap { // the second tap of a double click: a word is selected
-				s.offerSelection(t.cursor, t.cursor)
-			}
 			t.lastTapAt = at
 			t.lastTapFinger = f.start
 		case t.most == 1 && s.mode == modeTouch:
@@ -581,9 +578,6 @@ func (s *screen) touchEvent(gtx core.C, ev pointer.Event) {
 			t.tapAt = now
 			t.cursor = p
 			s.click(rfb.ButtonLeft, p)
-			if t.taps >= 2 { // a word or line is selected now
-				s.offerSelection(p, p)
-			}
 		}
 		t.dragging = false
 		t.secondTap = false

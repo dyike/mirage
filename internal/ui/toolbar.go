@@ -340,19 +340,19 @@ func (s *sessionView) toolbarHandle(cx *el.Context, box toolbarBox) el.Element {
 }
 
 func (s *sessionView) floatingToolbar(cx *el.Context, box toolbarBox) el.Element {
-	var content el.Element
 	if box.collapsed {
-		content = s.toolbarHandle(cx, box)
-	} else {
-		content = s.toolbar(cx, box)
+		return el.Div().Absolute().Left(box.at.X).Top(box.at.Y).Child(s.toolbarHandle(cx, box))
 	}
-	return el.Div().Absolute().Left(box.at.X).Top(box.at.Y).Child(content)
+	if !s.a.desktop {
+		return s.mobileControlCenter(cx)
+	}
+	return el.Div().Absolute().Left(box.at.X).Top(box.at.Y).Child(s.toolbar(cx, box))
 }
 
 func (s *sessionView) setToolbarHidden(hidden bool) {
 	s.hideBar, s.panel = hidden, ""
 	if hidden {
-		s.showInfo = false
+		s.showInfo, s.showHelp = false, false
 	}
 	s.autoHideBar = false
 	s.introDismissed = true

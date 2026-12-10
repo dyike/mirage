@@ -53,7 +53,70 @@ func TestMobileSessionChrome(t *testing.T) {
 				}
 				tapToolbarControl(t, h, "Show toolbar")
 				h.control(t, "Input mode", semantic.Button)
-				tapToolbarControl(t, h, "Hide toolbar")
+				saveSnap := func(filename string) {
+					if dir := os.Getenv("MIRAGE_TEST_SCREENSHOTS"); dir != "" {
+						if out, e := os.Create(filepath.Join(dir, filename)); e == nil {
+							_ = png.Encode(out, snapshotHarness(t, h))
+							out.Close()
+						}
+					}
+				}
+				saveSnap("cc-01-main.png")
+
+				// Click Touch mode directly in Control Center
+				h.click(t, "Touch mode", semantic.Button)
+				if s.screen.mode != modeTouch {
+					t.Fatal("clicking Touch mode did not switch pointer mode")
+				}
+
+				// Drill down into Display -> Back
+				h.click(t, "Display settings", semantic.Button)
+				h.control(t, "Display settings panel", semantic.Unknown)
+				saveSnap("cc-02-display.png")
+				h.click(t, "Back to controls", semantic.Button)
+
+				// Drill down into Input Keys -> Back
+				h.click(t, "Input mode", semantic.Button)
+				h.control(t, "Input mode panel", semantic.Unknown)
+				saveSnap("cc-03-input.png")
+				h.click(t, "Back to controls", semantic.Button)
+
+				// Drill down into Info -> tapping static content inside card must NOT dismiss -> Back
+				h.click(t, "Show connection information", semantic.Button)
+				infoRect := h.control(t, "Connection information", semantic.Unknown)
+				saveSnap("cc-04-info.png")
+				insideInfo := f32.Pt(float32(infoRect.Min.X+20), float32(infoRect.Min.Y+20))
+				h.router.Queue(
+					pointer.Event{Kind: pointer.Press, Source: pointer.Touch, Position: insideInfo, Buttons: pointer.ButtonPrimary},
+					pointer.Event{Kind: pointer.Release, Source: pointer.Touch, Position: insideInfo},
+				)
+				h.frame()
+				if !s.showInfo || !hasSessionControl(h, "Hide toolbar") {
+					t.Fatal("tapping inside Connection Info card unexpectedly dismissed it")
+				}
+				h.click(t, "Back to controls", semantic.Button)
+
+				// Drill down into Gestures -> tap outside scrim to dismiss
+				h.click(t, "Help", semantic.Button)
+				h.control(t, "Gestures help", semantic.Unknown)
+				saveSnap("cc-05-gestures.png")
+				outside := f32.Pt(195, 620)
+				h.router.Queue(
+					pointer.Event{Kind: pointer.Press, Source: pointer.Touch, Position: outside, Buttons: pointer.ButtonPrimary},
+					pointer.Event{Kind: pointer.Release, Source: pointer.Touch, Position: outside},
+				)
+				h.frame()
+				if hasSessionControl(h, "Hide toolbar") || s.showHelp {
+					t.Fatal("tapping outside did not dismiss Control Center")
+				}
+
+				// Verify redesigned Liquid Glass selection bubble renders cleanly
+				s.screen.offerSelection(f32.Pt(100, 200), f32.Pt(260, 200))
+				h.frame()
+				h.control(t, "Selection actions", semantic.Unknown)
+				saveSnap("cc-06-selection-bubble.png")
+				s.screen.dismissSelection()
+				h.frame()
 
 				// VNC top chrome collapses cleanly into a minimal top-center handle and can be revealed on tap.
 				s.hideDesktopTopBar()

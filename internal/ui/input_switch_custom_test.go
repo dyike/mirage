@@ -5,9 +5,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/dyike/keel/gio/f32"
 	"github.com/dyike/keel/gio/io/key"
-	"github.com/dyike/keel/gio/io/pointer"
+
 	"github.com/dyike/keel/gio/io/semantic"
 	"github.com/dyike/keel/gio/unit"
 	"github.com/dyike/keel/ui/el"
@@ -15,22 +14,6 @@ import (
 	"github.com/dyike/mirage/internal/rfb"
 	"github.com/dyike/mirage/internal/store"
 )
-
-func revealInputSwitchControl(t *testing.T, h *appHarness, container, name string, class semantic.ClassOp) {
-	t.Helper()
-	for range 12 {
-		body := h.control(t, container, semantic.Unknown)
-		if hasSessionControl(h, name) {
-			if bounds := h.control(t, name, class); bounds.In(body) {
-				return
-			}
-		}
-		h.router.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse,
-			Position: f32.Pt(float32(body.Max.X-8), float32(body.Min.Y+body.Dy()/2)), Scroll: f32.Pt(0, 120*h.metric.PxPerDp)})
-		h.frame()
-	}
-	t.Fatalf("could not reveal %q", name)
-}
 
 func TestEditorCustomInputSwitchSavesDraftAndRestoresIt(t *testing.T) {
 	for _, proto := range []string{connection.ProtocolMac, connection.ProtocolVNC, connection.ProtocolRDP} {
@@ -43,9 +26,9 @@ func testEditorCustomInputSwitch(t *testing.T, proto string) {
 	a.openEditor(connection.Profile{Proto: proto, Host: "unused.local", User: "tester"})
 	h := &appHarness{root: el.Root(a), size: image.Pt(390, 844), metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}}
 	h.frame()
-	revealInputSwitchControl(t, h, "Connection form", "Input source switch: Custom…", semantic.Button)
+	revealControl(t, h, "Connection form", "Input source switch: Custom…", semantic.Button)
 	h.click(t, "Input source switch: Custom…", semantic.Button)
-	revealInputSwitchControl(t, h, "Connection form", "Custom input source shortcut", semantic.Editor)
+	revealControl(t, h, "Connection form", "Custom input source shortcut", semantic.Editor)
 	h.click(t, "Custom input source shortcut", semantic.Editor)
 	h.size.Y = 430
 	h.frame()
@@ -125,10 +108,11 @@ func testSessionCustomInputSwitch(t *testing.T, proto string) {
 	}
 	h.size = image.Pt(1194, 834)
 	h.frame()
+	openControlCenter(t, h)
 	tapToolbarControl(t, h, "Input mode")
-	revealInputSwitchControl(t, h, "Input mode panel", "Custom…", semantic.Button)
+	revealControl(t, h, "Input mode panel", "Custom…", semantic.Button)
 	tapToolbarControl(t, h, "Custom…")
-	revealInputSwitchControl(t, h, "Input mode panel", "Custom input source shortcut", semantic.Editor)
+	revealControl(t, h, "Input mode panel", "Custom input source shortcut", semantic.Editor)
 	h.click(t, "Custom input source shortcut", semantic.Editor)
 	input := s.screen.input.(*recordedInput)
 	input.q = nil
@@ -142,7 +126,7 @@ func testSessionCustomInputSwitch(t *testing.T, proto string) {
 	if s.inputSwitchEdit.text != "Ctrl+Alt+F12" || len(input.q) != 0 || s.a.softwareKeyboardActive {
 		t.Fatalf("configuration input reached the remote keyboard: draft=%q events=%+v", s.inputSwitchEdit.text, input.q)
 	}
-	revealInputSwitchControl(t, h, "Input mode panel", "Apply shortcut", semantic.Button)
+	revealControl(t, h, "Input mode panel", "Apply shortcut", semantic.Button)
 	tapToolbarControl(t, h, "Apply shortcut")
 	profile, ok := store.OpenAt(s.a.store.Directory()).Get(s.conn.ID)
 	if !ok || profile.InputSwitch != "custom:ctrl+alt+f12" {

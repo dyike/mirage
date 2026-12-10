@@ -441,32 +441,13 @@ func (s *settings) keyboardPage(cx *el.Context) el.Element {
 
 	// Select highlight in dark preview uses warm monochrome chrome instead of bright blue.
 	previewStrip := el.Div().Name("Keyboard layout preview").NoShrink().
-		Child(s.previewDock.keyboardRowInteractive(cx, s.prefs, layer, cardInnerW, height, true, selectedID, func(id string) {
+		Child(s.previewDock.keyboardRowInteractive(cx, s.prefs, layer, cardInnerW, height, true, selectedID, s.keyboardReveal, func(id string) {
 			if slices.Contains(editableKeys, id) {
 				s.keyboardSelected = id
 				s.keyboardReveal = true
 			}
 		}))
-	if s.keyboardReveal && selectedIdx >= 0 {
-		s.keyboardReveal = false
-		split := len(editableKeys)
-		if layer == "main" {
-			for split > 0 && isDockChromeID(editableKeys[split-1]) {
-				split--
-			}
-		}
-		if selectedIdx < split {
-			pKeyW, pGap, pSide := float32(dockKeyWidth), float32(4), float32(4)
-			if cardInnerW < 600 {
-				pGap, pSide = 6, 3
-				pKeyW = float32(math.Floor(float64((cardInnerW - 2*pSide - 9*pGap) / 10)))
-			} else if height > 0 && height < 420 {
-				pKeyW = 36
-			}
-			left := float32(selectedIdx) * (pKeyW + pGap)
-			cx.ScrollIntoViewX("preview-strip-"+layer, max(0, left-8), left+pKeyW+8)
-		}
-	}
+	s.keyboardReveal = false
 
 	inspector := el.Div().H(el.Dp(40)).Row().Items(el.Center).Px(10).Gap(6).Bg(theme.RGB(0x23252A)).TextColor(colOnChrome)
 	if selectedIdx >= 0 && selectedID != "" {

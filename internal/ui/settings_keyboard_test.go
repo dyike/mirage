@@ -247,7 +247,7 @@ func TestMixedKeyboardLayersInBothProtocols(t *testing.T) {
 			h := &appHarness{root: el.Root(a), size: image.Pt(390, 844)}
 			h.frame()
 			h.click(t, "Keyboard extensions toggle", semantic.Button)
-			if s.keyBarHeight() != 2*keyRowHeight {
+			if s.keyBarHeight() != 3*keyRowHeight || !s.showShortcuts {
 				t.Fatal("second row missing")
 			}
 			one := h.control(t, "1", semantic.Button)
@@ -261,6 +261,7 @@ func TestMixedKeyboardLayersInBothProtocols(t *testing.T) {
 				t.Fatal("third row missing")
 			}
 			two := h.control(t, "2", semantic.Button)
+			one = h.control(t, "1", semantic.Button)
 			if two.Min.Y >= one.Min.Y {
 				t.Fatal("third layer not above second")
 			}
@@ -577,8 +578,8 @@ func TestDockHorizontalTouchScrollAndRowToggleRetention(t *testing.T) {
 	for i, ev := range []pointer.Event{
 		{Kind: pointer.Press, Source: pointer.Touch, PointerID: 2, Position: start},
 		{Kind: pointer.Move, Source: pointer.Touch, PointerID: 2, Position: start.Add(f32.Pt(-20, 1))},
-		{Kind: pointer.Move, Source: pointer.Touch, PointerID: 2, Position: start.Add(f32.Pt(-150, 2))},
-		{Kind: pointer.Release, Source: pointer.Touch, PointerID: 2, Position: start.Add(f32.Pt(-150, 2))},
+		{Kind: pointer.Move, Source: pointer.Touch, PointerID: 2, Position: start.Add(f32.Pt(-300, 2))},
+		{Kind: pointer.Release, Source: pointer.Touch, PointerID: 2, Position: start.Add(f32.Pt(-300, 2))},
 	} {
 		ev.Time = time.Duration(i*16) * time.Millisecond
 		h.router.Queue(ev)

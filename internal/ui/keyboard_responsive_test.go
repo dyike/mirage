@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/dyike/keel/gio/f32"
 	"github.com/dyike/keel/gio/io/semantic"
 	"github.com/dyike/keel/gio/unit"
 	"github.com/dyike/keel/ui/el"
@@ -92,11 +93,11 @@ func TestNumericDockFitsOneRowAndSendsDigits(t *testing.T) {
 					}
 				}
 				if size.X < 600 {
-					// Ordinary keys and digits should use the same ten-column pitch.
+					// All digits fit one row and retain the height of the main keys.
 					escape := h.control(t, "Escape", semantic.Button)
 					one := h.control(t, "1", semantic.Button)
 					two := h.control(t, "2", semantic.Button)
-					if escape.Size() != one.Size() || two.Min.X-one.Max.X != 6*density {
+					if escape.Dy() != one.Dy() || two.Min.X-one.Max.X != 5*density {
 						t.Fatalf("phone keys differ from the digit row: escape=%v one=%v two=%v", escape, one, two)
 					}
 				}
@@ -123,7 +124,7 @@ func TestKeyboardPreviewPinsControlsWithoutSendingInput(t *testing.T) {
 	preview := h.control(t, "Keyboard layout preview", semantic.Unknown)
 	for _, name := range []string{"Keyboard extensions toggle", "Collapse key bar", "Keyboard"} {
 		button := h.control(t, "Preview "+name, semantic.Unknown)
-		if !button.In(preview) || button.Size() != h.control(t, "Preview Escape", semantic.Unknown).Size() {
+		if !button.In(preview) || button.Size() != image.Pt(34, 42).Mul(3) {
 			t.Fatalf("preview hid a pinned control: %s %v in %v", name, button, preview)
 		}
 		h.click(t, "Preview "+name, semantic.Unknown)
@@ -133,7 +134,7 @@ func TestKeyboardPreviewPinsControlsWithoutSendingInput(t *testing.T) {
 	}
 }
 
-func TestDockControlsMatchOrdinaryKeys(t *testing.T) {
+func TestDockControlsStayPinnedAtKeyHeight(t *testing.T) {
 	for _, width := range []int{320, 390, 834, 1194} {
 		for _, density := range []int{1, 3} {
 			t.Run(fmt.Sprintf("%d@%d", width, density), func(t *testing.T) {
@@ -144,7 +145,11 @@ func TestDockControlsMatchOrdinaryKeys(t *testing.T) {
 				ordinary := h.control(t, "Escape", semantic.Button)
 				for _, name := range []string{"Keyboard extensions toggle", "Collapse key bar", "Hide keyboard"} {
 					button := h.control(t, name, semantic.Button)
-					if button.Size() != ordinary.Size() || !button.In(row) {
+					chromeWidth := 38
+					if width < 600 {
+						chromeWidth = 34
+					}
+					if button.Dy() != ordinary.Dy() || button.Dx() != chromeWidth*density || !button.In(row) {
 						t.Fatalf("%s differs from ordinary keys or is clipped: %v vs %v", name, button, ordinary)
 					}
 				}
@@ -156,17 +161,20 @@ func TestDockControlsMatchOrdinaryKeys(t *testing.T) {
 func TestWideDockExposesUsefulKeysWithoutChangingCustomLayouts(t *testing.T) {
 	s, h := retentionHarness(t, 2)
 	before := s.a.store.PreferencesSnapshot()
-	for _, width := range []int{834, 1194} {
+	for _, width := range []int{834, 1194, 1366} {
 		h.size = image.Pt(width, 600).Mul(2)
 		h.frame()
 		row := h.control(t, "Common keys", semantic.Unknown)
-		labels := []string{"Enter", "Backspace", "Home", "End"}
-		if width == 1194 {
-			labels = append(labels, "Delete", "Page up", "Page down", "Function keys", "Numbers", "Symbols")
+		labels := []string{"Enter", "Backspace", "Home"}
+		if width >= 1194 {
+			labels = append(labels, "Delete", "Page up", "Page down", "End", "Function keys", "Numbers")
+		}
+		if width == 1366 {
+			labels = append(labels, "Symbols")
 		}
 		for _, label := range labels {
 			button := h.control(t, label, semantic.Button)
-			if !button.In(row) || button.Dx() != 44*2 {
+			if !button.In(row) || button.Dx() < 44*2 {
 				t.Fatalf("%s not visible at %d without expanding: %v in %v", label, width, button, row)
 			}
 		}
@@ -202,22 +210,28 @@ func TestWideDockExposesUsefulKeysWithoutChangingCustomLayouts(t *testing.T) {
 func TestPhoneLandscapeDockUsesCompactKeys(t *testing.T) {
 	for _, size := range []image.Point{{844, 390}, {915, 412}, {844, 145}} {
 		t.Run(fmt.Sprint(size), func(t *testing.T) {
-			_, h := retentionHarness(t, 2)
+			s, h := retentionHarness(t, 2)
+			s.dockViewport = f32.Point{}
+			h.size = image.Pt(size.X, 390).Mul(2)
+			h.frame()
 			h.size = size.Mul(2)
 			h.frame()
 			esc := h.control(t, "Escape", semantic.Button)
-			if esc.Dx() != 36*2 {
+			if esc.Dx() != 38*2 {
 				t.Fatalf("landscape phone key width stayed oversized at %v: esc=%v", size, esc)
 			}
 			// Tapping "..." must still show layer 2 even when a landscape IME leaves ~145 dp.
 			tapToolbarControl(t, h, "Keyboard extensions toggle")
+			if !hasSessionControl(h, "Keyboard layer extra") {
+				revealControl(t, h, "Additional keyboard rows", "Shortcuts", semantic.Button)
+			}
 			extra := h.control(t, "Keyboard layer extra", semantic.Unknown)
 			if !extra.In(image.Rectangle{Max: h.size}) {
 				t.Fatalf("layer 2 hidden at %v: extra=%v", size, extra)
 			}
-			// All stacked dock layers must share the exact same left edge and column width.
+			// Category tabs must remain reachable when only one extra row fits.
 			shortcutsBtn := h.control(t, "Shortcuts", semantic.Button)
-			if shortcutsBtn.Min.X != esc.Min.X || shortcutsBtn.Dx() != esc.Dx() {
+			if !shortcutsBtn.In(extra) || shortcutsBtn.Dy() < 32*2 {
 				t.Fatalf("layer 2 misaligned with layer 1 at %v: esc=%v shortcuts=%v", size, esc, shortcutsBtn)
 			}
 			if size.Y >= 200 {

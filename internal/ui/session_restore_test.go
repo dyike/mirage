@@ -30,7 +30,7 @@ func TestReplacementSessionCollapsesKeyboardAndRestoresChrome(t *testing.T) {
 			t.Fatal("replacement left information outside the collapsed toolbar")
 		}
 		tapToolbarControl(t, h, "Show toolbar")
-		h.control(t, "Hide connection information", semantic.Button)
+		h.control(t, "Back to controls", semantic.Button)
 		if s.screen.keyboard || !s.keyboardCollapsed || s.showNumbers || s.showFn || s.barEdge != toolbarLeft || s.barPosition != previous.barPosition || !s.barPlaced {
 			t.Fatal("replacement reopened keyboard rows or lost toolbar placement")
 		}

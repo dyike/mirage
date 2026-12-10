@@ -19,6 +19,7 @@ func retentionHarness(t *testing.T, density int) (*sessionView, *appHarness) {
 	t.Helper()
 	s, h := toolbarHarness(t, density)
 	s.screen.textEvents, s.screen.keyboardPanning = true, true
+	s.hideBar = true
 	h.root = s.a.WindowContent()
 	h.frame()
 	tapToolbarControl(t, h, "Keyboard")
@@ -73,11 +74,12 @@ func TestRemoteKeyboardStaysOpenOnTouchMouseAndBlankSpace(t *testing.T) {
 func TestRemoteKeyboardStaysOpenAcrossPanelsAndModeSwitches(t *testing.T) {
 	s, h := retentionHarness(t, 1)
 	for _, panel := range []string{"Input mode", "Display settings", "Zoom"} {
+		openControlCenter(t, h)
 		tapToolbarControl(t, h, panel)
 		assertRemoteKeyboardOpen(t, s, h)
 		// A press outside dismisses the popover, not the software keyboard.
 		for _, kind := range []pointer.Kind{pointer.Press, pointer.Release} {
-			h.router.Queue(pointer.Event{Kind: kind, Source: pointer.Touch, PointerID: 1, Position: f32.Pt(1050, 220), Time: time.Second})
+			h.router.Queue(pointer.Event{Kind: kind, Source: pointer.Touch, PointerID: 1, Position: f32.Pt(250, 220), Time: time.Second})
 			h.frame()
 			assertRemoteKeyboardOpen(t, s, h)
 		}
@@ -86,11 +88,11 @@ func TestRemoteKeyboardStaysOpenAcrossPanelsAndModeSwitches(t *testing.T) {
 		}
 	}
 	for _, mode := range []string{"Touch mode", "Trackpad mode"} {
-		tapToolbarControl(t, h, "Input mode")
+		openControlCenter(t, h)
 		tapToolbarControl(t, h, mode)
 		assertRemoteKeyboardOpen(t, s, h)
 	}
-	for _, action := range []string{"Show connection information", "Hide connection information", "Hide toolbar", "Show toolbar", "Refresh screen"} {
+	for _, action := range []string{"Show connection information", "Back to controls", "Hide toolbar", "Show toolbar", "Refresh screen"} {
 		tapToolbarControl(t, h, action)
 		assertRemoteKeyboardOpen(t, s, h)
 	}

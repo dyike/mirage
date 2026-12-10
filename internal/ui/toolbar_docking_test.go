@@ -22,7 +22,7 @@ func TestToolbarStartsCollapsedAtUpperRight(t *testing.T) {
 		}
 		tapToolbarControl(t, h, "Show toolbar")
 		bar := h.control(t, "Session toolbar", semantic.Unknown)
-		if bar.Dx() != 44*density || bar.Dy() != toolbarLength*density || bar.Max.X != 1194*density {
+		if bar.Dx() != 328*density || bar.Dy() < 200*density || !bar.In(image.Rect(0, 0, 1194*density, 834*density)) {
 			t.Fatalf("right toolbar did not expand vertically: %v", bar)
 		}
 		tapToolbarControl(t, h, "Hide toolbar")
@@ -32,7 +32,7 @@ func TestToolbarStartsCollapsedAtUpperRight(t *testing.T) {
 	}
 }
 
-func TestToolbarAllEdgesExposeEveryActionWithoutScrolling(t *testing.T) {
+func TestControlCenterActionsReachableFromEveryDockEdge(t *testing.T) {
 	for _, edge := range []toolbarEdge{toolbarTop, toolbarRight, toolbarBottom, toolbarLeft} {
 		for _, size := range []image.Point{{1194, 834}, {834, 1194}, {390, 600}, {600, 280}} {
 			t.Run(fmt.Sprintf("%v/%v", edge, size), func(t *testing.T) {
@@ -45,30 +45,16 @@ func TestToolbarAllEdgesExposeEveryActionWithoutScrolling(t *testing.T) {
 					tapToolbarControl(t, h, "Show toolbar")
 				}
 				bar := h.control(t, "Session toolbar", semantic.Unknown)
-				bottom := size.Y - 12
-				if s.screen.keyboard {
-					bottom -= int(s.keyBarHeight())
-				} else {
-					bottom -= 60
+				if !bar.In(image.Rectangle{Max: size}) {
+					t.Fatalf("toolbar outside viewport: %v", bar)
 				}
-				if !bar.In(image.Rect(0, 12, size.X, bottom)) {
-					t.Fatalf("toolbar outside unobscured viewport: %v", bar)
-				}
-				for _, label := range []string{"Controls and gestures", "Input mode", "Display settings", "Zoom", "Refresh screen", "Disconnect", "Hide toolbar"} {
-					button := h.control(t, label, semantic.Button)
-					if !button.In(bar) || button.Dx() != 36 || button.Dy() != 36 {
-						t.Fatalf("%s requires scrolling or is undersized: %v in %v", label, button, bar)
+				for _, label := range []string{"Trackpad mode", "Touch mode", "Input mode", "Display settings", "Zoom", "Refresh screen", "Help", "Show connection information"} {
+					r := revealControl(t, h, "Session controls", label, semantic.Button)
+					if !r.In(bar) || r.Dy() < 30 {
+						t.Fatalf("unreachable control %s: %v", label, r)
 					}
 				}
-				if !h.control(t, "Show connection information", semantic.Button).In(bar) {
-					t.Fatal("information button is outside the toolbar")
-				}
-				if size.X >= 834 && size.Y >= 834 {
-					vertical := edge == toolbarLeft || edge == toolbarRight
-					if vertical && bar.Dx() >= bar.Dy() || !vertical && bar.Dy() >= bar.Dx() {
-						t.Fatalf("wrong edge orientation: %v", bar)
-					}
-				}
+				revealControl(t, h, "Session controls", "Input mode", semantic.Button)
 				// Vertical edge popovers open inward, not off the display.
 				tapToolbarControl(t, h, "Input mode")
 				if panel := h.control(t, "Input mode panel", semantic.Unknown); !panel.In(image.Rectangle{Max: size}) {
@@ -86,7 +72,7 @@ func TestToolbarAllEdgesExposeEveryActionWithoutScrolling(t *testing.T) {
 	}
 }
 
-func TestToolbarDragToEachEdgeChangesOrientation(t *testing.T) {
+func TestToolbarHandleDocksToEachEdge(t *testing.T) {
 	for _, drop := range []struct {
 		edge toolbarEdge
 		at   f32.Point
@@ -95,7 +81,8 @@ func TestToolbarDragToEachEdgeChangesOrientation(t *testing.T) {
 	} {
 		t.Run(fmt.Sprint(drop.edge), func(t *testing.T) {
 			s, h := toolbarHarness(t, 1)
-			grip := h.control(t, "Hide toolbar", semantic.Button)
+			tapToolbarControl(t, h, "Hide toolbar")
+			grip := h.control(t, "Show toolbar", semantic.Button)
 			at := f32.Pt(float32(grip.Min.X+22), float32(grip.Min.Y+22))
 			for _, ev := range []pointer.Event{
 				{Kind: pointer.Press, Position: at}, {Kind: pointer.Move, Position: drop.at}, {Kind: pointer.Release, Position: drop.at},
@@ -107,8 +94,8 @@ func TestToolbarDragToEachEdgeChangesOrientation(t *testing.T) {
 			if s.barEdge != drop.edge || s.barDrag.active {
 				t.Fatalf("wrong dock after drop: got=%v want=%v", s.barEdge, drop.edge)
 			}
-			bar := h.control(t, "Session toolbar", semantic.Unknown)
-			if vertical := drop.edge == toolbarLeft || drop.edge == toolbarRight; vertical && bar.Dx() >= bar.Dy() || !vertical && bar.Dy() >= bar.Dx() {
+			bar := h.control(t, "Show toolbar", semantic.Button)
+			if bar.Size() != image.Pt(44, 44) || !bar.In(image.Rectangle{Max: h.size}) {
 				t.Fatalf("wrong docked shape: %v", bar)
 			}
 			if q := s.screen.input.(*recordedInput).q; len(q) != 0 {

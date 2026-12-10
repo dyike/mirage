@@ -57,7 +57,7 @@ func TestConnectionInformationCopiesOnlyCurrentEssentialFields(t *testing.T) {
 			}
 			tapToolbarControl(t, h, "Show connection information")
 			card := h.control(t, "Connection information", semantic.Unknown)
-			button := h.control(t, "Copy connection information", semantic.Button)
+			button := revealControl(t, h, "Connection information", "Copy connection information", semantic.Button)
 			if !button.In(card) || button.Size() != image.Pt(36, 36) {
 				t.Fatalf("copy control is clipped or too small: %v in %v", button, card)
 			}
@@ -68,7 +68,7 @@ func TestConnectionInformationCopiesOnlyCurrentEssentialFields(t *testing.T) {
 			if !ok {
 				t.Fatal("no local clipboard write")
 			}
-			for _, want := range []string{"1.23 Mbps", "Protocol: Unknown", "Transport: Unknown", "Video Encoder: Unknown", "Latency: Unavailable", "Audio Encoder: Unknown", "Video Decoder: Unavailable", "Hardware Decode: Unknown", "Resolution: Unknown"} {
+			for _, want := range []string{"1.23 Mbps", "Protocol: RFB", "Transport: TCP", "Video Encoder: Unknown", "Latency: Unavailable", "Audio Encoder: Unknown", "Video Decoder: Unavailable", "Hardware Decode: Unknown", "Resolution: Unknown"} {
 				if !strings.Contains(string(data), want) {
 					t.Fatalf("copied report is missing %q: %s", want, data)
 				}

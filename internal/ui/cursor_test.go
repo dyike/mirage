@@ -20,10 +20,10 @@ func TestTrackpadDoesNotDrawInventedPointerWithoutServerBitmap(t *testing.T) {
 			a := testApp(t)
 			s := touchScreen()
 			s.uiW, s.uiH = remote.X, remote.Y
-			a.sess = &sessionView{a: a, screen: s, size: remote, rateAt: time.Now()}
+			a.sess = &sessionView{a: a, hideBar: true, screen: s, size: remote, rateAt: time.Now()}
 			h := &appHarness{root: el.Root(a)}
 			h.frame()
-			tapToolbarControl(t, h, "Input mode")
+			tapToolbarControl(t, h, "Show toolbar")
 			tapToolbarControl(t, h, "Trackpad mode")
 			if s.hasCursor || !s.usingTouchPointer() || !s.touchCursorVisible() {
 				t.Fatalf("trackpad did not initialize a visible default pointer: at=%v remote=%v", s.pointerAt, s.touch.cursor)
@@ -37,7 +37,6 @@ func TestTrackpadDoesNotDrawInventedPointerWithoutServerBitmap(t *testing.T) {
 			if pixel := pixels.RGBAAt(at.X, int(s.pointerAt.Y)+30); pixel.R != 0 || pixel.G != 0 || pixel.B != 0 {
 				t.Fatalf("default arrow grew with the framebuffer: %v", pixel)
 			}
-			tapToolbarControl(t, h, "Input mode")
 			tapToolbarControl(t, h, "Touch mode")
 			pixels = snapshotHarness(t, h)
 			if s.usingTouchPointer() || pixels.RGBAAt(at.X, at.Y).R != 0 {

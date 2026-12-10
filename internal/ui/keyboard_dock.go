@@ -294,10 +294,10 @@ func (s *sessionView) dockLocked(k dockKey) bool {
 }
 
 func (s *sessionView) keyboardRow(cx *el.Context, prefs store.Preferences, layer string, width, height float32, preview bool) el.Element {
-	return s.keyboardRowInteractive(cx, prefs, layer, width, height, preview, "", nil)
+	return s.keyboardRowInteractive(cx, prefs, layer, width, height, preview, "", false, nil)
 }
 
-func (s *sessionView) keyboardRowInteractive(cx *el.Context, prefs store.Preferences, layer string, width, height float32, preview bool, selectedItemID string, onSelectItem func(string)) el.Element {
+func (s *sessionView) keyboardRowInteractive(cx *el.Context, prefs store.Preferences, layer string, width, height float32, preview bool, selectedItemID string, revealSelected bool, onSelectItem func(string)) el.Element {
 	buttonSize, rowHeight := keyboardDockMetrics(width)
 	keyWidth, chromeWidth, keyGap, sideInset := float32(dockKeyWidth), float32(38), float32(6), float32(8)
 	if width < 600 {
@@ -431,11 +431,18 @@ func (s *sessionView) keyboardRowInteractive(cx *el.Context, prefs store.Prefere
 	if preview {
 		idPrefix = "preview-"
 	}
+	var selectedKey el.Element
 	row := func(layerKey, name string, keys el.Element, trailing ...el.Element) el.Element {
 		stripID := idPrefix + "strip-" + layerKey
 		strip := el.Div().ID(stripID).W(el.Dp(0)).H(el.Dp(rowHeight)).Grow().
 			ScrollX().Scrollbars(el.ScrollbarHidden).Child(keys)
 		strip.Decorate(func(gtx core.C, draw func()) {
+			if revealSelected && selectedKey != nil && gtx.Enabled() {
+				if bounds, ok := el.ElementBounds(keys, selectedKey); ok {
+					scale := cx.PixelScale()
+					cx.ScrollIntoViewX(stripID, float32(bounds.Min.X)/scale, float32(bounds.Max.X)/scale)
+				}
+			}
 			draw()
 			sx, vw, cw := cx.ScrollStateX(stripID)
 			if cw <= vw+2 {
@@ -566,6 +573,9 @@ func (s *sessionView) keyboardRowInteractive(cx *el.Context, prefs store.Prefere
 			case item.character != 0:
 				face := item.label
 				w := keyWidth
+				if layer == "numbers" && item.character >= '0' && item.character <= '9' {
+					w = min(w, float32(math.Floor(float64((width-2*sideInset-9*keyGap)/10))))
+				}
 				repeatable := false
 				if item.character == ' ' {
 					face = "Space"
@@ -665,6 +675,9 @@ func (s *sessionView) keyboardRowInteractive(cx *el.Context, prefs store.Prefere
 				rendered = keyButton(item.key)
 			}
 			if rendered != nil {
+				if revealSelected && id == selectedItemID && index < split {
+					selectedKey = rendered
+				}
 				if index >= split {
 					flushPageTabs()
 					trailing = append(trailing, rendered)
@@ -725,7 +738,7 @@ func (s *sessionView) keyboardDock(cx *el.Context) *el.DivEl {
 	} else {
 		column.Bg(theme.RGB(0x16181D))
 	}
-	column.Child(el.Div().H(el.Dp(0.5)).NoShrink().Bg(color.NRGBA{R: 255, G: 255, B: 255, A: 22}))
+	column.Child(el.Div().Absolute().Top(0).Left(0).Right(0).H(el.Dp(0.5)).NoShrink().Bg(color.NRGBA{R: 255, G: 255, B: 255, A: 22}))
 	prefs := s.a.store.PreferencesSnapshot()
 	renderRow := func(layer string) el.Element { return s.keyboardRow(cx, prefs, layer, width, height, false) }
 	_, rowHeight := keyboardDockMetrics(width)
@@ -751,7 +764,7 @@ func (s *sessionView) keyboardDock(cx *el.Context) *el.DivEl {
 			extra.Child(renderRow("extra"))
 		}
 		column.Child(el.Div().ID("dock-extra-scroll").Name("Additional keyboard rows").H(el.Dp(extraHeight)).NoShrink().ScrollY().Scrollbars(el.ScrollbarHidden).Child(extra))
-		column.Child(el.Div().H(el.Dp(0.5)).Mx(8).NoShrink().Bg(color.NRGBA{R: 255, G: 255, B: 255, A: 18}))
+		column.Child(el.Div().Absolute().Bottom(rowHeight).Left(8).Right(8).H(el.Dp(0.5)).NoShrink().Bg(color.NRGBA{R: 255, G: 255, B: 255, A: 18}))
 	}
 	return column.Child(renderRow("main"))
 }

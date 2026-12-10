@@ -99,11 +99,14 @@ func TestPlayAACELD(t *testing.T) {
 	// Push in real time; the queue hands buffers back as it plays them,
 	// so nothing is dropped once playback runs.
 	tick := time.Duration(fpp) * time.Second / 48000
-	for _, pkt := range packets {
+	// Schedule each packet on the stream clock so scheduler delays and
+	// time spent in Push do not accumulate and starve the playback queue.
+	start := time.Now()
+	for i, pkt := range packets {
+		time.Sleep(time.Until(start.Add(time.Duration(i) * tick)))
 		if err := p.Push(pkt); err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(tick)
 	}
 	if d := p.Dropped(); d > int64(bufferCount) {
 		t.Errorf("%d of %d packets dropped: the queue is not playing", d, len(packets))

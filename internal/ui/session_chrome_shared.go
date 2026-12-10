@@ -110,6 +110,13 @@ func (s *sessionView) sessionCorners(cx *el.Context) el.Element {
 		// VNC / Mac / RDP: auto-hide the top bar after 3.5s into a minimal
 		// top-center pull-down handle so the remote OS menu bar and browser tabs
 		// are never obscured. Tap or pull down to reveal; swipe up to dismiss.
+		// A shallow keyboard viewport leaves room for only one set of controls.
+		// The open Control Center owns that space until it is dismissed.
+		if !s.hideBar && !s.autoHideBar {
+			if top, _ := s.controlCenterBounds(cx); top < topInset+38 {
+				return el.Div().Hidden(true)
+			}
+		}
 		if !s.desktopTopBarVisible() {
 			var dragStartY float32
 			return el.Div().Absolute().Top(s.a.safeTop).Left(0).Right(0).H(el.Dp(18)).Center().Child(

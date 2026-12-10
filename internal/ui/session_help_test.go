@@ -37,18 +37,20 @@ func TestControlsGuideCanBeReopenedAndPreservesKeyboard(t *testing.T) {
 	if hasSessionControl(h, "Connection quick tips") {
 		t.Fatal("intro obscures active keyboard viewport")
 	}
+	openControlCenter(t, h)
 	for range 2 {
 		tapToolbarControl(t, h, "Show connection information")
-		if !h.control(t, "Controls and gestures", semantic.Button).In(h.control(t, "Session toolbar", semantic.Unknown)) {
+		tapToolbarControl(t, h, "Back to controls")
+		if !h.control(t, "Help", semantic.Button).In(h.control(t, "Session toolbar", semantic.Unknown)) {
 			t.Fatal("controls guide is not directly accessible from the toolbar")
 		}
-		tapToolbarControl(t, h, "Controls and gestures")
-		guide := h.control(t, "Session controls guide", semantic.Unknown)
+		tapToolbarControl(t, h, "Help")
+		guide := h.control(t, "Gestures help", semantic.Unknown)
 		if !guide.In(image.Rect(0, 0, 1194, 430-int(s.keyBarHeight()))) || !s.showHelp || s.showInfo {
 			t.Fatalf("guide escaped available viewport or overlapped info: %v", guide)
 		}
 		assertRemoteKeyboardOpen(t, s, h)
-		tapToolbarControl(t, h, "Close controls guide")
+		tapToolbarControl(t, h, "Back to controls")
 		assertRemoteKeyboardOpen(t, s, h)
 	}
 	if q := s.screen.input.(*recordedInput).q; len(q) != 0 {
@@ -65,13 +67,13 @@ func TestControlsGuideToolbarToggleStaysReachableAtEveryEdge(t *testing.T) {
 			if hasSessionControl(h, "Show toolbar") {
 				tapToolbarControl(t, h, "Show toolbar")
 			}
-			tapToolbarControl(t, h, "Controls and gestures")
-			guide := h.control(t, "Session controls guide", semantic.Unknown)
+			tapBounds(h, revealControl(t, h, "Session controls", "Help", semantic.Button))
+			guide := h.control(t, "Gestures help", semantic.Unknown)
 			bar := h.control(t, "Session toolbar", semantic.Unknown)
-			if guide.Overlaps(bar) || !guide.In(image.Rect(12, 12, size.X-12, size.Y-72)) {
+			if !guide.In(bar) || !bar.In(image.Rectangle{Max: size}) {
 				t.Fatalf("edge=%v size=%v: guide obstructs toolbar or escapes viewport: guide=%v bar=%v", edge, size, guide, bar)
 			}
-			tapToolbarControl(t, h, "Controls and gestures")
+			tapToolbarControl(t, h, "Back to controls")
 			if s.showHelp || hasSessionControl(h, "Session controls guide") {
 				t.Fatal("toolbar button did not close the guide")
 			}

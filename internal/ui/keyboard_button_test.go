@@ -55,7 +55,9 @@ func TestIndependentKeyboardButtonTogglesWhileToolbarHidden(t *testing.T) {
 	for _, density := range []int{1, 2} {
 		t.Run(fmt.Sprint(density), func(t *testing.T) {
 			s, h := retentionHarness(t, density)
-			tapToolbarControl(t, h, "Hide toolbar")
+			if hasSessionControl(h, "Hide toolbar") {
+				tapToolbarControl(t, h, "Hide toolbar")
+			}
 			assertRemoteKeyboardOpen(t, s, h)
 			if hasSessionControl(h, "Keyboard") {
 				t.Fatal("expanded keyboard still has a duplicate floating collapse button")
@@ -74,7 +76,7 @@ func TestIndependentKeyboardButtonTogglesWhileToolbarHidden(t *testing.T) {
 			}
 			tapToolbarControl(t, h, "Keyboard")
 			assertRemoteKeyboardOpen(t, s, h)
-			if expanded := h.control(t, "Keyboard button face", semantic.Unknown); expanded.Size() != image.Pt(dockTouchSize, dockTouchSize).Mul(density) {
+			if expanded := h.control(t, "Keyboard button face", semantic.Unknown); expanded.Size() != image.Pt(38, dockTouchSize).Mul(density) {
 				t.Fatalf("expanded keyboard button face has unexpected size: %v (collapsed was %v)", expanded, face)
 			}
 			if !s.hideBar || !s.a.softwareKeyboardActive {

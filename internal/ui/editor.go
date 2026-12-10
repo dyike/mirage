@@ -26,8 +26,7 @@ type editor struct {
 	sound           *kit.SwitchView // RDP: play the PC's audio here
 	remember        *kit.SwitchView
 	err             string
-	focusedField    string
-	bodySize        image.Point
+	fieldScroll     focusedFieldScroll
 	inputSwitchEdit inputSwitchEditor
 	sheetDismissing bool
 }
@@ -149,7 +148,7 @@ func (e *editor) Render(cx *el.Context) el.Element {
 	}
 	body.Child(e.group("Organization", field("Group", "Optional, e.g. Home", &e.c.Group, false)))
 	body.Decorate(func(gtx core.C, draw func()) {
-		e.revealFocusedField(cx, gtx, body, fields)
+		e.fieldScroll.reveal(cx, gtx, "editor-body", body, fields)
 		draw()
 	})
 	if e.err != "" {
@@ -215,7 +214,12 @@ type editorField struct {
 	row el.Element
 }
 
-func (e *editor) revealFocusedField(cx *el.Context, gtx core.C, body el.Element, fields []editorField) {
+type focusedFieldScroll struct {
+	focusedField string
+	bodySize     image.Point
+}
+
+func (e *focusedFieldScroll) reveal(cx *el.Context, gtx core.C, scrollID string, body el.Element, fields []editorField) {
 	if !gtx.Enabled() {
 		return
 	}
@@ -229,7 +233,7 @@ func (e *editor) revealFocusedField(cx *el.Context, gtx core.C, body el.Element,
 			break // keep ordinary, user-initiated scrolling under their control
 		}
 		if bounds, ok := el.ElementBounds(body, field.row); ok {
-			offset, _, _ := cx.ScrollState("editor-body")
+			offset, _, _ := cx.ScrollState(scrollID)
 			px := cx.PixelScale()
 			top, bottom := float32(bounds.Min.Y)/px-8, float32(bounds.Max.Y)/px+8
 			view := float32(gtx.Constraints.Max.Y) / px
@@ -244,7 +248,7 @@ func (e *editor) revealFocusedField(cx *el.Context, gtx core.C, body el.Element,
 				// Apply before paintScroll draws/culls its children. Waiting
 				// until the next frame lets Gio drop an offscreen focused
 				// editor and send a spurious keyboard-close request.
-				cx.ScrollTo("editor-body", max(0, wanted))
+				cx.ScrollTo(scrollID, max(0, wanted))
 			}
 		}
 		break

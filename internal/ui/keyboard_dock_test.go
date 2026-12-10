@@ -85,7 +85,6 @@ func TestDockShortcutPreservesLockedCommand(t *testing.T) {
 	h.click(t, "⌘", semantic.Button)
 	h.click(t, "⌘", semantic.Button)
 	h.click(t, "Keyboard extensions toggle", semantic.Button)
-	h.click(t, "Shortcuts", semantic.Button)
 	h.click(t, "⌘C", semantic.Button)
 	h.click(t, "Tab", semantic.Button)
 	h.click(t, "⌘", semantic.Button)
@@ -106,11 +105,10 @@ func TestKeyboardDockOverhaulShortcutsLockAndSizing(t *testing.T) {
 	s, m, _ := sshTabModel(t, a, "Shell", "host")
 	h := &appHarness{root: el.Root(a), size: image.Pt(390, 600)}
 	h.frame()
-	if esc := h.control(t, "Escape", semantic.Button); esc.Size() != image.Pt(33, 42) {
-		t.Fatalf("Escape should use a 33x42 key on a 390 dp phone, got %v", esc)
+	if esc := h.control(t, "Escape", semantic.Button); esc.Size() != image.Pt(38, 42) {
+		t.Fatalf("Escape should use a 38x42 key on a 390 dp phone, got %v", esc)
 	}
 	h.click(t, "Keyboard extensions toggle", semantic.Button)
-	h.click(t, "Shortcuts", semantic.Button)
 	h.click(t, "Ctrl+C", semantic.Button)
 	if len(m.keys) != 1 || m.keys[0].Code != 'c' || m.keys[0].Mod != uv.ModCtrl {
 		t.Fatalf("SSH Ctrl+C shortcut = %+v", m.keys)
@@ -136,7 +134,6 @@ func TestKeyboardDockOverhaulShortcutsLockAndSizing(t *testing.T) {
 	// 2. Mac: ⌘Space shortcut and double-tap ⌘ lock across two Tabs.
 	scr, mh := keyboardHarness(t)
 	mh.click(t, "Keyboard extensions toggle", semantic.Button)
-	mh.click(t, "Shortcuts", semantic.Button)
 	scrollDockRow(t, mh, "Keyboard layer shortcuts", 200)
 	mh.click(t, "⌘Space", semantic.Button)
 	want := []inputEvent{
@@ -169,7 +166,6 @@ func TestKeyboardDockOverhaulShortcutsLockAndSizing(t *testing.T) {
 	wh := &appHarness{root: el.Root(wa), size: image.Pt(600, 600)}
 	wh.frame()
 	wh.click(t, "Keyboard extensions toggle", semantic.Button)
-	wh.click(t, "Shortcuts", semantic.Button)
 	scrollDockRow(t, wh, "Keyboard layer shortcuts", 400)
 	wh.click(t, "Ctrl+Alt+Del", semantic.Button)
 	wantCAD := []inputEvent{

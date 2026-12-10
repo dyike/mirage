@@ -22,7 +22,7 @@ func keyboardHarness(t *testing.T) (*screen, *appHarness) {
 	t.Helper()
 	a := testApp(t)
 	screen := touchScreen()
-	a.sess = &sessionView{a: a, conn: connection.Profile{Name: "Mac", Proto: connection.ProtocolMac, Quality: connection.QualityAuto}, screen: screen, size: image.Pt(1024, 768), rateAt: time.Now()}
+	a.sess = &sessionView{a: a, hideBar: true, conn: connection.Profile{Name: "Mac", Proto: connection.ProtocolMac, Quality: connection.QualityAuto}, screen: screen, size: image.Pt(1024, 768), rateAt: time.Now()}
 	harness := &appHarness{root: el.Root(a)}
 	harness.frame()
 	harness.click(t, "Keyboard", semantic.Button)
@@ -248,7 +248,7 @@ func TestIPadKeyboardLayoutScrollsInsteadOfRescaling(t *testing.T) {
 	screen.keyboardPanning = true
 	screen.uiW, screen.uiH = 2048, 1536
 	screen.touch.cursor, screen.touch.cursorSet = f32.Pt(1000, 1200), true
-	a.sess = &sessionView{a: a, screen: screen, size: image.Pt(2048, 1536), rateAt: time.Now(), keyboardCollapsed: true}
+	a.sess = &sessionView{a: a, hideBar: true, screen: screen, size: image.Pt(2048, 1536), rateAt: time.Now(), keyboardCollapsed: true}
 	h := &appHarness{root: el.Root(a), size: image.Pt(1024, 768)}
 	h.frame()
 	before := screen.scale
@@ -288,7 +288,7 @@ func TestIPadKeyboardSwipeThroughLayoutKeepsFocusAndScale(t *testing.T) {
 			s := touchScreen()
 			s.mode, s.keyboardPanning = mode, true
 			s.uiW, s.uiH = 2048, 1536
-			a.sess = &sessionView{a: a, screen: s, size: image.Pt(2048, 1536), rateAt: time.Now()}
+			a.sess = &sessionView{a: a, hideBar: true, screen: s, size: image.Pt(2048, 1536), rateAt: time.Now()}
 			h := &appHarness{root: el.Root(a), size: image.Pt(1024, 768)}
 			h.frame()
 			h.click(t, "Keyboard", semantic.Button)
@@ -336,7 +336,7 @@ func TestRemoteInputMethodCaptureScope(t *testing.T) {
 			a.keyboardCapture = capture
 			screen := touchScreen()
 			screen.clipboard, screen.textEvents, screen.keyboardCapture = false, mobile, capture
-			a.sess = &sessionView{a: a, conn: connection.Profile{Name: "Mac", Proto: connection.ProtocolMac}, screen: screen, size: image.Pt(1024, 768), rateAt: time.Now()}
+			a.sess = &sessionView{a: a, hideBar: true, conn: connection.Profile{Name: "Mac", Proto: connection.ProtocolMac}, screen: screen, size: image.Pt(1024, 768), rateAt: time.Now()}
 			harness := &appHarness{root: el.Root(a)}
 			harness.frame()
 			position := f32.Pt(400, 400)

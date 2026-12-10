@@ -12,6 +12,7 @@ type inputSwitchEditor struct {
 	open              bool
 	text, err, source string
 	field             el.Element
+	fieldScroll       focusedFieldScroll
 }
 
 func inputSwitchLabel(proto, value string) string {

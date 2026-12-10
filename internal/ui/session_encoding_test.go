@@ -25,6 +25,7 @@ func TestProtocolLeadsInformationAtCompactSizes(t *testing.T) {
 					if hasSessionControl(h, "Show toolbar") {
 						tapToolbarControl(t, h, "Show toolbar")
 					}
+					revealControl(t, h, "Session controls", "Show connection information", semantic.Button)
 					tapToolbarControl(t, h, "Show connection information")
 					card := h.control(t, "Connection information", semantic.Unknown)
 					protocol := h.control(t, "Connection protocol", semantic.Unknown)
@@ -35,7 +36,7 @@ func TestProtocolLeadsInformationAtCompactSizes(t *testing.T) {
 					if fields[6].label != "Video Encoder" || fields[6].value != codec {
 						t.Fatal("video encoder lost its requested position or value", fields[6])
 					}
-					if card.Overlaps(h.control(t, "Session toolbar", semantic.Unknown)) || card.Overlaps(h.control(t, "Keyboard extensions", semantic.Unknown)) {
+					if !card.In(h.control(t, "Session toolbar", semantic.Unknown)) || card.Overlaps(h.control(t, "Keyboard extensions", semantic.Unknown)) {
 						t.Fatal("encoding card covers toolbar or keyboard")
 					}
 					assertRemoteKeyboardOpen(t, s, h)
@@ -54,6 +55,7 @@ func TestCompactEncodingDoesNotReportStaleVideoCodecAfterFallback(t *testing.T) 
 	h.size = image.Pt(390, 600)
 	h.frame()
 	tapToolbarControl(t, h, "Show toolbar")
+	revealControl(t, h, "Session controls", "Show connection information", semantic.Button)
 	tapToolbarControl(t, h, "Show connection information")
 	if !hasSessionControl(h, "ZRLE") || hasSessionControl(h, "HEVC") || hasSessionControl(h, "MediaCodec") {
 		t.Fatal("fallback retained the old video codec in the compact card")

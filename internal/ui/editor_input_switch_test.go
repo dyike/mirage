@@ -17,7 +17,7 @@ import (
 
 func revealEditorInputSwitch(t *testing.T, h *appHarness) {
 	t.Helper()
-	revealInputSwitchControl(t, h, "Connection form", "Input source switch: Custom…", semantic.Button)
+	revealControl(t, h, "Connection form", "Input source switch: Custom…", semantic.Button)
 }
 
 func assertControlSelected(t *testing.T, h *appHarness, label string, selected bool) {
@@ -151,11 +151,11 @@ func TestEditorInputSwitchPersistsThroughReconnectAndSessionChanges(t *testing.T
 			}
 			assertRemoteKeyboardOpen(t, s, h)
 			tapToolbarControl(t, h, "Input mode")
-			revealInputSwitchControl(t, h, "Input mode panel", options[selected][1], semantic.Button)
+			revealControl(t, h, "Input mode panel", options[selected][1], semantic.Button)
 			assertControlSelected(t, h, options[selected][1], true)
 			next := (selected + 1) % len(options)
-			revealInputSwitchControl(t, h, "Input mode panel", options[next][1], semantic.Button)
-			tapToolbarControl(t, h, options[next][1])
+			at := revealControl(t, h, "Input mode panel", options[next][1], semantic.Button)
+			tapBounds(h, at)
 			expected[profile.ID] = options[next][0]
 			tapToolbarControl(t, h, "Hide keyboard")
 			a.sess = nil

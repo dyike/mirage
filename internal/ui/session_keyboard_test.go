@@ -38,7 +38,8 @@ func TestExpandedKeysAndInformationToolbarUseCompactSizes(t *testing.T) {
 					}
 				}
 				check(int(buttonSize), 80, "Escape", "Tab", "Control", "Keyboard extensions toggle", "Hide keyboard")
-				check(sessionControlSize, 44, "Hide toolbar", "Show connection information", "Controls and gestures", "Input mode", "Display settings", "Zoom", "Refresh screen")
+				check(30, 44, "Hide toolbar")
+				tapToolbarControl(t, h, "Hide toolbar")
 				wantRows := 2
 				if dock := h.control(t, "Keyboard extensions", semantic.Unknown); dock.Dy() != wantRows*int(rowHeight)*density {
 					t.Fatalf("expanded dock kept the old row heights: %v", dock)

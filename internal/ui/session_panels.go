@@ -38,7 +38,7 @@ func (s *sessionView) toolPanel(cx *el.Context, name, title string) *el.DivEl {
 	if !s.hideBar && !s.autoHideBar {
 		// Embedded inline inside mobileControlCenter (which already provides
 		// the card surface, scroll container, back button, and title).
-		return el.Div().Name(name).Gap(12)
+		return el.Div().Gap(12)
 	}
 	return sessionPanelSurface(name).W(el.Dp(min(320, width-28))).
 		MaxH(el.Dp(s.panelHeight(cx))).ScrollY().P(16).Gap(12).

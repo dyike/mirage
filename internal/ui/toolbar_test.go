@@ -21,7 +21,7 @@ func toolbarHarness(t *testing.T, density int) (*sessionView, *appHarness) {
 	a := testApp(t)
 	scr := touchScreen()
 	scr.clipboard = false
-	s := &sessionView{a: a, conn: connection.Profile{Name: "Studio Mac"}, screen: scr, rateAt: time.Now(), keyboardCollapsed: true}
+	s := &sessionView{a: a, conn: connection.Profile{Name: "Studio Mac", Proto: connection.ProtocolMac}, screen: scr, rateAt: time.Now(), keyboardCollapsed: true}
 	a.sess = s
 	h := &appHarness{root: el.Root(a), size: image.Pt(1194, 834).Mul(density), metric: unit.Metric{PxPerDp: float32(density), PxPerSp: float32(density)}}
 	h.frame()
@@ -33,8 +33,10 @@ func TestToolbarDragFollowsFingerWithoutFeedbackOrRemoteInput(t *testing.T) {
 		for _, density := range []int{1, 2} {
 			t.Run(fmt.Sprintf("%v@%dx", source, density), func(t *testing.T) {
 				s, h := toolbarHarness(t, density)
-				before := h.control(t, "Session toolbar", semantic.Unknown)
-				grip := h.control(t, "Hide toolbar", semantic.Button)
+
+				tapToolbarControl(t, h, "Hide toolbar")
+				grip := h.control(t, "Show toolbar", semantic.Button)
+				before := grip
 				start := f32.Pt(float32(grip.Min.X+grip.Dx()/2), float32(grip.Min.Y+grip.Dy()/2))
 				send := func(kind pointer.Kind, delta image.Point) {
 					pos := start.Add(f32.Pt(float32(delta.X*density), float32(delta.Y*density)))
@@ -49,7 +51,7 @@ func TestToolbarDragFollowsFingerWithoutFeedbackOrRemoteInput(t *testing.T) {
 				for _, delta := range []image.Point{{40, 60}, {80, 90}} {
 					send(pointer.Move, delta)
 					h.frame()
-					after := h.control(t, "Session toolbar", semantic.Unknown)
+					after := h.control(t, "Show toolbar", semantic.Button)
 					if after.Min != before.Min.Add(delta.Mul(density)) {
 						t.Fatalf("moving element drifted: before=%v delta=%v after=%v", before, delta, after)
 					}
@@ -61,7 +63,7 @@ func TestToolbarDragFollowsFingerWithoutFeedbackOrRemoteInput(t *testing.T) {
 				h.frame()
 				send(pointer.Release, image.Pt(110, 120))
 				h.frame()
-				after := h.control(t, "Session toolbar", semantic.Unknown)
+				after := h.control(t, "Show toolbar", semantic.Button)
 				if after.Min != before.Min.Add(image.Pt(110*density, 0)) || s.barDrag.active || s.barEdge != toolbarTop {
 					t.Fatalf("release lost its final horizontal sample or failed to dock: before=%v after=%v state=%+v", before, after, s.barDrag)
 				}
@@ -114,6 +116,7 @@ func TestToolbarStaysVisibleAcrossRotationKeyboardAndHide(t *testing.T) {
 		for _, size := range []image.Point{{1194, 834}, {834, 1194}, {834, 400}, {600, 280}} {
 			h.size = size
 			s.screen.keyboard = size.Y <= 400
+			s.keyboardCollapsed = !s.screen.keyboard
 			s.showFn = s.screen.keyboard
 			h.frame()
 			if !hidden && hasSessionControl(h, "Show toolbar") {
@@ -132,9 +135,9 @@ func TestToolbarStaysVisibleAcrossRotationKeyboardAndHide(t *testing.T) {
 				t.Fatalf("hidden=%v size=%v: toolbar became unreachable: %v bottom=%v", hidden, size, bounds, bottom)
 			}
 			if !hidden {
-				for _, label := range []string{"Controls and gestures", "Input mode", "Display settings", "Zoom", "Refresh screen", "Disconnect", "Hide toolbar"} {
+				for _, label := range []string{"Help", "Input mode", "Display settings", "Zoom", "Refresh screen"} {
 					class := semantic.Button
-					if control := h.control(t, label, class); !control.In(bounds) {
+					if control := revealControl(t, h, "Session controls", label, class); !control.In(bounds) {
 						t.Fatalf("%s outside toolbar: control=%v bar=%v", label, control, bounds)
 					}
 				}
@@ -145,16 +148,17 @@ func TestToolbarStaysVisibleAcrossRotationKeyboardAndHide(t *testing.T) {
 
 func TestToolbarDragCancellationDocksLastPosition(t *testing.T) {
 	s, h := toolbarHarness(t, 1)
-	grip := h.control(t, "Hide toolbar", semantic.Button)
+	tapToolbarControl(t, h, "Hide toolbar")
+	grip := h.control(t, "Show toolbar", semantic.Button)
 	at := f32.Pt(float32(grip.Min.X+20), float32(grip.Min.Y+20))
 	h.router.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Touch, PointerID: 1, Position: at})
 	h.frame()
 	h.router.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Touch, PointerID: 1, Position: at.Add(f32.Pt(50, 100))})
 	h.frame()
-	before := h.control(t, "Session toolbar", semantic.Unknown)
+	before := h.control(t, "Show toolbar", semantic.Button)
 	h.router.Queue(pointer.Event{Kind: pointer.Cancel, Source: pointer.Touch})
 	h.frame()
-	if after := h.control(t, "Session toolbar", semantic.Unknown); s.barDrag.active || after.Min.X != before.Min.X || after.Min.Y != int(s.floatingChromeInset()) || s.barEdge != toolbarTop {
+	if after := h.control(t, "Show toolbar", semantic.Button); s.barDrag.active || after.Min.X != before.Min.X || after.Min.Y != int(s.floatingChromeInset()) || s.barEdge != toolbarTop {
 		t.Fatalf("cancel moved the toolbar or left a drag active: before=%v after=%v", before, after)
 	}
 }
@@ -165,7 +169,8 @@ func TestToolbarMoveHideAndShowPreserveKeyboardInput(t *testing.T) {
 	h.click(t, "Keyboard", semantic.Button)
 	h.size.Y = 430
 	h.frame()
-	grip := h.control(t, "Hide toolbar", semantic.Button)
+	tapToolbarControl(t, h, "Hide toolbar")
+	grip := h.control(t, "Show toolbar", semantic.Button)
 	at := f32.Pt(float32(grip.Min.X+22), float32(grip.Min.Y+22))
 	s.screen.input.(*recordedInput).q = nil
 	for _, ev := range []pointer.Event{
@@ -177,8 +182,8 @@ func TestToolbarMoveHideAndShowPreserveKeyboardInput(t *testing.T) {
 		h.router.Queue(ev)
 		h.frame()
 	}
-	h.click(t, "Hide toolbar", semantic.Button)
 	h.click(t, "Show toolbar", semantic.Button)
+	h.click(t, "Hide toolbar", semantic.Button)
 	if !s.screen.keyboard || !h.router.Source().Focused(s.screen) {
 		t.Fatalf("toolbar stole keyboard focus: keyboard=%v focused=%v", s.screen.keyboard, h.router.Source().Focused(s.screen))
 	}

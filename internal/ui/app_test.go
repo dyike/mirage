@@ -76,6 +76,41 @@ func (harness *appHarness) control(t *testing.T, name string, class semantic.Cla
 	return found
 }
 
+func revealControl(t *testing.T, h *appHarness, container, name string, class semantic.ClassOp) image.Rectangle {
+	t.Helper()
+	for attempt := 0; attempt < 60; attempt++ {
+		body := h.control(t, container, semantic.Unknown)
+		var match image.Rectangle
+		var visit func(input.SemanticNode)
+		visit = func(n input.SemanticNode) {
+			if n.Desc.Description == "el-inert" {
+				return
+			}
+			if n.Desc.Label == name && n.Desc.Class == class && !n.Desc.Bounds.Empty() && n.Desc.Bounds.In(body) {
+				match = n.Desc.Bounds
+			}
+			for _, child := range n.Children {
+				visit(child)
+			}
+		}
+		for _, root := range h.router.AppendSemantics(nil) {
+			visit(root)
+		}
+		if !match.Empty() {
+			return match
+		}
+		delta := min(float32(80)*max(1, h.metric.PxPerDp), max(3, float32(body.Dy())*.12))
+		if attempt == 0 {
+			delta = -10000
+		}
+		h.router.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse,
+			Position: f32.Pt(float32(body.Max.X-8), float32(body.Min.Y+body.Dy()/2)), Scroll: f32.Pt(0, delta)})
+		h.frame()
+	}
+	t.Fatalf("could not reveal %q in %q %v", name, container, h.control(t, container, semantic.Unknown))
+	return image.Rectangle{}
+}
+
 func (harness *appHarness) click(t *testing.T, name string, class semantic.ClassOp) {
 	t.Helper()
 	if prepareDockCategory(t, harness, name) {

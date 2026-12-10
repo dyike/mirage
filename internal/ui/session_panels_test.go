@@ -33,25 +33,22 @@ func TestToolPanelsShareCompactGeometry(t *testing.T) {
 						{"display", "Display settings panel", []string{"Auto", "Fast", "Lossless"}},
 						{"zoom", "Zoom panel", []string{"Fit", "Fill", "Actual Size", "Zoom in", "Zoom out"}},
 					} {
+						openControlCenter(t, h)
 						s.panel = panel.id
 						h.frame()
 						bounds := h.control(t, panel.name, semantic.Unknown)
-						if bounds.Dx() != 300*density || bounds.Dy() > 360*density || !bounds.In(image.Rectangle{Max: h.size}) {
+						if bounds.Dx() < 250*density || !bounds.In(h.control(t, "Session toolbar", semantic.Unknown)) {
 							t.Fatalf("%s kept inconsistent panel sizing: %v", panel.name, bounds)
 						}
 						for _, name := range panel.buttons {
-							if panel.id == "input" {
-								// Additional shortcuts share the compact scrolling panel.
-								revealInputSwitchControl(t, h, panel.name, name, semantic.Button)
-							}
-							if button := h.control(t, name, semantic.Button); button.Dy() != 36*density || !button.In(bounds) {
+							if button := revealControl(t, h, panel.name, name, semantic.Button); button.Dy() != 36*density || !button.In(bounds) {
 								t.Fatalf("%s kept an oversized or clipped option: %v", name, button)
 							}
 						}
 						if panel.id == "display" && protocol == connection.ProtocolMac {
 							// Video profiles are two-line cards, taller than the
 							// single-line choices above them.
-							option := h.control(t, "Video profile: Auto", semantic.Button)
+							option := revealControl(t, h, panel.name, "Video profile: Auto", semantic.Button)
 							if option.Dy() < 44*density || option.Dy() > 56*density || !option.In(bounds) {
 								t.Fatalf("two-line video option is oversized or clipped: %v", option)
 							}
@@ -63,19 +60,31 @@ func TestToolPanelsShareCompactGeometry(t *testing.T) {
 	}
 }
 
+func openControlCenter(t *testing.T, h *appHarness) {
+	t.Helper()
+	if hasSessionControl(h, "Show toolbar") {
+		tapToolbarControl(t, h, "Show toolbar")
+	}
+	h.control(t, "Hide toolbar", semantic.Button)
+}
+
 func tapToolbarControl(t *testing.T, h *appHarness, name string) {
 	t.Helper()
 	if prepareDockCategory(t, h, name) {
 		return
 	}
 	bounds := h.control(t, name, semantic.Button)
+	tapBounds(h, bounds)
+	h.settleSidebar(name)
+}
+
+func tapBounds(h *appHarness, bounds image.Rectangle) {
 	at := f32.Pt(float32(bounds.Min.X+bounds.Dx()/2), float32(bounds.Min.Y+bounds.Dy()/2))
 	h.router.Queue(
 		pointer.Event{Kind: pointer.Press, Source: pointer.Touch, PointerID: 1, Position: at, Time: time.Second},
 		pointer.Event{Kind: pointer.Release, Source: pointer.Touch, PointerID: 1, Position: at, Time: time.Second + 20*time.Millisecond},
 	)
 	h.frame()
-	h.settleSidebar(name)
 }
 
 func hasSessionControl(h *appHarness, name string) bool {
@@ -102,7 +111,7 @@ func hasSessionControl(h *appHarness, name string) bool {
 	return false
 }
 
-func TestSessionInformationMovesAndCollapsesWithToolbar(t *testing.T) {
+func TestControlCenterInfoOpensAndClosesWithoutRemoteInput(t *testing.T) {
 	for _, density := range []int{1, 2} {
 		t.Run(fmt.Sprint(density), func(t *testing.T) {
 			s, h := toolbarHarness(t, density)
@@ -111,20 +120,13 @@ func TestSessionInformationMovesAndCollapsesWithToolbar(t *testing.T) {
 			}
 			button := h.control(t, "Show connection information", semantic.Button)
 			bar := h.control(t, "Session toolbar", semantic.Unknown)
-			if !button.In(bar) || button.Size() != image.Pt(36, 36).Mul(density) || bar.Dx() != toolbarLength*density || bar.Dy() != 44*density {
-				t.Fatalf("information is outside the compact toolbar: button=%v bar=%v", button, bar)
+			if !button.In(bar) || button.Dy() < 44*density {
+				t.Fatalf("info button %v in %v", button, bar)
 			}
 			tapToolbarControl(t, h, "Show connection information")
 			card := h.control(t, "Connection information", semantic.Unknown)
-			if card.Overlaps(bar) || !s.showInfo {
-				t.Fatalf("details obscure their toolbar: bar=%v card=%v", bar, card)
-			}
-			s.barPlaced, s.barEdge, s.barPosition = true, toolbarLeft, f32.Pt(38, 100)
-			h.frame()
-			moved := h.control(t, "Hide connection information", semantic.Button)
-			bar = h.control(t, "Session toolbar", semantic.Unknown)
-			if moved == button || !moved.In(bar) || h.control(t, "Connection information", semantic.Unknown) == card {
-				t.Fatal("information did not follow the toolbar")
+			if !card.In(h.control(t, "Session toolbar", semantic.Unknown)) || !s.showInfo {
+				t.Fatal("information did not open inside Control Center")
 			}
 			tapToolbarControl(t, h, "Hide toolbar")
 			if !s.hideBar || s.showInfo || hasSessionControl(h, "Connection information") || hasSessionControl(h, "Show connection information") || hasSessionControl(h, "Hide connection information") {
@@ -132,7 +134,7 @@ func TestSessionInformationMovesAndCollapsesWithToolbar(t *testing.T) {
 			}
 			tapToolbarControl(t, h, "Show toolbar")
 			tapToolbarControl(t, h, "Show connection information")
-			tapToolbarControl(t, h, "Hide connection information")
+			tapToolbarControl(t, h, "Back to controls")
 			if s.showInfo || hasSessionControl(h, "Connection information") {
 				t.Fatal("information toggle cannot close the card")
 			}
@@ -152,17 +154,11 @@ func TestToolbarActionsHaveRequestedOrderAndTouchTargets(t *testing.T) {
 			tapToolbarControl(t, h, "Show toolbar")
 		}
 		bar := h.control(t, "Session toolbar", semantic.Unknown)
-		last := bar.Min.X
-		for _, name := range []string{"Hide toolbar", "Show connection information", "Controls and gestures", "Input mode", "Display settings", "Zoom", "Refresh screen", "Disconnect"} {
-			button := h.control(t, name, semantic.Button)
-			if !button.In(bar) || button.Dx() != 36 || button.Dy() != 36 || button.Min.X < last {
-				// Compact phone windows can scroll the bar horizontally, but
-				// tablet windows must expose every action without scrolling.
-				if size.X >= 600 || button.Dx() != 36 || button.Dy() != 36 {
-					t.Fatalf("size=%v: misplaced or undersized %s: %v in %v", size, name, button, bar)
-				}
-			}
-			last = button.Max.X
+		display := revealControl(t, h, "Session controls", "Display settings", semantic.Button)
+		refresh := revealControl(t, h, "Session controls", "Refresh screen", semantic.Button)
+		input := revealControl(t, h, "Session controls", "Input mode", semantic.Button)
+		if display.Min.X >= refresh.Min.X || display.Min.Y != refresh.Min.Y || input.Min.Y <= display.Min.Y || display.Dy() < 44 {
+			t.Fatalf("unexpected action grid: %v %v %v", display, refresh, input)
 		}
 		info := h.control(t, "Show connection information", semantic.Button)
 		if !info.In(bar) || hasSessionControl(h, "Move toolbar by title") || hasSessionControl(h, "More options") {
@@ -176,7 +172,9 @@ func TestInformationAndToolPanelsDoNotStackWhileTyping(t *testing.T) {
 		s, h := retentionHarness(t, 1)
 		s.screen.textEvents = textEvents
 		for _, panel := range []string{"Input mode", "Display settings", "Zoom"} {
+			openControlCenter(t, h)
 			tapToolbarControl(t, h, "Show connection information")
+			tapToolbarControl(t, h, "Back to controls")
 			tapToolbarControl(t, h, panel)
 			if s.showInfo || hasSessionControl(h, "Connection information") || s.panel == "" {
 				t.Fatalf("%s stacked over connection information", panel)
@@ -184,7 +182,7 @@ func TestInformationAndToolPanelsDoNotStackWhileTyping(t *testing.T) {
 			assertRemoteKeyboardOpen(t, s, h)
 			// Dismiss the popover through the remote canvas.
 			for _, kind := range []pointer.Kind{pointer.Press, pointer.Release} {
-				h.router.Queue(pointer.Event{Kind: kind, Source: pointer.Touch, PointerID: 1, Position: f32.Pt(1050, 220)})
+				h.router.Queue(pointer.Event{Kind: kind, Source: pointer.Touch, PointerID: 1, Position: f32.Pt(250, 220)})
 				h.frame()
 			}
 			assertRemoteKeyboardOpen(t, s, h)
@@ -198,11 +196,11 @@ func TestInputModePanelSwitchesWithoutRemoteClicks(t *testing.T) {
 		name string
 		mode pointerMode
 	}{{"Touch mode", modeTouch}, {"Trackpad mode", modeTrackpad}} {
-		tapToolbarControl(t, h, "Input mode")
+		openControlCenter(t, h)
 		h.control(t, "Touch mode", semantic.Button)
 		h.control(t, "Trackpad mode", semantic.Button)
 		tapToolbarControl(t, h, option.name)
-		if s.screen.mode != option.mode || s.panel != "" || hasSessionControl(h, "Touch mode") {
+		if s.screen.mode != option.mode || s.panel != "" || !hasSessionControl(h, "Touch mode") {
 			t.Fatalf("input selection failed: mode=%v panel=%q", s.screen.mode, s.panel)
 		}
 	}
@@ -261,10 +259,13 @@ func TestZoomControlsAreSeparateFromDisplaySettings(t *testing.T) {
 func TestInfoAndRefreshPreserveKeyboardFocusAndDisconnectRemainsDirect(t *testing.T) {
 	s, h := toolbarHarness(t, 1)
 	s.screen.textEvents, s.screen.keyboardPanning = true, true
+	h.root = s.a.WindowContent()
+	h.frame()
+	tapToolbarControl(t, h, "Hide toolbar")
 	tapToolbarControl(t, h, "Keyboard")
 	h.size.Y = 430
 	h.frame()
-	for _, name := range []string{"Show connection information", "Hide connection information", "Refresh screen"} {
+	for _, name := range []string{"Show toolbar", "Show connection information", "Back to controls", "Refresh screen"} {
 		tapToolbarControl(t, h, name)
 		if !s.screen.keyboard || !h.router.Source().Focused(s.screen) {
 			t.Fatalf("%s stole keyboard focus", name)
@@ -284,7 +285,7 @@ func TestInfoAndRefreshPreserveKeyboardFocusAndDisconnectRemainsDirect(t *testin
 	}
 }
 
-func TestSessionChromeDoesNotInterceptRemoteTwoFingerScroll(t *testing.T) {
+func TestTwoFingerScrollReachesCanvasOnlyWithControlCenterClosed(t *testing.T) {
 	for _, info := range []bool{false, true} {
 		for _, hidden := range []bool{false, true} {
 			s, h := toolbarHarness(t, 1)
@@ -317,8 +318,8 @@ func TestSessionChromeDoesNotInterceptRemoteTwoFingerScroll(t *testing.T) {
 					t.Fatalf("info=%v hidden=%v: scrolling sent a click: %+v", info, hidden, ev)
 				}
 			}
-			if wheels == 0 {
-				t.Fatalf("info=%v hidden=%v: session chrome swallowed remote scrolling", info, hidden)
+			if (wheels > 0) != hidden {
+				t.Fatalf("info=%v hidden=%v: wheel events=%d", info, hidden, wheels)
 			}
 		}
 	}

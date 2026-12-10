@@ -91,7 +91,7 @@ func TestAndroidCompositionSurvivesChromeAndCancelsWithoutTyping(t *testing.T) {
 	input.q = nil
 	h.router.Queue(key.EditEvent{Text: "ni"}, key.CompositionEvent{End: 2}, key.SelectionEvent{Start: 2, End: 2})
 	h.frame()
-	for _, action := range []string{"Show connection information", "Hide connection information", "Hide toolbar", "Show toolbar"} {
+	for _, action := range []string{"Show toolbar", "Show connection information", "Back to controls", "Hide toolbar", "Show toolbar"} {
 		tapToolbarControl(t, h, action)
 		assertRemoteKeyboardOpen(t, s, h)
 		if h.router.EditorState().Snippet.Text != "ni" {

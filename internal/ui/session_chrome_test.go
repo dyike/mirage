@@ -172,7 +172,7 @@ func TestExpandedKeyboardRetainsFocusWithDesktopAndMobileInput(t *testing.T) {
 						assertRemoteKeyboardOpen(t, s, h)
 					}
 				}
-				for _, action := range []string{"Show connection information", "Hide connection information", "Hide toolbar", "Show toolbar", "Refresh screen"} {
+				for _, action := range []string{"Show toolbar", "Show connection information", "Back to controls", "Hide toolbar", "Show toolbar", "Refresh screen"} {
 					tapToolbarControl(t, h, action)
 					assertRemoteKeyboardOpen(t, s, h)
 				}
@@ -201,6 +201,7 @@ func TestExpandedKeyboardRetainsFocusWithDesktopAndMobileInput(t *testing.T) {
 
 func TestCrampedViewportCompactsToolbarWithoutClosingKeyboard(t *testing.T) {
 	s, h := retentionHarness(t, 1)
+	openControlCenter(t, h)
 	tapToolbarControl(t, h, "Numbers")
 	tapToolbarControl(t, h, "Function keys")
 	h.size = image.Pt(600, 280)
@@ -244,9 +245,9 @@ func TestInformationCardStaysCompactAndClearOfEveryToolbarEdge(t *testing.T) {
 					}
 					card := h.control(t, "Connection information", semantic.Unknown)
 					bar := h.control(t, "Session toolbar", semantic.Unknown)
-					info := h.control(t, "Hide connection information", semantic.Button)
+					info := h.control(t, "Back to controls", semantic.Button)
 					dock := h.control(t, "Keyboard extensions", semantic.Unknown)
-					if !card.In(image.Rectangle{Max: h.size}) || card.Dx() > 300*density || card.Dy() > sessionInfoMaxHeight*density || card.Overlaps(bar) || card.Overlaps(dock) || card.Overlaps(info) {
+					if !card.In(image.Rectangle{Max: h.size}) || card.Dx() > 328*density || !card.In(bar) || card.Overlaps(dock) || card.Overlaps(info) {
 						t.Fatalf("information obscures controls or exceeds its size limit: card=%v bar=%v dock=%v info=%v", card, bar, dock, info)
 					}
 					assertRemoteKeyboardOpen(t, s, h)
@@ -263,22 +264,18 @@ func TestNarrowShortToolbarKeepsToggleVisible(t *testing.T) {
 	h.frame()
 	tapToolbarControl(t, h, "Show toolbar")
 	bar := h.control(t, "Session toolbar", semantic.Unknown)
-	info := h.control(t, "Show connection information", semantic.Button)
+	info := revealControl(t, h, "Session controls", "Show connection information", semantic.Button)
 	dock := h.control(t, "Keyboard extensions", semantic.Unknown)
 	if !bar.In(image.Rectangle{Max: h.size}) || !info.In(bar) || bar.Overlaps(dock) {
 		t.Fatalf("short toolbar obscures information or keyboard: bar=%v info=%v dock=%v", bar, info, dock)
 	}
-	if bounds := h.control(t, "Hide toolbar", semantic.Button); !bounds.In(bar) || bounds.Size() != image.Pt(36, 36) {
+	if bounds := h.control(t, "Hide toolbar", semantic.Button); !bounds.In(bar) || bounds.Size() != image.Pt(30, 30) {
 		t.Fatalf("pinned toolbar toggle is unreachable: %v", bounds)
 	}
-	at := f32.Pt(float32(bar.Min.X+bar.Dx()/2), float32(bar.Min.Y+bar.Dy()/2))
-	h.router.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: at, Scroll: f32.Pt(300, 0)})
-	h.frame()
-	if refresh := h.control(t, "Refresh screen", semantic.Button); !refresh.In(bar) {
-		t.Fatalf("scrolling did not expose the remaining toolbar actions: %v", refresh)
+	tapBounds(h, revealControl(t, h, "Session controls", "Refresh screen", semantic.Button))
+	if !s.hideBar {
+		t.Fatal("refresh left control center open")
 	}
-	tapToolbarControl(t, h, "Refresh screen")
-	tapToolbarControl(t, h, "Hide toolbar")
 	assertRemoteKeyboardOpen(t, s, h)
 	if len(s.screen.input.(*recordedInput).q) != 0 {
 		t.Fatal("local toolbar controls sent remote input")
@@ -287,6 +284,7 @@ func TestNarrowShortToolbarKeepsToggleVisible(t *testing.T) {
 
 func TestLandscapeIMELeavesKeyboardControlsAboveFloatingChrome(t *testing.T) {
 	s, h := retentionHarness(t, 1)
+	s.hideBar = false
 	s.showInfo = true
 	for _, height := range []int{100, 105, 110, 111} {
 		h.size = image.Pt(640, height)

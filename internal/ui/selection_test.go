@@ -148,15 +148,15 @@ func TestTrackpadOneFingerNeverHoldsTheButton(t *testing.T) {
 	}
 }
 
-func TestTrackpadDoubleClickOffersActionsWithoutHandles(t *testing.T) {
+func TestTrackpadDoubleClickLeavesEditingMenuClosed(t *testing.T) {
 	s := gestureTrackpad()
 	gestureTap(s, time.Second)
 	gestureTap(s, time.Second+150*time.Millisecond)
-	if s.bubble == nil || s.bubble.handles {
-		t.Fatalf("double click actions: %+v", s.bubble)
+	if s.bubble != nil {
+		t.Fatalf("double click opened editing actions: %+v", s.bubble)
 	}
-	if s.grabHandle(core.C{Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}}, s.localPoint(s.bubble.to)) {
-		t.Fatal("trackpad mode grabbed a handle")
+	if clicks := buttonEvents(s); len(clicks) != 6 || clicks[1].buttons != rfb.ButtonLeft || clicks[4].buttons != rfb.ButtonLeft {
+		t.Fatalf("expected two remote clicks: %v", clicks)
 	}
 }
 

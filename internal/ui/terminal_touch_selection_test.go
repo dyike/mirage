@@ -102,6 +102,43 @@ func TestTerminalSelectionToolbarCopiesWithoutResizing(t *testing.T) {
 	h.control(t, "Escape", semantic.Button)
 }
 
+func TestTerminalSelectionMenuStaysBesideVisibleHandle(t *testing.T) {
+	a := testApp(t)
+	a.safeTop, a.safeBottom = 32, 20
+	model := newTerminalModel(t)
+	s := &sessionView{a: a, conn: connection.Profile{Proto: connection.ProtocolSSH}, screen: newScreen(), terminal: model.engine}
+	term := &terminalView{session: s, terminal: model}
+	s.terminalView, a.sess = term, s
+	h := &appHarness{root: a.WindowContent(), size: image.Pt(834, 1210)}
+	h.frame()
+	gridTop := int(a.safeTop) + 52
+	term.selectAll()
+	h.frame()
+	menu := h.control(t, "Terminal selection actions", semantic.Unknown)
+	if menu.Min.Y != gridTop+term.cellH+8 {
+		t.Fatalf("first row selection at %d, menu %v", gridTop, menu)
+	}
+
+	// Moving the trailing handle to the right edge keeps every action inside
+	// the grid and places the menu above that row in the same coordinate space.
+	row := term.frame.Rows / 2
+	term.caret = (row+1)*term.frame.Columns - 1
+	term.menuAtEnd = true
+	h.frame()
+	menu = h.control(t, "Terminal selection actions", semantic.Unknown)
+	if menu.Max.X > h.size.X-14 || menu.Max.Y != gridTop+row*term.cellH-8 {
+		t.Fatalf("trailing handle on row %d, menu %v", row, menu)
+	}
+	term.caret = len(term.frame.Cells) - 1
+	s.showExtra = true
+	h.frame()
+	menu = h.control(t, "Terminal selection actions", semantic.Unknown)
+	dock := h.control(t, "Keyboard extensions", semantic.Unknown)
+	if menu.Max.Y > dock.Min.Y {
+		t.Fatalf("floating key rows cover selection menu: %v above %v", menu, dock)
+	}
+}
+
 func TestTerminalSelectionSurvivesLiveRefresh(t *testing.T) {
 	a := testApp(t)
 	model := newTerminalModel(t)

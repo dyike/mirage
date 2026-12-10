@@ -70,7 +70,7 @@ type terminalView struct {
 	focused                           bool
 	touchScrollY                      float32
 	touchOrigin                       f32.Point
-	selectionMenu                     f32.Point
+	menuAtEnd                         bool // the trailing selection handle was dragged
 	touchDeadline                     time.Time
 	touchPending                      bool
 	touchHandle                       int
@@ -82,6 +82,7 @@ type terminalView struct {
 	caretEpoch                        time.Time
 	caretPosition                     image.Point
 	mouseButton                       uv.MouseButton
+	pressedImage                      string
 }
 
 func terminalKey(ev key.Event) (uv.KeyPressEvent, bool) {
@@ -171,16 +172,8 @@ func (t *terminalView) Layout(gtx core.C) core.D {
 		t.focusRequested = false
 		gtx.Execute(key.FocusCmd{Tag: t})
 	}
-	// Measure the actual monospace face so CJK glyphs and Latin text share one
-	// baseline on every platform, caching metrics until font/DPI/shaper changes.
 	fontSize := t.fontSize()
-	typeface := terminalTypeface(runtime.GOOS)
-	mk := terminalMetricsKey{fontSize: fontSize, typeface: typeface, metric: gtx.Metric, shaper: theme.Material.Shaper}
-	if !t.metricsValid || t.metricsKey != mk {
-		t.cellW, t.cellH, t.cellBaseline = terminalGridMetrics(gtx, fontSize, typeface)
-		t.metricsKey = mk
-		t.metricsValid = true
-	}
+	t.measureGrid(gtx, fontSize)
 	cw, ch := t.cellW, t.cellH
 	cols, rows := max(1, size.X/cw), max(1, size.Y/ch)
 	if cols != t.columns || rows != t.rows {
@@ -200,9 +193,7 @@ func (t *terminalView) Layout(gtx core.C) core.D {
 		case core.EditPaste:
 			t.paste = true
 		case core.EditSelectAll:
-			t.anchor = 0
-			t.caret = len(t.frame.Cells) - 1
-			t.selected = true
+			t.selectAll()
 		}
 	}
 	const mods = key.ModCtrl | key.ModAlt | key.ModShift | key.ModCommand | key.ModSuper
@@ -215,6 +206,9 @@ func (t *terminalView) Layout(gtx core.C) core.D {
 		case pointer.Event:
 			t.handleTerminalPointer(gtx, ev, cw, ch)
 		case key.FocusEvent:
+			if ev.Focus && !t.focused {
+				t.caretEpoch = gtx.Now
+			}
 			t.focused = ev.Focus
 			if !ev.Focus {
 				t.ime = terminalIME{}
@@ -244,9 +238,7 @@ func (t *terminalView) Layout(gtx core.C) core.D {
 			t.caretEpoch = time.Time{}
 			if ev.State == key.Press && (ev.Modifiers.Contain(key.ModCommand) || ev.Modifiers.Contain(key.ModCtrl|key.ModShift)) {
 				if ev.Name == "A" {
-					t.anchor = 0
-					t.caret = len(t.frame.Cells) - 1
-					t.selected = true
+					t.selectAll()
 					continue
 				}
 				if ev.Name == "V" {
@@ -307,35 +299,11 @@ func (t *terminalView) Layout(gtx core.C) core.D {
 		}
 	}
 	t.updateTouchSelection(gtx, cw, ch)
-	t.paintTerminalRows(gtx, cw, ch)
+	t.paintTerminalRows(gtx, fontSize, t.palette())
 	t.paintSelectionHandles(gtx, cw, ch)
-	if t.selected {
-		lo, hi := min(t.anchor, t.caret), max(t.anchor, t.caret)
-		scale := gtx.Metric.PxPerDp
-		if scale <= 0 {
-			scale = 1
-		}
-		x := float32((lo%cols)*cw)/scale - 134
-		y := float32((lo/cols)*ch)/scale - 48
-		if y < 0 {
-			y = float32((hi/cols+1)*ch)/scale + 12
-		}
-		t.selectionMenu = f32.Pt(max(0, min(x, float32(size.X)/scale-276)), max(0, min(y, float32(size.Y)/scale-40)))
-	}
 	_, _, composing := t.activePreedit()
 	if t.scroll == 0 && t.frame.CursorVisible && !composing {
-		p := t.frame.Cursor
-		if t.caretEpoch.IsZero() || p != t.caretPosition {
-			t.caretEpoch = gtx.Now
-			t.caretPosition = p
-		}
-		phase := gtx.Now.Sub(t.caretEpoch) / (500 * time.Millisecond)
-		if !t.focused || phase%2 == 0 {
-			paint.FillShape(gtx.Ops, t.palette().caret, clip.Rect(image.Rect(p.X*cw, p.Y*ch+ch-2, (p.X+1)*cw, p.Y*ch+ch)).Op())
-		}
-		if t.focused {
-			gtx.Execute(op.InvalidateCmd{At: t.caretEpoch.Add((phase + 1) * 500 * time.Millisecond)})
-		}
+		t.paintCursor(gtx, t.preferences())
 	}
 	t.layoutIME(gtx, cw, ch)
 	if t.copyScreen || t.copySelected {
@@ -368,6 +336,15 @@ func terminalLabel(value string, size int) material.LabelStyle {
 	l.Font = font.Font{Typeface: terminalTypeface(runtime.GOOS)}
 	l.MaxLines = 1
 	return l
+}
+
+func (t *terminalView) measureGrid(gtx core.C, fontSize int) {
+	typeface := terminalTypeface(runtime.GOOS)
+	mk := terminalMetricsKey{fontSize: fontSize, typeface: typeface, metric: gtx.Metric, shaper: theme.Material.Shaper}
+	if !t.metricsValid || t.metricsKey != mk {
+		t.cellW, t.cellH, t.cellBaseline = terminalGridMetrics(gtx, fontSize, typeface)
+		t.metricsKey, t.metricsValid = mk, true
+	}
 }
 
 func terminalTypeface(platform string) font.Typeface {

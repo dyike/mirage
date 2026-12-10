@@ -70,6 +70,7 @@ func (t *terminalView) handleTerminalTouch(g core.C, e pointer.Event, cw, ch int
 			t.selected = false
 			t.selecting = false
 			t.touchPending = true
+			t.pressedImage = t.imageAt(e.Position, cw, ch)
 			t.touchDeadline = g.Now.Add(terminalLongPress)
 			g.Execute(op.InvalidateCmd{At: t.touchDeadline})
 		}
@@ -84,6 +85,7 @@ func (t *terminalView) handleTerminalTouch(g core.C, e pointer.Event, cw, ch int
 			// Handles sit below the selected row; keep the dragged endpoint on that row.
 			p.Y -= float32(ch) / 2
 			at := t.touchCell(p, cw, ch)
+			t.menuAtEnd = t.touchHandle == 2
 			if t.touchHandle == 1 {
 				t.anchor = min(at, t.caret)
 			} else {
@@ -99,6 +101,7 @@ func (t *terminalView) handleTerminalTouch(g core.C, e pointer.Event, cw, ch int
 			}
 			t.touchPending = false
 			t.touchScrolling = true
+			t.pressedImage = ""
 		}
 		if t.touchScrolling {
 			wheel := e
@@ -116,18 +119,23 @@ func (t *terminalView) handleTerminalTouch(g core.C, e pointer.Event, cw, ch int
 			t.updateTouchSelection(g, cw, ch)
 			// Defer the mouse click until release so a swipe or long press never
 			// activates a control in the remote TUI.
-			if t.touchPending && t.scroll == 0 && t.frame.Mouse && t.session.sshEnded == "" {
+			if t.touchPending && t.pressedImage != "" {
+				if t.imageAt(e.Position, cw, ch) == t.pressedImage {
+					t.session.openImagePreview(t.pressedImage)
+				}
+			} else if t.touchPending && t.scroll == 0 && t.frame.Mouse && t.session.sshEnded == "" {
 				click := e
 				click.Source = pointer.Mouse
 				click.Buttons = pointer.ButtonPrimary
 				click.Kind = pointer.Press
-				t.handleTerminalPointer(g, click, cw, ch)
+				t.reportTerminalMouse(click, cw, ch)
 				click.Kind = pointer.Release
 				click.Buttons = 0
-				t.handleTerminalPointer(g, click, cw, ch)
+				t.reportTerminalMouse(click, cw, ch)
 			}
 		}
 		t.touchPending = false
+		t.pressedImage = ""
 		t.touchScrolling = false
 		t.touchHandle = 0
 		t.selecting = false
@@ -167,6 +175,7 @@ func (t *terminalView) updateTouchSelection(g core.C, cw, ch int) {
 		// Spaces are still selectable; do not silently select an unrelated word.
 		lo, hi = at, at
 	}
+	t.menuAtEnd = false
 	t.anchor, t.caret = lo, hi
 	t.selected = true
 	t.selecting = true

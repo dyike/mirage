@@ -5,7 +5,18 @@ import (
 	"math"
 
 	"github.com/dyike/keel/gio/f32"
+	"github.com/dyike/keel/gio/unit"
 )
+
+// safeCanvasSize applies the same per-edge pixel rounding as the mobile
+// screen widget's padding, so the first display request matches its layout.
+func (a *App) safeCanvasSize() image.Point {
+	m := unit.Metric{PxPerDp: a.pxPerDp}
+	return image.Pt(
+		max(0, a.viewPx.X-m.Dp(unit.Dp(a.safeLeft))-m.Dp(unit.Dp(a.safeRight))),
+		max(0, a.viewPx.Y-m.Dp(unit.Dp(a.safeTop))-m.Dp(unit.Dp(a.safeBottom))),
+	)
+}
 
 type displayMode int
 

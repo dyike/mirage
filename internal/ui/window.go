@@ -508,7 +508,7 @@ func (w *appWindow) keepRemoteKeyboard(gtx core.C) {
 	s := a.sess
 	if s != nil && s.terminalView != nil {
 		t := s.terminalView
-		keep := !a.desktop && t.keyboard && s.sshEnded == "" && a.editor == nil && a.prompt == nil && a.settings == nil && a.deleting == nil && a.certificate == nil && s.sshIdentity == nil && !a.sshNewTab
+		keep := s.imagePreview == nil && !a.desktop && t.keyboard && s.sshEnded == "" && a.editor == nil && a.prompt == nil && a.settings == nil && a.deleting == nil && a.certificate == nil && s.sshIdentity == nil && !a.sshNewTab
 		if window := core.CurrentWindow(); window != nil && !window.Focused() {
 			keep = false
 		}

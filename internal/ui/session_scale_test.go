@@ -8,6 +8,7 @@ import (
 	"github.com/dyike/keel/gio/f32"
 	"github.com/dyike/keel/gio/io/pointer"
 	"github.com/dyike/keel/gio/io/semantic"
+	"github.com/dyike/keel/gio/unit"
 
 	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/internal/session"
@@ -24,6 +25,39 @@ func TestMacAdaptiveDisplayPreservesSavedChoice(t *testing.T) {
 		if e.adaptive.Value() != enabled {
 			t.Fatal("editing overwrote the saved adaptive display choice")
 		}
+	}
+}
+
+// Compare the handshake dimensions from the connecting page with the actual
+// screen widget after the session opens, including fractional inset rounding.
+func TestInitialMacCanvasMatchesConnectedLayout(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		size image.Point
+	}{
+		{"phone portrait", image.Pt(1206, 2622)},
+		{"phone landscape", image.Pt(2622, 1206)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, h := toolbarHarness(t, 2)
+			s.conn.Proto = connection.ProtocolMac
+			s.hideBar, s.sidebarCollapsed, s.connecting = true, true, true
+			if tc.size.X > tc.size.Y {
+				s.a.safeLeft, s.a.safeRight = 59.5, 59.5
+			} else {
+				s.a.safeTop = 59.5
+			}
+			s.a.safeBottom = 21
+			h.root, h.size = s.a.WindowContent(), tc.size
+			h.metric = unit.Metric{PxPerDp: 2.625, PxPerSp: 2.625}
+			h.frame()
+			initial := s.a.safeCanvasSize()
+			s.connecting = false
+			h.frame()
+			if actual := s.screen.viewSize; actual != initial {
+				t.Fatalf("requested %v at connect, rendered %v", initial, actual)
+			}
+		})
 	}
 }
 

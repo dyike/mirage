@@ -23,8 +23,8 @@ import (
 //go:embed agentassets
 var agentFiles embed.FS
 
-// execCaptured bounds diagnostics and lets callers cancel a stalled channel.
-func execCaptured(ctx context.Context, client *cryptossh.Client, command string, stdin io.Reader) ([]byte, error) {
+// withSession also bounds the wait for the server to accept a new channel.
+func withSession(ctx context.Context, client *cryptossh.Client, run func(*cryptossh.Session) ([]byte, error)) ([]byte, error) {
 	type result struct {
 		data []byte
 		err  error
@@ -43,10 +43,8 @@ func execCaptured(ctx context.Context, client *cryptossh.Client, command string,
 			done <- result{err: ctx.Err()}
 			return
 		}
-		var out sessionInfoBuffer
-		s.Stdout, s.Stderr, s.Stdin = &out, &out, stdin
-		err = s.Run(command)
-		done <- result{data: out.Bytes(), err: err}
+		data, err := run(s)
+		done <- result{data, err}
 	}()
 	select {
 	case <-ctx.Done():
@@ -54,6 +52,15 @@ func execCaptured(ctx context.Context, client *cryptossh.Client, command string,
 	case r := <-done:
 		return r.data, r.err
 	}
+}
+
+func execCaptured(ctx context.Context, client *cryptossh.Client, command string, stdin io.Reader) ([]byte, error) {
+	return withSession(ctx, client, func(s *cryptossh.Session) ([]byte, error) {
+		var out sessionInfoBuffer
+		s.Stdout, s.Stderr, s.Stdin = &out, &out, stdin
+		err := s.Run(command)
+		return out.Bytes(), err
+	})
 }
 func shellQuote(s string) string  { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
 func posix(command string) string { return "sh -c " + shellQuote(command) }

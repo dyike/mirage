@@ -81,14 +81,16 @@ func (t *terminalView) sendAuxiliaryKey(code rune) {
 	t.send(ok)
 }
 
+const selectionBarHeight = 40
+
 func (s *sessionView) sshSelectionBar(cx *el.Context) el.Element {
 	t := s.terminalView
 	button := func(id, label, caption string, fn func()) el.Element {
-		return el.Div().ID(id).Name(label).Focusable(false).H(el.Dp(40)).Px(12).Center().CursorPointer().OnClick(fn).Child(el.Text(caption).TextSize(13).Medium())
+		return el.Div().ID(id).Name(label).Focusable(false).H(el.Dp(selectionBarHeight)).Px(12).Center().CursorPointer().OnClick(fn).Child(el.Text(caption).TextSize(13).Medium())
 	}
 	divider := func() el.Element { return el.Div().W(el.Dp(1)).H(el.Dp(20)).Bg(colChromeHi) }
-	bar := el.Div().Name("Terminal selection actions").Absolute().Left(t.selectionMenu.X+8).Top(t.selectionMenu.Y+8).
-		Row().Items(el.Center).H(el.Dp(40)).Rounded(20).TextColor(colOnChrome).Child(
+	bar := el.Div().Name("Terminal selection actions").NoShrink().
+		Row().Items(el.Center).H(el.Dp(selectionBarHeight)).Rounded(20).TextColor(colOnChrome).Child(
 		button("ssh-copy-selection", "Copy", "Copy", func() { t.copySelected = true }), divider(),
 		button("ssh-paste-selection", "Paste", "Paste", func() {
 			t.paste = true
@@ -97,7 +99,7 @@ func (s *sessionView) sshSelectionBar(cx *el.Context) el.Element {
 			t.touchPending = false
 			t.touchHandle = 0
 		}), divider(),
-		button("ssh-select-all", "Select all", "Select all", func() { t.anchor = 0; t.caret = len(t.frame.Cells) - 1; t.selected = true }), divider(),
+		button("ssh-select-all", "Select all", "Select all", t.selectAll), divider(),
 		button("ssh-cancel-selection", "Cancel selection", "×", func() { t.selected = false; t.selecting = false; t.touchPending = false; t.touchHandle = 0 }),
 	)
 	if nativeGlassActive() {
@@ -105,7 +107,28 @@ func (s *sessionView) sshSelectionBar(cx *el.Context) el.Element {
 	} else {
 		bar.Rounded(10).Bg(colChrome).Border(1, colChromeHi).Shadow(theme.ElevationMd)
 	}
-	return bar
+	// Both the menu and the cells are relative to the padded terminal grid.
+	start, end := t.selectionHandlePositions(t.cellW, t.cellH)
+	handle := start
+	if t.menuAtEnd {
+		handle = end
+	}
+	scale := cx.PixelScale()
+	bottom := float32(handle.Y) / scale
+	top := bottom - float32(t.cellH)/scale
+	const gap = 8
+	y := top - selectionBarHeight - gap
+	if y < 0 {
+		y = bottom + gap
+	}
+	visibleHeight := float32(t.frame.Rows*t.cellH) / scale
+	if s.functionKeysFloat() && !s.keyboardCollapsed && s.sshEnded == "" {
+		visibleHeight -= s.keyboardDockHeight(cx) + min(14, s.a.safeBottom)
+	}
+	y = max(0, min(y, visibleHeight-selectionBarHeight))
+	// Let the spacer shrink at the right edge using the bar's measured width.
+	x := max(0, float32(handle.X)/scale-24)
+	return el.Div().Absolute().Left(0).Right(0).Top(y).Row().Child(el.Div().W(el.Dp(x)), bar)
 }
 
 // Apply latched modifiers to both software text and auxiliary keys.

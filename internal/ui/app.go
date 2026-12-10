@@ -484,13 +484,17 @@ func (a *App) dial(c connection.Profile, password string) {
 		scr.upscale = true
 		scr.onCanvas = s.remoteCanvas
 	}
+	displaySize := a.viewPx
+	if !a.desktop && !a.inPiP() && c.Proto == connection.ProtocolMac && c.AdaptiveDisplay {
+		displaySize = a.safeCanvasSize()
+	}
 	callbacks := session.Callbacks{
 		OnAudioError:     func(err error) { s.report("Audio playback failed: " + err.Error()) },
 		OnClipboardError: func(err error) { s.report("Couldn't paste clipboard: " + err.Error()) },
 		OnCertificate: func(ctx context.Context, fingerprint string) bool {
 			return a.confirmServerIdentity(s, ctx, fingerprint)
 		},
-		DisplaySize:     a.viewPx,
+		DisplaySize:     displaySize,
 		DisplayScale:    a.pxPerDp,
 		FramebufferLock: &scr.fbLock,
 		OnPixels:        scr.pixels,

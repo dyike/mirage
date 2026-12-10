@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"fmt"
+	"image"
 	"image/color"
 	"io"
 	"os"
@@ -266,4 +267,8 @@ func (t *Terminal) UploadTempFile(ctx context.Context, ext string, data []byte) 
 		return "", fmt.Errorf("SSH connection is not ready")
 	}
 	return t.client.UploadTempFile(ctx, ext, data)
+}
+
+func (t *Terminal) ReadImage(ctx context.Context, name string) (image.Image, error) {
+	return t.client.ReadImage(ctx, name)
 }

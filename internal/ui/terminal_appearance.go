@@ -4,6 +4,7 @@ import (
 	"image/color"
 	"math"
 	"strconv"
+	"time"
 
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/dyike/keel/ui/el"
@@ -39,29 +40,97 @@ func (t *terminalView) fontSize() int {
 func (t *terminalView) palette() terminalPalette {
 	return terminalColors(t.preferences().TerminalTheme)
 }
-func (s *settings) terminalAppearance() el.Element {
+func cursorShape(shape string) string {
+	switch shape {
+	case "block", "bar":
+		return shape
+	default:
+		return "underline"
+	}
+}
+
+// Theme colors remain visible on both light and dark terminal backgrounds.
+var terminalCursorColors = []struct {
+	value, label string
+	dark, light  uint32
+}{
+	{"", "Theme", 0, 0},
+	{"amber", "Amber", 0xFFCA6B, 0x885000},
+	{"blue", "Blue", 0x83BFFF, 0x155EB1},
+	{"pink", "Pink", 0xFF9DC6, 0xAA3568},
+}
+
+func cursorColor(value, themeName string) color.NRGBA {
+	for _, option := range terminalCursorColors[1:] {
+		if value == option.value {
+			if themeName == "light" {
+				return theme.RGB(option.light)
+			}
+			return theme.RGB(option.dark)
+		}
+	}
+	return terminalColors(themeName).caret
+}
+
+func (s *settings) terminalAppearance(cx *el.Context) el.Element {
 	size := s.prefs.TerminalFontSize
 	if size < minTerminalFontSize || size > maxTerminalFontSize {
 		size = defaultTerminalFontSize
 	}
+	save := func() {
+		s.terminalPreview.caretEpoch = time.Time{}
+		s.persistNow()
+	}
+	preview := s.terminalPreviewCard(size)
 	fontBtn := func(id, label, text string, disabled bool, fn func()) el.Element {
 		return secondaryButton(control().ID(id).Name(label).Disabled(disabled).H(el.Dp(32)).MinW(el.Dp(36)).Px(10).Rounded(8).Center().CursorPointer()).
 			OnClick(fn).Child(el.Text(text).TextSize(13).Medium())
 	}
 	font := el.Div().Row().Gap(6).Child(
-		fontBtn("settings-ssh-smaller", "Decrease terminal font size", "A−", size <= minTerminalFontSize, func() { s.prefs.TerminalFontSize = size - 1; s.persistNow() }),
-		fontBtn("settings-ssh-reset", "Reset terminal font size", strconv.Itoa(size)+" px", false, func() { s.prefs.TerminalFontSize = defaultTerminalFontSize; s.persistNow() }),
-		fontBtn("settings-ssh-larger", "Increase terminal font size", "A+", size >= maxTerminalFontSize, func() { s.prefs.TerminalFontSize = size + 1; s.persistNow() }),
+		fontBtn("settings-ssh-smaller", "Decrease terminal font size", "A−", size <= minTerminalFontSize, func() { s.prefs.TerminalFontSize = size - 1; save() }),
+		fontBtn("settings-ssh-reset", "Reset terminal font size", strconv.Itoa(size)+" px", false, func() { s.prefs.TerminalFontSize = defaultTerminalFontSize; save() }),
+		fontBtn("settings-ssh-larger", "Increase terminal font size", "A+", size >= maxTerminalFontSize, func() { s.prefs.TerminalFontSize = size + 1; save() }),
 	)
 	colors := segmentedTrack().Child(
 		segmentControl(s.prefs.TerminalTheme != "light").ID("settings-ssh-dark").Name("Dark terminal theme").MinW(el.Dp(58)).
-			OnClick(func() { s.prefs.TerminalTheme = "dark"; s.persistNow() }).Child(el.Text("Dark").TextSize(13).Medium()),
+			OnClick(func() { s.prefs.TerminalTheme = "dark"; save() }).Child(el.Text("Dark").TextSize(13).Medium()),
 		segmentControl(s.prefs.TerminalTheme == "light").ID("settings-ssh-light").Name("Light terminal theme").MinW(el.Dp(58)).
-			OnClick(func() { s.prefs.TerminalTheme = "light"; s.persistNow() }).Child(el.Text("Light").TextSize(13).Medium()),
+			OnClick(func() { s.prefs.TerminalTheme = "light"; save() }).Child(el.Text("Light").TextSize(13).Medium()),
 	)
-	return settingsSection("", "Applies to all SSH tabs on this device. Tap the size to reset to 16 px.",
-		el.Div().Row().Items(el.Center).MinH(el.Dp(54)).Px(18).Child(el.Text("Font size").TextSize(16).Grow(), font),
-		el.Div().Row().Items(el.Center).MinH(el.Dp(54)).Px(18).Child(el.Text("Terminal colors").TextSize(16).Grow(), colors),
+	shapes := segmentedTrack()
+	for _, option := range []struct{ value, label string }{{"block", "Block"}, {"bar", "Bar"}, {"underline", "Underline"}} {
+		shapes.Child(segmentControl(cursorShape(s.prefs.TerminalCursorShape) == option.value).
+			Name(option.label + " cursor").OnClick(func() {
+			s.prefs.TerminalCursorShape = option.value
+			save()
+		}).Child(el.Text(option.label).TextSize(13).Medium()))
+	}
+	width, _ := cx.ViewportSize()
+	cursorColors := segmentedTrack()
+	for _, option := range terminalCursorColors {
+		choice := segmentControl(s.prefs.TerminalCursorColor == option.value).
+			Name(option.label + " cursor color").Px(8).Row().Gap(4).OnClick(func() {
+			s.prefs.TerminalCursorColor = option.value
+			save()
+		})
+		if width >= 375 {
+			choice.Child(el.Div().Size(el.Dp(9)).Rounded(5).Bg(cursorColor(option.value, s.prefs.TerminalTheme)))
+		}
+		cursorColors.Child(choice.Child(el.Text(option.label).TextSize(13).Medium()))
+	}
+	s.cursorBlink.OnChange(func(blink bool) {
+		s.prefs.TerminalCursorSteady = !blink
+		save()
+	})
+	return el.Div().Gap(20).Child(
+		preview,
+		settingsSection("", "Tap the size to reset to 16 px.",
+			settingsControlRow("Font size", font),
+			settingsControlRow("Terminal colors", colors)),
+		settingsSection("Cursor", "Applies to all SSH tabs on this device.",
+			settingsControlRow("Shape", shapes),
+			settingsControlRow("Blink", s.cursorBlink.Render(cx)),
+			settingsControlRow("Color", cursorColors)),
 	)
 }
 

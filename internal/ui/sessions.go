@@ -27,10 +27,12 @@ func (a *App) trackSession(s *sessionView) {
 	}
 }
 func (a *App) forgetSession(s *sessionView) {
+	s.closeImagePreview()
 	a.sessions = slices.DeleteFunc(a.sessions, func(v *sessionView) bool { return v == s })
 }
 func (a *App) selectSession(s *sessionView) {
 	if old := a.sess; old != nil && old != s {
+		old.closeImagePreview()
 		if isSSHSession(old) {
 			a.saveSSHKeyboard(old)
 		}

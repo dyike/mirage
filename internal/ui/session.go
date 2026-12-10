@@ -28,6 +28,7 @@ type sessionView struct {
 	sshTabID               uint64
 	sshEnded               string
 	sshIdentity            *rdpCertificatePrompt
+	imagePreview           *terminalImagePreview
 	a                      *App
 	conn                   connection.Profile
 	client                 *session.Client

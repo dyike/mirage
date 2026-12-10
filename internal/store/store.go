@@ -41,6 +41,9 @@ type Preferences struct {
 	SSHKeyboardCustom     bool                `json:"ssh_keyboard_custom,omitempty"`
 	SSHKeyboardKeys       []string            `json:"ssh_keyboard_keys,omitempty"`
 	TerminalFontSize      int                 `json:"terminal_font_size,omitempty"`
+	TerminalCursorShape   string              `json:"terminal_cursor_shape,omitempty"`
+	TerminalCursorColor   string              `json:"terminal_cursor_color,omitempty"`
+	TerminalCursorSteady  bool                `json:"terminal_cursor_steady,omitempty"`
 	TerminalTheme         string              `json:"terminal_theme,omitempty"`
 	View                  string              `json:"view"`
 	Quality               string              `json:"quality"`

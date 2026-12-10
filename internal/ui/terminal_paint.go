@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"runtime"
 	"strings"
+	"time"
 
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/dyike/keel/gio/font"
@@ -15,6 +16,7 @@ import (
 	"github.com/dyike/keel/gio/unit"
 	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/theme"
+	"github.com/dyike/mirage/internal/store"
 )
 
 type terminalRowKey struct {
@@ -36,9 +38,9 @@ type terminalRowPaint struct {
 
 // Replay untouched rows, following keel-rex's row cache strategy. All font
 // shaping happens on detached cells, after releasing the terminal mutex.
-func (t *terminalView) paintTerminalRows(gtx core.C, cw, ch int) {
+func (t *terminalView) paintTerminalRows(gtx core.C, fontSize int, palette terminalPalette) {
 	f := &t.frame
-	fontSize, palette := t.fontSize(), t.palette()
+	cw, ch := t.cellW, t.cellH
 	if len(t.rowPaints) != f.Rows {
 		t.rowPaints = make([]terminalRowPaint, f.Rows)
 	}
@@ -69,6 +71,56 @@ func (t *terminalView) paintTerminalRows(gtx core.C, cw, ch int) {
 		offset.Pop()
 	}
 }
+
+// Draw the cursor separately so blinking never invalidates cached terminal rows.
+func (t *terminalView) paintCursor(gtx core.C, prefs store.Preferences) {
+	p := t.frame.Cursor
+	if !p.In(image.Rect(0, 0, t.frame.Columns, t.frame.Rows)) {
+		return
+	}
+	if t.caretEpoch.IsZero() || p != t.caretPosition {
+		t.caretEpoch, t.caretPosition = gtx.Now, p
+	}
+	if t.focused && !prefs.TerminalCursorSteady {
+		const interval = 500 * time.Millisecond
+		phase := gtx.Now.Sub(t.caretEpoch) / interval
+		gtx.Execute(op.InvalidateCmd{At: t.caretEpoch.Add((phase + 1) * interval)})
+		if phase%2 != 0 {
+			return
+		}
+	}
+
+	row := t.frame.Cells[p.Y*t.frame.Columns : (p.Y+1)*t.frame.Columns]
+	for p.X > 0 && row[p.X].Width == 0 {
+		p.X--
+	}
+	cell := row[p.X]
+	k := t.rowPaints[p.Y].key
+	width := k.cw * max(1, cell.Width)
+	box := image.Rect(0, 0, width, k.ch)
+	offset := op.Offset(image.Pt(p.X*k.cw, p.Y*k.ch)).Push(gtx.Ops)
+	defer offset.Pop()
+	thickness := max(1, gtx.Dp(unit.Dp(2)))
+	ink := cursorColor(prefs.TerminalCursorColor, prefs.TerminalTheme)
+	switch cursorShape(prefs.TerminalCursorShape) {
+	case "block":
+		// Paint the character again against the cursor fill, preserving its
+		// font, width and decorations even for a wide glyph under the cursor.
+		cell.Style.Fg, cell.Style.Bg = k.palette.background, ink
+		cell.Style.Attrs &^= uv.AttrReverse
+		k.lo, k.hi = -1, -1
+		area := clip.Rect(box).Push(gtx.Ops)
+		paintTerminalRow(gtx, []uv.Cell{cell}, k)
+		area.Pop()
+		return
+	case "bar":
+		box.Max.X = min(thickness, width)
+	default:
+		box.Min.Y = max(0, k.ch-thickness)
+	}
+	paint.FillShape(gtx.Ops, ink, clip.Rect(box).Op())
+}
+
 func isSimpleASCII(s string) bool {
 	return len(s) == 1 && s[0] >= 0x21 && s[0] <= 0x7e
 }

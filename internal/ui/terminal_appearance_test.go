@@ -63,6 +63,9 @@ func TestTerminalAppearanceControlsPersistAndResize(t *testing.T) {
 	h.click(t, "SSH Terminal", semantic.Button)
 	h.click(t, "Increase terminal font size", semantic.Button)
 	h.click(t, "Light terminal theme", semantic.Button)
+	h.click(t, "Block cursor", semantic.Button)
+	h.click(t, "Blue cursor color", semantic.Button)
+	h.click(t, "", semantic.Switch)
 	// Terminal appearance applies and persists on tap.
 	if term.fontSize() != 17 || a.store.Preferences().TerminalTheme != "light" {
 		t.Fatal("appearance change was not applied")
@@ -73,6 +76,9 @@ func TestTerminalAppearanceControlsPersistAndResize(t *testing.T) {
 		t.Fatal("font change did not resize/invalidate terminal")
 	}
 	loaded := store.OpenAt(a.store.Directory()).Preferences()
+	if loaded.TerminalCursorShape != "block" || loaded.TerminalCursorColor != "blue" || !loaded.TerminalCursorSteady {
+		t.Fatalf("cursor settings were not saved: %+v", loaded)
+	}
 	if loaded.TerminalFontSize != 17 || loaded.TerminalTheme != "light" || loaded.SidebarCollapsed {
 		t.Fatal("appearance not persisted or unrelated preference lost")
 	}

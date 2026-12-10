@@ -8,6 +8,11 @@ import (
 	"strings"
 )
 
+func (t *terminalView) selectAll() {
+	t.anchor, t.caret = 0, len(t.frame.Cells)-1
+	t.selected, t.menuAtEnd = len(t.frame.Cells) > 0, false
+}
+
 // Include a wide character when either of its columns is selected.
 func terminalSelectionText(cells []uv.Cell, cols, lo, hi int) string {
 	if cols <= 0 || len(cells) == 0 {
@@ -46,42 +51,14 @@ func (t *terminalView) handleTerminalPointer(gtx core.C, e pointer.Event, cw, ch
 		t.handleTerminalTouch(gtx, e, cw, ch)
 		return
 	}
-	if t.session.sshEnded == "" && t.frame.Mouse && !e.Modifiers.Contain(key.ModShift) && !t.selecting {
-		m := uv.Mouse{X: max(0, int(e.Position.X)/cw), Y: max(0, int(e.Position.Y)/ch), Button: uv.MouseLeft}
-		if e.Buttons.Contain(pointer.ButtonSecondary) {
-			m.Button = uv.MouseRight
+	if e.Kind == pointer.Press {
+		t.pressedImage = ""
+		if e.Buttons == pointer.ButtonPrimary && e.Modifiers == 0 && t.session.sshEnded == "" {
+			t.pressedImage = t.imageAt(e.Position, cw, ch)
 		}
-		if e.Buttons.Contain(pointer.ButtonTertiary) {
-			m.Button = uv.MouseMiddle
-		}
-		if e.Modifiers.Contain(key.ModCtrl) {
-			m.Mod |= uv.ModCtrl
-		}
-		if e.Modifiers.Contain(key.ModAlt) {
-			m.Mod |= uv.ModAlt
-		}
-		switch e.Kind {
-		case pointer.Press:
-			t.mouseButton = m.Button
-			t.send(t.terminal.Mouse(uv.MouseClickEvent(m)))
-		case pointer.Release:
-			m.Button = t.mouseButton
-			t.send(t.terminal.Mouse(uv.MouseReleaseEvent(m)))
-		case pointer.Drag:
-			t.send(t.terminal.Mouse(uv.MouseMotionEvent(m)))
-		case pointer.Scroll:
-			t.scrollRemainder += e.Scroll.Y / float32(ch)
-			delta := int(t.scrollRemainder)
-			t.scrollRemainder -= float32(delta)
-			m.Button = uv.MouseWheelDown
-			if delta < 0 {
-				m.Button = uv.MouseWheelUp
-				delta = -delta
-			}
-			for range min(delta, 100) {
-				t.send(t.terminal.Mouse(uv.MouseWheelEvent(m)))
-			}
-		}
+	}
+	if t.pressedImage == "" && t.session.sshEnded == "" && t.frame.Mouse && !e.Modifiers.Contain(key.ModShift) && !t.selecting {
+		t.reportTerminalMouse(e, cw, ch)
 		return
 	}
 	cols, rows := t.frame.Columns, t.frame.Rows
@@ -97,14 +74,60 @@ func (t *terminalView) handleTerminalPointer(gtx core.C, e pointer.Event, cw, ch
 	case pointer.Drag:
 		if t.selecting {
 			t.caret = idx
+			t.menuAtEnd = t.caret > t.anchor
 			t.selected = t.caret != t.anchor
+			if t.selected {
+				t.pressedImage = ""
+			}
 		}
 	case pointer.Release, pointer.Cancel:
+		if e.Kind == pointer.Release && t.pressedImage != "" && t.pressedImage == t.imageAt(e.Position, cw, ch) {
+			t.session.openImagePreview(t.pressedImage)
+		}
+		t.pressedImage = ""
 		t.selecting = false
 	case pointer.Scroll:
 		t.scrollRemainder += e.Scroll.Y / float32(ch)
 		delta := int(t.scrollRemainder)
 		t.scrollRemainder -= float32(delta)
 		t.scroll = max(0, t.scroll-delta)
+	}
+}
+
+func (t *terminalView) reportTerminalMouse(e pointer.Event, cw, ch int) {
+	m := uv.Mouse{X: max(0, int(e.Position.X)/cw), Y: max(0, int(e.Position.Y)/ch), Button: uv.MouseLeft}
+	if e.Buttons.Contain(pointer.ButtonSecondary) {
+		m.Button = uv.MouseRight
+	}
+	if e.Buttons.Contain(pointer.ButtonTertiary) {
+		m.Button = uv.MouseMiddle
+	}
+	if e.Modifiers.Contain(key.ModCtrl) {
+		m.Mod |= uv.ModCtrl
+	}
+	if e.Modifiers.Contain(key.ModAlt) {
+		m.Mod |= uv.ModAlt
+	}
+	switch e.Kind {
+	case pointer.Press:
+		t.mouseButton = m.Button
+		t.send(t.terminal.Mouse(uv.MouseClickEvent(m)))
+	case pointer.Release:
+		m.Button = t.mouseButton
+		t.send(t.terminal.Mouse(uv.MouseReleaseEvent(m)))
+	case pointer.Drag:
+		t.send(t.terminal.Mouse(uv.MouseMotionEvent(m)))
+	case pointer.Scroll:
+		t.scrollRemainder += e.Scroll.Y / float32(ch)
+		delta := int(t.scrollRemainder)
+		t.scrollRemainder -= float32(delta)
+		m.Button = uv.MouseWheelDown
+		if delta < 0 {
+			m.Button = uv.MouseWheelUp
+			delta = -delta
+		}
+		for range min(delta, 100) {
+			t.send(t.terminal.Mouse(uv.MouseWheelEvent(m)))
+		}
 	}
 }

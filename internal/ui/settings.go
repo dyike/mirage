@@ -22,6 +22,8 @@ type settings struct {
 	a                *App
 	prefs            store.Preferences
 	clip             *kit.SwitchView
+	cursorBlink      *kit.SwitchView
+	terminalPreview  *terminalView
 	err              string
 	subpage          string // "", "terminal", "display", "network"
 	privacy          bool
@@ -59,6 +61,7 @@ func (a *App) openSettings() {
 		a:               a,
 		prefs:           prefs,
 		clip:            kit.Switch("", prefs.Clipboard).Color(colOnline).FocusRing(false),
+		cursorBlink:     kit.Switch("", !prefs.TerminalCursorSteady).Color(colOnline).FocusRing(false),
 		keyboardProfile: profile,
 	}
 }
@@ -187,6 +190,12 @@ func settingsSection(title, footer string, rows ...el.Element) el.Element {
 	return col
 }
 
+func settingsControlRow(label string, value el.Element) el.Element {
+	return el.Div().Row().Items(el.Center).MinH(el.Dp(54)).Px(18).Gap(8).Child(
+		el.Text(label).TextSize(16).Grow(), value,
+	)
+}
+
 func settingsNavRow(cx *el.Context, name, label, value string, fn func()) el.Element {
 	row := control().Name(name).Row().Items(el.Center).MinH(el.Dp(54)).Px(18).Gap(10).CursorPointer().OnClick(fn).Child(
 		el.Text(label).TextSize(16).Grow(),
@@ -230,10 +239,7 @@ func (settings *settings) appearanceRow() el.Element {
 		}).Child(el.Text(choice.label).TextSize(13).Medium())
 		choices.Child(button)
 	}
-	return el.Div().Row().Items(el.Center).MinH(el.Dp(54)).Px(18).Gap(8).Child(
-		el.Text("Appearance").TextSize(16).Grow(),
-		choices,
-	)
+	return settingsControlRow("Appearance", choices)
 }
 
 func (settings *settings) terminalSummary() string {
@@ -343,7 +349,7 @@ func (settings *settings) subpageShell(cx *el.Context, name, title string, conte
 
 func (settings *settings) terminalSubpage(cx *el.Context) el.Element {
 	return settings.subpageShell(cx, "SSH Terminal settings", "SSH Terminal",
-		settings.terminalAppearance(),
+		settings.terminalAppearance(cx),
 	)
 }
 

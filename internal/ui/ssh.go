@@ -92,7 +92,11 @@ func (s *sessionView) sshSession(cx *el.Context) el.Element {
 	if s.a.inPiP() {
 		return el.Div().Grow().Bg(s.terminalView.palette().background).P(4).Child(el.Widget(s.terminalView).Grow())
 	}
-	terminal := el.Div().Name("Terminal canvas").Grow().Px(14).Py(10).Child(el.Widget(s.terminalView).Grow())
+	if s.imagePreview != nil {
+		cx.Overlay("terminal-image", el.Modal(s.imagePreview.render(cx, s)).OnDismiss(s.closeImagePreview))
+	}
+	grid := el.Div().Grow().Child(el.Widget(s.terminalView).Grow())
+	terminal := el.Div().Name("Terminal canvas").Grow().Px(14).Py(10).Child(grid)
 	if !s.a.desktop {
 		padBottom := 10 + s.a.safeBottom
 		if !s.keyboardCollapsed && s.sshEnded == "" {
@@ -101,7 +105,7 @@ func (s *sessionView) sshSession(cx *el.Context) el.Element {
 		terminal.Pl(max(14, s.a.safeLeft)).Pr(max(14, s.a.safeRight)).Pt(52 + s.a.safeTop).Pb(padBottom)
 	}
 	if s.terminalView.selected {
-		terminal.Child(s.sshSelectionBar(cx))
+		grid.Child(s.sshSelectionBar(cx))
 	}
 	root := el.Div().Grow().Bg(s.terminalView.palette().background).Child(terminal)
 	if s.sshEnded != "" {

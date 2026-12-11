@@ -133,3 +133,39 @@ func TestTwoFingerKeyboardViewportScrollIsLocal(t *testing.T) {
 		}
 	}
 }
+
+func TestTouchModeTwoFingerScrollDoesNotTriggerPinchZoom(t *testing.T) {
+	s := touchScreen()
+	s.mode = modeTouch
+	s.transform(image.Pt(1024, 768))
+	// Stale cursor from an earlier tap far away.
+	s.touch.cursor = f32.Pt(50, 50)
+	s.touch.cursorSet = true
+
+	// Two fingers land and scroll downward in parallel while naturally drifting
+	// apart by >12px over the course of the swipe.
+	sendTouch(s, pointer.Press, 1, 400, 300, time.Second)
+	sendTouch(s, pointer.Press, 2, 480, 300, time.Second+10*time.Millisecond)
+	sendTouch(s, pointer.Drag, 1, 398, 330, time.Second+20*time.Millisecond)
+	sendTouch(s, pointer.Drag, 2, 484, 332, time.Second+25*time.Millisecond)
+	sendTouch(s, pointer.Drag, 1, 392, 390, time.Second+40*time.Millisecond)
+	sendTouch(s, pointer.Drag, 2, 496, 395, time.Second+45*time.Millisecond)
+	sendTouch(s, pointer.Release, 1, 392, 390, time.Second+60*time.Millisecond)
+	sendTouch(s, pointer.Release, 2, 496, 395, time.Second+65*time.Millisecond)
+
+	if s.zoom != 1 || s.touch.pinching {
+		t.Fatalf("two-finger scroll in Touch mode unexpectedly zoomed: zoom=%v pinching=%v", s.zoom, s.touch.pinching)
+	}
+	var scrolls int
+	for _, ev := range s.input.(*recordedInput).q {
+		if ev.isScroll || ev.buttons == rfb.ButtonWheelUp || ev.buttons == rfb.ButtonWheelDown {
+			scrolls++
+			if ev.pos.X < 200 || ev.pos.Y < 200 {
+				t.Fatalf("scroll used stale cursor instead of finger centroid: %v", ev.pos)
+			}
+		}
+	}
+	if scrolls == 0 {
+		t.Fatal("two-finger scroll in Touch mode sent no remote scroll events")
+	}
+}

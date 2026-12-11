@@ -15,6 +15,7 @@ import (
 
 	"github.com/dyike/mirage"
 	"github.com/dyike/mirage/internal/connection"
+	"github.com/dyike/mirage/internal/mobilebackground"
 	"github.com/dyike/mirage/internal/store"
 )
 
@@ -22,6 +23,7 @@ type settings struct {
 	a                *App
 	prefs            store.Preferences
 	clip             *kit.SwitchView
+	autoPiP          *kit.SwitchView
 	cursorBlink      *kit.SwitchView
 	terminalPreview  *terminalView
 	err              string
@@ -63,6 +65,7 @@ func (a *App) openSettings() {
 		a:               a,
 		prefs:           prefs,
 		clip:            kit.Switch("", prefs.Clipboard).Color(colOnline).FocusRing(false),
+		autoPiP:         kit.Switch("", prefs.AutoPiP).Color(colOnline).FocusRing(false),
 		cursorBlink:     kit.Switch("", !prefs.TerminalCursorSteady).Color(colOnline).FocusRing(false),
 		keyboardProfile: profile,
 	}
@@ -137,6 +140,10 @@ func (s *settings) sheetFrame(cx *el.Context, name string, header el.Element, bo
 
 func (settings *settings) persistNow() {
 	settings.prefs.Clipboard = settings.clip.Value()
+	if settings.autoPiP != nil {
+		settings.prefs.AutoPiP = settings.autoPiP.Value()
+		mobilebackground.SetAutoPictureInPicture(settings.prefs.AutoPiP)
+	}
 	if err := settings.a.store.SetPreferences(settings.prefs); err != nil {
 		settings.err = "Couldn't save your settings: " + err.Error()
 		return
@@ -291,6 +298,22 @@ func (settings *settings) Render(cx *el.Context) el.Element {
 		el.Text("Automatically sync copied text and images between this device and remote computers.").TextSize(13).TextColor(colMuted).LineHeight(1.4),
 	)
 
+	connectionRows := []el.Element{
+		settingsNavRow(cx, "Display & Quality", "Display & Quality", settings.qualitySummary(), func() { settings.subpage = "display" }),
+		clipboardRow,
+	}
+	if !settings.a.desktop && settings.a.enterPiP != nil {
+		settings.autoPiP.OnChange(func(bool) { settings.persistNow() })
+		pipRow := el.Div().Px(18).Py(14).Gap(8).Child(
+			el.Div().Row().Items(el.Center).Gap(12).Child(
+				el.Text("Auto Picture-in-Picture").TextSize(16).Medium().Grow(),
+				settings.autoPiP.Render(cx),
+			),
+			el.Text("Automatically float active remote desktops when switching apps. Requires System Settings → General → Picture in Picture.").TextSize(13).TextColor(colMuted).LineHeight(1.4),
+		)
+		connectionRows = append(connectionRows, pipRow)
+	}
+
 	aboutRows := []el.Element{
 		el.Div().Row().Items(el.Center).MinH(el.Dp(54)).Px(18).Child(
 			el.Text("Version").TextSize(16).Grow(),
@@ -305,9 +328,8 @@ func (settings *settings) Render(cx *el.Context) el.Element {
 			settingsNavRow(cx, "SSH Terminal", "SSH Terminal", settings.terminalSummary(), func() { settings.subpage = "terminal" }),
 			settingsNavRow(cx, "Extra Key Bar", "Extra Key Bar", "", func() { settings.keyboard = true }),
 		),
-		settingsSection("Connections", "Default streaming quality and clipboard behavior for new connections.",
-			settingsNavRow(cx, "Display & Quality", "Display & Quality", settings.qualitySummary(), func() { settings.subpage = "display" }),
-			clipboardRow,
+		settingsSection("Connections", "Default streaming quality, clipboard, and multitasking behavior.",
+			connectionRows...,
 		),
 		settingsSection("Network", "Mirage runs its own WireGuard tunnel alongside any system VPN.",
 			settingsNavRow(cx, "WireGuard", "WireGuard", settings.tunnelSummaryLabel(), func() { settings.subpage = "network" }),
@@ -410,6 +432,10 @@ func (s *settings) save() {
 		!slices.Equal(sshKeyboardLayout(before), sshKeyboardLayout(s.prefs)) ||
 		!reflect.DeepEqual(before.KeyboardLayers, s.prefs.KeyboardLayers)
 	s.prefs.Clipboard = s.clip.Value()
+	if s.autoPiP != nil {
+		s.prefs.AutoPiP = s.autoPiP.Value()
+		mobilebackground.SetAutoPictureInPicture(s.prefs.AutoPiP)
+	}
 	if err := s.a.store.SetPreferences(s.prefs); err != nil {
 		s.err = "Couldn't save your settings: " + err.Error()
 		return

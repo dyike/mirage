@@ -299,6 +299,9 @@ func tileSpan(r, bounds image.Rectangle) image.Rectangle {
 // changed areas were already marked in pixels; commit notes a resize and
 // queues a frame, so it is cheap and never waits for the UI.
 func (s *screen) commit(fb *frame.Framebuffer, _ []image.Rectangle) {
+	if runtime.GOOS == "ios" && fb != nil {
+		mobilebackground.PushPictureInPictureRGBA(fb.Pix, fb.W, fb.H, fb.W*4)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.fb = fb
@@ -314,6 +317,22 @@ func (s *screen) commit(fb *frame.Framebuffer, _ []image.Rectangle) {
 	if !s.posted && !s.renderSuspended.Load() {
 		s.posted = true
 		core.Update(s.drain)
+	}
+}
+
+// pushPiPSnapshot seeds the iOS PiP sample-buffer layer with the latest CPU
+// framebuffer right before entering Picture-in-Picture (for VNC / non-video).
+func (s *screen) pushPiPSnapshot() {
+	if runtime.GOOS != "ios" || s == nil {
+		return
+	}
+	s.fbLock.Lock()
+	defer s.fbLock.Unlock()
+	s.mu.Lock()
+	fb := s.fb
+	s.mu.Unlock()
+	if fb != nil {
+		mobilebackground.PushPictureInPictureRGBA(fb.Pix, fb.W, fb.H, fb.W*4)
 	}
 }
 

@@ -16,3 +16,7 @@ func EnterPictureInPicture(int, int) bool { return false }
 func InPictureInPicture() bool { return false }
 
 func PushPictureInPictureBuffer(uintptr) {}
+
+func PushPictureInPictureRGBA([]byte, int, int, int) {}
+
+func SetAutoPictureInPicture(bool) {}

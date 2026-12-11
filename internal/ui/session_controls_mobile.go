@@ -277,6 +277,7 @@ func (s *sessionView) mobileControlActions(cx *el.Context, compact bool) el.Elem
 			if size.X <= 0 || size.Y <= 0 {
 				size = image.Pt(16, 9)
 			}
+			s.screen.pushPiPSnapshot()
 			s.a.enterPiP(size.X, size.Y)
 		}))
 	}

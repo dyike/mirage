@@ -18,6 +18,7 @@ import (
 	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/internal/credentials"
 	"github.com/dyike/mirage/internal/discovery"
+	"github.com/dyike/mirage/internal/mobilebackground"
 	"github.com/dyike/mirage/internal/frame"
 	"github.com/dyike/mirage/internal/rfb"
 	"github.com/dyike/mirage/internal/session"
@@ -317,6 +318,9 @@ func (a *App) syncPiP() {
 	}
 	if active != a.pipConfigured || size != a.pipSize {
 		a.pipConfigured, a.pipSize = active, size
+		if a.store != nil {
+			mobilebackground.SetAutoPictureInPicture(a.store.PreferencesSnapshot().AutoPiP)
+		}
 		a.configurePiP(size.X, size.Y)
 	}
 }

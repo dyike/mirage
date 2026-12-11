@@ -5,6 +5,7 @@ package mobilebackground
 import (
 	"sync"
 	"sync/atomic"
+	"time"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
@@ -17,6 +18,12 @@ var (
 	iosPiPPrepared atomic.Bool
 	iosInPiP       atomic.Bool
 	iosPiPStart    atomic.Bool
+	iosPiPAuto     atomic.Bool
+	iosPiPHasFrame atomic.Bool
+	iosPiPLastPush atomic.Int64
+	iosPiPRetries  atomic.Int32
+	iosPiPWidth    atomic.Int32
+	iosPiPHeight   atomic.Int32
 
 	iosPiPDelegate   objc.ID
 	iosPiPLayer      atomic.Uintptr // AVSampleBufferDisplayLayer
@@ -29,6 +36,13 @@ var (
 	cfRelease          func(uintptr)
 	cmDisplayNowKey    uintptr
 	cfBooleanTrue      uintptr
+
+	cvCreatePixelBuf   func(uintptr, uintptr, uintptr, uint32, uintptr, *uintptr) int32
+	cvLockBaseAddr     func(uintptr, uint64) int32
+	cvGetBaseAddr      func(uintptr) uintptr
+	cvGetBytesPerRow   func(uintptr) uintptr
+	cvUnlockBaseAddr   func(uintptr, uint64) int32
+	cvReleasePixelBuf  func(uintptr)
 )
 
 type cmTime struct {
@@ -65,6 +79,7 @@ func initIOSPiP() {
 	if err != nil || cf == 0 {
 		return
 	}
+	cv, _ := purego.Dlopen("/System/Library/Frameworks/CoreVideo.framework/CoreVideo", purego.RTLD_NOW|purego.RTLD_GLOBAL)
 	if objc.GetClass("AVPictureInPictureController") == 0 ||
 		objc.GetClass("AVPictureInPictureControllerContentSource") == 0 ||
 		objc.GetClass("AVSampleBufferDisplayLayer") == 0 {
@@ -78,6 +93,14 @@ func initIOSPiP() {
 	purego.RegisterLibFunc(&cmGetAttachments, cm, "CMSampleBufferGetSampleAttachmentsArray")
 	purego.RegisterLibFunc(&cfDictSetValue, cf, "CFDictionarySetValue")
 	purego.RegisterLibFunc(&cfRelease, cf, "CFRelease")
+	if cv != 0 {
+		purego.RegisterLibFunc(&cvCreatePixelBuf, cv, "CVPixelBufferCreate")
+		purego.RegisterLibFunc(&cvLockBaseAddr, cv, "CVPixelBufferLockBaseAddress")
+		purego.RegisterLibFunc(&cvGetBaseAddr, cv, "CVPixelBufferGetBaseAddress")
+		purego.RegisterLibFunc(&cvGetBytesPerRow, cv, "CVPixelBufferGetBytesPerRow")
+		purego.RegisterLibFunc(&cvUnlockBaseAddr, cv, "CVPixelBufferUnlockBaseAddress")
+		purego.RegisterLibFunc(&cvReleasePixelBuf, cv, "CVPixelBufferRelease")
+	}
 	if sym, err := purego.Dlsym(cm, "kCMSampleAttachmentKey_DisplayImmediately"); err == nil && sym != 0 {
 		cmDisplayNowKey = *(*uintptr)(unsafe.Pointer(sym))
 	}
@@ -155,7 +178,7 @@ func iosSyncPiPMain() {
 		session.Send(iosSel("setActive:error:"), true, uintptr(0))
 
 		layer := objc.ID(objc.GetClass("AVSampleBufferDisplayLayer")).Send(iosSel("alloc")).Send(iosSel("init"))
-		layer.Send(iosSel("setFrame:"), cgRect{0, 0, 1, 1})
+		layer.Send(iosSel("setFrame:"), iosPiPLayerRect())
 		layer.Send(iosSel("setOpacity:"), float32(0.01))
 		win.Send(iosSel("layer")).Send(iosSel("addSublayer:"), layer)
 		iosPiPLayer.Store(uintptr(layer))
@@ -168,14 +191,27 @@ func iosSyncPiPMain() {
 		ctrl.Send(iosSel("setRequiresLinearPlayback:"), true)
 		iosPiPController = ctrl
 	}
+	if layerPtr := iosPiPLayer.Load(); layerPtr != 0 && prepared {
+		objc.ID(layerPtr).Send(iosSel("setFrame:"), iosPiPLayerRect())
+	}
 	if iosPiPController != 0 {
-		// Entering PiP stays an explicit user action; backgrounding the app must
-		// keep the session in the ordinary keep-alive path.
-		iosPiPController.Send(iosSel("setCanStartPictureInPictureAutomaticallyFromInline:"), false)
-		if iosPiPStart.Swap(false) && prepared && !iosInPiP.Load() {
+		iosPiPController.Send(iosSel("setCanStartPictureInPictureAutomaticallyFromInline:"), prepared && iosPiPAuto.Load())
+		if iosPiPStart.Load() && prepared && !iosInPiP.Load() {
 			iosActivatePiPAudioSession()
-			iosPiPController.Send(iosSel("startPictureInPicture"))
+			if objc.Send[bool](iosPiPController, iosSel("isPictureInPicturePossible")) {
+				iosPiPStart.Store(false)
+				iosPiPRetries.Store(0)
+				iosPiPController.Send(iosSel("startPictureInPicture"))
+			} else if iosPiPRetries.Add(1) <= 12 {
+				iosPiPDelegate.Send(iosSel("performSelector:withObject:afterDelay:"), iosSel("syncPiP"), objc.ID(0), float64(0.15))
+			} else {
+				iosPiPStart.Store(false)
+				iosPiPRetries.Store(0)
+			}
 		} else if !prepared {
+			iosPiPStart.Store(false)
+			iosPiPRetries.Store(0)
+			iosPiPHasFrame.Store(false)
 			if iosInPiP.Load() {
 				iosPiPController.Send(iosSel("stopPictureInPicture"))
 			} else {
@@ -183,6 +219,20 @@ func iosSyncPiPMain() {
 			}
 		}
 	}
+}
+
+func iosPiPLayerRect() cgRect {
+	w, h := float64(iosPiPWidth.Load()), float64(iosPiPHeight.Load())
+	if w > 0 && h > 0 {
+		aspect := w / h
+		if aspect < 0.4 {
+			aspect = 0.4
+		} else if aspect > 3.0 {
+			aspect = 3.0
+		}
+		return cgRect{0, 0, 18 * aspect, 18}
+	}
+	return cgRect{0, 0, 32, 18}
 }
 
 func iosActivatePiPAudioSession() {
@@ -224,16 +274,32 @@ func ConfigurePictureInPicture(width, height int) {
 	if !iosPiPReady {
 		return
 	}
+	iosPiPWidth.Store(int32(width))
+	iosPiPHeight.Store(int32(height))
 	iosPiPPrepared.Store(width != 0 && height != 0)
 	iosPiPDelegate.Send(iosSel("performSelectorOnMainThread:withObject:waitUntilDone:"), iosSel("syncPiP"), objc.ID(0), false)
 }
 
-func EnterPictureInPicture(_, _ int) bool {
+func SetAutoPictureInPicture(enabled bool) {
+	iosPiPAuto.Store(enabled)
+	iosPiPOnce.Do(initIOSPiP)
+	if !iosPiPReady {
+		return
+	}
+	iosPiPDelegate.Send(iosSel("performSelectorOnMainThread:withObject:waitUntilDone:"), iosSel("syncPiP"), objc.ID(0), false)
+}
+
+func EnterPictureInPicture(width, height int) bool {
 	iosPiPOnce.Do(initIOSPiP)
 	if !iosPiPReady {
 		return false
 	}
+	if width > 0 && height > 0 {
+		iosPiPWidth.Store(int32(width))
+		iosPiPHeight.Store(int32(height))
+	}
 	iosPiPPrepared.Store(true)
+	iosPiPRetries.Store(0)
 	iosPiPStart.Store(true)
 	iosPiPDelegate.Send(iosSel("performSelectorOnMainThread:withObject:waitUntilDone:"), iosSel("syncPiP"), objc.ID(0), false)
 	return true
@@ -278,4 +344,75 @@ func PushPictureInPictureBuffer(pixelBuffer uintptr) {
 		}
 	}
 	layer.Send(iosSel("enqueueSampleBuffer:"), sample)
+	iosPiPHasFrame.Store(true)
+}
+
+// PushPictureInPictureRGBA converts a CPU-decoded RGBA/NRGBA framebuffer (used
+// by standard VNC and image-mode sessions) into a BGRA CVPixelBuffer so iPadOS
+// and iOS Picture-in-Picture stays live even without hardware video streaming.
+func PushPictureInPictureRGBA(pix []byte, width, height, stride int) {
+	if len(pix) == 0 || width <= 0 || height <= 0 || stride < width*4 {
+		return
+	}
+	if !iosPiPReady || !iosPiPPrepared.Load() || iosPiPLayer.Load() == 0 || cvCreatePixelBuf == nil {
+		return
+	}
+	// Seed one frame so AVPictureInPictureController marks PiP possible; while
+	// not in PiP and not starting PiP, avoid per-frame CPU conversion.
+	active := iosInPiP.Load() || iosPiPStart.Load()
+	if !active && iosPiPHasFrame.Load() {
+		return
+	}
+	now := time.Now().UnixNano()
+	if active {
+		last := iosPiPLastPush.Load()
+		if now-last < int64(66*time.Millisecond) {
+			return
+		}
+		if !iosPiPLastPush.CompareAndSwap(last, now) {
+			return
+		}
+	}
+	step := 1
+	if width > 1280 {
+		step = 2
+	}
+	dstW, dstH := width/step, height/step
+	if dstW <= 0 || dstH <= 0 {
+		return
+	}
+	const kCVPixelFormatType32BGRA = 0x42475241
+	var pb uintptr
+	if cvCreatePixelBuf(0, uintptr(dstW), uintptr(dstH), kCVPixelFormatType32BGRA, 0, &pb) != 0 || pb == 0 {
+		return
+	}
+	defer cvReleasePixelBuf(pb)
+	if cvLockBaseAddr(pb, 0) != 0 {
+		return
+	}
+	base := cvGetBaseAddr(pb)
+	dstStride := int(cvGetBytesPerRow(pb))
+	if base != 0 && dstStride >= dstW*4 {
+		dst := unsafe.Slice((*byte)(unsafe.Pointer(base)), dstStride*dstH)
+		for y := 0; y < dstH; y++ {
+			srcOff := y * step * stride
+			dstOff := y * dstStride
+			if srcOff+width*4 > len(pix) {
+				break
+			}
+			for x := 0; x < dstW; x++ {
+				si := srcOff + x*step*4
+				di := dstOff + x*4
+				dst[di] = pix[si+2]
+				dst[di+1] = pix[si+1]
+				dst[di+2] = pix[si]
+				dst[di+3] = 0xff
+			}
+		}
+	}
+	cvUnlockBaseAddr(pb, 0)
+	PushPictureInPictureBuffer(pb)
+	if iosPiPStart.Load() && !iosInPiP.Load() {
+		iosPiPDelegate.Send(iosSel("performSelectorOnMainThread:withObject:waitUntilDone:"), iosSel("syncPiP"), objc.ID(0), false)
+	}
 }

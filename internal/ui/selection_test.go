@@ -8,6 +8,7 @@ import (
 	"github.com/dyike/keel/gio/f32"
 	"github.com/dyike/keel/gio/io/input"
 	"github.com/dyike/keel/gio/io/pointer"
+	"github.com/dyike/keel/gio/io/semantic"
 	"github.com/dyike/keel/gio/unit"
 	"github.com/dyike/keel/ui/core"
 
@@ -401,5 +402,52 @@ func TestDirectModeIgnoresThreeFingers(t *testing.T) {
 	sendTouch(s, pointer.Press, 3, 380, 300, time.Second+20*time.Millisecond)
 	if s.touch.threeDrag || len(buttonEvents(s)) != 0 {
 		t.Fatal("direct mode started a three-finger drag")
+	}
+}
+
+func TestTouchModeThreeFingerDragSelects(t *testing.T) {
+	s := gestureTrackpad()
+	s.setMode(modeTouch)
+	s.onThreeFingerEdit = func(uint32) {}
+	at := time.Second
+	sendTouch(s, pointer.Press, 1, 300, 300, at)
+	sendTouch(s, pointer.Press, 2, 340, 300, at+10*time.Millisecond)
+	sendTouch(s, pointer.Press, 3, 380, 300, at+20*time.Millisecond)
+	for i, x := range []float32{340, 380, 420} {
+		sendTouch(s, pointer.Drag, pointer.ID(i+1), x, 300, at+100*time.Millisecond)
+	}
+	if !s.touch.threeDrag || !s.touch.selecting {
+		t.Fatal("touch mode three-finger drag did not start selecting")
+	}
+	sendTouch(s, pointer.Release, 3, 420, 300, at+200*time.Millisecond)
+	if s.touch.threeDrag || s.bubble == nil {
+		t.Fatalf("touch mode three-finger drag did not offer selection bubble: %+v", s.bubble)
+	}
+}
+
+func TestSelectionBubbleStaysWithinSafeViewport(t *testing.T) {
+	s, h := toolbarHarness(t, 1)
+	s.a.safeTop, s.a.safeBottom, s.a.safeLeft, s.a.safeRight = 59, 34, 0, 0
+	h.size = image.Pt(390, 844)
+	s.screen.mode = modeTouch
+	h.frame()
+
+	for _, pt := range []struct {
+		name     string
+		from, to f32.Point
+	}{
+		{"top-left", f32.Pt(5, 5), f32.Pt(40, 10)},
+		{"bottom-right", f32.Pt(950, 760), f32.Pt(1020, 765)},
+		{"center", f32.Pt(300, 350), f32.Pt(700, 350)},
+	} {
+		t.Run(pt.name, func(t *testing.T) {
+			s.screen.offerSelection(pt.from, pt.to)
+			h.frame()
+			r := h.control(t, "Selection actions", semantic.Unknown)
+			safe := image.Rect(8, int(s.a.safeTop)+12, 390-8, 844-int(s.a.safeBottom)-12)
+			if !r.In(safe) {
+				t.Fatalf("%s bubble %v escaped safe viewport %v", pt.name, r, safe)
+			}
+		})
 	}
 }

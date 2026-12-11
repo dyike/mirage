@@ -69,6 +69,7 @@ type touchState struct {
 	cursor        f32.Point // trackpad pointer, remote pixels
 	cursorSet     bool
 	scrollFrom    f32.Point // two-finger centroid
+	pinchFrom     f32.Point // initial two-finger centroid for scroll-vs-pinch lock
 	pinchDistance float32
 	pinchZoom     float32
 	pinchAnchor   f32.Point
@@ -377,6 +378,7 @@ func (s *screen) touchEvent(gtx core.C, ev pointer.Event) {
 			t.selecting, t.handle = false, 0
 			t.lastTapAt = time.Time{}
 			t.scrollFrom = s.centroid()
+			t.pinchFrom = t.scrollFrom
 			t.pinchDistance = s.fingerDistance()
 			t.pinchZoom = s.zoom
 			if t.pinchZoom <= 0 {
@@ -416,7 +418,11 @@ func (s *screen) touchEvent(gtx core.C, ev pointer.Event) {
 				t.moved = t.moved || d.X*d.X+d.Y*d.Y > slop*slop
 				if len(t.fingers) == 3 {
 					t.threeEdit = t.classifyThreeFingers(slop)
-					if t.threeEdit == threeTranslate && s.mode == modeTrackpad {
+					if t.threeEdit == threeTranslate {
+						if s.mode == modeTouch {
+							t.cursor = s.clampRemote(s.remoteF(t.scrollFrom))
+							t.cursorSet = true
+						}
 						s.startThreeDrag(t.scrollFrom)
 						s.moveThreeDrag()
 					}
@@ -513,9 +519,12 @@ func (s *screen) touchEvent(gtx core.C, ev pointer.Event) {
 				s.transform(s.viewSize)
 				return
 			}
-			if s.mode == modeTouch {
+			if s.mode == modeTouch && !t.pinching && !t.remoteScroll {
 				distance := s.fingerDistance()
-				if t.pinchDistance > 0 && float32(math.Abs(float64(distance-t.pinchDistance))) > slop {
+				deltaDist := float32(math.Abs(float64(distance - t.pinchDistance)))
+				centroidMove := float32(math.Hypot(float64(c.X-t.pinchFrom.X), float64(c.Y-t.pinchFrom.Y)))
+				pinchSlop := max(slop*2, 16)
+				if t.pinchDistance > 0 && deltaDist > pinchSlop && deltaDist > centroidMove*1.1 {
 					t.pinching = true
 					t.moved = true
 				}
@@ -535,11 +544,16 @@ func (s *screen) touchEvent(gtx core.C, ev pointer.Event) {
 					s.transform(s.viewSize)
 					return
 				}
+				t.remoteScroll = true
 				if s.zoom > 1 || s.viewMode != displayFit {
 					s.pan = s.pan.Add(d)
 					s.transform(s.viewSize)
 					return
 				}
+				// In touch mode, scroll at the current two-finger location rather
+				// than a stale cursor from an earlier single-finger tap.
+				t.cursor = s.clampRemote(s.remoteF(c))
+				t.cursorSet = true
 			}
 			x, y := ptOf(t.cursor)
 			// Fingers up scroll the content up, as on a Mac's trackpad.

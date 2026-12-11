@@ -199,6 +199,10 @@ func EnterPictureInPicture(width, height int) bool {
 
 func PushPictureInPictureBuffer(uintptr) {}
 
+func PushPictureInPictureRGBA([]byte, int, int, int) {}
+
+func SetAutoPictureInPicture(bool) {}
+
 // SelectionHaptic plays a short native tick. Missing runtime support is optional.
 func SelectionHaptic() {
 	_ = withService(func(env, class, context uintptr) error {

@@ -65,11 +65,12 @@ func TestThreeFingerEditing(t *testing.T) {
 				if tc.key != 0 && (len(edits) != 1 || edits[0] != tc.key) || tc.key == 0 && len(edits) != 0 {
 					t.Fatalf("edits %v, want key %d", edits, tc.key)
 				}
-				if (s.bubble != nil) != tc.menu {
+				wantMenu := tc.menu || tc.name == "parallel drag"
+				if (s.bubble != nil) != wantMenu {
 					t.Fatalf("menu visible = %v", s.bubble != nil)
 				}
 				events := s.input.(*recordedInput).q
-				if tc.name == "parallel drag" && mode == modeTrackpad {
+				if tc.name == "parallel drag" {
 					if len(events) < 3 || events[1].buttons != 1 || events[len(events)-1].buttons != 0 {
 						t.Fatalf("drag events %v", events)
 					}

@@ -125,7 +125,11 @@ func (s *screen) moveThreeDrag() {
 	if d == (f32.Point{}) {
 		return
 	}
-	t.cursor = s.clampRemote(t.cursor.Add(d.Mul(trackpadGain / max(s.scale, 0.01))))
+	if s.mode == modeTouch {
+		t.cursor = s.clampRemote(s.remoteF(c))
+	} else {
+		t.cursor = s.clampRemote(t.cursor.Add(d.Mul(trackpadGain / max(s.scale, 0.01))))
+	}
 	s.input.Pointer(rfb.ButtonLeft, imagePt(ptOf(t.cursor)), true)
 	s.showCursor()
 }
@@ -277,17 +281,32 @@ func (s *screen) drawHandles(gtx core.C) {
 	}
 }
 
+// bubbleAnchor returns the centered top and bottom anchor points of the
+// selection in widget pixels; ok is false when there is no bubble or the
+// entire selection scrolled out of view.
+func (s *screen) bubbleAnchor() (topMid, botMid f32.Point, ok bool) {
+	if s.bubble == nil || s.scale == 0 {
+		return f32.Point{}, f32.Point{}, false
+	}
+	a := s.localPoint(s.bubble.from)
+	b := s.localPoint(s.bubble.to)
+	minX, maxX := min(a.X, b.X), max(a.X, b.X)
+	minY, maxY := min(a.Y, b.Y), max(a.Y, b.Y)
+	vw, vh := float32(s.viewSize.X), float32(s.viewSize.Y)
+	if maxX < 0 || maxY < 0 || minX > vw || minY > vh {
+		return f32.Point{}, f32.Point{}, false
+	}
+	cx := max(0, min(vw, (a.X+b.X)/2))
+	topY := max(0, min(vh, minY))
+	botY := max(0, min(vh, maxY))
+	return f32.Pt(cx, topY), f32.Pt(cx, botY), true
+}
+
 // bubblePoint is where the bubble points, in widget pixels; ok is false
 // when there is no bubble or its point scrolled out of view.
 func (s *screen) bubblePoint() (f32.Point, bool) {
-	if s.bubble == nil || s.scale == 0 {
-		return f32.Point{}, false
-	}
-	p := s.localPoint(s.bubble.to)
-	if p.X < 0 || p.Y < 0 || p.X > float32(s.viewSize.X) || p.Y > float32(s.viewSize.Y) {
-		return f32.Point{}, false
-	}
-	return p, true
+	topMid, _, ok := s.bubbleAnchor()
+	return topMid, ok
 }
 
 // shortcut presses modifier+letter on the remote, then hides the bubble.

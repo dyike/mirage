@@ -16,7 +16,7 @@ func TestReplacementSessionCollapsesKeyboardAndRestoresChrome(t *testing.T) {
 		previous, _ := retentionHarness(t, 1)
 		previous.showNumbers, previous.showFn, previous.showInfo = true, true, true
 		previous.hideBar, previous.barPlaced = true, true
-		previous.barEdge, previous.barPosition = toolbarLeft, f32.Pt(34, 90)
+		previous.barEdge, previous.barPosition = toolbarLeft, f32.Pt(fabEdgeInset+fabSize/2, 90)
 		previous.screen.latch = map[uint32]bool{rfb.XKControlL: true}
 		previous.panel = "display"
 		s, h := toolbarHarness(t, 1)

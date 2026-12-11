@@ -17,7 +17,7 @@ func TestToolbarStartsCollapsedAtUpperRight(t *testing.T) {
 		s.hideBar, s.barEdge = true, toolbarRight
 		h.frame()
 		button := h.control(t, "Show toolbar", semantic.Button)
-		if want := image.Rect(1150*density, 72*density, 1194*density, 116*density); button != want || hasSessionControl(h, "Session toolbar") {
+		if want := image.Rect((1194-fabEdgeInset-fabSize)*density, 72*density, (1194-fabEdgeInset)*density, 116*density); button != want || hasSessionControl(h, "Session toolbar") {
 			t.Fatalf("collapsed toolbar not at upper right: got=%v want=%v", button, want)
 		}
 		tapToolbarControl(t, h, "Show toolbar")
@@ -53,23 +53,21 @@ func TestControlCenterActionsReachableFromEveryDockEdge(t *testing.T) {
 						t.Fatalf("unreachable mode selector %s: %v", label, r)
 					}
 				}
-				for _, label := range []string{"Input mode", "Display settings", "Zoom", "Refresh screen", "Help", "Show connection information"} {
+				for _, label := range []string{"Display settings", "Zoom", "Refresh screen", "Show connection information"} {
 					r := revealControl(t, h, "Session controls", label, semantic.Button)
 					if !r.In(bar) || r.Dy() < 30 {
 						t.Fatalf("unreachable control %s: %v", label, r)
 					}
 				}
-				revealControl(t, h, "Session controls", "Input mode", semantic.Button)
+				revealControl(t, h, "Session controls", "Display settings", semantic.Button)
 				// Vertical edge popovers open inward, not off the display.
-				tapToolbarControl(t, h, "Input mode")
-				if panel := h.control(t, "Input mode panel", semantic.Unknown); !panel.In(image.Rectangle{Max: size}) {
-					t.Fatalf("input popover escaped viewport: %v", panel)
+				tapToolbarControl(t, h, "Display settings")
+				if panel := h.control(t, "Display settings panel", semantic.Unknown); !panel.In(image.Rectangle{Max: size}) {
+					t.Fatalf("display popover escaped viewport: %v", panel)
 				}
 				if size.Y >= 400 {
-					for _, label := range []string{"⌘ Command", "Ctrl"} {
-						if button := h.control(t, label, semantic.Button); !button.In(image.Rectangle{Max: size}) {
-							t.Fatalf("%s popover escaped viewport: %v", label, button)
-						}
+					if button := h.control(t, "Back to controls", semantic.Button); !button.In(image.Rectangle{Max: size}) {
+						t.Fatalf("Back to controls escaped viewport: %v", button)
 					}
 				}
 			})

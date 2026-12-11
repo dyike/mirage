@@ -87,9 +87,9 @@ func (s *sessionView) toolbarGeometry(cx *el.Context, collapsed bool) toolbarBox
 	if !s.barDrag.active {
 		switch s.barEdge {
 		case toolbarLeft:
-			box.at.X = 12
+			box.at.X = fabEdgeInset + s.a.safeLeft
 		case toolbarRight:
-			box.at.X = max(12, width-size.X)
+			box.at.X = max(fabEdgeInset+s.a.safeLeft, width-fabEdgeInset-s.a.safeRight-size.X)
 		case toolbarTop:
 			box.at.Y = 12
 		case toolbarBottom:
@@ -104,7 +104,7 @@ func (s *sessionView) toolbarGeometry(cx *el.Context, collapsed bool) toolbarBox
 // bottom-right. The expanded key bar owns the single collapse control.
 const (
 	fabSize           = 44
-	fabEdgeInset      = 6
+	fabEdgeInset      = 9
 	fabFaceWidth      = 34
 	fabFaceHeight     = 34
 	fabTuckMargin     = 14

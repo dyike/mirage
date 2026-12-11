@@ -150,7 +150,9 @@ func TestEditorInputSwitchPersistsThroughReconnectAndSessionChanges(t *testing.T
 				t.Fatalf("saved device button sent %+v, want %+v", input.q, tc.want)
 			}
 			assertRemoteKeyboardOpen(t, s, h)
-			tapToolbarControl(t, h, "Input mode")
+			openControlCenter(t, h)
+			s.panel = "input"
+			h.frame()
 			revealControl(t, h, "Input mode panel", options[selected][1], semantic.Button)
 			assertControlSelected(t, h, options[selected][1], true)
 			next := (selected + 1) % len(options)

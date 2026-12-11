@@ -73,7 +73,7 @@ func TestRemoteKeyboardStaysOpenOnTouchMouseAndBlankSpace(t *testing.T) {
 
 func TestRemoteKeyboardStaysOpenAcrossPanelsAndModeSwitches(t *testing.T) {
 	s, h := retentionHarness(t, 1)
-	for _, panel := range []string{"Input mode", "Display settings", "Zoom"} {
+	for _, panel := range []string{"Display settings", "Zoom"} {
 		openControlCenter(t, h)
 		tapToolbarControl(t, h, panel)
 		assertRemoteKeyboardOpen(t, s, h)

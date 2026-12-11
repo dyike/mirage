@@ -25,12 +25,16 @@ func TestToolPanelsShareCompactGeometry(t *testing.T) {
 					h.size = size.Mul(density)
 					s.conn.Proto, s.conn.Quality = protocol, connection.QualityAuto
 					h.frame()
+					displayButtons := []string{"Auto", "Fast", "Lossless"}
+					if protocol == connection.ProtocolRDP {
+						displayButtons = []string{"Auto", "No H.264"}
+					}
 					for _, panel := range []struct {
 						id, name string
 						buttons  []string
 					}{
 						{"input", "Input mode panel", []string{"Ctrl+Space", "Shift"}},
-						{"display", "Display settings panel", []string{"Auto", "Fast", "Lossless"}},
+						{"display", "Display settings panel", displayButtons},
 						{"zoom", "Zoom panel", []string{"Fit", "Fill", "Actual Size", "Zoom in", "Zoom out"}},
 					} {
 						openControlCenter(t, h)
@@ -155,15 +159,14 @@ func TestToolbarActionsHaveRequestedOrderAndTouchTargets(t *testing.T) {
 		}
 		bar := h.control(t, "Session toolbar", semantic.Unknown)
 		display := revealControl(t, h, "Session controls", "Display settings", semantic.Button)
-		input := revealControl(t, h, "Session controls", "Input mode", semantic.Button)
+		info := revealControl(t, h, "Session controls", "Show connection information", semantic.Button)
 		refresh := revealControl(t, h, "Session controls", "Refresh screen", semantic.Button)
-		if display.Dy() < 44 || input.Dy() < 44 || refresh.Dy() < 44 {
-			t.Fatalf("undersized controls: display=%v input=%v refresh=%v", display, input, refresh)
+		if display.Dy() < 44 || info.Dy() < 44 || refresh.Dy() < 44 {
+			t.Fatalf("undersized controls: display=%v info=%v refresh=%v", display, info, refresh)
 		}
-		if display.Min.Y != input.Min.Y || display.Max.X > input.Min.X || input.Max.Y > refresh.Min.Y || bar.Dy() > 204 {
-			t.Fatalf("expected one shortcut row above actions in a compact palette: bar=%v controls=%v %v %v", bar, display, input, refresh)
+		if display.Min.Y != info.Min.Y || display.Max.X > info.Min.X || info.Max.Y > refresh.Min.Y || bar.Dy() > 204 {
+			t.Fatalf("expected one shortcut row above actions in a compact palette: bar=%v controls=%v %v %v", bar, display, info, refresh)
 		}
-		info := h.control(t, "Show connection information", semantic.Button)
 		if !info.In(bar) || hasSessionControl(h, "Move toolbar by title") || hasSessionControl(h, "More options") {
 			t.Fatalf("size=%v: obsolete title/menu or overlapping info", size)
 		}
@@ -174,7 +177,7 @@ func TestInformationAndToolPanelsDoNotStackWhileTyping(t *testing.T) {
 	for _, textEvents := range []bool{false, true} {
 		s, h := retentionHarness(t, 1)
 		s.screen.textEvents = textEvents
-		for _, panel := range []string{"Input mode", "Display settings", "Zoom"} {
+		for _, panel := range []string{"Display settings", "Zoom"} {
 			openControlCenter(t, h)
 			tapToolbarControl(t, h, "Show connection information")
 			tapToolbarControl(t, h, "Back to controls")
@@ -215,8 +218,11 @@ func TestInputModePanelSwitchesWithoutRemoteClicks(t *testing.T) {
 func TestZoomControlsAreSeparateFromDisplaySettings(t *testing.T) {
 	s, h := toolbarHarness(t, 1)
 	tapToolbarControl(t, h, "Display settings")
-	if hasSessionControl(h, "Actual Size") {
-		t.Fatal("scaling still lives in display settings")
+	if !hasSessionControl(h, "Actual Size") {
+		t.Fatal("scaling should be accessible in display settings")
+	}
+	if hasSessionControl(h, "Zoom in") {
+		t.Fatal("zoom stepper should stay separate from display settings")
 	}
 	// Dismiss the panel before selecting its neighbouring toolbar action.
 	s.panel = ""
@@ -368,5 +374,34 @@ func TestSelectedDisplayScalingControlsOnRetina(t *testing.T) {
 				t.Fatalf("display %d %s: input escaped selection: %v", d.ID, option.name, p)
 			}
 		}
+	}
+}
+
+func TestDisplayQualityOptionsMatchProtocol(t *testing.T) {
+	cases := []struct {
+		proto string
+		want  []string
+		drop  []string
+	}{
+		{connection.ProtocolMac, []string{"Auto", "Fast", "Lossless"}, []string{"No H.264"}},
+		{connection.ProtocolVNC, []string{"Auto", "Lossless"}, []string{"Fast", "No H.264"}},
+		{connection.ProtocolRDP, []string{"Auto", "No H.264"}, []string{"Fast", "Lossless"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.proto, func(t *testing.T) {
+			s, h := toolbarHarness(t, 1)
+			s.conn.Proto, s.conn.Quality = tc.proto, connection.QualitySmooth
+			openControlCenter(t, h)
+			s.panel = "display"
+			h.frame()
+			for _, label := range tc.want {
+				h.control(t, label, semantic.Button)
+			}
+			for _, label := range tc.drop {
+				if hasSessionControl(h, label) {
+					t.Fatalf("%s display panel should not show %q", tc.proto, label)
+				}
+			}
+		})
 	}
 }

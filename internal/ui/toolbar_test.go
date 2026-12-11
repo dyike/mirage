@@ -135,7 +135,7 @@ func TestToolbarStaysVisibleAcrossRotationKeyboardAndHide(t *testing.T) {
 				t.Fatalf("hidden=%v size=%v: toolbar became unreachable: %v bottom=%v", hidden, size, bounds, bottom)
 			}
 			if !hidden {
-				for _, label := range []string{"Help", "Input mode", "Display settings", "Zoom", "Refresh screen"} {
+				for _, label := range []string{"Display settings", "Show connection information", "Zoom", "Refresh screen"} {
 					class := semantic.Button
 					if control := revealControl(t, h, "Session controls", label, class); !control.In(bounds) {
 						t.Fatalf("%s outside toolbar: control=%v bar=%v", label, control, bounds)

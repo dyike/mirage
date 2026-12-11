@@ -65,7 +65,7 @@ func (s *sessionView) hideDesktopTopBar() {
 }
 
 func (s *sessionView) desktopTopBarPinned() bool {
-	return s.connecting || s.sshEnded != "" || s.showInfo || s.showHelp || s.panel != "" || !s.hideBar
+	return s.connecting || s.sshEnded != ""
 }
 
 func (s *sessionView) desktopTopBarVisible() bool {

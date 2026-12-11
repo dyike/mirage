@@ -144,7 +144,8 @@ func TestInputSourcePanelPersistsPerDeviceInTwoRows(t *testing.T) {
 				if hasSessionControl(h, "Show toolbar") {
 					tapToolbarControl(t, h, "Show toolbar")
 				}
-				tapToolbarControl(t, h, "Input mode")
+				s.panel = "input"
+				h.frame()
 				options := inputSwitchOptions(proto)[:4]
 				var bounds []image.Rectangle
 				for _, option := range options {

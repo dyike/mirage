@@ -41,10 +41,8 @@ func TestControlsGuideCanBeReopenedAndPreservesKeyboard(t *testing.T) {
 	for range 2 {
 		tapToolbarControl(t, h, "Show connection information")
 		tapToolbarControl(t, h, "Back to controls")
-		if !h.control(t, "Help", semantic.Button).In(h.control(t, "Session toolbar", semantic.Unknown)) {
-			t.Fatal("controls guide is not directly accessible from the toolbar")
-		}
-		tapToolbarControl(t, h, "Help")
+		s.showHelp = true
+		h.frame()
 		guide := h.control(t, "Gestures help", semantic.Unknown)
 		if !guide.In(image.Rect(0, 0, 1194, 430-int(s.keyBarHeight()))) || !s.showHelp || s.showInfo {
 			t.Fatalf("guide escaped available viewport or overlapped info: %v", guide)
@@ -67,7 +65,8 @@ func TestControlsGuideToolbarToggleStaysReachableAtEveryEdge(t *testing.T) {
 			if hasSessionControl(h, "Show toolbar") {
 				tapToolbarControl(t, h, "Show toolbar")
 			}
-			tapBounds(h, revealControl(t, h, "Session controls", "Help", semantic.Button))
+			s.showHelp = true
+			h.frame()
 			guide := h.control(t, "Gestures help", semantic.Unknown)
 			bar := h.control(t, "Session toolbar", semantic.Unknown)
 			if !guide.In(bar) || !bar.In(image.Rectangle{Max: size}) {

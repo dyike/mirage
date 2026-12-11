@@ -65,6 +65,9 @@ func (s *sessionView) desktopSession(cx *el.Context) el.Element {
 	if !s.desktopKeys || s.hideBar {
 		root.Child(s.keyboardButton(cx))
 	}
+	if s.infoPinned && !s.showInfo {
+		root.Child(s.pinnedInfoHUD(cx))
+	}
 	var panel el.Element
 	switch s.panel {
 	case "display":

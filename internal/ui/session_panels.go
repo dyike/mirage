@@ -264,33 +264,122 @@ func (s *sessionView) changeShortcut(key string) {
 
 func (s *sessionView) zoomPanel(cx *el.Context) el.Element {
 	zoom, percentage := s.screen.zoomControls()
-	button := func(id, name, label string, disabled bool, fn func()) el.Element {
-		return control().ID(id).Name(name).H(el.Dp(sessionControlSize)).MinW(el.Dp(sessionControlSize)).Px(10).Rounded(8).Center().
-			Bg(colChromeKey).CursorPointer().Disabled(disabled).OnClick(fn).Child(el.Text(label).TextSize(12))
+	stepBtn := func(id, name, label string, textSize float32, disabled, grow, highlight bool, fn func()) el.Element {
+		bg, ink := color.NRGBA{}, colOnChrome
+		if highlight && !disabled {
+			bg, ink = color.NRGBA{R: 255, G: 255, B: 255, A: 24}, colWhite
+		}
+		if disabled {
+			ink = color.NRGBA{R: 255, G: 255, B: 255, A: 70}
+		}
+		b := control().ID(id).Name(name).H(el.Dp(sessionControlSize)).MinW(el.Dp(sessionControlSize)).Px(10).
+			Rounded(8).Bg(bg).TextColor(ink).Center().CursorPointer().Disabled(disabled).
+			OnClick(fn).Child(el.Text(label).TextSize(textSize).Medium())
+		if grow {
+			b.Grow()
+		}
+		return b
 	}
-	var scaling el.Element
-	if s.screen.onCanvas != nil {
-		scaling = el.Text("Resolution adapts automatically. Zoom adjusts magnification.").TextSize(12)
-	} else {
-		scaling = s.choices("Scaling", [][2]string{{"0", "Fit"}, {"1", "Fill"}, {"2", "Actual Size"}}, fmt.Sprint(s.screen.viewMode), func(value string) {
-			mode := displayFit
-			if value == "1" {
-				mode = displayFill
-			} else if value == "2" {
-				mode = displayPixels
-			}
-			s.screen.setDisplayMode(mode)
-		})
+	vSep := func() el.Element {
+		return el.Div().W(el.Dp(0.5)).H(el.Dp(18)).Bg(ccDivider).NoShrink()
 	}
-	return s.toolPanel(cx, "Zoom panel", "Zoom").Child(
-		scaling,
-		el.Div().Row().Gap(6).Child(
-			button("zoom-out", "Zoom out", "−", zoom <= 0.5, func() { s.screen.setZoom(zoom - 0.25) }),
-			el.Div().Grow().Center().Child(el.Text(fmt.Sprintf("%.0f%%", percentage)).TextSize(14).Mono()),
-			button("zoom-in", "Zoom in", "+", zoom >= 4, func() { s.screen.setZoom(zoom + 0.25) }),
-			button("zoom-reset", "Reset zoom", "Reset", zoom == 1, func() { s.screen.setZoom(1) }),
+	zoomCard := el.Div().Rounded(14).Bg(ccTileBg).P(10).Gap(8).Child(
+		el.Div().Row().Items(el.Center).Child(
+			el.Text("Magnification").TextSize(11.5).Medium().TextColor(colChromeDim).Grow(),
+			el.Text(fmt.Sprintf("%.0f%%", percentage)).TextSize(13).Mono().Bold().TextColor(colOnChrome),
+		),
+		el.Div().Rounded(10).Bg(color.NRGBA{R: 0, G: 0, B: 0, A: 65}).P(2).Row().Items(el.Center).Gap(2).Child(
+			stepBtn("zoom-out", "Zoom out", "−", 17, zoom <= 0.5, true, false, func() { s.screen.setZoom(zoom - 0.25) }),
+			vSep(),
+			stepBtn("zoom-in", "Zoom in", "+", 17, zoom >= 4, true, false, func() { s.screen.setZoom(zoom + 0.25) }),
+			vSep(),
+			stepBtn("zoom-reset", "Reset zoom", "Reset", 12, zoom == 1, false, true, func() { s.screen.setZoom(1) }),
 		),
 	)
+	var scalingCard el.Element
+	if s.screen.onCanvas != nil {
+		scalingCard = el.Div().Rounded(14).Bg(ccTileBg).P(10).Gap(4).Child(
+			el.Div().Row().Items(el.Center).Child(
+				el.Text("Scaling").TextSize(11.5).Medium().TextColor(colChromeDim).Grow(),
+				el.Div().Px(8).Py(2).Rounded(8).Bg(color.NRGBA{R: 10, G: 132, B: 255, A: 45}).Child(
+					el.Text("Adaptive").TextSize(11).Medium().TextColor(colAccent),
+				),
+			),
+			el.Text("Resolution adapts automatically. Zoom adjusts magnification.").TextSize(11).TextColor(colChromeDim).LineHeight(1.35),
+		)
+	} else {
+		scalingCard = el.Div().Rounded(14).Bg(ccTileBg).P(10).Child(
+			displaySegmented("zoom-scaling-", "Scaling", "Instant",
+				[][2]string{{"0", "Fit"}, {"1", "Fill"}, {"2", "Actual Size"}},
+				fmt.Sprint(s.screen.viewMode), false, func(value string) {
+					mode := displayFit
+					if value == "1" {
+						mode = displayFill
+					} else if value == "2" {
+						mode = displayPixels
+					}
+					s.screen.setDisplayMode(mode)
+				}),
+		)
+	}
+	return s.toolPanel(cx, "Zoom panel", "Zoom").Child(zoomCard, scalingCard)
+}
+
+// pinnedInfoHUD renders a compact, translucent live telemetry card that stays
+// visible while the user interacts with the remote desktop.
+func (s *sessionView) pinnedInfoHUD(cx *el.Context) el.Element {
+	s.sampleConnectionStats(time.Now())
+	cx.Poll(&s.bitrate, time.Second, func() bool {
+		changed := s.sampleRates(time.Now())
+		statsChanged := s.sampleConnectionStats(time.Now())
+		return changed || statsChanged || s.conn.Proto == connection.ProtocolRDP
+	})
+	d := s.connectionDetails(s.infoStats)
+	title := d.encoding
+	if title == "" || title == "Unknown" {
+		title = d.protocol
+	}
+	metric := func(label, value string) el.Element {
+		return el.Div().Gap(1).Child(
+			el.Text(label).TextSize(9.5).TextColor(colChromeDim),
+			el.Text(value).TextSize(11.5).Mono().Bold().TextColor(colOnChrome).MaxLines(1),
+		)
+	}
+	metricsRow := el.Div().Row().Gap(12).Child(
+		metric("FPS", s.frameRateDescription()),
+		metric("BITRATE", formatBitrate(s.bitrate)),
+	)
+	if d.frameLatency != "" && d.frameLatency != "Unavailable" {
+		metricsRow.Child(metric("LATENCY", d.frameLatency))
+	}
+	sub := d.protocol + " · " + d.transport
+	if s.size.X > 0 && s.size.Y > 0 {
+		sub = fmt.Sprintf("%d×%d · %s", s.size.X, s.size.Y, sub)
+	}
+	closeBtn := control().ID("pinned-info-close").Name("Unpin connection info").Size(el.Dp(24)).Rounded(12).
+		Bg(color.NRGBA{R: 255, G: 255, B: 255, A: 20}).Center().CursorPointer().
+		OnClick(func() { s.infoPinned = false }).
+		Child(icon(cx, "close", 11, colOnChrome))
+	card := el.Div().ID("pinned-info-hud").Name("Pinned connection info").Rounded(16).Px(10).Py(8).Gap(6).TextColor(colOnChrome).Child(
+		el.Div().Row().Items(el.Center).Gap(6).Child(
+			el.Div().Size(el.Dp(6)).Rounded(3).Bg(colOnline),
+			el.Text(title).TextSize(11.5).Bold().TextColor(colOnChrome).Grow().MaxLines(1),
+			closeBtn,
+		),
+		metricsRow,
+		el.Text(sub).TextSize(10).Mono().TextColor(colChromeDim).MaxLines(1),
+	)
+	if nativeGlassActive() {
+		surfaceGlass(card, color.NRGBA{R: 22, G: 24, B: 30, A: 145})
+	} else {
+		card.Bg(color.NRGBA{R: 22, G: 24, B: 30, A: 210}).Border(0.5, color.NRGBA{R: 255, G: 255, B: 255, A: 30})
+	}
+	top := s.a.safeTop + 62
+	left := s.a.safeLeft + 12
+	if s.a.desktop {
+		top, left = 12, 12
+	}
+	return el.Div().Absolute().Top(top).Left(left).Focusable(false).OnClick(func() {}).Child(card)
 }
 
 // Popovers share the same usable space as the toolbar and information card.

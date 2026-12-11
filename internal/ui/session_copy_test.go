@@ -58,7 +58,7 @@ func TestConnectionInformationCopiesOnlyCurrentEssentialFields(t *testing.T) {
 			tapToolbarControl(t, h, "Show connection information")
 			card := h.control(t, "Connection information", semantic.Unknown)
 			button := revealControl(t, h, "Connection information", "Copy connection information", semantic.Button)
-			if !button.In(card) || button.Size() != image.Pt(36, 36) {
+			if !button.In(card) || button.Dx() < 36 || button.Dy() != 36 {
 				t.Fatalf("copy control is clipped or too small: %v in %v", button, card)
 			}
 			// Internal diagnostics and messages must not leak into the short report.

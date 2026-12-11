@@ -48,11 +48,14 @@ func TestMobileSessionChrome(t *testing.T) {
 			h.frame()
 			if proto == connection.ProtocolVNC {
 				handle := h.control(t, "Show toolbar", semantic.Button)
-				if handle.Min.X != 346 || handle.Min.Y != 72 {
+				if handle.Min.X != 390-fabEdgeInset-fabSize || handle.Min.Y != 72 {
 					t.Fatalf("default handle position: %v", handle)
 				}
 				tapToolbarControl(t, h, "Show toolbar")
-				h.control(t, "Input mode", semantic.Button)
+				h.control(t, "Display settings", semantic.Button)
+				if hasSessionControl(h, "Input mode") || hasSessionControl(h, "Help") {
+					t.Fatal("removed Keys/Gestures buttons should not appear in simplified Control Center")
+				}
 				saveSnap := func(filename string) {
 					if dir := os.Getenv("MIRAGE_TEST_SCREENSHOTS"); dir != "" {
 						if out, e := os.Create(filepath.Join(dir, filename)); e == nil {
@@ -75,13 +78,13 @@ func TestMobileSessionChrome(t *testing.T) {
 				saveSnap("cc-02-display.png")
 				h.click(t, "Back to controls", semantic.Button)
 
-				// Drill down into Input Keys -> Back
-				h.click(t, "Input mode", semantic.Button)
-				h.control(t, "Input mode panel", semantic.Unknown)
-				saveSnap("cc-03-input.png")
+				// Drill down into Zoom -> Back
+				h.click(t, "Zoom", semantic.Button)
+				h.control(t, "Zoom panel", semantic.Unknown)
+				saveSnap("cc-08-zoom.png")
 				h.click(t, "Back to controls", semantic.Button)
 
-				// Drill down into Info -> tapping static content inside card must NOT dismiss -> Back
+				// Drill down into Info -> tapping static content inside card must NOT dismiss -> Pin HUD -> stays visible on outside tap
 				h.click(t, "Show connection information", semantic.Button)
 				infoRect := h.control(t, "Connection information", semantic.Unknown)
 				saveSnap("cc-04-info.png")
@@ -94,20 +97,25 @@ func TestMobileSessionChrome(t *testing.T) {
 				if !s.showInfo || !hasSessionControl(h, "Hide toolbar") {
 					t.Fatal("tapping inside Connection Info card unexpectedly dismissed it")
 				}
-				h.click(t, "Back to controls", semantic.Button)
-
-				// Drill down into Gestures -> tap outside scrim to dismiss
-				h.click(t, "Help", semantic.Button)
-				h.control(t, "Gestures help", semantic.Unknown)
-				saveSnap("cc-05-gestures.png")
+				// Pin HUD collapses Control Center and keeps live telemetry pinned even after tapping elsewhere
+				tapBounds(h, revealControl(t, h, "Connection information", "Pin connection info", semantic.Button))
+				if !s.infoPinned || hasSessionControl(h, "Hide toolbar") {
+					t.Fatal("pinning connection info did not collapse toolbar and pin HUD")
+				}
+				h.control(t, "Pinned connection info", semantic.Unknown)
+				saveSnap("cc-07-pinned-hud.png")
 				outside := f32.Pt(195, 620)
 				h.router.Queue(
 					pointer.Event{Kind: pointer.Press, Source: pointer.Touch, Position: outside, Buttons: pointer.ButtonPrimary},
 					pointer.Event{Kind: pointer.Release, Source: pointer.Touch, Position: outside},
 				)
 				h.frame()
-				if hasSessionControl(h, "Hide toolbar") || s.showHelp {
-					t.Fatal("tapping outside did not dismiss Control Center")
+				if !s.infoPinned || !hasSessionControl(h, "Pinned connection info") {
+					t.Fatal("tapping outside dismissed pinned connection info HUD")
+				}
+				h.click(t, "Unpin connection info", semantic.Button)
+				if s.infoPinned || hasSessionControl(h, "Pinned connection info") {
+					t.Fatal("unpin button did not close pinned HUD")
 				}
 
 				// Verify redesigned Liquid Glass selection bubble renders cleanly

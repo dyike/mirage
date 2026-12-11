@@ -27,8 +27,8 @@ func (s *sessionView) controlCenterBounds(cx *el.Context) (top, bottom float32) 
 const controlMenuHeight = 204
 
 var (
-	ccTileBg  = color.NRGBA{R: 255, G: 255, B: 255, A: 13}
-	ccDivider = color.NRGBA{R: 255, G: 255, B: 255, A: 16}
+	ccTileBg  = color.NRGBA{R: 255, G: 255, B: 255, A: 18}
+	ccDivider = color.NRGBA{R: 255, G: 255, B: 255, A: 20}
 )
 
 // Place the menu beside the docked launcher, including after a drag or rotation.
@@ -44,11 +44,14 @@ func (s *sessionView) mobileControlCenter(cx *el.Context) el.Element {
 	panelW := max(0, min(280, end-start))
 	left := max(start, min(end-panelW, handle.at.X+handle.size.X/2-panelW/2))
 	preferredHeight := float32(controlMenuHeight)
-	if s.panel != "" || s.showInfo || s.showHelp {
+	maxCardH := float32(360)
+	if s.showInfo {
+		preferredHeight, maxCardH = 416, 416
+	} else if s.panel != "" || s.showHelp {
 		preferredHeight = 360
 	}
 	top = max(top, min(handle.at.Y, bottom-preferredHeight))
-	maxH := max(0, min(360, bottom-top))
+	maxH := max(0, min(maxCardH, bottom-top))
 	pad := float32(6)
 	if maxH < 110 {
 		pad = 0
@@ -83,26 +86,63 @@ func (s *sessionView) mobileControlCenter(cx *el.Context) el.Element {
 			statsChanged := s.sampleConnectionStats(time.Now())
 			return changed || statsChanged || s.conn.Proto == connection.ProtocolRDP
 		})
+		pinLabel, pinName := "Pin HUD", "Pin connection info"
+		pinBg, pinInk := ccTileBg, colOnChrome
+		if s.infoPinned {
+			pinLabel, pinName = "Pinned", "Unpin connection info"
+			pinBg, pinInk = colAccent, colWhite
+		}
+		pinBtn := control().ID("session-pin-info").Name(pinName).Selected(s.infoPinned).Grow().W(el.Dp(0)).H(el.Dp(sessionControlSize)).
+			Rounded(12).Bg(pinBg).TextColor(pinInk).Row().Center().Gap(6).CursorPointer().OnClick(func() {
+			s.infoPinned = !s.infoPinned
+			if s.infoPinned {
+				s.setToolbarHidden(true)
+			}
+		}).Child(
+			icon(cx, "pin", 14, pinInk),
+			el.Text(pinLabel).TextSize(12.5).Medium().MaxLines(1),
+		)
+		copyLabel := "Copy"
+		copyBg, copyInk := ccTileBg, colOnChrome
+		if s.copied == "session-copy-info" {
+			copyLabel = "Copied"
+			copyBg, copyInk = color.NRGBA{R: 48, G: 209, B: 88, A: 55}, colOnline
+			cx.AfterEnabled("session-copy-info", s.copyRevision, 1500*time.Millisecond, func() {
+				if s.copied == "session-copy-info" {
+					s.copied = ""
+				}
+			})
+		}
+		copyBtn := control().ID("session-copy-info").Name("Copy connection information").Grow().W(el.Dp(0)).H(el.Dp(sessionControlSize)).
+			Rounded(12).Bg(copyBg).TextColor(copyInk).Row().Center().Gap(6).CursorPointer().OnClick(func() {
+			value := s.connectionInfoText()
+			el.WriteClipboard(value)
+			s.screen.lastClip = value
+			if input, ok := s.screen.input.(interface{ IgnoreClipboardText(string) }); ok {
+				input.IgnoreClipboardText(value)
+			}
+			s.copied, s.copyRevision = "session-copy-info", s.copyRevision+1
+		}).Child(
+			icon(cx, "copy", 14, copyInk),
+			el.Text(copyLabel).TextSize(12.5).Medium().MaxLines(1),
+		)
 		rows := el.Div().Rounded(14).Bg(ccTileBg)
 		fields := s.connectionInfoFields(s.infoStats)
 		for i, field := range fields {
 			if i > 0 {
 				rows.Child(el.Div().H(el.Dp(0.5)).Ml(10).Bg(ccDivider))
 			}
-			rows.Child(el.Div().Name(field.name).Row().Items(el.Center).Px(10).Py(5).Gap(8).Child(
-				el.Text(field.label).TextSize(11.5).TextColor(colChromeDim).NoShrink(),
+			rows.Child(el.Div().Name(field.name).Row().Items(el.Center).Px(10).Py(3.5).Gap(8).Child(
+				el.Text(field.label).TextSize(11).TextColor(colChromeDim).NoShrink(),
 				el.Div().Grow().Row().Justify(el.End).Child(
-					el.Text(field.value).TextSize(11.5).Mono().Medium().TextColor(colOnChrome).MaxLines(1),
+					el.Text(field.value).TextSize(11).Mono().Medium().TextColor(colOnChrome).MaxLines(1),
 				),
 			))
 		}
-		infoList := el.Div().ID("session-info").Gap(6).Child(
+		subpageBody = el.Div().ID("session-info").Gap(6).Child(
 			rows,
-			el.Div().Row().Justify(el.End).Child(
-				s.copyButton(cx, "session-copy-info", "Copy connection information", s.connectionInfoText),
-			),
+			el.Div().Row().Gap(6).Child(pinBtn, copyBtn),
 		)
-		subpageBody = infoList
 	case s.showHelp:
 		subpageTitle, bodyName = "Gestures", "Gestures help"
 		rows := [][2]string{
@@ -141,13 +181,13 @@ func (s *sessionView) mobileControlCenter(cx *el.Context) el.Element {
 		})
 		header.Child(back, el.Div().Grow().Center().Child(el.Text(subpageTitle).TextSize(15).Bold().MaxLines(1)), closeBtn)
 	}
-	card := sessionPanelSurface("Session toolbar").ID("session-toolbar").Rounded(22).W(el.Dp(panelW)).MaxH(el.Dp(maxH)).P(pad)
+	card := el.Div().Name("Session toolbar").ID("session-toolbar").Rounded(24).W(el.Dp(panelW)).MaxH(el.Dp(maxH)).P(pad).TextColor(colOnChrome)
 	if nativeGlassActive() {
-		// Use the session chrome's dark material over a moving remote desktop.
-		// A stronger tint on the reading surface keeps both text and icons legible.
-		tint := colChrome
-		tint.A = 231
-		surfaceGlass(card, tint)
+		// Translucent dark Liquid Glass over the live desktop so the menu feels
+		// light and floating rather than a heavy opaque slab.
+		surfaceGlass(card, color.NRGBA{R: 26, G: 28, B: 34, A: 145})
+	} else {
+		card.Bg(color.NRGBA{R: 26, G: 28, B: 34, A: 215}).Border(0.5, color.NRGBA{R: 255, G: 255, B: 255, A: 30})
 	}
 	gap := float32(4)
 	if maxH < 150 {
@@ -209,15 +249,13 @@ func (s *sessionView) mobileControlActions(cx *el.Context, compact bool) el.Elem
 	shortcut := func(id, name, label, glyph string, fn func()) el.Element {
 		return control().ID(id).Name(name).Grow().W(el.Dp(0)).H(el.Dp(shortcutH)).Rounded(12).
 			Bg(ccTileBg).
-			Center().Gap(3).CursorPointer().OnClick(fn).Child(
-			icon(cx, glyph, 17, colOnChrome),
-			el.Text(label).TextSize(11).Medium().MaxLines(1),
+			Row().Center().Gap(6).CursorPointer().OnClick(fn).Child(
+			icon(cx, glyph, 16, colOnChrome),
+			el.Text(label).TextSize(12.5).Medium().MaxLines(1),
 		)
 	}
-	shortcuts := el.Div().Row().Gap(4).Child(
+	shortcuts := el.Div().Row().Gap(6).Child(
 		shortcut("tb-display", "Display settings", "Display", "monitor", func() { s.toggle("display") }),
-		shortcut("tb-input", "Input mode", "Keys", "keyboard", func() { s.toggle("input") }),
-		shortcut("tb-help", "Help", "Gestures", "hand", func() { s.showHelp, s.panel, s.showInfo, s.introDismissed = true, "", false, true }),
 		shortcut("session-info-toggle", "Show connection information", "Info", "info", func() { s.showInfo, s.panel, s.showHelp, s.introDismissed = true, "", false, true }),
 	)
 	action := func(id, name, label, glyph string, fn func()) el.Element {

@@ -318,20 +318,33 @@ func (e *editor) field(cx *el.Context, label, hint string, v *string, password b
 
 func (e *editor) quality() el.Element {
 	seg := segmentedTrack()
-	for _, q := range []struct{ id, label string }{{connection.QualityAuto, "Auto"}, {connection.QualitySmooth, "Fast"}, {connection.QualityClear, "Lossless"}} {
-		if e.c.Proto == connection.ProtocolRDP && q.id == connection.QualityClear {
-			q.label = "No H.264"
-		}
-		on := e.c.Quality == q.id
-		b := segmentControl(on).ID("q-" + q.id).Name(q.label).
-			OnClick(func() { e.c.Quality = q.id }).Child(el.Text(q.label).TextSize(13).Medium())
+	selected := qualitySelection(e.c.Proto, e.c.Quality)
+	for _, q := range qualityOptions(e.c.Proto) {
+		id, label := q[0], q[1]
+		on := selected == id
+		b := segmentControl(on).ID("q-" + id).Name(label).
+			OnClick(func() { e.c.Quality = id }).Child(el.Text(label).TextSize(13).Medium())
 		seg.Child(b)
 	}
 	return e.row("Quality", seg)
 }
 
 func (e *editor) inputSwitch(cx *el.Context) el.Element {
-	return el.Div().P(16).Gap(8).Child(
+	shortcutSeg := segmentedTrack()
+	for _, opt := range []struct{ id, label string }{
+		{connection.ShortcutCommand, "⌘ Command"},
+		{connection.ShortcutControl, "Ctrl"},
+	} {
+		opt := opt
+		shortcutSeg.Child(segmentControl(e.c.ShortcutKey() == opt.id).ID("ed-shortcut-" + opt.id).Name("Copy and paste " + opt.label).
+			OnClick(func() { e.c.Shortcut = opt.id }).Child(el.Text(opt.label).TextSize(13).Medium().MaxLines(1)))
+	}
+	return el.Div().P(16).Gap(12).Child(
+		el.Div().Row().Items(el.Center).Gap(8).Child(
+			el.Text("Copy & Paste").TextSize(15).Grow(),
+			shortcutSeg,
+		),
+		el.Div().H(el.Dp(1)).Bg(colDivider),
 		inputSwitchPicker(e.a, cx, "ed-input-switch-", e.c.Proto, e.c.InputSwitchKey(), &e.inputSwitchEdit, false, false, func(value string) { e.c.InputSwitch = value }),
 		el.Text("Saved for this computer. Tap 中/英 in the keyboard to switch.").TextSize(12).TextColor(colMuted).LineHeight(1.4),
 	)

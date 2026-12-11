@@ -123,7 +123,7 @@ func TestVideoPresetSessionPanelFitsAndOnlyShowsForMacAuto(t *testing.T) {
 			s.conn.Proto, s.conn.Quality, s.panel = connection.ProtocolMac, connection.QualityAuto, "display"
 			h.frame()
 			for _, preset := range videoPresetOptions {
-				bounds := h.control(t, "Video profile: "+preset.label, semantic.Button)
+				bounds := revealControl(t, h, "Display settings panel", "Video profile: "+preset.label, semantic.Button)
 				if bounds.Dy() < 44*density || !bounds.In(image.Rectangle{Max: h.size}) {
 					t.Fatalf("video choice clipped or too small: %s %v", preset.label, bounds)
 				}

@@ -74,7 +74,8 @@ func testInputSwitchPresetsOnPhone(t *testing.T, proto string, labels []string) 
 	if hasSessionControl(h, "Show toolbar") {
 		tapToolbarControl(t, h, "Show toolbar")
 	}
-	tapToolbarControl(t, h, "Input mode")
+	s.panel = "input"
+	h.frame()
 	panel := h.control(t, "Input mode panel", semantic.Unknown)
 	for _, label := range labels {
 		bounds := h.control(t, label, semantic.Button)
@@ -109,7 +110,8 @@ func testSessionCustomInputSwitch(t *testing.T, proto string) {
 	h.size = image.Pt(1194, 834)
 	h.frame()
 	openControlCenter(t, h)
-	tapToolbarControl(t, h, "Input mode")
+	s.panel = "input"
+	h.frame()
 	revealControl(t, h, "Input mode panel", "Custom…", semantic.Button)
 	tapToolbarControl(t, h, "Custom…")
 	revealControl(t, h, "Input mode panel", "Custom input source shortcut", semantic.Editor)

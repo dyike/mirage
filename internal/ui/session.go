@@ -66,6 +66,7 @@ type sessionView struct {
 	panel           string // "", "input", "display", "zoom"
 	inputSwitchEdit inputSwitchEditor
 	showInfo        bool
+	infoPinned      bool
 	media           rfb.MediaDiagnostics
 	serverScale     bool
 	// scaleSwitch lives as long as the session: a switch's identity is
@@ -216,13 +217,10 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 	if b := s.selectionBubble(cx); b != nil {
 		root.Child(b)
 	}
-	// Some landscape IMEs leave less than one touch target above the dock.
-	// Keep the keyboard's hide control reachable; restore floating chrome as
-	// soon as the viewport can contain it without covering the key rows.
-	// On mobile, when the Control Center is expanded (!bar.collapsed), it hosts
-	// Display, Input Keys, Connection Info, and Gestures in-place without
-	// spawning overlapping legacy popups.
 	inlineControlCenter := !s.a.desktop && !bar.collapsed
+	if s.infoPinned && !inlineControlCenter {
+		root.Child(s.pinnedInfoHUD(cx))
+	}
 	toolbarFits := s.toolbarSpace(cx).Y >= toolbarThickness
 	if toolbarFits {
 		if !inlineControlCenter {
@@ -319,19 +317,153 @@ func (s *sessionView) toggle(p string) {
 	}
 }
 
-func (s *sessionView) displayPanel(cx *el.Context) el.Element {
-	label := func(t string) el.Element { return el.Text(t).TextSize(11).TextColor(colChromeDim) }
-	panel := s.toolPanel(cx, "Display settings panel", "Display")
-	if s.conn.Proto == connection.ProtocolRDP {
-		panel.Child(rdpScalePicker("session-rdp-scale-", s.conn.RDPScale, true, s.next != nil, s.changeRDPScale))
+func qualityOptions(proto string) [][2]string {
+	switch proto {
+	case connection.ProtocolMac:
+		return [][2]string{{connection.QualityAuto, "Auto"}, {connection.QualitySmooth, "Fast"}, {connection.QualityClear, "Lossless"}}
+	case connection.ProtocolRDP:
+		return [][2]string{{connection.QualityAuto, "Auto"}, {connection.QualityClear, "No H.264"}}
+	default:
+		return [][2]string{{connection.QualityAuto, "Auto"}, {connection.QualityClear, "Lossless"}}
 	}
-	panel.Child(s.choices("Quality", [][2]string{{connection.QualityAuto, "Auto"}, {connection.QualitySmooth, "Fast"}, {connection.QualityClear, "Lossless"}}, s.conn.Quality, s.changeQuality),
-		el.Text("Reconnects to apply. Auto streams video; Fast saves bandwidth; Lossless keeps detail.").TextSize(11).TextColor(colChromeDim).LineHeight(1.4),
+}
+
+func qualitySelection(proto, quality string) string {
+	if proto != connection.ProtocolMac && quality == connection.QualitySmooth {
+		return connection.QualityAuto
+	}
+	if quality == "" {
+		return connection.QualityAuto
+	}
+	return quality
+}
+
+func qualityHint(proto string) string {
+	switch proto {
+	case connection.ProtocolMac:
+		return "Auto streams video; Fast saves bandwidth; Lossless keeps detail."
+	case connection.ProtocolRDP:
+		return "Auto uses H.264 video; No H.264 uses CPU codecs."
+	default:
+		return "Auto uses compressed video/JPEG; Lossless keeps crisp pixels."
+	}
+}
+
+func displaySegmented(idPrefix, title, badge string, options [][2]string, selected string, disabled bool, change func(string)) el.Element {
+	header := el.Div().Row().Items(el.Center).Child(
+		el.Text(title).TextSize(11.5).Medium().TextColor(colChromeDim).Grow(),
 	)
-	if s.conn.Proto == connection.ProtocolMac && s.conn.Quality == connection.QualityAuto {
-		panel.Child(videoPresetPicker("session-video-", s.conn.VideoPreset, true, s.next != nil, s.changeVideoPreset))
+	if badge != "" {
+		header.Child(el.Text(badge).TextSize(10.5).TextColor(color.NRGBA{R: 255, G: 255, B: 255, A: 115}))
 	}
-	if s.client != nil && s.conn.Proto == connection.ProtocolMac {
+	track := el.Div().Rounded(10).Bg(color.NRGBA{R: 0, G: 0, B: 0, A: 65}).P(2).Grid(len(options)).Gap(2)
+	for _, opt := range options {
+		id, label := opt[0], opt[1]
+		on := selected == id
+		bg, ink := color.NRGBA{}, colChromeDim
+		if on {
+			bg, ink = colAccent, colWhite
+		}
+		button := control().Selected(on).ID(idPrefix + id).Name(label).
+			H(el.Dp(sessionControlSize)).Rounded(8).Bg(bg).TextColor(ink).Center().CursorPointer().
+			Disabled(disabled).OnClick(func() { change(id) }).
+			Child(el.Text(label).TextSize(12).Medium().MaxLines(1))
+		track.Child(button)
+	}
+	return el.Div().Gap(6).Child(header, track)
+}
+
+func displayChip(id, name string, on bool, fn func()) el.Element {
+	bg, ink := color.NRGBA{R: 255, G: 255, B: 255, A: 16}, colOnChrome
+	if on {
+		bg, ink = colAccent, colWhite
+	}
+	return control().Selected(on).ID(id).Name(name).H(el.Dp(sessionControlSize)).Px(10).Rounded(9).
+		Bg(bg).TextColor(ink).Center().CursorPointer().OnClick(fn).
+		Child(el.Text(name).TextSize(12).Medium())
+}
+
+func (s *sessionView) displayPanel(cx *el.Context) el.Element {
+	panel := s.toolPanel(cx, "Display settings panel", "Display")
+	divider := func() el.Element { return el.Div().H(el.Dp(0.5)).Bg(ccDivider) }
+
+	// Group 1: Live, instant display controls (no reconnect).
+	liveCard := el.Div().Rounded(14).Bg(ccTileBg).P(10).Gap(10)
+	if s.screen.onCanvas != nil {
+		liveCard.Child(el.Div().Gap(4).Child(
+			el.Div().Row().Items(el.Center).Child(
+				el.Text("Scaling").TextSize(11.5).Medium().TextColor(colChromeDim).Grow(),
+				el.Div().Px(8).Py(2).Rounded(8).Bg(color.NRGBA{R: 10, G: 132, B: 255, A: 45}).Child(
+					el.Text("Adaptive").TextSize(11).Medium().TextColor(colAccent),
+				),
+			),
+			el.Text("Resolution matches your viewport automatically.").TextSize(11).TextColor(colChromeDim).LineHeight(1.35),
+		))
+	} else {
+		liveCard.Child(displaySegmented("display-scaling-", "Scaling", "Instant",
+			[][2]string{{"0", "Fit"}, {"1", "Fill"}, {"2", "Actual Size"}},
+			fmt.Sprint(s.screen.viewMode), false, func(value string) {
+				mode := displayFit
+				if value == "1" {
+					mode = displayFill
+				} else if value == "2" {
+					mode = displayPixels
+				}
+				s.screen.setDisplayMode(mode)
+			}))
+	}
+
+	if l := s.desktop; l != nil && len(l.Screens) > 1 {
+		chips := el.Div().Row().Wrap().Gap(6)
+		addChip := func(id uint32, all bool, name string) {
+			on := !s.displaySelected && all || s.displaySelected && !all && s.displayID == id
+			chips.Child(displayChip(fmt.Sprintf("rfb-display-%v-%d", all, id), name, on, func() {
+				s.displayID, s.displaySelected = id, !all
+				s.applyDesktopSelection()
+				s.saveDesktopSelection()
+			}))
+		}
+		addChip(0, true, "All Displays")
+		for i, d := range l.Screens {
+			addChip(d.ID, false, fmt.Sprintf("Display %d", i+1))
+		}
+		liveCard.Child(divider(), el.Div().Gap(6).Child(
+			el.Text("Remote Displays").TextSize(11.5).Medium().TextColor(colChromeDim),
+			chips,
+		))
+	}
+	if l := s.layout; l != nil && len(l.Displays) > 1 {
+		chips := el.Div().Row().Wrap().Gap(6)
+		addChip := func(id uint32, name string) {
+			chips.Child(displayChip(fmt.Sprint("disp-", id), name, l.Current == id, func() {
+				if c := s.client; c != nil {
+					go func() {
+						if err := c.SelectDisplay(id); err != nil {
+							s.report("Couldn't switch displays: " + err.Error())
+						}
+					}()
+				}
+			}))
+		}
+		for i, d := range l.Displays {
+			name := d.Name
+			if name == "" {
+				name = fmt.Sprintf("Display %d", i+1)
+			}
+			if d.Main {
+				name += " (Primary)"
+			}
+			addChip(d.ID, name)
+		}
+		if !l.SingleDisplayOnly {
+			addChip(rfb.AllDisplays, "All Displays")
+		}
+		liveCard.Child(divider(), el.Div().Gap(6).Child(
+			el.Text("Remote Displays").TextSize(11.5).Medium().TextColor(colChromeDim),
+			chips,
+		))
+	}
+	if s.client != nil && s.conn.Proto == connection.ProtocolMac && !s.client.AppleVirtualDisplay {
 		if s.scaleSwitch == nil {
 			s.scaleSwitch = kit.Switch("", s.serverScale).Color(colOnline).FocusRing(false)
 		}
@@ -356,66 +488,37 @@ func (s *sessionView) displayPanel(cx *el.Context) el.Element {
 				}()
 			}
 		})
-		panel.Child(el.Div().Row().Gap(8).Child(
+		liveCard.Child(divider(), el.Div().Row().Items(el.Center).Gap(8).Child(
 			el.Div().Grow().Gap(2).Child(
-				el.Text("Stream at half resolution").TextSize(12).Medium(),
-				el.Text("Lower resolution reduces bandwidth.").TextSize(11).TextColor(colChromeDim).LineHeight(1.4),
+				el.Text("Half Resolution").TextSize(12.5).Medium(),
+				el.Text("Reduces bandwidth immediately.").TextSize(11).TextColor(colChromeDim).LineHeight(1.35),
 			),
 			sw.Render(cx),
 		))
 	}
+	panel.Child(liveCard)
+
+	// Group 2: Stream / connection settings (reconnects to apply).
+	streamCard := el.Div().Rounded(14).Bg(ccTileBg).P(10).Gap(10)
+	streamCard.Child(
+		el.Div().Gap(6).Child(
+			displaySegmented("display-Quality-", "Quality", "Reconnects", qualityOptions(s.conn.Proto), qualitySelection(s.conn.Proto, s.conn.Quality), s.next != nil, s.changeQuality),
+			el.Text(qualityHint(s.conn.Proto)).TextSize(11).TextColor(colChromeDim).LineHeight(1.35),
+		),
+	)
+	if s.conn.Proto == connection.ProtocolMac && s.conn.Quality == connection.QualityAuto {
+		streamCard.Child(divider(), videoPresetPicker("session-video-", s.conn.VideoPreset, true, s.next != nil, s.changeVideoPreset))
+	}
+	if s.conn.Proto == connection.ProtocolRDP {
+		streamCard.Child(divider(), rdpScalePicker("session-rdp-scale-", s.conn.RDPScale, true, s.next != nil, s.changeRDPScale))
+	}
+	panel.Child(streamCard)
+
 	if s.notice != "" {
-		panel.Child(el.Div().Row().Gap(6).Child(
+		panel.Child(el.Div().Rounded(12).Bg(ccTileBg).P(8).Row().Items(el.Center).Gap(6).Child(
 			el.Text(s.notice).Grow().W(el.Dp(0)).TextSize(11).TextColor(colChromeDim),
 			s.copyButton(cx, "display-copy-message", "Copy session message", func() string { return s.notice }),
 		))
-	}
-	if l := s.desktop; l != nil && len(l.Screens) > 1 {
-		chips := el.Div().Row().Wrap().Gap(6)
-		chip := func(id uint32, all bool, name string) {
-			on := !s.displaySelected && all || s.displaySelected && !all && s.displayID == id
-			chips.Child(choiceControl(on, true).ID(fmt.Sprintf("rfb-display-%v-%d", all, id)).H(el.Dp(sessionControlSize)).Px(10).Rounded(8).Center().CursorPointer().Name(name).OnClick(func() {
-				s.displayID, s.displaySelected = id, !all
-				s.applyDesktopSelection()
-				s.saveDesktopSelection()
-			}).Child(el.Text(name).TextSize(12)))
-		}
-		chip(0, true, "All Displays")
-		for i, d := range l.Screens {
-			chip(d.ID, false, fmt.Sprintf("Display %d", i+1))
-		}
-		panel.Child(el.Div().Gap(6).Child(label("Remote Displays"), chips))
-	}
-	if l := s.layout; l != nil && len(l.Displays) > 1 {
-		chips := el.Div().Row().Wrap().Gap(6)
-		chip := func(id uint32, name string) {
-			on := l.Current == id
-			b := choiceControl(on, true).ID(fmt.Sprint("disp-", id)).H(el.Dp(sessionControlSize)).Px(10).Rounded(8).Center().CursorPointer().Name(name).
-				OnClick(func() {
-					if c := s.client; c != nil {
-						go func() {
-							if err := c.SelectDisplay(id); err != nil {
-								s.report("Couldn't switch displays: " + err.Error())
-							}
-						}()
-					}
-				}).Child(el.Text(name).TextSize(12))
-			chips.Child(b)
-		}
-		for i, d := range l.Displays {
-			name := d.Name
-			if name == "" {
-				name = fmt.Sprintf("Display %d", i+1)
-			}
-			if d.Main {
-				name += " (Primary)"
-			}
-			chip(d.ID, name)
-		}
-		if !l.SingleDisplayOnly {
-			chip(rfb.AllDisplays, "All Displays")
-		}
-		panel.Child(el.Div().Gap(6).Child(label("Remote Displays"), chips))
 	}
 	return panel
 }
@@ -460,7 +563,7 @@ func (s *sessionView) report(message string) {
 }
 
 func (s *sessionView) changeQuality(quality string) {
-	if quality == s.conn.Quality {
+	if quality == qualitySelection(s.conn.Proto, s.conn.Quality) {
 		return
 	}
 	s.changeDisplayPreferences(func(profile *connection.Profile) { profile.Quality = quality })

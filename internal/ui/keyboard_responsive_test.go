@@ -41,6 +41,10 @@ func TestKeyboardSettingsFitPhoneAndTablet(t *testing.T) {
 				if tabMin == 44 {
 					tabMin = 40
 				}
+				h.click(t, "Edit key bar", semantic.Button)
+				panel = h.control(t, "Keyboard layout settings", semantic.Unknown)
+				body = h.control(t, "Keyboard layout content", semantic.Unknown)
+				h.click(t, "Layout options", semantic.Button)
 				if tab := h.control(t, "Edit keyboard layer main", semantic.Button); !tab.In(panel) || tab.Dx() < minimum*3 || tab.Dy() < tabMin*3 {
 					t.Fatalf("layer tab clipped or too small: %v", tab)
 				}
@@ -48,16 +52,17 @@ func TestKeyboardSettingsFitPhoneAndTablet(t *testing.T) {
 				if label := h.control(t, "Main row", semantic.Unknown); !label.In(main) {
 					t.Fatalf("large text escapes its category: %v in %v", label, main)
 				}
+				h.click(t, "Layout options", semantic.Button)
 				if size.X < 600 && font == 1 {
-					escape := h.control(t, "Layout key escape", semantic.Unknown)
-					tab := h.control(t, "Layout key tab", semantic.Unknown)
-					control := h.control(t, "Layout key ctrl", semantic.Unknown)
+					escape := h.control(t, "Layout key escape", semantic.Button)
+					tab := h.control(t, "Layout key tab", semantic.Button)
+					control := h.control(t, "Layout key ctrl", semantic.Button)
 					if escape.Min.Y != tab.Min.Y || escape.Dy() > 44*3 || !control.In(body) {
 						t.Fatalf("phone editor became oversized: escape=%v tab=%v control=%v", escape, tab, control)
 					}
 				}
 				if size.Y < 500 && font == 1 {
-					if first := h.control(t, "Layout key escape", semantic.Unknown); !first.In(body) {
+					if first := h.control(t, "Layout key escape", semantic.Button); !first.In(body) {
 						t.Fatalf("landscape cannot show even one complete key: %v in %v", first, body)
 					}
 				}
@@ -97,7 +102,7 @@ func TestNumericDockFitsOneRowAndSendsDigits(t *testing.T) {
 					escape := h.control(t, "Escape", semantic.Button)
 					one := h.control(t, "1", semantic.Button)
 					two := h.control(t, "2", semantic.Button)
-					if escape.Dy() != one.Dy() || two.Min.X-one.Max.X != 5*density {
+					if escape.Dy() != one.Dy() || two.Min.X-one.Max.X != 2*density {
 						t.Fatalf("phone keys differ from the digit row: escape=%v one=%v two=%v", escape, one, two)
 					}
 				}
@@ -128,6 +133,7 @@ func TestKeyboardPreviewPinsControlsWithoutSendingInput(t *testing.T) {
 			t.Fatalf("preview hid a pinned control: %s %v in %v", name, button, preview)
 		}
 		h.click(t, "Preview "+name, semantic.Unknown)
+		h.click(t, "Finish editing", semantic.Button)
 	}
 	if s.screen.keyboard || s.a.settings == nil || len(s.screen.input.(*recordedInput).q) != 0 {
 		t.Fatal("preview changed the live connection")
@@ -222,6 +228,9 @@ func TestPhoneLandscapeDockUsesCompactKeys(t *testing.T) {
 			}
 			// Tapping "..." must still show layer 2 even when a landscape IME leaves ~145 dp.
 			tapToolbarControl(t, h, "Keyboard extensions toggle")
+			if hasSessionControl(h, "Choose key group") {
+				h.click(t, "Choose key group", semantic.Button)
+			}
 			if !hasSessionControl(h, "Keyboard layer extra") {
 				revealControl(t, h, "Additional keyboard rows", "Shortcuts", semantic.Button)
 			}

@@ -79,8 +79,8 @@ type Profile struct {
 	Clip              bool    `json:"clipboard"`
 	AdaptiveDisplay   bool    `json:"adaptive_display,omitempty"` // Mac/VNC: request dynamic server resolution matching client view
 	NoAudio           bool    `json:"no_audio,omitempty"`         // RDP/VNC: disable remote sound playback
-	Shortcut          string  `json:"shortcut,omitempty"`       // ShortcutCommand, ShortcutControl or "" for the protocol's
-	VoiceShortcut     string  `json:"voice_shortcut,omitempty"` // Mac input method shortcut; empty uses microphone sharing.
+	Shortcut          string  `json:"shortcut,omitempty"`         // ShortcutCommand, ShortcutControl or "" for the protocol's
+	VoiceShortcut     string  `json:"voice_shortcut,omitempty"`   // Mac input method shortcut; empty uses microphone sharing.
 	InputSwitch       string  `json:"input_switch,omitempty"`
 	// Tunnel selects the WireGuard configuration: "" the default one,
 	// TunnelDirect none, otherwise a configuration's ID.
@@ -88,6 +88,10 @@ type Profile struct {
 	Favorite bool      `json:"favorite,omitempty"`
 	Remember bool      `json:"remember,omitempty"`
 	LastUsed time.Time `json:"lastUsed,omitzero"`
+}
+
+func (p Profile) SupportsAdaptiveDisplay() bool {
+	return p.Proto == ProtocolMac || p.Proto == ProtocolVNC
 }
 
 func (c Profile) RDPScalePercent() uint32 {

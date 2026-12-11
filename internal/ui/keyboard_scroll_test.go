@@ -17,7 +17,7 @@ func TestFilledDesktopCanPanHorizontallyWhileTyping(t *testing.T) {
 		s.uiW, s.uiH, s.viewMode, s.mode = 1920, 1080, displayFill, mode
 		s.transform(image.Pt(390, 844))
 		s.setKeyboard(true)
-		s.keyboardInset = 70
+		s.keyboardFocusPadding = 70
 		s.transform(image.Pt(390, 410))
 		pan, scale := s.pan, s.scale
 		for i, ev := range []pointer.Event{
@@ -42,7 +42,7 @@ func TestKeyDockPreservesTwoFingerGestures(t *testing.T) {
 		s.mode = mode
 		s.transform(image.Pt(1024, 768))
 		s.setKeyboard(true)
-		s.keyboardInset = 70
+		s.keyboardFocusPadding = 70
 		s.transform(s.viewSize) // hardware keyboard: only the key dock is visible
 		sendTouch(s, pointer.Press, 1, 200, 200, time.Second)
 		sendTouch(s, pointer.Press, 2, 300, 200, time.Second+20*time.Millisecond)
@@ -81,7 +81,7 @@ func TestKeyboardScrollbarDragIsLocalAndBounded(t *testing.T) {
 		if !s.handleKeyboardScroll(gtx, pointer.Event{Kind: pointer.Drag, Source: pointer.Touch, PointerID: 1, Position: f32.Pt(at.X, y)}) {
 			t.Fatal("scrollbar lost a drag outside its hit area")
 		}
-		if y < 0 && s.keyboardOffset != 0 || y > 1000 && s.keyboardOffset != -438 {
+		if y < 0 && s.keyboardOffset != 0 || y > 1000 && s.keyboardOffset != -368 {
 			t.Fatalf("scrollbar escaped viewport bounds: offset=%v", s.keyboardOffset)
 		}
 	}
@@ -90,7 +90,7 @@ func TestKeyboardScrollbarDragIsLocalAndBounded(t *testing.T) {
 		t.Fatalf("local scrolling changed remote input or zoom: active=%v scale=%v events=%+v", s.keyboardScroll.active, s.scale, s.input.(*recordedInput).q)
 	}
 	s.setKeyboard(false)
-	s.keyboardInset = 0 // the dock was explicitly collapsed as well
+	s.keyboardFocusPadding = 0 // the dock was explicitly collapsed as well
 	s.transform(image.Pt(1024, 768))
 	track, _, _ = s.keyboardScrollGeometry(gtx)
 	if !track.Empty() {

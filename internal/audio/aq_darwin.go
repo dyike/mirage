@@ -77,7 +77,6 @@ const (
 	idleTimeout        = 500 * time.Millisecond
 	startGrace    = 100 * time.Millisecond // IsRunning can lag AudioQueueStart
 	stallTimeout  = time.Second
-	descSize      = 16
 	offData       = 8  // AudioQueueBuffer.mAudioData
 	offByteSize   = 16 // .mAudioDataByteSize
 	offDescs      = 40 // .mPacketDescriptions

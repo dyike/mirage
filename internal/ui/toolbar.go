@@ -4,7 +4,6 @@ import (
 	"github.com/dyike/keel/gio/f32"
 	"github.com/dyike/keel/gio/io/pointer"
 	"github.com/dyike/keel/ui/el"
-	"image/color"
 )
 
 type toolbarBox struct {
@@ -54,7 +53,7 @@ func (s *sessionView) updateChromeLayout(cx *el.Context) {
 	}
 }
 
-func (s *sessionView) toolbarGeometry(cx *el.Context) toolbarBox {
+func (s *sessionView) toolbarGeometry(cx *el.Context, collapsed bool) toolbarBox {
 	width, _ := cx.ViewportSize()
 	available := s.toolbarSpace(cx)
 	// The toggle and actions share the keyboard's compact sizing.
@@ -73,7 +72,6 @@ func (s *sessionView) toolbarGeometry(cx *el.Context) toolbarBox {
 		columns = 1
 		size = f32.Pt(toolbarThickness, length)
 	}
-	collapsed := s.hideBar || s.autoHideBar
 	scroll := size.X > available.X
 	if scroll {
 		size.X = max(0, available.X)
@@ -106,7 +104,9 @@ func (s *sessionView) toolbarGeometry(cx *el.Context) toolbarBox {
 // bottom-right. The expanded key bar owns the single collapse control.
 const (
 	fabSize           = 44
-	fabTuckedW        = 20
+	fabEdgeInset      = 6
+	fabFaceWidth      = 34
+	fabFaceHeight     = 34
 	fabTuckMargin     = 14
 	keyboardFabBottom = 64
 )
@@ -132,36 +132,48 @@ func (s *sessionView) fabViewport(cx *el.Context, avoidKeyBar bool) (width, heig
 	return width, height
 }
 
-func (s *sessionView) fabGeometry(cx *el.Context, f *floatingFabState, defaultBottomOffset float32, avoidKeyBar bool) (at, size f32.Point, tucked int) {
+// All positions are top-left coordinates of the full touch target, including
+// while it is being dragged. The session pager captures the whole bottom strip.
+func (s *sessionView) fabPosition(cx *el.Context, f *floatingFabState, defaultBottomOffset float32, avoidKeyBar bool) (at, lo, hi f32.Point) {
 	width, height := s.fabViewport(cx, avoidKeyBar)
-	tucked = f.tucked
+	left, right, top, bottom := float32(fabEdgeInset), float32(fabEdgeInset), float32(fabEdgeInset), float32(fabEdgeInset)
+	if !s.a.desktop {
+		left += s.a.safeLeft
+		right += s.a.safeRight
+		top = s.floatingChromeInset()
+		if !avoidKeyBar || !s.keyBarVisible() || len(s.a.allSessions()) > 1 {
+			bottom += sessionPagerInset + sessionPagerHeight
+		}
+	} else if s.terminalView != nil {
+		width -= s.a.lib.sessionSidebarExtent(cx, width)
+	}
+
+	hi = f32.Pt(max(0, width-right-fabSize), max(0, height-bottom-fabSize))
+	lo = f32.Pt(min(left, hi.X), min(top, hi.Y))
+	at = f.pos
 	if !f.placed {
-		// Default: tucked cleanly to the right edge, stacked vertically.
-		tucked = 1
-	}
-	if tucked != 0 {
-		size = f32.Pt(fabTuckedW, fabSize)
-		y := max(0, height-size.Y-defaultBottomOffset)
-		if f.placed {
-			y = max(0, min(max(0, height-size.Y), f.pos.Y))
+		at = f32.Pt(hi.X, height-defaultBottomOffset-fabSize)
+		if avoidKeyBar && s.keyBarVisible() {
+			at.Y = hi.Y
 		}
-		if tucked < 0 {
-			return f32.Pt(0, y), size, tucked
-		}
-		return f32.Pt(max(0, width-size.X), y), size, tucked
+	} else if f.tucked < 0 {
+		at.X = lo.X
+	} else if f.tucked > 0 {
+		at.X = hi.X
 	}
-	size = f32.Pt(fabSize, fabSize)
-	maxX, maxY := max(0, width-size.X), max(0, height-size.Y)
-	return f32.Pt(max(0, min(maxX, f.pos.X)), max(0, min(maxY, f.pos.Y))), size, 0
+	return clampFab(at, lo, hi), lo, hi
 }
 
-func (s *sessionView) dragFab(cx *el.Context, f *floatingFabState, at f32.Point, avoidKeyBar bool) func(el.DragEvent) {
+func clampFab(at, lo, hi f32.Point) f32.Point {
+	return f32.Pt(max(lo.X, min(hi.X, at.X)), max(lo.Y, min(hi.Y, at.Y)))
+}
+
+func (s *sessionView) dragFab(f *floatingFabState, at, lo, hi f32.Point) func(el.DragEvent) {
 	return func(ev el.DragEvent) {
 		p := f32.Pt(ev.X, ev.Y)
 		switch ev.Kind {
 		case el.DragStart:
 			f.drag = toolbarDrag{active: true, grab: p}
-			f.pos = at
 			s.screen.cancelTouch()
 		case el.DragMove, el.DragEnd:
 			if !f.drag.active {
@@ -169,23 +181,15 @@ func (s *sessionView) dragFab(cx *el.Context, f *floatingFabState, at f32.Point,
 			}
 			delta := p.Sub(f.drag.grab)
 			if !ev.Canceled && (f.drag.moved || delta.X*delta.X+delta.Y*delta.Y > 36) {
-				f.drag.moved = true
-				f.tucked = 0
-				width, height := s.fabViewport(cx, avoidKeyBar)
-				maxX, maxY := max(0, width-fabSize), max(0, height-fabSize)
-				next := at.Add(delta)
-				f.pos = f32.Pt(max(0, min(maxX, next.X)), max(0, min(maxY, next.Y)))
-				f.placed = true
+				f.drag.moved, f.placed, f.tucked = true, true, 0
+				f.pos = clampFab(at.Add(delta), lo, hi)
 			}
 			if ev.Kind == el.DragEnd {
 				if f.drag.moved && !ev.Canceled {
-					width, _ := s.fabViewport(cx, avoidKeyBar)
-					if f.pos.X <= fabTuckMargin {
+					if f.pos.X <= lo.X+fabTuckMargin {
 						f.tucked = -1
-						f.pos.X = 0
-					} else if f.pos.X >= max(0, width-fabSize)-fabTuckMargin {
+					} else if f.pos.X >= hi.X-fabTuckMargin {
 						f.tucked = 1
-						f.pos.X = max(0, width-fabSize)
 					}
 				}
 				f.drag.active = false
@@ -195,23 +199,13 @@ func (s *sessionView) dragFab(cx *el.Context, f *floatingFabState, at f32.Point,
 }
 
 func (s *sessionView) fabElement(cx *el.Context, f *floatingFabState, id, name, glyph string, active, disabled bool, defaultBottomOffset float32, avoidKeyBar bool, faceName string, onClick func()) el.Element {
-	at, size, tucked := s.fabGeometry(cx, f, defaultBottomOffset, avoidKeyBar)
-	drag := s.dragFab(cx, f, at, avoidKeyBar)
+	at, lo, hi := s.fabPosition(cx, f, defaultBottomOffset, avoidKeyBar)
 	ink := colOnChrome
-	if active {
-		ink = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
-	} else if disabled {
+	if disabled {
 		ink = colChromeDim
 	}
-	var face *el.DivEl
-	if tucked != 0 {
-		// Compact translucent edge handle that stays out of the way until tapped or dragged.
-		face = el.Div().Disabled(true).W(el.Dp(fabTuckedW)).H(el.Dp(36)).Rounded(10).Center().
-			Child(icon(cx, glyph, 13, ink))
-	} else {
-		face = el.Div().Disabled(true).Size(el.Dp(36)).Rounded(18).Center().
-			Child(icon(cx, glyph, 20, ink))
-	}
+	face := el.Div().Disabled(true).W(el.Dp(fabFaceWidth)).H(el.Dp(fabFaceHeight)).Rounded(fabFaceHeight / 2).Center().
+		Child(icon(cx, glyph, 18, ink))
 	if active {
 		prominentGlass(face, colAccent)
 	} else {
@@ -220,49 +214,46 @@ func (s *sessionView) fabElement(cx *el.Context, f *floatingFabState, id, name, 
 	if faceName != "" {
 		face.Name(faceName)
 	}
-	btn := control().ID(id).Name(name).W(el.Dp(size.X)).H(el.Dp(size.Y)).Center().Selected(active).
-		CursorPointer().DragAccept(acceptToolbarDrag).OnDrag(drag).OnClick(func() {
-		if f.drag.active && f.drag.moved {
-			return
-		}
-		if !disabled && onClick != nil {
+	btn := control().ID(id).Name(name).Size(el.Dp(fabSize)).Center().Selected(active).CursorPointer().
+		DragAccept(acceptToolbarDrag).OnDrag(s.dragFab(f, at, lo, hi)).OnClick(func() {
+		if !(f.drag.active && f.drag.moved) && !disabled && onClick != nil {
 			onClick()
 		}
 	}).Child(face)
-
-	wrap := el.Div().Absolute()
-	if f.placed {
-		wrap.Left(at.X).Top(at.Y)
-	} else {
-		bottom := defaultBottomOffset
-		if avoidKeyBar && s.keyBarVisible() {
-			bottom = s.keyboardDockHeight(cx) + 8
-		}
-		wrap.Right(0).Bottom(bottom)
-	}
-	return wrap.Child(btn)
+	return el.Div().Absolute().Left(at.X).Top(at.Y).Child(btn)
 }
 
 func (s *sessionView) keyboardButton(cx *el.Context) el.Element {
-	return s.fabElement(cx, &s.kbdFab, "session-keyboard", "Keyboard", "keyboard", false, false, keyboardFabBottom, false, "Keyboard button face", func() {
-		s.panel = ""
-		s.introDismissed = true
-		s.keyboardCollapsed = false
-		if t := s.terminalView; t != nil {
-			t.hideKeyboard = false
-			if s.a.desktop {
-				t.focusRequested = true
-			} else {
-				t.showKeyboard = true
-			}
-			s.syncSSHKeyboard()
-		} else if s.a.desktop {
-			s.desktopKeys, s.hideBar = true, false
-			s.screen.focusKeyboard()
-		} else {
-			s.screen.setKeyboard(true)
+	return s.fabElement(cx, &s.kbdFab, "session-keyboard", "Keyboard", "keyboard-keys", false, false, keyboardFabBottom, false, "Keyboard button face", func() {
+		if s.a.hardwareKeyboard != nil && s.a.hardwareKeyboard() {
+			s.specialKeys, s.keyboardCollapsed = true, false
+			s.panel = ""
+			s.introDismissed = true
+			return
 		}
+		s.openSessionKeyboard()
 	})
+}
+
+func (s *sessionView) openSessionKeyboard() {
+	s.specialKeys = false
+	s.panel = ""
+	s.introDismissed = true
+	s.keyboardCollapsed = false
+	if t := s.terminalView; t != nil {
+		t.hideKeyboard = false
+		if s.a.desktop {
+			t.focusRequested = true
+		} else {
+			t.showKeyboard = true
+		}
+		s.syncSSHKeyboard()
+	} else if s.a.desktop {
+		s.desktopKeys, s.hideBar = true, false
+		s.screen.focusKeyboard()
+	} else {
+		s.screen.setKeyboard(true)
+	}
 }
 
 func (s *sessionView) microphoneLauncher(cx *el.Context) el.Element {
@@ -332,6 +323,9 @@ func (s *sessionView) toolbarHandle(cx *el.Context, box toolbarBox) el.Element {
 			s.setToolbarHidden(!box.collapsed)
 		}
 	})
+	if box.collapsed && !s.a.desktop {
+		return button.Child(sessionGlassFace(cx, "sliders", 34, 17).Disabled(true).Name("Toolbar button face"))
+	}
 	face := el.Div().Disabled(true).Size(el.Dp(sessionControlSize)).Center().Child(icon(cx, "toolbar", 20, colOnChrome))
 	if box.collapsed {
 		darkGlass(face.Name("Toolbar button face").Rounded(18))
@@ -340,13 +334,7 @@ func (s *sessionView) toolbarHandle(cx *el.Context, box toolbarBox) el.Element {
 }
 
 func (s *sessionView) floatingToolbar(cx *el.Context, box toolbarBox) el.Element {
-	if box.collapsed {
-		return el.Div().Absolute().Left(box.at.X).Top(box.at.Y).Child(s.toolbarHandle(cx, box))
-	}
-	if !s.a.desktop {
-		return s.mobileControlCenter(cx)
-	}
-	return el.Div().Absolute().Left(box.at.X).Top(box.at.Y).Child(s.toolbar(cx, box))
+	return el.Div().Absolute().Left(box.at.X).Top(box.at.Y).Child(s.toolbarHandle(cx, box))
 }
 
 func (s *sessionView) setToolbarHidden(hidden bool) {

@@ -287,7 +287,7 @@ func (t *terminalView) Layout(gtx core.C) core.D {
 	oldColumns, oldRows, oldScroll, oldAlt := t.frame.Columns, t.frame.Rows, t.frame.Scroll, t.frame.Alt
 	// Freeze the displayed snapshot while a selection is active so live server
 	// output (spinners, logs, streaming agents) never wipes out long-press copy.
-	freezeSelection := t.selected && len(t.frame.Cells) > 0 && oldColumns == cols && oldRows == rows && oldScroll == t.scroll
+	freezeSelection := t.selected && len(t.frame.Cells) > 0 && oldColumns == cols && oldScroll == t.scroll
 	changed := false
 	if !freezeSelection {
 		changed = t.terminal.SyncScreen(t.scroll, cols, rows, &t.frame)

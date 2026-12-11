@@ -269,7 +269,7 @@ func TestNarrowShortToolbarKeepsToggleVisible(t *testing.T) {
 	if !bar.In(image.Rectangle{Max: h.size}) || !info.In(bar) || bar.Overlaps(dock) {
 		t.Fatalf("short toolbar obscures information or keyboard: bar=%v info=%v dock=%v", bar, info, dock)
 	}
-	if bounds := h.control(t, "Hide toolbar", semantic.Button); !bounds.In(bar) || bounds.Size() != image.Pt(30, 30) {
+	if bounds := h.control(t, "Hide toolbar", semantic.Button); !bounds.In(bar) || bounds.Size() != image.Pt(44, 44) {
 		t.Fatalf("pinned toolbar toggle is unreachable: %v", bounds)
 	}
 	tapBounds(h, revealControl(t, h, "Session controls", "Refresh screen", semantic.Button))

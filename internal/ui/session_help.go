@@ -12,29 +12,17 @@ func (s *sessionView) introVisible(now time.Time) bool {
 		!s.introDismissed && !s.screen.keyboard && !s.showInfo && !s.showHelp && s.panel == "" && !s.barDrag.active
 }
 
-func (s *sessionView) helpButton(cx *el.Context) el.Element {
-	return s.tool(cx, "tb-help", "Controls and gestures", "help", s.showHelp, func() {
-		s.showHelp = !s.showHelp
-		s.panel, s.showInfo, s.introDismissed = "", false, true
-		if s.screen.keyboard {
-			s.screen.focusKeyboard()
-		}
-	})
-}
-
 func (s *sessionView) connectionIntro(cx *el.Context) el.Element {
-	width, _ := cx.ViewportSize()
-	card := sessionPanelSurface("Connection quick tips").W(el.Dp(min(sessionPanelWidth, width-152))).P(12).Gap(8).Child(
-		el.Div().Row().Gap(8).Child(
-			el.Div().Grow().Gap(4).Child(
-				el.Text("Connected · "+s.conn.Title()).TextSize(14).Medium(),
-				el.Text("Tools and gesture help (?): upper right. Keyboard: lower right.").TextSize(11).TextColor(colChromeDim),
-			),
-			control().Name("Dismiss connection tips").Size(el.Dp(sessionControlSize)).NoShrink().Center().CursorPointer().
-				OnClick(func() { s.introDismissed = true }).Child(icon(cx, "close", 18, colOnChrome)),
-		),
+	top := float32(12)
+	if !s.a.desktop {
+		top = s.floatingChromeInset() + 6
+	}
+	pill := darkGlass(el.Div().Name("Connection quick tips").Row().Items(el.Center).Pl(14).Pr(6).H(el.Dp(34)).Rounded(17).Gap(8)).Child(
+		el.Text("Controls ↗  ·  Keyboard ↘").TextSize(12).TextColor(colOnChrome).MaxLines(1),
+		control().Name("Dismiss connection tips").Size(el.Dp(26)).NoShrink().Rounded(13).Center().CursorPointer().
+			OnClick(func() { s.introDismissed = true }).Child(icon(cx, "close", 12, colChromeDim)),
 	)
-	return el.Div().Absolute().Top(12).Left(76).Right(76).Row().Justify(el.Center).Child(card)
+	return el.Div().Absolute().Top(top).Left(24).Right(24).Row().Justify(el.Center).Child(pill)
 }
 
 func (s *sessionView) sessionHelp(cx *el.Context, bar toolbarBox) el.Element {

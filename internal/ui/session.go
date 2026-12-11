@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"math"
 	"time"
 
 	"github.com/dyike/keel/gio/f32"
@@ -11,7 +12,6 @@ import (
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/keel/ui/kit"
 	"github.com/dyike/keel/ui/motion"
-	"github.com/dyike/keel/ui/theme"
 
 	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/internal/rfb"
@@ -70,46 +70,47 @@ type sessionView struct {
 	serverScale     bool
 	// scaleSwitch lives as long as the session: a switch's identity is
 	// its pointer, and a new one each frame never completes a tap.
-	scaleSwitch       *kit.SwitchView
-	swapAltSwitch     *kit.SwitchView
-	scaleRemote       func(float64) error // tests; nil sends to the client
+	scaleSwitch           *kit.SwitchView
+	swapAltSwitch         *kit.SwitchView
+	scaleRemote           func(float64) error // tests; nil sends to the client
 	hideBar               bool
 	topChromeVisibleUntil time.Time
 	topChromeRev          uint64
 	topChromeInit         bool
 	sidebarCollapsed      bool
-	sidebarMotion     motion.Value
-	autoHideBar       bool
-	chromeSpace       f32.Point
-	barPosition       f32.Point // horizontal centre and top edge, in dp
-	barEdge           toolbarEdge
-	barPlaced         bool
-	barDrag           toolbarDrag
-	kbdFab            floatingFabState
-	micFab            floatingFabState
-	showFn            bool
-	showNumbers       bool
-	showSymbols       bool
-	showMore          bool
-	showShortcuts     bool
-	keyboardCollapsed bool
-	dockViewport      f32.Point // viewport before the IME reduces the available height
-	showExtra         bool
-	dockPressedID     string
-	dockPressPos      f32.Point
-	dockRepeatedID    string
-	dockRepeatAt      time.Time
-	dockPressTags     map[string]*byte
-	password          string
-	next              *connection.Profile
-	notice            string
-	noticeAutoHide    bool
-	noticeRevision    uint64
-	copied            string // copy control currently showing feedback
-	copyRevision      uint64
-	introDismissed    bool
-	showHelp          bool
-	desktopKeys       bool
+	sidebarMotion         motion.Value
+	autoHideBar           bool
+	chromeSpace           f32.Point
+	barPosition           f32.Point // horizontal centre and top edge, in dp
+	barEdge               toolbarEdge
+	barPlaced             bool
+	barDrag               toolbarDrag
+	kbdFab                floatingFabState
+	micFab                floatingFabState
+	showFn                bool
+	showNumbers           bool
+	showSymbols           bool
+	showMore              bool
+	showShortcuts         bool
+	keyboardCollapsed     bool
+	specialKeys           bool
+	dockViewport          f32.Point // viewport before the IME reduces the available height
+	showExtra             bool
+	dockPressedID         string
+	dockPressPos          f32.Point
+	dockRepeatedID        string
+	dockRepeatAt          time.Time
+	dockPressTags         map[string]*byte
+	password              string
+	next                  *connection.Profile
+	notice                string
+	noticeAutoHide        bool
+	noticeRevision        uint64
+	copied                string // copy control currently showing feedback
+	copyRevision          uint64
+	introDismissed        bool
+	showHelp              bool
+	desktopKeys           bool
 	// Adaptive desktops follow the view; resizes settle before one is sent.
 	resizeTimer *time.Timer
 	resizeTo    image.Point
@@ -149,15 +150,15 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 	if !s.a.desktop {
 		s.updateChromeLayout(cx)
 	}
-	s.screen.keyboardInset = 0
+	s.screen.dockReserve = 0
+	s.screen.keyboardFocusPadding = 0
 	s.screen.keyboardTopInset = 0
-	bar := s.toolbarGeometry(cx)
+	bar := s.toolbarGeometry(cx, s.hideBar || s.autoHideBar)
 	if !bar.collapsed && bar.at.Y <= 56 {
 		s.screen.keyboardTopInset = int((bar.at.Y + bar.size.Y + 12) * cx.PixelScale())
 	}
 	if s.keyBarVisible() && s.screen.keyboard {
-		inset := s.keyboardDockHeight(cx) + 12 // extension rows and a little caret clearance
-		s.screen.keyboardInset = int(inset * cx.PixelScale())
+		s.screen.keyboardFocusPadding = int(12 * cx.PixelScale()) // breathing room around the focus point
 	}
 	root := el.Div().Grow().Bg(color.NRGBA{A: 255}).TextColor(colOnChrome)
 	if s.connecting {
@@ -191,15 +192,25 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 	}
 	if s.a.desktop {
 		s.screen.swapAltCommand = s.conn.Proto == connection.ProtocolMac && s.a.store.PreferencesSnapshot().SwapAltCommand
-		s.screen.keyboardInset, s.screen.keyboardTopInset = 0, 0
+		s.screen.keyboardFocusPadding, s.screen.keyboardTopInset = 0, 0
 		return s.desktopSession(cx)
 	}
 	if s.a.inPiP() {
+		s.screen.unobscuredCanvas = image.Point{}
 		return root.Child(el.Widget(s.screen).Grow())
+	}
+	if s.a.unobscuredCanvas != nil {
+		s.screen.unobscuredCanvas = s.a.unobscuredCanvas()
 	}
 	canvas := el.Div().Name("Remote desktop canvas").Grow().
 		Pt(s.a.safeTop).Pb(s.a.safeBottom).Pl(s.a.safeLeft).Pr(s.a.safeRight).
 		Child(el.Widget(s.screen).Grow())
+	if s.keyBarVisible() {
+		canvas.Pb(0)
+		// The native safe area moves from the canvas to the bottom of the bar.
+		reserved := s.keyboardDockHeight(cx) + s.dockBottomPadding() - s.a.safeBottom
+		s.screen.dockReserve = int(math.Round(float64(reserved * cx.PixelScale())))
+	}
 	root.Child(canvas)
 	s.microphoneControl(cx, root)
 	if b := s.selectionBubble(cx); b != nil {
@@ -212,13 +223,13 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 	// Display, Input Keys, Connection Info, and Gestures in-place without
 	// spawning overlapping legacy popups.
 	inlineControlCenter := !s.a.desktop && !bar.collapsed
-	if s.toolbarSpace(cx).Y >= toolbarThickness {
+	toolbarFits := s.toolbarSpace(cx).Y >= toolbarThickness
+	if toolbarFits {
 		if !inlineControlCenter {
-			if info := s.connectionInfo(cx, bar); info != nil {
-				root.Child(info)
-			}
+			root.Child(s.floatingToolbar(cx, bar))
+		} else {
+			root.Child(control().Name("Dismiss toolbar").Absolute().Top(0).Bottom(0).Left(0).Right(0).OnClick(func() { s.setToolbarHidden(true) }))
 		}
-		root.Child(s.floatingToolbar(cx, bar))
 	}
 	if s.showHelp && !inlineControlCenter {
 		root.Child(s.sessionHelp(cx, bar))
@@ -232,10 +243,15 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 		root.Child(mic)
 	}
 	if s.keyBarVisible() {
-		root.Child(s.keyboardDock(cx).Absolute().Bottom(0).Left(0).Right(0))
+		root.Child(s.keyboardDock(cx))
 	} else {
 		root.Child(s.keyboardButton(cx))
 	}
+	// The menu owns its bounds even when a movable launcher sits underneath.
+	if inlineControlCenter && toolbarFits {
+		root.Child(s.mobileControlCenter(cx))
+	}
+
 	if notice := s.sessionNotice(cx, bar); notice != nil {
 		root.Child(notice)
 	}
@@ -288,328 +304,6 @@ func (s *sessionView) tool(cx *el.Context, id, name, ic string, on bool, fn func
 		darkGlass(b)
 	}
 	return b
-}
-
-func (s *sessionView) toolbar(cx *el.Context, box toolbarBox) el.Element {
-	modeIcon := "trackpad"
-	if s.screen.mode == modeTouch {
-		modeIcon = "hand"
-	}
-	bar := el.Div().ID("session-toolbar").Name("Session toolbar").W(el.Dp(box.size.X)).H(el.Dp(box.size.Y)).P(3).Rounded(12).Bg(colChrome).Border(1, theme.RGB(0x2E3034)).Shadow(theme.ElevationLg)
-	grip := s.toolbarHandle(cx, box)
-	actions := []el.Element{
-		s.tool(cx, "tb-sessions", "Switch sessions", "sessions", false, s.a.openSessionPicker),
-		s.informationButton(cx),
-		s.helpButton(cx),
-		s.tool(cx, "tb-input", "Input mode", modeIcon, s.panel == "input", func() { s.toggle("input") }),
-		s.tool(cx, "tb-display", "Display settings", "monitor", s.panel == "display", func() { s.toggle("display") }),
-		s.tool(cx, "tb-zoom", "Zoom", "zoom", s.panel == "zoom", func() { s.toggle("zoom") }),
-		s.tool(cx, "tb-refresh", "Refresh screen", "refresh", false, s.refresh),
-		s.tool(cx, "tb-close", "Disconnect", "disconnect", false, s.a.disconnect),
-	}
-	if !s.a.desktop && s.a.enterPiP != nil {
-		actions = append(actions[:len(actions)-1], s.tool(cx, "tb-pip", "Picture-in-Picture", "pip", false, func() {
-			s.panel, s.showInfo, s.showHelp = "", false, false
-			size := s.size
-			if size.X <= 0 || size.Y <= 0 {
-				size = image.Pt(16, 9)
-			}
-			s.a.enterPiP(size.X, size.Y)
-		}), actions[len(actions)-1])
-	}
-	if s.hasRemoteNavigation() {
-		actions = actions[1 : len(actions)-1]
-	}
-	if box.scroll {
-		return bar.Row().Child(grip, el.Div().Grow().ScrollX().Child(el.Div().Row().Child(actions...)))
-	}
-	return bar.Grid(box.columns).Child(grip).Child(actions...)
-}
-
-// Keep the card above the keyboard dock. In a shallow IME viewport, its
-// header and one row of scrolling controls can use the top bar's space.
-func (s *sessionView) controlCenterBounds(cx *el.Context) (top, bottom float32) {
-	_, height := cx.ViewportSize()
-	bottom = height - s.a.safeBottom - 12
-	if s.keyBarVisible() {
-		bottom -= s.keyboardDockHeight(cx)
-	}
-	top = min(max(54, s.a.safeTop+52), max(s.a.safeTop, bottom-144))
-	return top, bottom
-}
-
-// mobileControlCenter renders an iOS Control-Center–style dark glass panel
-// when the VNC/Mac/RDP floating 4-dot handle is expanded on mobile/iPad.
-// Frequent actions (Trackpad/Touch, Zoom, Refresh) are 1-tap directly inside;
-// Display, Input Keys, Connection Info, and Gestures drill down in-place with
-// a clean Back button, and tapping outside dismisses the panel immediately.
-func (s *sessionView) mobileControlCenter(cx *el.Context) el.Element {
-	width, height := cx.ViewportSize()
-	top, bottom := s.controlCenterBounds(cx)
-	right := s.a.safeRight + 14
-	if !s.keyBarVisible() {
-		right = max(right, fabTuckedW+4)
-	}
-	panelW := max(0, min(328, width-right-s.a.safeLeft-8))
-	short := height < 520
-	maxH := max(0, bottom-top)
-
-	closeBtn := control().ID("tb-toggle").Name("Hide toolbar").Size(el.Dp(30)).NoShrink().Rounded(15).
-		Bg(color.NRGBA{R: 255, G: 255, B: 255, A: 18}).Center().CursorPointer().
-		OnClick(func() { s.setToolbarHidden(true) }).
-		Child(icon(cx, "close", 14, colOnChrome))
-
-	backBtn := func() el.Element {
-		return control().ID("cc-back").Name("Back to controls").Size(el.Dp(30)).NoShrink().Rounded(15).
-			Bg(color.NRGBA{R: 255, G: 255, B: 255, A: 18}).Center().CursorPointer().
-			OnClick(func() { s.panel, s.showInfo, s.showHelp = "", false, false }).
-			Child(icon(cx, "hide-toolbar-left", 15, colOnChrome))
-	}
-
-	subpageTitle, bodyName := "", ""
-	var subpageBody el.Element
-	switch {
-	case s.panel == "zoom":
-		subpageTitle, bodyName = "Zoom", "Zoom panel"
-		subpageBody = s.zoomPanel(cx)
-	case s.panel == "display":
-		subpageTitle, bodyName = "Display", "Display settings panel"
-		subpageBody = s.displayPanel(cx)
-	case s.panel == "input":
-		subpageTitle, bodyName = "Input Keys", "Input mode panel"
-		subpageBody = s.inputPanel(cx)
-	case s.showInfo:
-		subpageTitle, bodyName = "Connection Info", "Connection information"
-		s.sampleConnectionStats(time.Now())
-		cx.Poll(&s.bitrate, time.Second, func() bool {
-			changed := s.sampleRates(time.Now())
-			statsChanged := s.sampleConnectionStats(time.Now())
-			return changed || statsChanged || s.conn.Proto == connection.ProtocolRDP
-		})
-		infoList := el.Div().ID("session-info").Gap(4)
-		for _, field := range s.connectionInfoFields(s.infoStats) {
-			infoList.Child(el.Div().Name(field.name).Row().Items(el.Center).Gap(8).Child(
-				el.Text(field.label).TextSize(12).TextColor(colChromeDim).Grow(),
-				el.Text(field.value).TextSize(12).Mono().MaxLines(1),
-			))
-		}
-		infoList.Child(el.Div().Pt(4).Row().Justify(el.End).Child(
-			s.copyButton(cx, "session-copy-info", "Copy connection information", s.connectionInfoText),
-		))
-		subpageBody = infoList
-	case s.showHelp:
-		subpageTitle, bodyName = "Gestures", "Gestures help"
-		rows := [][2]string{
-			{"1 finger drag", "Move pointer (Trackpad) or drag (Touch)"},
-			{"1 finger tap", "Left click"},
-			{"2 finger tap", "Right click"},
-			{"2 finger drag", "Scroll / pan"},
-			{"2 finger pinch", "Zoom in or out"},
-		}
-		if s.screen.onThreeFingerEdit != nil {
-			rows = append(rows,
-				[2]string{"3 finger drag", "Select text (Trackpad)"},
-				[2]string{"3 finger pinch", "Pinch in to copy, spread out to paste"},
-				[2]string{"3 finger tap", "Open the editing menu"},
-			)
-		}
-		list := el.Div().Gap(8)
-		for _, r := range rows {
-			list.Child(el.Div().Px(10).Py(8).Rounded(10).Bg(color.NRGBA{R: 255, G: 255, B: 255, A: 10}).Gap(2).Child(
-				el.Text(r[0]).TextSize(12.5).Medium(),
-				el.Text(r[1]).TextSize(11.5).TextColor(colChromeDim),
-			))
-		}
-		subpageBody = list
-	}
-
-	var card *el.DivEl
-	if subpageBody != nil {
-		subHeader := el.Div().Row().Items(el.Center).Gap(8).NoShrink().Child(
-			backBtn(),
-			el.Div().Grow().Center().Child(el.Text(subpageTitle).TextSize(15).Bold().MaxLines(1)),
-			closeBtn,
-		)
-		pad, gap := float32(14), float32(12)
-		if maxH < 150 {
-			pad, gap = 4, 3
-		}
-		card = sessionPanelSurface("Session toolbar").ID("session-toolbar").W(el.Dp(panelW)).MaxH(el.Dp(maxH)).P(pad).Gap(gap)
-		if short {
-			// Pin the surface to the measured height so its rounded corners are
-			// never clipped by the MaxH constraint; the body scrolls instead.
-			card.H(el.Dp(maxH))
-		}
-		scrollID := "cc-scroll-" + subpageTitle
-		body := el.Div().ID(scrollID).Name(bodyName).MaxH(el.Dp(max(0, maxH-2*pad-2*gap-32))).ScrollY().Scrollbars(el.ScrollbarHidden).Child(subpageBody)
-		if s.panel == "input" && s.inputSwitchEdit.open {
-			body.Decorate(func(gtx core.C, draw func()) {
-				s.inputSwitchEdit.fieldScroll.reveal(cx, gtx, scrollID, body, []editorField{{id: "input-switch-custom-text", row: s.inputSwitchEdit.field}})
-				draw()
-			})
-		}
-		card.Child(
-			subHeader,
-			el.Div().H(el.Dp(0.5)).NoShrink().Bg(color.NRGBA{R: 255, G: 255, B: 255, A: 18}),
-			body,
-		)
-	} else {
-		tileBg := color.NRGBA{R: 255, G: 255, B: 255, A: 14}
-		tileH, tilePx, tileRadius, tileGap := float32(52), float32(12), float32(14), float32(8)
-		pad, gap := float32(14), float32(10)
-		if short {
-			tileH, tilePx, tileRadius, tileGap = 44, 10, 12, 6
-			pad, gap = 10, 6
-		}
-		// With the keyboard open a phone leaves barely 200dp: shrink every row
-		// so the whole panel still fits instead of relying on a nested scroll.
-		if maxH < 260 {
-			tileH, tilePx, tileRadius, tileGap = 38, 8, 10, 4
-			pad, gap = 8, 4
-		}
-		tile := func(id, name, label, ic string, on bool, fn func()) el.Element {
-			bg, ink := tileBg, colOnChrome
-			if on {
-				bg, ink = colAccent, colWhite
-			}
-			return control().ID(id).Name(name).Selected(on).H(el.Dp(tileH)).Px(tilePx).Rounded(tileRadius).Bg(bg).TextColor(ink).
-				Row().Items(el.Center).Gap(10).CursorPointer().OnClick(fn).Child(
-				icon(cx, ic, 18, ink),
-				el.Text(label).TextSize(13).Medium().MaxLines(1).Grow(),
-			)
-		}
-
-		header := el.Div().NoShrink().Row().Items(el.Center).Gap(8).Child(
-			el.Div().Size(el.Dp(7)).NoShrink().Rounded(3.5).Bg(colOnline),
-			el.Text(s.conn.Title()).TextSize(15).Bold().MaxLines(1).Grow(),
-			closeBtn,
-		)
-
-		modeSeg := func(id, name, label, ic string, mode pointerMode) el.Element {
-			on := s.screen.mode == mode
-			bg, ink := color.NRGBA{}, colChromeDim
-			if on {
-				bg, ink = colAccent, colWhite
-			}
-			segH := float32(36)
-			if short {
-				segH = 32
-			}
-			if maxH < 260 {
-				segH = 30
-			}
-			return control().ID(id).Name(name).Selected(on).Grow().W(el.Dp(0)).H(el.Dp(segH)).Rounded(10).Bg(bg).TextColor(ink).
-				Row().Items(el.Center).Center().Gap(6).CursorPointer().OnClick(func() { s.screen.setMode(mode) }).Child(
-				icon(cx, ic, 16, ink),
-				el.Text(label).TextSize(13).Medium().MaxLines(1),
-			)
-		}
-		modeTrack := el.Div().Row().Items(el.Center).Gap(4).P(3).Rounded(13).Bg(color.NRGBA{R: 255, G: 255, B: 255, A: 12}).Child(
-			modeSeg("cc-trackpad", "Trackpad mode", "Trackpad", "trackpad", modeTrackpad),
-			modeSeg("cc-touch", "Touch mode", "Touch", "hand", modeTouch),
-		)
-
-		zoom := s.screen.zoom
-		if zoom == 0 {
-			zoom = 1
-		}
-		percentage := s.screen.scale * 100
-		if s.screen.onCanvas != nil {
-			percentage = zoom * 100
-		}
-		adjustZoom := func(value float32) {
-			s.screen.cancelTouch()
-			s.screen.zoom = max(0.5, min(4, value))
-			s.screen.transform(s.screen.viewSize)
-		}
-		zoomBtn := func(id, name, label string, disabled bool, fn func()) el.Element {
-			zH := float32(34)
-			if short {
-				zH = 30
-			}
-			if maxH < 260 {
-				zH = 26
-			}
-			return control().ID(id).Name(name).H(el.Dp(zH)).MinW(el.Dp(38)).Px(10).Rounded(9).Center().
-				Bg(color.NRGBA{R: 255, G: 255, B: 255, A: 14}).TextColor(colOnChrome).CursorPointer().
-				Disabled(disabled).OnClick(fn).Child(el.Text(label).TextSize(13).Medium())
-		}
-		zoomBar := el.Div().Row().Items(el.Center).Gap(6).P(4).Rounded(13).Bg(color.NRGBA{R: 255, G: 255, B: 255, A: 10}).Child(
-			zoomBtn("cc-zoom-out", "Zoom out", "−", zoom <= 0.5, func() { adjustZoom(zoom - 0.25) }),
-			control().ID("tb-zoom").Name("Zoom").MinH(el.Dp(30)).Grow().Center().CursorPointer().OnClick(func() { s.toggle("zoom") }).Child(el.Text(fmt.Sprintf("%.0f%%", percentage)).TextSize(13).Mono().Medium()),
-			zoomBtn("cc-zoom-in", "Zoom in", "+", zoom >= 4, func() { adjustZoom(zoom + 0.25) }),
-			zoomBtn("cc-zoom-reset", "Reset zoom", "Reset", zoom == 1, func() { adjustZoom(1) }),
-		)
-
-		// Four columns keep the whole grid on one row when the keyboard leaves
-		// almost no vertical space.
-		gridLabels := [4]string{"Display", "Refresh", "Input Keys", "Info"}
-		if maxH < 260 {
-			// Keep every row at its minimum touch height by dropping the zoom
-			// bar (pinch still zooms) instead of shrinking the controls.
-			gridLabels = [4]string{"View", "Sync", "Keys", "Info"}
-		}
-		grid := el.Div().Grid(2).Gap(tileGap).Child(
-			tile("tb-display", "Display settings", gridLabels[0], "monitor", false, func() { s.toggle("display") }),
-			tile("tb-refresh", "Refresh screen", gridLabels[1], "refresh", false, func() { s.refresh(); s.setToolbarHidden(true) }),
-			tile("tb-input", "Input mode", gridLabels[2], "keyboard", false, func() { s.toggle("input") }),
-			tile("session-info-toggle", "Show connection information", gridLabels[3], "info", false, func() {
-				s.showInfo, s.panel, s.showHelp, s.introDismissed = true, "", false, true
-			}),
-		)
-		if maxH < 260 {
-			grid.Grid(4)
-		}
-
-		footer := el.Div().Row().Items(el.Center).Gap(tileGap)
-		if s.a.enterPiP != nil {
-			footer.Child(control().ID("tb-pip").Name("Picture-in-Picture").Grow().W(el.Dp(0)).H(el.Dp(38)).Rounded(11).
-				Bg(tileBg).Row().Items(el.Center).Center().Gap(6).CursorPointer().OnClick(func() {
-				s.setToolbarHidden(true)
-				size := s.size
-				if size.X <= 0 || size.Y <= 0 {
-					size = image.Pt(16, 9)
-				}
-				s.a.enterPiP(size.X, size.Y)
-			}).Child(icon(cx, "pip", 15, colOnChrome), el.Text("PiP").TextSize(12.5).Medium()))
-		}
-		if maxH < 260 {
-			// The zoom bar does not fit: keep one compact button that opens the
-			// zoom subpage with the same live percentage.
-			footer.Child(control().ID("tb-zoom").Name("Zoom").Grow().W(el.Dp(0)).H(el.Dp(tileH - 8)).Rounded(11).
-				Bg(tileBg).Row().Items(el.Center).Center().Gap(6).CursorPointer().OnClick(func() { s.toggle("zoom") }).
-				Child(icon(cx, "zoom", 15, colOnChrome), el.Text(fmt.Sprintf("%.0f%%", percentage)).TextSize(12.5).Medium()))
-		}
-		footer.Child(control().ID("tb-help").Name("Help").Grow().W(el.Dp(0)).H(el.Dp(tileH - 8)).Rounded(11).
-			Bg(tileBg).Row().Items(el.Center).Center().Gap(6).CursorPointer().OnClick(func() {
-			s.showHelp, s.panel, s.showInfo, s.introDismissed = true, "", false, true
-		}).Child(icon(cx, "help", 15, colOnChrome), el.Text("Gestures").TextSize(12.5).Medium()))
-
-		card = sessionPanelSurface("Session toolbar").ID("session-toolbar").W(el.Dp(panelW)).MaxH(el.Dp(maxH)).P(pad).Gap(gap)
-		if short {
-			// Pin the surface so shallow viewports keep their rounded corners and
-			// scroll the controls instead of running under the key bar.
-			card.H(el.Dp(maxH))
-		}
-		controls := []el.Element{modeTrack, zoomBar, grid, footer}
-		if maxH < 260 {
-			controls = []el.Element{modeTrack, grid, footer}
-		}
-		card.Child(
-			header,
-			el.Div().Name("Session controls").MaxH(el.Dp(max(0, maxH-2*pad-30-gap-2))).ScrollY().Scrollbars(el.ScrollbarHidden).Child(el.Div().Gap(gap).Child(controls...)),
-		)
-	}
-
-	scrim := control().Name("Dismiss toolbar").Absolute().Top(0).Bottom(0).Left(0).Right(0).
-		OnClick(func() { s.setToolbarHidden(true) })
-	// Absorb taps on non-button areas of the card so tapping labels/gaps inside
-	// Connection Info or other subviews never falls through to the dismiss scrim.
-	card = el.Div().Focusable(false).OnClick(func() {}).Child(card)
-	return el.Div().Absolute().Top(0).Bottom(0).Left(0).Right(0).Child(
-		scrim,
-		el.Div().Absolute().Top(top).Right(right).Child(card),
-	)
 }
 
 func (s *sessionView) toggle(p string) {

@@ -333,6 +333,10 @@ func iosInstallPointerRecognizers(class objc.Class) {
 }
 
 func init() {
+	if _, err := purego.Dlopen("/System/Library/Frameworks/GameController.framework/GameController", purego.RTLD_NOW|purego.RTLD_GLOBAL); err == nil {
+		class := objc.ID(objc.GetClass("GCKeyboard"))
+		hardwareKeyboardConnected = func() bool { return class != 0 && class.Send(iosInputSel("coalescedKeyboard")) != 0 }
+	}
 	gio := objc.GetClass("GioView")
 	if gio == 0 {
 		panic("mirage: Keel iOS input view is unavailable")

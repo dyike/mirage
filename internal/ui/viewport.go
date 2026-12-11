@@ -26,6 +26,23 @@ const (
 	displayPixels
 )
 
+func (s *screen) zoomControls() (zoom, percentage float32) {
+	zoom = s.zoom
+	if zoom == 0 {
+		zoom = 1
+	}
+	if s.onCanvas != nil {
+		return zoom, zoom * 100
+	}
+	return zoom, s.scale * 100
+}
+
+func (s *screen) setZoom(value float32) {
+	s.cancelTouch()
+	s.zoom = max(0.5, min(4, value))
+	s.transform(s.viewSize)
+}
+
 func (s *screen) setDisplayMode(mode displayMode) {
 	s.cancelTouch()
 	s.viewMode, s.zoom, s.pan = mode, 1, f32.Point{}
@@ -35,8 +52,8 @@ func (s *screen) setDisplayMode(mode displayMode) {
 	}
 	if mode == displayPixels {
 		height := s.viewSize.Y
-		if s.keyboardView.Y > height {
-			height = s.keyboardView.Y
+		if s.canvas.Y > height {
+			height = s.canvas.Y
 		}
 		s.pan.Y = max(0, float32(s.displayBounds().Dy()-height)/2)
 		s.keyboardOffset = 0
@@ -58,19 +75,23 @@ func (s *screen) transform(size image.Point) {
 	if s.uiW <= 0 || s.uiH <= 0 || size.X <= 0 || size.Y <= 0 {
 		return
 	}
-	canvas := size
-	if s.keyboardView != (image.Point{}) {
+	full := size
+	full.Y += s.dockReserve
+	canvas := full
+	if native := s.unobscuredCanvas; native.X == full.X && native.Y > 0 {
+		canvas = native
+		s.keyboardView = image.Point{}
+	} else if s.keyboardView != (image.Point{}) {
 		switch {
-		case size.X != s.keyboardView.X || size.Y > s.keyboardView.Y:
+		case full.X != s.keyboardView.X || full.Y > s.keyboardView.Y:
 			// Rotation and window resizing must not keep an old viewport.
 			s.keyboardView, s.keyboardOffset = image.Point{}, 0
 			if s.keyboard {
-				s.keyboardView = size
+				s.keyboardView = full
 			}
 		default:
 			canvas = s.keyboardView
-			if size == canvas && !s.keyboard {
-				s.keyboardOffset = 0
+			if full == canvas && !s.keyboard {
 				s.keyboardView = image.Point{}
 			}
 		}
@@ -112,31 +133,24 @@ func (s *screen) transform(size image.Point) {
 	s.pan.Y = max(-excessY, min(excessY, s.pan.Y))
 	s.origin = f32.Pt((float32(canvas.X)-float32(w)*s.scale)/2+s.pan.X, (float32(canvas.Y)-float32(h)*s.scale)/2+s.pan.Y)
 	s.origin = s.origin.Sub(f32.Pt(float32(bounds.Min.X), float32(bounds.Min.Y)).Mul(s.scale))
-	if canvas.Y > size.Y || s.keyboardInset > 0 {
-		bottom := float32(max(1, size.Y-s.keyboardInset))
+	bottom := float32(size.Y)
+	if canvas.Y > size.Y {
 		minimum := min(0, bottom-(s.origin.Y+float32(bounds.Max.Y)*s.scale))
-		if canvas.Y > size.Y && (s.keyboardVisible != size || s.keyboardLastInset != s.keyboardInset) {
-			// The protocol reports a pointer, not the text insertion caret.
-			// Start at the bottom, then reveal the last input point in both
-			// direct-touch and trackpad modes.
-			s.keyboardOffset = minimum
-			if s.touch.cursorSet {
-				// Keep the last input point visible as well. Bottom alignment
-				// alone can scroll a focused text field above the viewport.
-				y := s.origin.Y + s.touch.cursor.Y*s.scale + s.keyboardOffset
-				top := min(max(float32(24), float32(s.keyboardTopInset)), bottom/2)
-				clearance := min(float32(24), bottom/4)
-				if y < top {
-					s.keyboardOffset += top - y
-				} else if y > bottom-clearance {
-					s.keyboardOffset -= y - (bottom - clearance)
-				}
+		if (s.keyboard || canvas.Y > full.Y) && s.keyboardAnchorSet && bottom < s.keyboardLastBottom {
+			// VNC has no caret geometry. Reveal the last clicked point only
+			// when the keyboard or its accessory would otherwise cover it.
+			y := s.origin.Y + s.keyboardAnchor.Y*s.scale + s.keyboardOffset
+			clearance := min(float32(24+s.keyboardFocusPadding), bottom/4)
+			if y <= s.keyboardLastBottom && y > bottom-clearance {
+				s.keyboardOffset -= y - (bottom - clearance)
 			}
 		}
 		s.keyboardOffset = max(minimum, min(s.keyboardScrollTop(s.origin.Y), s.keyboardOffset))
 		s.origin.Y += s.keyboardOffset
+	} else {
+		s.keyboardOffset = 0
 	}
-	s.keyboardVisible, s.keyboardLastInset = size, s.keyboardInset
+	s.keyboardLastBottom = bottom
 	if s.mode == modeTrackpad && s.touchPointer {
 		s.ensureTouchCursor()
 		if s.touch.cursorSet {
@@ -146,10 +160,7 @@ func (s *screen) transform(size image.Point) {
 }
 
 func (s *screen) keyboardViewportActive() bool {
-	if s.keyboardInset > 0 {
-		return true
-	}
-	return s.keyboardView.X == s.viewSize.X && s.keyboardView.Y > s.viewSize.Y
+	return s.canvas.X == s.viewSize.X && s.canvas.Y > s.viewSize.Y
 }
 
 // Reveal a trackpad pointer that reaches an obscured part of the desktop,
@@ -161,7 +172,7 @@ func (s *screen) revealTouchPointer(p f32.Point) {
 	at := s.localPoint(p)
 	var d f32.Point
 	right := float32(max(1, s.viewSize.X-1))
-	bottom := float32(max(1, s.viewSize.Y-s.keyboardInset-1))
+	bottom := float32(max(1, s.viewSize.Y-s.keyboardFocusPadding-1))
 	top := float32(0)
 	if s.keyboardViewportActive() {
 		top = min(float32(s.keyboardTopInset), bottom/2)

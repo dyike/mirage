@@ -41,17 +41,18 @@ func TestHideSystemKeyboardKeepsFunctionKeysWithoutPinning(t *testing.T) {
 				h.frame()
 				tapToolbarControl(t, h, "Function keys")
 				scrollDockRow(t, h, "Common keys", 100)
-				openKeys := dockButtonBounds(t, h)
+				openKeys := dockButtonBounds(t, h, "Keyboard extensions")
+				mainKeys := dockButtonBounds(t, h, "Common keys")
 				tapDockAcrossFrames(t, h, "Hide keyboard")
 				h.size = size
 				h.frame()
-				if closedKeys := dockButtonBounds(t, h); !slices.Equal(openKeys, closedKeys) {
+				if closedKeys := dockButtonBounds(t, h, "Common keys"); !slices.Equal(mainKeys, closedKeys) {
 					t.Fatalf("hiding the system keyboard moved keys within the dock:\nopen %v\nclosed %v", openKeys, closedKeys)
 				}
 				tapDockAcrossFrames(t, h, "Keyboard")
 				h.size = openSize
 				h.frame()
-				if reopened := dockButtonBounds(t, h); !slices.Equal(openKeys, reopened) {
+				if reopened := dockButtonBounds(t, h, "Keyboard extensions"); !slices.Equal(openKeys, reopened) {
 					t.Fatalf("reopening the system keyboard moved keys within the dock:\nopen %v\nreopened %v", openKeys, reopened)
 				}
 				tapDockAcrossFrames(t, h, "Hide keyboard")
@@ -85,7 +86,7 @@ func TestHideSystemKeyboardKeepsFunctionKeysWithoutPinning(t *testing.T) {
 					if len(q) != 2 || q[0].sym != rfb.XKF1 || !q[0].down || q[1].down {
 						t.Fatalf("remote function key was not sent: %+v", q)
 					}
-					if s.screen.keyboardInset != 0 {
+					if s.screen.keyboardFocusPadding != 0 {
 						t.Fatal("floating function keys inset the desktop")
 					}
 				}
@@ -112,13 +113,13 @@ type dockButtonBoundsEntry struct {
 	rect  image.Rectangle
 }
 
-func dockButtonBounds(t *testing.T, h *appHarness) []dockButtonBoundsEntry {
+func dockButtonBounds(t *testing.T, h *appHarness, group string) []dockButtonBoundsEntry {
 	t.Helper()
 	dock := h.control(t, "Keyboard extensions", semantic.Unknown)
 	var buttons []dockButtonBoundsEntry
 	var visit func(input.SemanticNode, bool)
 	visit = func(node input.SemanticNode, inside bool) {
-		inside = inside || node.Desc.Label == "Keyboard extensions"
+		inside = inside || node.Desc.Label == group
 		if inside && node.Desc.Class == semantic.Button {
 			label := node.Desc.Label
 			if label == "Hide keyboard" {
@@ -365,5 +366,27 @@ func TestKeyboardDockTouchCollapseAndFunctionKeys(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestHardwareKeyboardRemoteActionReturnsToCanvas(t *testing.T) {
+	s, h := toolbarHarness(t, 1)
+	s.conn.Proto = connection.ProtocolMac
+	s.a.hardwareKeyboard = func() bool { return true }
+	s.keyboardCollapsed = true
+	h.frame()
+	h.click(t, "Keyboard", semantic.Button)
+	panel := h.control(t, "Special keys panel", semantic.Unknown)
+	canvas := h.control(t, "Remote desktop canvas", semantic.Unknown)
+	if canvas.Overlaps(panel) || s.screen.keyboard || s.a.softwareKeyboardActive {
+		t.Fatal("hardware key panel covered content or requested the software keyboard")
+	}
+	s.screen.input.(*recordedInput).q = nil
+	h.click(t, "Switch remote app", semantic.Button)
+	q := s.screen.input.(*recordedInput).q
+	if !s.keyboardCollapsed || s.screen.keyboard || s.a.softwareKeyboardActive || len(q) != 4 ||
+		q[0].sym != rfb.XKSuperL || !q[0].down || q[1].sym != rfb.XKTab || !q[1].down ||
+		q[2].sym != rfb.XKTab || q[2].down || q[3].sym != rfb.XKSuperL || q[3].down {
+		t.Fatalf("remote app switch did not complete: keys=%v, panel open=%v", q, s.specialKeys)
 	}
 }

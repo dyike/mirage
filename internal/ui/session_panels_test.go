@@ -155,10 +155,13 @@ func TestToolbarActionsHaveRequestedOrderAndTouchTargets(t *testing.T) {
 		}
 		bar := h.control(t, "Session toolbar", semantic.Unknown)
 		display := revealControl(t, h, "Session controls", "Display settings", semantic.Button)
-		refresh := revealControl(t, h, "Session controls", "Refresh screen", semantic.Button)
 		input := revealControl(t, h, "Session controls", "Input mode", semantic.Button)
-		if display.Min.X >= refresh.Min.X || display.Min.Y != refresh.Min.Y || input.Min.Y <= display.Min.Y || display.Dy() < 44 {
-			t.Fatalf("unexpected action grid: %v %v %v", display, refresh, input)
+		refresh := revealControl(t, h, "Session controls", "Refresh screen", semantic.Button)
+		if display.Dy() < 44 || input.Dy() < 44 || refresh.Dy() < 44 {
+			t.Fatalf("undersized controls: display=%v input=%v refresh=%v", display, input, refresh)
+		}
+		if display.Min.Y != input.Min.Y || display.Max.X > input.Min.X || input.Max.Y > refresh.Min.Y || bar.Dy() > 204 {
+			t.Fatalf("expected one shortcut row above actions in a compact palette: bar=%v controls=%v %v %v", bar, display, input, refresh)
 		}
 		info := h.control(t, "Show connection information", semantic.Button)
 		if !info.In(bar) || hasSessionControl(h, "Move toolbar by title") || hasSessionControl(h, "More options") {

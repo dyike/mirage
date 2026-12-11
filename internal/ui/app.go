@@ -29,6 +29,8 @@ var black = color.NRGBA{A: 255}
 
 // app routes between the library and a session, and owns the dialogs.
 type App struct {
+	hardwareKeyboard       func() bool
+	unobscuredCanvas       func() image.Point
 	sessions               []*sessionView
 	sessionPicker          bool
 	sessionWheel           sessionWheelState
@@ -69,12 +71,12 @@ type App struct {
 	haptic                 func()
 	// The window's content size in pixels and pixels per dp, from the last
 	// frame. RDP requests a desktop that fills it at native resolution.
-	viewPx    image.Point
-	pxPerDp   float32
-	safeTop   float32
+	viewPx     image.Point
+	pxPerDp    float32
+	safeTop    float32
 	safeBottom float32
-	safeLeft  float32
-	safeRight float32
+	safeLeft   float32
+	safeRight  float32
 	// A dropped session redials after a backoff; nil when none is pending.
 	pending *reconnect
 	// -connect: dialled once on Start, never saved.
@@ -101,11 +103,13 @@ type Options struct {
 	Host, User, Password string
 	// Proto overrides the prefilled protocol (vnc, mac, rdp) and RDPCert
 	// trusts that certificate. Connect dials on startup without saving.
-	Proto, RDPCert  string
-	Connect         bool
-	KeyboardCapture func(bool)
-	Appearance      func(dark bool)
-	SystemBars      func(background color.NRGBA)
+	Proto, RDPCert   string
+	Connect          bool
+	KeyboardCapture  func(bool)
+	HardwareKeyboard func() bool
+	UnobscuredCanvas func() image.Point // full native safe area, in pixels, independent of IME visibility
+	Appearance       func(dark bool)
+	SystemBars       func(background color.NRGBA)
 	// SoftwareKeyboard scopes native composition retention to a remote session.
 	SoftwareKeyboard  func(keepOpen bool)
 	SwitchInputSource func(done func(error))
@@ -127,6 +131,8 @@ type Options struct {
 
 func New(options Options, storage *store.Store, vault credentials.Vault) *App {
 	a := &App{store: storage, vault: vault, keyboardCapture: options.KeyboardCapture, switchInputSource: options.SwitchInputSource, appearance: options.Appearance, systemBars: options.SystemBars, softwareKeyboard: options.SoftwareKeyboard, haptic: options.Haptic, scanQR: options.ScanQR}
+	a.hardwareKeyboard = options.HardwareKeyboard
+	a.unobscuredCanvas = options.UnobscuredCanvas
 	a.desktop = runtime.GOOS != "ios" && runtime.GOOS != "android"
 	a.keepAlive, a.backgroundState = options.KeepAlive, options.BackgroundState
 	a.configurePiP, a.enterPiP, a.inPiPCheck = options.ConfigurePiP, options.EnterPiP, options.InPiP
@@ -141,6 +147,7 @@ func New(options Options, storage *store.Store, vault credentials.Vault) *App {
 		}
 		c := connection.Profile{Host: options.Host, User: options.User, Proto: protocol, Quality: connection.QualityAuto, Clip: true, RDPCert: options.RDPCert}
 		if options.Connect {
+			c.AdaptiveDisplay = c.SupportsAdaptiveDisplay()
 			a.autoConnect, a.autoPassword = &c, options.Password
 		} else {
 			a.openEditor(c)
@@ -485,7 +492,6 @@ func (a *App) dial(c connection.Profile, password string) {
 	}
 	if c.Proto == connection.ProtocolMac && c.AdaptiveDisplay {
 		scr.upscale = true
-		scr.onCanvas = s.remoteCanvas
 	}
 	displaySize := a.viewPx
 	if !a.desktop && !a.inPiP() && c.Proto == connection.ProtocolMac && c.AdaptiveDisplay {
@@ -528,8 +534,8 @@ func (a *App) dial(c connection.Profile, password string) {
 				if c.AdaptiveDisplay && l.DynamicResolution && scr.onCanvas == nil {
 					scr.upscale = true
 					scr.onCanvas = s.remoteCanvas
-					if a.viewPx.X > 0 && a.viewPx.Y > 0 {
-						s.remoteCanvas(a.viewPx)
+					if scr.canvas != (image.Point{}) {
+						s.remoteCanvas(scr.canvas)
 					}
 				}
 			})
@@ -594,6 +600,9 @@ func (a *App) dial(c connection.Profile, password string) {
 				return
 			}
 			scr.attach(cl)
+			if cl.AppleVirtualDisplay {
+				scr.onCanvas = s.remoteCanvas
+			}
 			a.store.Touch(c.ID)
 			s.client, s.name, s.connecting = cl, cl.Name, false
 			if scr.onCanvas != nil && scr.canvas.X > 0 && scr.canvas.Y > 0 {

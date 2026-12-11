@@ -134,14 +134,14 @@ func (s *screen) setKeyboard(on bool) {
 	if on != s.keyboard {
 		s.cancelTouch()
 	}
-	if on && !s.keyboard && s.keyboardPanning {
-		// Capture the unobscured viewport before the keyboard animation.
-		// Keep it until the hide animation restores the full viewport too.
+	if on && !s.keyboard && s.keyboardPanning && s.unobscuredCanvas == (image.Point{}) && s.keyboardView == (image.Point{}) {
+		// Without native window geometry, retain the canvas through IME dismissal.
+		s.keyboardView = s.canvas
 		if s.keyboardView == (image.Point{}) {
+			// The screen can receive input before its first framebuffer.
 			s.keyboardView = s.viewSize
+			s.keyboardView.Y += s.dockReserve
 		}
-		s.keyboardVisible = image.Point{}
-		s.keyboardOffset = 0
 	}
 	s.keyboard, s.kbdPending = on, true
 	s.refocusing = on
@@ -497,7 +497,7 @@ func (s *screen) touchEvent(gtx core.C, ev pointer.Event) {
 		case 2:
 			c := s.centroid()
 			d := c.Sub(t.scrollFrom)
-			if s.keyboardViewportActive() && s.keyboardView.Y > s.viewSize.Y {
+			if s.canvas.Y > s.viewSize.Y+s.dockReserve {
 				// With the keyboard covering part of the desktop, two fingers
 				// always move the local viewport, in either input mode. Do not
 				// interpret sequential finger events as a pinch or remote wheel.
@@ -640,6 +640,9 @@ func (s *screen) touchEvent(gtx core.C, ev pointer.Event) {
 }
 
 func (s *screen) click(b uint8, p f32.Point) {
+	if b == rfb.ButtonLeft {
+		s.keyboardAnchor, s.keyboardAnchorSet = p, true
+	}
 	s.resetTextInput()
 	x, y := ptOf(p)
 	s.input.Pointer(0, imagePt(x, y), true)

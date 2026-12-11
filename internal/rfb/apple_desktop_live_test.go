@@ -50,7 +50,7 @@ func TestAppleAdaptiveDesktopLiveServer(t *testing.T) {
 		t.Fatal("live display connection failed")
 	}
 	defer c.Close()
-	if !c.appleAdaptiveDesktop() {
+	if !c.UsesAppleVirtualDisplay() {
 		t.Skip("test Mac does not advertise native virtual display configuration")
 	}
 	done := make(chan error, 1)

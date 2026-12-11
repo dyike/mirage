@@ -26,7 +26,7 @@ func (c *Client) Resize(w, h int, scale uint32) error {
 	if !c.cfg.DynamicResolution || w < 200 || h < 200 {
 		return nil
 	}
-	if c.appleAdaptiveDesktop() {
+	if c.UsesAppleVirtualDisplay() {
 		return c.resizeAppleDesktop(w, h, scale)
 	}
 	if !c.dynamicResolution.Load() {

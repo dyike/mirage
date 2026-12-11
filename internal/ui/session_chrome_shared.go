@@ -10,6 +10,7 @@ import (
 
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/keel/ui/kit"
+	"github.com/dyike/keel/ui/theme"
 	"github.com/dyike/mirage/internal/connection"
 )
 
@@ -64,7 +65,7 @@ func (s *sessionView) hideDesktopTopBar() {
 }
 
 func (s *sessionView) desktopTopBarPinned() bool {
-	return s.connecting || s.showInfo || s.showHelp || s.panel != "" || !s.hideBar
+	return s.connecting || s.sshEnded != "" || s.showInfo || s.showHelp || s.panel != "" || !s.hideBar
 }
 
 func (s *sessionView) desktopTopBarVisible() bool {
@@ -77,13 +78,45 @@ func (s *sessionView) desktopTopBarVisible() bool {
 	return !s.topChromeVisibleUntil.IsZero() && time.Now().Before(s.topChromeVisibleUntil)
 }
 
+var sessionAccentColors = []color.NRGBA{
+	theme.RGB(0x34C759), // Green
+	theme.RGB(0x0A84FF), // Blue
+	theme.RGB(0xFF9F0A), // Orange
+	theme.RGB(0xBF5AF2), // Purple
+	theme.RGB(0xFF375F), // Pink
+	theme.RGB(0x64D2FF), // Cyan
+	theme.RGB(0xFFD60A), // Yellow
+	theme.RGB(0x5E5CE6), // Indigo
+}
+
+func (a *App) sessionColor(target *sessionView) color.NRGBA {
+	if a == nil || target == nil {
+		return colOnline
+	}
+	sessions := a.allSessions()
+	if len(sessions) < 2 {
+		return colOnline
+	}
+	for i, s := range sessions {
+		if s == target {
+			return sessionAccentColors[i%len(sessionAccentColors)]
+		}
+	}
+	return colOnline
+}
+
+// A visible session control can be smaller than its enclosing touch target.
+func sessionGlassFace(cx *el.Context, glyph string, diameter, iconSize float32) *el.DivEl {
+	return darkGlass(el.Div().Size(el.Dp(diameter)).Rounded(diameter / 2).Center()).
+		Child(icon(cx, glyph, iconSize, colOnChrome))
+}
+
 func (s *sessionView) sessionCorners(cx *el.Context) el.Element {
 	if s.a.inPiP() {
 		return el.Div().Hidden(true)
 	}
 	glassBtn := func(name, glyph string, fn func()) el.Element {
-		face := darkGlass(el.Div().Size(el.Dp(34)).Rounded(17).Center()).
-			Child(icon(cx, glyph, 17, colOnChrome))
+		face := sessionGlassFace(cx, glyph, 34, 17)
 		return control().Name(name).Size(el.Dp(38)).NoShrink().Center().CursorPointer().OnClick(fn).Child(face)
 	}
 	if !s.a.desktop {
@@ -96,23 +129,12 @@ func (s *sessionView) sessionCorners(cx *el.Context) el.Element {
 			topInset = max(12, s.a.safeTop+8)
 			sideInset = 20
 		}
-		if s.conn.Proto == connection.ProtocolSSH {
-			return el.Div().Name("Session floating bar").Absolute().Top(topInset).Left(sideInset).Right(sideInset).Row().Items(el.Center).Gap(6).Child(
-				glassBtn("Switch sessions", "sessions", s.a.openSessionPicker),
-				s.mobileSSHTabStrip(cx),
-				el.Div().Row().Items(el.Center).Gap(2).NoShrink().Child(
-					glassBtn("Settings", "settings", s.a.openSettings),
-					glassBtn("Disconnect", "disconnect", s.a.disconnect),
-				),
-			)
-		}
-
-		// VNC / Mac / RDP: auto-hide the top bar after 3.5s into a minimal
-		// top-center pull-down handle so the remote OS menu bar and browser tabs
-		// are never obscured. Tap or pull down to reveal; swipe up to dismiss.
+		// VNC / Mac / RDP / SSH: auto-hide the top bar after 3.5s into a minimal
+		// top-center pull-down handle so neither the remote OS menu bar nor the
+		// top terminal lines are obscured. Tap or pull down to reveal; swipe up to dismiss.
 		// A shallow keyboard viewport leaves room for only one set of controls.
 		// The open Control Center owns that space until it is dismissed.
-		if !s.hideBar && !s.autoHideBar {
+		if s.conn.Proto != connection.ProtocolSSH && !s.hideBar && !s.autoHideBar {
 			if top, _ := s.controlCenterBounds(cx); top < topInset+38 {
 				return el.Div().Hidden(true)
 			}
@@ -145,7 +167,7 @@ func (s *sessionView) sessionCorners(cx *el.Context) el.Element {
 			cx.AfterEnabled("desktop-top-chrome-hide", s.topChromeRev, desktopTopChromeAutoHide, func() {})
 		}
 		var barDragStartY float32
-		return el.Div().Name("Session floating bar").Absolute().Top(topInset).Left(sideInset).Right(sideInset).Row().Items(el.Center).Gap(6).
+		floatingBar := el.Div().Name("Session floating bar").Absolute().Top(topInset).Left(sideInset).Right(sideInset).Row().Items(el.Center).Gap(6).
 			DragAccept(func(dx, dy float32) bool { return dy < 0 && math.Abs(float64(dy)) > math.Abs(float64(dx)) }).
 			OnDrag(func(ev el.DragEvent) {
 				switch ev.Kind {
@@ -156,15 +178,35 @@ func (s *sessionView) sessionCorners(cx *el.Context) el.Element {
 						s.hideDesktopTopBar()
 					}
 				}
-			}).
-			Child(
-				glassBtn("Switch sessions", "sessions", func() { s.revealDesktopTopBar(); s.a.openSessionPicker() }),
+			})
+		sessions := s.a.allSessions()
+		singleDesktop := len(sessions) <= 1 && s.conn.Proto != connection.ProtocolSSH
+		if singleDesktop {
+			sideW := float32(38)
+			hasDisconnect := s.terminalView != nil || s.hideBar || s.autoHideBar || s.hasRemoteNavigation()
+			if hasDisconnect {
+				sideW = 78
+			}
+			return floatingBar.Child(
+				el.Div().Row().Items(el.Center).W(el.Dp(sideW)).NoShrink().Child(
+					glassBtn("Switch sessions", "sessions", func() { s.revealDesktopTopBar(); s.a.openSessionPicker() }),
+				),
 				el.Div().W(el.Dp(0)).Grow().Center().Child(s.floatingDesktopPill(cx)),
-				el.Div().Row().Items(el.Center).Gap(2).NoShrink().Child(
+				el.Div().Row().Items(el.Center).Justify(el.End).Gap(2).W(el.Dp(sideW)).NoShrink().Child(
 					glassBtn("Settings", "settings", func() { s.revealDesktopTopBar(); s.a.openSettings() }),
 					s.cornerDisconnect(cx, glassBtn),
 				),
 			)
+		}
+
+		return floatingBar.Child(
+			glassBtn("Switch sessions", "sessions", func() { s.revealDesktopTopBar(); s.a.openSessionPicker() }),
+			s.mobileSessionTabStrip(cx),
+			el.Div().Row().Items(el.Center).Gap(2).NoShrink().Child(
+				glassBtn("Settings", "settings", func() { s.revealDesktopTopBar(); s.a.openSettings() }),
+				s.cornerDisconnect(cx, glassBtn),
+			),
+		)
 	}
 	bar := el.Div().Absolute().Top(2).Left(4).Right(4).Row().Justify(el.End)
 	if !s.a.titleNavigation {
@@ -184,89 +226,134 @@ func (s *sessionView) cornerDisconnect(_ *el.Context, glassBtn func(string, stri
 	if !(s.terminalView != nil || s.hideBar || s.autoHideBar || s.hasRemoteNavigation()) {
 		return el.Div()
 	}
-	return glassBtn("Disconnect", "disconnect", s.a.disconnect)
+	return glassBtn("Disconnect", "disconnect", func() { s.revealDesktopTopBar(); s.a.disconnect() })
 }
 
-// mobileSSHTabStrip renders compact, crisp native SSH tabs in the top bar
-// (smart short titles, active highlight, inline close on active tab, and +).
-func (s *sessionView) mobileSSHTabStrip(cx *el.Context) el.Element {
+// mobileSessionTabStrip renders a unified horizontal tab strip for all open
+// sessions (VNC, Mac, RDP, and SSH) with per-session color dots matching the
+// bottom pager pill.
+func (s *sessionView) mobileSessionTabStrip(cx *el.Context) el.Element {
 	if s.terminal != nil && s.conn.SSHKeepSession {
 		if s.sshMetadataAt.IsZero() {
 			s.refreshSSHMetadata()
 		}
 		cx.Poll(&s.sshMetadataAt, 10*time.Second, func() bool { s.refreshSSHMetadata(); return false })
 	}
-	tabs := s.a.sshTabList()
-	row := el.Div().Row().Items(el.Center).Gap(5).NoShrink()
-	for i, tab := range tabs {
-		t := tab
-		active := t == s.a.sess
-		rawTitle, _ := t.terminalTabDetails()
-		caption, busy := terminalTabActivity(rawTitle)
-		shortTitle := shortSSHTabTitle(caption, t.conn.Title())
+	sessions := s.a.allSessions()
+	if len(sessions) == 0 {
+		sessions = []*sessionView{s}
+	}
+	sshTabs := s.a.sshTabList()
+	sshIndex := make(map[*sessionView]int, len(sshTabs))
+	for i, t := range sshTabs {
+		sshIndex[t] = i + 1
+	}
 
-		label := fmt.Sprintf("%d · %s", i+1, t.conn.Title())
-		if t.conn.SSHKeepSession {
-			label += " · " + t.conn.SSHSession
+	row := el.Div().Row().Items(el.Center).Gap(5).NoShrink()
+	for _, target := range sessions {
+		t := target
+		active := t == s.a.sess
+		isSSH := t.conn.Proto == connection.ProtocolSSH
+
+		shortTitle := t.conn.Title()
+		busy := false
+		if isSSH {
+			rawTitle, _ := t.terminalTabDetails()
+			caption, b := terminalTabActivity(rawTitle)
+			busy = b
+			shortTitle = shortSSHTabTitle(caption, t.conn.Title())
 		}
 
 		var dot el.Element
-		if busy {
+		if isSSH && busy {
 			dot = kit.Spinner().Size(10).Label("").Color(colOnChrome).Render(cx)
-		} else if active {
-			dotCol := colOnline
+		} else {
+			dotCol := s.a.sessionColor(t)
 			if t.connecting || t.sshEnded != "" {
 				dotCol = colOffline
+			} else if !active {
+				dotCol.A = 190
 			}
 			dot = el.Div().Size(el.Dp(6)).NoShrink().Rounded(3).Bg(dotCol)
 		}
 
-		pillBg := color.NRGBA{R: 36, G: 39, B: 46, A: 205}
-		pillBorder := color.NRGBA{R: 255, G: 255, B: 255, A: 24}
+		pillBg := color.NRGBA{R: 32, G: 35, B: 42, A: 195}
+		pillBorder := color.NRGBA{R: 255, G: 255, B: 255, A: 22}
 		textCol := colChromeDim
 		if active {
-			pillBg = color.NRGBA{R: 60, G: 65, B: 76, A: 235}
+			pillBg = color.NRGBA{R: 54, G: 59, B: 70, A: 235}
 			pillBorder = color.NRGBA{R: 255, G: 255, B: 255, A: 54}
 			textCol = colWhite
 		}
 
-		tabChip := el.Div().Row().Items(el.Center).NoShrink().H(el.Dp(32)).Rounded(11).Bg(pillBg).Border(1, pillBorder)
-		mainBtn := control().ID(fmt.Sprint("ssh-tab-", t.sshTabID)).Name("SSH tab: "+label).Selected(active).
-			Row().Items(el.Center).Gap(5).H(el.Dp(32)).Px(10).MaxW(el.Dp(126)).CursorPointer().
-			OnClick(func() {
-				if active {
-					host := t.conn
-					s.a.sshNewTab = true
-					s.a.sshNewTabHost = &host
-					s.a.loadSSHSessionDetails()
-					return
-				}
-				s.a.activateSSHTab(t)
-			})
-		if dot != nil {
-			mainBtn.Child(dot)
-		}
-		mainBtn.Child(el.Text(shortTitle).TextSize(12.5).Medium().TextColor(textCol).MaxLines(1))
-		tabChip.Child(mainBtn)
-		if active && len(tabs) > 1 {
-			tabChip.Child(control().ID(fmt.Sprint("ssh-tab-", t.sshTabID, "-close")).Name("Close SSH tab: "+label).
-				Size(el.Dp(24)).NoShrink().Center().CursorPointer().
-				OnClick(func() { s.a.closeSSHTab(t) }).
-				Child(icon(cx, "close", 12, colChromeDim)))
+		tabChip := el.Div().Row().Items(el.Center).NoShrink().H(el.Dp(32)).Rounded(16).Bg(pillBg).Border(1, pillBorder)
+		if isSSH {
+			idx := sshIndex[t]
+			if idx == 0 {
+				idx = 1
+			}
+			label := fmt.Sprintf("%d · %s", idx, t.conn.Title())
+			if t.conn.SSHKeepSession {
+				label += " · " + t.conn.SSHSession
+			}
+			mainBtn := control().ID(fmt.Sprint("ssh-tab-", t.sshTabID)).Name("SSH tab: " + label).Selected(active).
+				Row().Items(el.Center).Gap(5).H(el.Dp(32)).Px(11).MaxW(el.Dp(130)).CursorPointer().
+				OnClick(func() {
+					s.revealDesktopTopBar()
+					if active {
+						host := t.conn
+						s.a.sshNewTab = true
+						s.a.sshNewTabHost = &host
+						s.a.loadSSHSessionDetails()
+						return
+					}
+					s.a.selectSession(t)
+				})
+			if dot != nil {
+				mainBtn.Child(dot)
+			}
+			mainBtn.Child(el.Text(shortTitle).TextSize(12.5).Medium().TextColor(textCol).MaxLines(1))
+			tabChip.Child(mainBtn)
+			if active && len(sshTabs) > 1 {
+				tabChip.Child(control().ID(fmt.Sprint("ssh-tab-", t.sshTabID, "-close")).Name("Close SSH tab: " + label).
+					Size(el.Dp(24)).NoShrink().Center().CursorPointer().
+					OnClick(func() { s.revealDesktopTopBar(); s.a.closeSSHTab(t) }).
+					Child(icon(cx, "close", 12, colChromeDim)))
+			}
+		} else {
+			mainBtn := control().Name("Session tab: " + t.conn.Title()).Selected(active).
+				Row().Items(el.Center).Gap(5).H(el.Dp(32)).Px(11).MaxW(el.Dp(132)).CursorPointer().
+				OnClick(func() {
+					s.revealDesktopTopBar()
+					if active {
+						s.showInfo = !s.showInfo
+						s.showHelp = false
+						s.panel = ""
+						return
+					}
+					s.a.selectSession(t)
+				})
+			if dot != nil {
+				mainBtn.Child(dot)
+			}
+			mainBtn.Child(el.Text(shortTitle).TextSize(12.5).Medium().TextColor(textCol).MaxLines(1))
+			tabChip.Child(mainBtn)
 		}
 		row.Child(tabChip)
 	}
-	row.Child(
-		control().ID("ssh-new-tab").Name("New SSH tab").Size(el.Dp(32)).NoShrink().Rounded(11).
-			Bg(color.NRGBA{R: 36, G: 39, B: 46, A: 205}).Border(1, color.NRGBA{R: 255, G: 255, B: 255, A: 30}).
-			Center().CursorPointer().OnClick(func() { s.a.sshNewTabHost = nil; s.a.sshNewTab = true }).
-			Child(icon(cx, "plus", 15, colOnChrome)),
-	)
+	if s.conn.Proto == connection.ProtocolSSH {
+		row.Child(
+			control().ID("ssh-new-tab").Name("New SSH tab").Size(el.Dp(32)).NoShrink().Rounded(16).
+				Bg(color.NRGBA{R: 32, G: 35, B: 42, A: 195}).Border(1, color.NRGBA{R: 255, G: 255, B: 255, A: 28}).
+				Center().CursorPointer().OnClick(func() { s.revealDesktopTopBar(); s.a.sshNewTabHost = nil; s.a.sshNewTab = true }).
+				Child(icon(cx, "plus", 15, colOnChrome)),
+		)
+	}
 	return el.Div().ID("ssh-tab-scroll").Name("Active session pill").W(el.Dp(0)).Grow().ScrollX().Scrollbars(el.ScrollbarHidden).Child(row)
 }
 
 func (s *sessionView) floatingDesktopPill(cx *el.Context) el.Element {
-	dotCol := colOnline
+	dotCol := s.a.sessionColor(s)
 	if s.connecting {
 		dotCol = colOffline
 	}
@@ -291,6 +378,11 @@ func (s *sessionView) desktopNavigation(cx *el.Context) el.Element {
 		s.tool(cx, "session-switch", "Switch sessions", "sessions", s.a.sessionPicker, s.a.openSessionPicker),
 	)
 }
+
+const (
+	sessionPagerInset  = 6
+	sessionPagerHeight = 40
+)
 
 // sessionPagerPill renders an Apple Weather-style bottom page-indicator
 // micro-pill when multiple sessions are active. It appears when switching or
@@ -333,7 +425,7 @@ func (s *sessionView) sessionPagerPill(cx *el.Context) el.Element {
 		}
 	}
 
-	bottom := float32(6) + s.a.safeBottom
+	bottom := float32(sessionPagerInset) + s.a.safeBottom
 	if s.keyBarVisible() {
 		dockBottom := float32(0)
 		if !s.a.softwareKeyboardActive {
@@ -344,7 +436,7 @@ func (s *sessionView) sessionPagerPill(cx *el.Context) el.Element {
 
 	// Full-width bottom swipe strip so horizontal swiping anywhere along the
 	// bottom edge switches sessions 100% reliably (like iOS Home Indicator swipe).
-	strip := el.Div().Absolute().Bottom(bottom).Left(0).Right(0).H(el.Dp(40)).Center().
+	strip := el.Div().Absolute().Bottom(bottom).Left(0).Right(0).H(el.Dp(sessionPagerHeight)).Center().
 		DragAccept(func(dx, dy float32) bool { return math.Abs(float64(dx)) > math.Abs(float64(dy)) }).
 		OnDrag(onDrag)
 
@@ -355,11 +447,14 @@ func (s *sessionView) sessionPagerPill(cx *el.Context) el.Element {
 			Bg(color.NRGBA{R: 20, G: 22, B: 26, A: 115}).
 			CursorPointer().OnClick(s.a.revealSessionPager)
 		for _, item := range sessions {
+			dotCol := s.a.sessionColor(item)
 			dot := el.Div().Rounded(2.5)
 			if item == s.a.sess {
-				dot.W(el.Dp(15)).H(el.Dp(5)).Bg(color.NRGBA{R: 255, G: 255, B: 255, A: 170})
+				dotCol.A = 230
+				dot.W(el.Dp(15)).H(el.Dp(5)).Bg(dotCol)
 			} else {
-				dot.Size(el.Dp(5)).Bg(color.NRGBA{R: 255, G: 255, B: 255, A: 85})
+				dotCol.A = 135
+				dot.Size(el.Dp(5)).Bg(dotCol)
 			}
 			restDots.Child(dot)
 		}
@@ -367,23 +462,23 @@ func (s *sessionView) sessionPagerPill(cx *el.Context) el.Element {
 	}
 
 	scrubbing := s.a.pagerDragging
-	activeDotCol := color.NRGBA{R: 255, G: 255, B: 255, A: 240}
-	inactiveDotCol := color.NRGBA{R: 255, G: 255, B: 255, A: 120}
-	if scrubbing {
-		activeDotCol = colWhite
-		inactiveDotCol = color.NRGBA{R: 255, G: 255, B: 255, A: 170}
-	}
 	dots := el.Div().Row().Items(el.Center).Gap(2)
 	for _, item := range sessions {
 		target := item
 		active := target == s.a.sess
+		dotCol := s.a.sessionColor(target)
 		dot := el.Div().Rounded(3)
 		if active {
-			dot.W(el.Dp(16)).H(el.Dp(5.5)).Bg(activeDotCol)
+			dotCol.A = 255
+			dot.W(el.Dp(16)).H(el.Dp(5.5)).Bg(dotCol)
 		} else {
-			dot.Size(el.Dp(5.5)).Bg(inactiveDotCol)
+			dotCol.A = 165
+			if scrubbing {
+				dotCol.A = 210
+			}
+			dot.Size(el.Dp(5.5)).Bg(dotCol)
 		}
-		dots.Child(control().Name("Session page: "+target.conn.Title()).MinW(el.Dp(24)).H(el.Dp(28)).Px(5).Center().CursorPointer().
+		dots.Child(control().Name("Session page: " + target.conn.Title()).MinW(el.Dp(24)).H(el.Dp(28)).Px(5).Center().CursorPointer().
 			OnClick(func() { s.a.selectSession(target) }).Child(dot))
 	}
 	pill := darkGlass(el.Div().Name("Session pager").Row().Items(el.Center).H(el.Dp(28)).Px(10).Rounded(14)).Child(dots)

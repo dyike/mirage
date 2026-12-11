@@ -7,9 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dyike/keel/gio/f32"
 	"github.com/dyike/keel/gio/io/key"
-	"github.com/dyike/keel/gio/io/pointer"
+
 	"github.com/dyike/keel/gio/io/semantic"
 	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/internal/rfb"
@@ -38,7 +37,7 @@ func TestExpandedKeysAndInformationToolbarUseCompactSizes(t *testing.T) {
 					}
 				}
 				check(int(buttonSize), 80, "Escape", "Tab", "Control", "Keyboard extensions toggle", "Hide keyboard")
-				check(30, 44, "Hide toolbar")
+				check(44, 44, "Hide toolbar")
 				tapToolbarControl(t, h, "Hide toolbar")
 				wantRows := 2
 				if dock := h.control(t, "Keyboard extensions", semantic.Unknown); dock.Dy() != wantRows*int(rowHeight)*density {
@@ -75,13 +74,11 @@ func TestKeyboardRowsStayReachableInShortViewport(t *testing.T) {
 		if extra.Dy() != keyRowHeight*density {
 			t.Fatalf("optional rows did not shrink to one scrollable row: %v", extra)
 		}
-		h.router.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse,
-			Position: f32.Pt(float32(extra.Min.X+extra.Dx()/2), float32(extra.Min.Y+extra.Dy()/2)),
-			Scroll:   f32.Pt(0, float32(keyRowHeight*density))})
-		h.frame()
+		h.click(t, "Choose key group", semantic.Button)
 		if digit := h.control(t, "Numbers", semantic.Button); !digit.In(extra) {
-			t.Fatalf("scrolling did not expose digits: %v in %v", digit, extra)
+			t.Fatalf("group picker did not expose digits: %v in %v", digit, extra)
 		}
+		h.click(t, "Function keys", semantic.Button)
 		h.size = image.Pt(640, 100).Mul(density)
 		h.frame()
 		dock := h.control(t, "Keyboard extensions", semantic.Unknown)
@@ -190,8 +187,8 @@ func TestKeyboardExtensionRowsShareGeometryAndKeepDigitsReachable(t *testing.T) 
 					t.Helper()
 					dock := h.control(t, "Keyboard extensions", semantic.Unknown)
 					wantHeight := rows * int(rowHeight) * density
-					if dock.Dy() != wantHeight || dock.Max.Y != h.size.Y || s.screen.keyboardInset != wantHeight+12*density || s.screen.scale != scale {
-						t.Fatalf("dock/pan geometry diverged or remote image rescaled: dock=%v inset=%v scale=%v", dock, s.screen.keyboardInset, s.screen.scale)
+					if dock.Dy() != wantHeight || dock.Max.Y != h.size.Y || s.screen.dockReserve != wantHeight || s.screen.keyboardFocusPadding != 12*density || s.screen.scale != scale {
+						t.Fatalf("dock/pan geometry diverged or remote image rescaled: dock=%v inset=%v scale=%v", dock, s.screen.keyboardFocusPadding, s.screen.scale)
 					}
 					if s.showNumbers {
 						numbers := h.control(t, "Keyboard layer numbers", semantic.Unknown)

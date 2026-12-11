@@ -10,7 +10,7 @@ import (
 	"github.com/dyike/keel/gio/op/clip"
 	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/el"
-	"github.com/dyike/keel/ui/theme"
+
 	"github.com/dyike/mirage/internal/connection"
 )
 
@@ -127,7 +127,6 @@ func (s *settings) insertKeyboardKey(id string) {
 		current = append(current, id)
 	}
 	s.keyboardSelected = id
-	s.keyboardReveal = true
 	s.setKeyboardLayout(current)
 }
 
@@ -162,26 +161,7 @@ func (s *settings) moveKeyboardKey(id string, delta int) {
 	}
 	keys[i], keys[j] = keys[j], keys[i]
 	s.keyboardSelected = id
-	s.keyboardReveal = true
 	s.setKeyboardLayout(keys)
-}
-
-func (s *settings) ensureSelectedKey(keys []string) string {
-	if s.keyboardSelected != "" && slices.Contains(keys, s.keyboardSelected) {
-		return s.keyboardSelected
-	}
-	for _, id := range keys {
-		if id != "collapse" {
-			s.keyboardSelected = id
-			return id
-		}
-	}
-	if len(keys) > 0 {
-		s.keyboardSelected = keys[0]
-		return keys[0]
-	}
-	s.keyboardSelected = ""
-	return ""
 }
 
 // observeEdgeSwipeBack listens passively along the left edge (28dp) for a
@@ -242,14 +222,9 @@ func (s *settings) observeEdgeSwipeBack(gtx core.C, onBack func()) {
 	}
 }
 
-// renderKeycapBadge renders a compact keycap matching Mirage's dark session
-// chrome, inverting cleanly when selected (no clashing accent blue).
-func (s *settings) renderKeycapBadge(cx *el.Context, item keyboardItem, proto string, inverted bool) el.Element {
+func (s *settings) renderKeycapBadge(cx *el.Context, item keyboardItem, proto string) el.Element {
 	face, glyph := keyboardItemCap(item, proto)
 	bg, fg := colChromeKey, colOnChrome
-	if inverted {
-		bg, fg = colOnChrome, colChrome
-	}
 	var capContent el.Element
 	if glyph != "" {
 		capContent = icon(cx, glyph, 13, fg)
@@ -266,33 +241,32 @@ func (s *settings) renderKeycapBadge(cx *el.Context, item keyboardItem, proto st
 
 func (s *settings) keyboardPage(cx *el.Context) el.Element {
 	width, height := cx.ViewportSize()
-	compact := width < 600 || height < 500
+	compact := s.a.isPhoneLayout(width, height)
 	w := min(680, width-40)
 	if compact {
 		w = width
 	}
 
-	padX := float32(20)
+	padX := float32(18)
 	controlHeight := float32(42)
-	chipBaseHeight := float32(44)
-	removeSize := float32(34)
 	spacing := float32(16)
-	cardPad, cardGap := float32(14), float32(10)
+	cardPad := float32(16)
 	if compact {
-		padX = 16
+		padX = 18
 		controlHeight = 36
-		chipBaseHeight = 40
-		removeSize = 32
-		spacing = 10
-		cardPad, cardGap = 10, 8
+		spacing = 12
+		cardPad = 14
 	}
-	contentW := max(float32(240), w-2*padX)
+	if height < 500 {
+		spacing = 5
+	}
+	contentW := max(float32(240), w-2*padX-s.a.safeLeft-s.a.safeRight)
 	textScale := max(float32(1), cx.TextScale())
 
 	layer := s.activeKeyboardLayer()
 	profile := s.activeKeyboardProfile()
 	editableKeys := s.currentLayerKeys()
-	selectedID := s.ensureSelectedKey(editableKeys)
+	selectedID := s.keyboardSelected
 	selectedIdx := slices.Index(editableKeys, selectedID)
 
 	proto := connection.ProtocolMac
@@ -302,62 +276,16 @@ func (s *settings) keyboardPage(cx *el.Context) el.Element {
 		proto = s.a.sess.conn.Proto
 	}
 
-	// 1. Unified Apple Store / iOS 26 sheet nav header: Liquid Glass ‹ back on left, centered title, instant-save on edit.
-	header := s.sheetNavHeader(cx, "Keyboard layout header", "Keyboard Layout", func() { s.keyboard = false })
-
-	// 2. Top-level category cards (Desktop vs SSH), native Apple tinted selection cards.
-	profileChoices := []struct{ id, label, sub, ic string }{
-		{"desktop", "Desktop", "Mac · Windows · VNC", "monitor"},
-		{"ssh", "SSH", "Terminal shell", "terminal"},
+	header := s.sheetNavHeader(cx, "Keyboard layout header", "Extra Key Bar", func() { s.keyboard = false })
+	profiles := segmentedTrack()
+	for _, p := range []struct{ id, label string }{{"desktop", "Desktop"}, {"ssh", "SSH"}} {
+		profiles.Child(segmentControl(profile == p.id).ID("kbd-profile-" + p.id).Name("Keyboard profile " + p.id).
+			W(el.Dp(0)).Grow().H(el.Dp(36)).OnClick(func() {
+			s.keyboardProfile = p.id
+			s.keyboardSelected = ""
+		}).Child(el.Text(p.label).TextSize(15).Medium().MaxLines(1)))
 	}
 
-	buildProfileSelector := func(horizontalCompact bool) *el.DivEl {
-		grid := el.Div().Grid(2).Gap(10)
-		if horizontalCompact {
-			grid = el.Div().Row().Gap(6).NoShrink()
-		}
-		for _, p := range profileChoices {
-			pid := p.id
-			on := profile == pid
-			fill, border, ink, captionInk := nativeSelectionColors(on, false)
-			b := control().Selected(on).ID("kbd-profile-" + pid).Name("Keyboard profile " + pid).TextColor(ink).CursorPointer().
-				OnClick(func() {
-					s.keyboardProfile = pid
-					s.keyboardSelected = ""
-				})
-			if on {
-				b.Bg(fill).Border(1.5, border)
-			} else {
-				b.Bg(colSurface).Hover(func(st *el.Style) { st.Bg(colField) })
-				if activeDarkTheme {
-					b.Border(1, colDivider)
-				}
-			}
-			if horizontalCompact {
-				b.H(el.Dp(36)).Px(12).Rounded(10).Row().Items(el.Center).Gap(6).Child(
-					icon(cx, p.ic, 15, ink),
-					el.Text(p.label).TextSize(13.5).Medium().MaxLines(1),
-				)
-			} else if compact {
-				b.H(el.Dp(40)).Px(12).Rounded(14).Row().Items(el.Center).Justify(el.Center).Gap(8).Child(
-					icon(cx, p.ic, 16, ink),
-					el.Text(p.label).TextSize(14).Medium().MaxLines(1),
-				)
-			} else {
-				b.MinH(el.Dp(60)).Py(10).Px(14).Rounded(18).Row().Items(el.Center).Gap(10).Child(
-					icon(cx, p.ic, 19, ink),
-					el.Div().Gap(2).Child(
-						el.Text(p.label).TextSize(15).Medium().MaxLines(1),
-						el.Text(p.sub).TextSize(11.5).TextColor(captionInk).MaxLines(1),
-					),
-				)
-			}
-			grid.Child(b)
-		}
-		return grid
-	}
-
-	// Preset choices using native iOS Segmented Control.
 	mainKeys := keyboardLayerFor(s.prefs, profile, "main")
 	buildPresetChoices := func() el.Element {
 		row := segmentedTrack()
@@ -379,32 +307,6 @@ func (s *settings) keyboardPage(cx *el.Context) el.Element {
 		return row
 	}
 
-	var topCategorySection el.Element
-	var presetFormRow el.Element
-	if compact && height < 500 && contentW >= 540 {
-		// Landscape phone: keep Desktop/SSH and Preset on one compact bar so key cards stay visible.
-		presetStrip := el.Div().ID("kbd-preset-scroll").W(el.Dp(0)).Grow().ScrollX().Scrollbars(el.ScrollbarHidden).
-			Child(el.Div().Row().Items(el.Center).Gap(8).Child(
-				el.Text("Preset").TextSize(13).TextColor(colMuted).NoShrink(),
-				buildPresetChoices(),
-			))
-		topCategorySection = el.Div().NoShrink().Row().Items(el.Center).Gap(12).Child(
-			buildProfileSelector(true),
-			presetStrip,
-		)
-	} else {
-		topCategorySection = buildProfileSelector(false)
-		presetH := float32(46)
-		if compact {
-			presetH = 38
-		}
-		presetFormRow = el.Div().Row().Items(el.Center).H(el.Dp(presetH)).Px(cardPad).Gap(8).Child(
-			el.Text("Preset").TextSize(14).Grow().NoShrink(),
-			el.Div().ID("kbd-preset-scroll").ScrollX().Scrollbars(el.ScrollbarHidden).Child(buildPresetChoices()),
-		)
-	}
-
-	// 3. Layout Card (formGroup style: white colSurface card, 1dp colLine border, colDivider between sections).
 	cardInnerW := max(float32(220), contentW-2*cardPad)
 	layerCols := max(2, min(6, int(cardInnerW/(94*textScale))))
 	if !compact && layerCols > 3 && cardInnerW < 600 {
@@ -439,17 +341,16 @@ func (s *settings) keyboardPage(cx *el.Context) el.Element {
 		s.previewDock.terminalView = nil
 	}
 
-	// Select highlight in dark preview uses warm monochrome chrome instead of bright blue.
-	previewStrip := el.Div().Name("Keyboard layout preview").NoShrink().
-		Child(s.previewDock.keyboardRowInteractive(cx, s.prefs, layer, cardInnerW, height, true, selectedID, s.keyboardReveal, func(id string) {
+	palette := dockPalette(profile == "ssh", s.prefs)
+	previewStrip := el.Div().Name("Keyboard layout preview").NoShrink().RoundedCorners(0, 0, 22, 22).Bg(palette.surface).
+		Child(s.previewDock.keyboardRowInteractive(cx, s.prefs, layer, contentW, height, true, func(id string) {
 			if slices.Contains(editableKeys, id) {
+				s.keyboardEditing = true
 				s.keyboardSelected = id
-				s.keyboardReveal = true
 			}
 		}))
-	s.keyboardReveal = false
 
-	inspector := el.Div().H(el.Dp(40)).Row().Items(el.Center).Px(10).Gap(6).Bg(theme.RGB(0x23252A)).TextColor(colOnChrome)
+	inspector := el.Div().MinH(el.Dp(46)).Row().Items(el.Center).Px(10).Gap(6).TextColor(colInk)
 	if selectedIdx >= 0 && selectedID != "" {
 		selItem, _ := keyboardItemByID(selectedID)
 		canLeft := selectedIdx > 0
@@ -457,15 +358,14 @@ func (s *settings) keyboardPage(cx *el.Context) el.Element {
 		canRemove := !(layer == "main" && selectedID == "collapse")
 
 		inspector.Child(
-			s.renderKeycapBadge(cx, selItem, proto, true),
 			el.Text(fmt.Sprintf("%s · %d/%d", keyboardItemTitle(selItem), selectedIdx+1, len(editableKeys))).
 				TextSize(12).Medium().MaxLines(1).Grow(),
 		)
 
 		actionBtn := func(id, name, label, ic string, enabled bool, fn func()) el.Element {
-			bg, fg := colChromeKey, colOnChrome
+			bg, fg := colEditor, colInk
 			if !enabled {
-				fg = theme.RGB(0x666A73)
+				fg = colMuted
 			}
 			var inner el.Element
 			if ic != "" {
@@ -473,7 +373,7 @@ func (s *settings) keyboardPage(cx *el.Context) el.Element {
 			} else {
 				inner = el.Text(label).TextSize(12).Medium()
 			}
-			b := control().ID(id).Name(name).H(el.Dp(28)).MinW(el.Dp(32)).Px(8).NoShrink().Rounded(6).
+			b := control().ID(id).Name(name).H(el.Dp(36)).MinW(el.Dp(36)).Px(8).NoShrink().Rounded(6).
 				Bg(bg).TextColor(fg).Center()
 			if enabled {
 				b.CursorPointer().OnClick(fn)
@@ -490,130 +390,188 @@ func (s *settings) keyboardPage(cx *el.Context) el.Element {
 		if canRemove {
 			inspector.Child(actionBtn("remove-selected-key", "Remove selected key", "Remove", "", true, func() { s.removeKeyboardKey(selectedID) }))
 		} else {
-			inspector.Child(el.Text("Pinned").TextSize(11).TextColor(colChromeDim).Px(6))
+			inspector.Child(el.Text("Pinned").TextSize(11).TextColor(colMuted).Px(6))
 		}
 	} else {
-		inspector.Child(el.Text("Empty row — add keys below.").TextSize(12).TextColor(colChromeDim))
+		inspector.Child(el.Text("No keys in this row.").TextSize(12).TextColor(colMuted))
 	}
 
-	stage := el.Div().NoShrink().Rounded(12).Bg(colChrome).Child(
-		previewStrip,
-		el.Div().H(el.Dp(1)).Mx(8).Bg(theme.RGB(0x2F3239)),
-		inspector.Rounded(12),
-	)
-
-	layoutCard := el.Div().NoShrink().Rounded(20).Bg(colSurface)
-	if activeDarkTheme {
-		layoutCard.Border(1, colDivider)
-	}
-	if presetFormRow != nil {
-		layoutCard.Child(
-			presetFormRow,
-			el.Div().H(el.Dp(1)).Ml(cardPad).Bg(colDivider),
-		)
-	}
-	layoutCard.Child(
-		el.Div().P(cardPad).Gap(cardGap).Child(layerGrid, stage),
-	)
-
-	// 4. Current Row Keys Grid + quiet secondary Restore Default button when customized.
-	keysHeader := el.Div().H(el.Dp(28)).NoShrink().Row().Items(el.Center).Pl(4).Gap(8).Child(
-		el.Text(fmt.Sprintf("%s (%d)", keyboardLayerTitle(layer), len(editableKeys))).TextSize(13).Medium().TextColor(colMuted).Grow(),
-	)
-	if s.isCurrentLayerCustomized() {
-		keysHeader.Child(
-			choiceControl(false, false).ID("reset-keyboard-layer").Name("Restore default layout").H(el.Dp(28)).Px(10).Rounded(7).
-				Center().CursorPointer().OnClick(s.resetCurrentKeyboardLayer).
-				Child(el.Text("Restore default").TextSize(12).Medium()),
-		)
-	} else if !compact {
-		keysHeader.Child(el.Text("Tap to select · ←/→ or drag horizontally").TextSize(12).TextColor(colMuted))
-	}
-
-	itemWidth := float32(156)
-	if compact {
-		itemWidth = 140
-	}
-	columns := max(1, int(contentW/(itemWidth*textScale)))
-	cellHeight := float32(math.Ceil(float64(max(chipBaseHeight, 38*textScale))))
-	cellWidth := (contentW - float32(columns-1)*6) / float32(columns)
-
-	list := el.Div().ID("keyboard-arrangement-grid").Name("Keyboard arrangement grid").Grid(columns).Gap(6).
-		DragAccept(func(dx, dy float32) bool {
-			return math.Abs(float64(dx)) > math.Abs(float64(dy))*1.2
-		}).OnDrag(func(ev el.DragEvent) {
-		col, row := int(ev.X/(cellWidth+6)), int(ev.Y/(cellHeight+6))
-		target := row*columns + col
-		switch ev.Kind {
-		case el.DragStart:
-			s.keyboardDragging = ev.X >= 0 && ev.Y >= 0 && target >= 0 && target < len(editableKeys)
-			s.keyboardDrag, s.keyboardTarget = target, target
-			if s.keyboardDragging {
-				s.keyboardSelected = editableKeys[target]
-				s.keyboardReveal = true
-			}
-		case el.DragMove:
-			if s.keyboardDragging {
-				s.keyboardTarget = max(0, min(len(editableKeys)-1, target))
-			}
-		case el.DragEnd:
-			if s.keyboardDragging && !ev.Canceled {
-				from, to := s.keyboardDrag, max(0, min(len(editableKeys)-1, target))
-				current := s.currentLayerKeys()
-				if from < len(current) && to < len(current) && from != to {
-					id := current[from]
-					current = slices.Delete(current, from, from+1)
-					current = slices.Insert(current, to, id)
-					s.keyboardSelected = id
-					s.keyboardReveal = true
-					s.setKeyboardLayout(current)
-				}
-			}
-			s.keyboardDragging = false
+	previewCard := el.Div().NoShrink().Bg(colSurface).Rounded(22)
+	if s.keyboardEditing {
+		previewCard.Child(s.keyboardOrder(cx, editableKeys, selectedID, proto, contentW, palette))
+		if selectedIdx >= 0 {
+			previewCard.Child(el.Div().H(el.Dp(1)).Mx(10).Bg(colDivider), inspector)
 		}
-	})
+	} else {
+		previewCard.Child(s.keyboardPreviewCanvas(cx, profile == "ssh"), previewStrip)
+	}
 
+	presetName := "Custom"
+	for _, preset := range keyboardPresetsFor(profile) {
+		if slices.Equal(mainKeys, preset.keys) {
+			presetName = preset.label
+			break
+		}
+	}
+	chevron := "hide-toolbar-bottom"
+	if s.keyboardOptions {
+		chevron = "hide-toolbar"
+	}
+	options := el.Div().NoShrink().Rounded(22).Bg(colSurface).Child(
+		control().Name("Layout options").MinH(el.Dp(50)).Px(cardPad).Row().Items(el.Center).Gap(8).
+			CursorPointer().OnClick(func() { s.keyboardOptions = !s.keyboardOptions }).Child(
+			el.Text("Layout").TextSize(15).Medium().Grow(),
+			el.Text(presetName+" · "+keyboardLayerTitle(layer)).TextSize(13).TextColor(colMuted).MaxLines(1),
+			icon(cx, chevron, 14, colMuted),
+		),
+	)
+	if s.keyboardOptions {
+		options.Child(el.Div().H(el.Dp(1)).Mx(cardPad).Bg(colDivider),
+			el.Div().P(cardPad).Gap(8).Child(
+				el.Div().Row().Items(el.Center).Gap(8).Child(
+					el.Text("Preset").TextSize(13).TextColor(colMuted),
+					el.Div().ID("kbd-preset-scroll").ScrollX().Scrollbars(el.ScrollbarHidden).Child(buildPresetChoices()),
+				), layerGrid,
+			),
+		)
+	}
+	if activeDarkTheme {
+		previewCard.Border(1, colDivider)
+		options.Border(1, colDivider)
+	}
+
+	bodyChildren := []el.Element{profiles, previewCard}
+	editLabel := "Edit key bar"
+	if s.keyboardEditing {
+		editLabel = "Finish editing"
+	}
+	edit := control().Name(editLabel).MinH(el.Dp(50)).Px(cardPad).Row().Items(el.Center).Gap(8).CursorPointer().OnClick(func() {
+		s.keyboardEditing = !s.keyboardEditing
+		s.keyboardAdding, s.keyboardOptions = false, false
+		s.keyboardSelected = ""
+	}).Child(el.Text(editLabel).TextSize(15).Medium().TextColor(colAccent).Grow())
+	if !s.keyboardEditing {
+		edit.Child(icon(cx, "hide-toolbar-right", 15, colMuted))
+	}
+	actions := el.Div().NoShrink().Bg(colSurface).Rounded(22)
+	if activeDarkTheme {
+		actions.Border(1, colDivider)
+	}
+	if s.keyboardEditing {
+		if !s.keyboardAdding {
+			actions.Child(control().Name("Add keys").MinH(el.Dp(50)).Px(cardPad).Row().Items(el.Center).CursorPointer().
+				OnClick(func() { s.keyboardAdding = true }).Child(el.Text("Add keys").TextSize(15).Grow(), icon(cx, "plus", 16, colAccent)),
+				el.Div().H(el.Dp(1)).Ml(cardPad).Bg(colDivider))
+		}
+		if s.keyboardAdding {
+			bodyChildren = append(bodyChildren, s.keyboardCatalog(cx, editableKeys, proto, cardInnerW, cardPad, controlHeight))
+		}
+		bodyChildren = slices.Insert(bodyChildren, 1, el.Element(options))
+	}
+	actions.Child(edit)
+	if s.isCurrentLayerCustomized() {
+		actions.Child(el.Div().H(el.Dp(1)).Ml(cardPad).Bg(colDivider),
+			control().Name("Restore default layout").MinH(el.Dp(50)).Px(cardPad).Row().Items(el.Center).CursorPointer().
+				OnClick(s.resetCurrentKeyboardLayer).Child(el.Text("Restore default").TextSize(15).TextColor(colMuted)))
+	}
+	bodyChildren = append(bodyChildren, actions)
+	if s.err != "" {
+		bodyChildren = append(bodyChildren, el.Text(s.err).TextSize(13).TextColor(colStatusInk))
+	}
+
+	page := s.sheetFrame(cx, "Keyboard layout settings",
+		header,
+		el.Div().ID("keyboard-layout-scroll").Name("Keyboard layout content").H(el.Dp(0)).Grow().ScrollY().Pl(padX+s.a.safeLeft).Pr(padX+s.a.safeRight).Pt(6).Pb(24+s.a.safeBottom).Gap(spacing).Child(bodyChildren...),
+	)
+	return el.Div().Decorate(func(gtx core.C, draw func()) {
+		draw()
+		s.observeEdgeSwipeBack(gtx, func() { s.keyboard = false })
+	}).Child(page)
+}
+
+const keyboardSampleHeight = 88
+
+func (s *settings) keyboardPreviewCanvas(cx *el.Context, ssh bool) el.Element {
+	canvas := el.Div().Name("Keyboard sample canvas").NoShrink().H(el.Dp(keyboardSampleHeight)).RoundedCorners(22, 22, 0, 0)
+	if ssh {
+		return canvas.Bg(terminalColors(s.prefs.TerminalTheme).background).Px(14).Justify(el.Center).
+			Child(s.terminalPreviewCanvas(14))
+	}
+
+	// A selected folder shows where a desktop keyboard shortcut would apply.
+	return canvas.Bg(darkPalette.sidebar).Center().Child(
+		icon(cx, "folder", 32, darkPalette.ink),
+		el.Div().Mt(4).Px(7).Py(2).Rounded(4).Bg(darkPalette.accent).Child(
+			el.Text("Documents").TextSize(12).Medium().TextColor(colWhite),
+		),
+	)
+}
+
+func (s *settings) keyboardOrder(cx *el.Context, editableKeys []string, selectedID, proto string, contentW float32, palette uiPalette) el.Element {
+	// In edit mode the bar wraps, so offscreen keys can also be picked up and moved.
+	width := contentW - 12
+	columns := max(1, int(width/(46*max(1, cx.TextScale()))))
+	cellHeight := float32(44)
+	cellWidth := width / float32(columns)
+	list := el.Div().ID("keyboard-arrangement-grid").Name("Keyboard arrangement grid").Px(6).Py(4).Grid(columns)
 	for i, id := range editableKeys {
-		id := id
 		item, _ := keyboardItemByID(id)
 		isSelected := id == selectedID
 		isDragging := s.keyboardDragging && (i == s.keyboardDrag || i == s.keyboardTarget)
 
-		cell := el.Div().ID("layout-" + id).Name("Layout key " + id).H(el.Dp(cellHeight)).Rounded(12).
-			Bg(colSurface).Row().Items(el.Center).Pl(8).Pr(4).Gap(6)
+		cell := control().Selected(isSelected).ID("layout-" + id).Name("Layout key " + id).H(el.Dp(cellHeight)).Rounded(12).
+			Center().TextColor(palette.ink)
 		if isDragging || isSelected {
-			fill, border, _, _ := nativeSelectionColors(true, false)
-			cell.Bg(fill).Border(1.5, border)
-		} else if activeDarkTheme {
-			cell.Border(1, colDivider)
+			cell.Bg(palette.field).Border(1.5, palette.accent)
 		}
 
-		selectArea := el.Div().H(el.Dp(cellHeight)).Grow().Row().Items(el.Center).Gap(6).Child(
-			icon(cx, "grip", 12, colMuted),
-			s.renderKeycapBadge(cx, item, proto, false),
-			el.Text(keyboardItemTitle(item)).TextSize(13).MaxLines(1).Grow(),
-		)
-		cell.CursorPointer().Child(selectArea)
-
-		if layer == "main" && id == "collapse" {
-			cell.Child(el.Text("Pin").TextSize(11).TextColor(colMuted).Px(6).NoShrink())
-		} else {
-			cell.Child(control().Name("Remove " + id).Size(el.Dp(removeSize)).NoShrink().Rounded(6).Center().CursorPointer().
-				OnClick(func() { s.removeKeyboardKey(id) }).Child(icon(cx, "close", 12, colMuted)))
+		cell.DragAccept(func(dx, dy float32) bool {
+			return math.Abs(float64(dx)) > math.Abs(float64(dy))*1.2
+		}).OnDrag(func(ev el.DragEvent) {
+			col := i%columns + int(math.Floor(float64(ev.X/cellWidth)))
+			row := i/columns + int(math.Floor(float64(ev.Y/cellHeight)))
+			target := max(0, min(len(editableKeys)-1, row*columns+max(0, min(columns-1, col))))
+			switch ev.Kind {
+			case el.DragStart:
+				s.keyboardDragging = true
+				s.keyboardDrag, s.keyboardTarget = i, i
+				s.keyboardSelected = id
+			case el.DragMove:
+				s.keyboardTarget = target
+			case el.DragEnd:
+				s.keyboardDragging = false
+				if !ev.Canceled && target != i {
+					current := s.currentLayerKeys()
+					if i < len(current) && target < len(current) && current[i] == id {
+						current = slices.Delete(current, i, i+1)
+						s.setKeyboardLayout(slices.Insert(current, target, id))
+					}
+				}
+			}
+		})
+		face, glyph := keyboardItemCap(item, proto)
+		var cap el.Element = el.Text(face).TextSize(13).Medium().MaxLines(1)
+		if glyph != "" {
+			cap = icon(cx, glyph, 17, palette.ink)
 		}
+		cell.CursorPointer().OnClick(func() { s.keyboardSelected = id }).Child(cap)
 		list.Child(cell)
 	}
 	if len(editableKeys) == 0 {
-		list.Child(el.Text("Empty row — add keys below.").TextSize(13).TextColor(colMuted).Py(4))
+		list.Child(el.Text("No keys in this row.").TextSize(13).TextColor(colMuted).Py(4))
 	}
 
-	// 5. Add Keys Group (matching formGroup + choiceControl palette).
+	return el.Div().Bg(palette.surface).Rounded(22).Gap(2).Child(el.Text("Drag to reorder, or tap a key.").TextSize(12).TextColor(palette.muted).Px(14).Pt(12), list)
+}
+
+func (s *settings) keyboardCatalog(cx *el.Context, editableKeys []string, proto string, cardInnerW, cardPad, controlHeight float32) el.Element {
+	textScale := max(1, cx.TextScale())
 	activeCat := s.keyboardAddCat
 	if activeCat == "" {
 		activeCat = "common"
 	}
-	addHeader := el.Div().H(el.Dp(28)).NoShrink().Row().Items(el.Center).Pl(4).Gap(6).Child(
-		el.Text("Add Keys").TextSize(13).Medium().TextColor(colMuted).Grow(),
+	addHeader := el.Div().MinH(el.Dp(36)).NoShrink().Row().Items(el.Center).Pl(4).Gap(6).Child(
+		el.Text("Add keys").TextSize(15).Medium().Grow(),
 	)
 	if activeCat == "symbols" || activeCat == "fn" {
 		addBatch := func(id, label string, ids []string) {
@@ -654,7 +612,14 @@ func (s *settings) keyboardPage(cx *el.Context) el.Element {
 		}
 	}
 
-	catCols := max(2, min(4, int(cardInnerW/(78*textScale))))
+	addHeader.Child(control().Name("Done adding keys").MinH(el.Dp(36)).Px(10).Rounded(9).Bg(colSurface).
+		Center().CursorPointer().TextColor(colAccent).OnClick(func() { s.keyboardAdding = false }).
+		Child(el.Text("Done").TextSize(13).Medium()))
+
+	catCols := 2
+	if cardInnerW >= 4*98*textScale {
+		catCols = 4
+	}
 	catTabs := el.Div().Grid(catCols).Gap(6)
 	for _, cat := range keyboardAddCategories {
 		cid := cat.id
@@ -691,18 +656,18 @@ func (s *settings) keyboardPage(cx *el.Context) el.Element {
 			continue
 		}
 
-		tile := control().Name("Add " + item.id).MinH(el.Dp(controlHeight)).Py(5).Px(10).Rounded(10).Bg(colEditor).TextColor(colInk).
+		tile := control().Name("Add "+item.id).MinH(el.Dp(controlHeight)).Py(5).Px(10).Rounded(10).Bg(colEditor).TextColor(colInk).
 			Hover(func(st *el.Style) { st.Bg(colField) }).Row().Items(el.Center).Gap(6).CursorPointer().
 			OnClick(func() { s.insertKeyboardKey(item.id) }).
 			Child(
-				s.renderKeycapBadge(cx, item, proto, false),
+				s.renderKeycapBadge(cx, item, proto),
 				el.Text(keyboardItemTitle(item)).TextSize(13).MaxLines(1).Grow(),
 				el.Text("+").TextSize(15).Medium().TextColor(colAccent).NoShrink(),
 			)
 		available.Child(tile)
 	}
 
-	addCard := el.Div().NoShrink().Rounded(20).Bg(colSurface)
+	addCard := el.Div().NoShrink().Rounded(22).Bg(colSurface)
 	if activeDarkTheme {
 		addCard.Border(1, colDivider)
 	}
@@ -716,24 +681,7 @@ func (s *settings) keyboardPage(cx *el.Context) el.Element {
 		addCard.Child(el.Div().P(cardPad).Child(el.Text("All keys in this group are already in this row.").TextSize(13).TextColor(colMuted)))
 	}
 
-	bodyChildren := []el.Element{
-		topCategorySection,
-		layoutCard,
-		el.Div().Gap(8).Child(keysHeader, list),
-		el.Div().Gap(8).Child(addHeader, addCard),
-	}
-	if s.err != "" {
-		bodyChildren = append(bodyChildren, el.Text(s.err).TextSize(13).TextColor(colStatusInk))
-	}
-
-	page := s.sheetFrame(cx, "Keyboard layout settings",
-		header,
-		el.Div().ID("keyboard-layout-scroll").Name("Keyboard layout content").H(el.Dp(0)).Grow().ScrollY().Pl(padX + s.a.safeLeft).Pr(padX + s.a.safeRight).Pt(6).Pb(24 + s.a.safeBottom).Gap(spacing).Child(bodyChildren...),
-	)
-	return el.Div().Decorate(func(gtx core.C, draw func()) {
-		draw()
-		s.observeEdgeSwipeBack(gtx, func() { s.keyboard = false })
-	}).Child(page)
+	return el.Div().Gap(8).Child(addHeader, addCard)
 }
 
 func keyboardLayerTitle(id string) string {

@@ -29,7 +29,7 @@ func (c *Client) applyRFBEconomy() {
 	if !c.apple || c.economy.on.Swap(true) {
 		return
 	}
-	if c.cfg.AppleScale == 0 && !c.appleAdaptiveDesktop() {
+	if c.cfg.AppleScale == 0 && !c.UsesAppleVirtualDisplay() {
 		c.trace("slow or remote RFB link: half scale")
 		if err := c.appleScale(0.5); err != nil {
 			return
@@ -43,7 +43,7 @@ func (c *Client) applyRFBEconomy() {
 // showMainDisplay defaults every multi-display Mac session to its main
 // display, once. A later explicit choice, including AllDisplays, stands.
 func (c *Client) showMainDisplay(l *DisplayLayout) {
-	if c.appleAdaptiveDesktop() || c.economy.picked.Load() || l.Current != AllDisplays || len(l.Displays) < 2 {
+	if c.UsesAppleVirtualDisplay() || c.economy.picked.Load() || l.Current != AllDisplays || len(l.Displays) < 2 {
 		return
 	}
 	for _, d := range l.Displays {

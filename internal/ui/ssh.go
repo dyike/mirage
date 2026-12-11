@@ -102,7 +102,7 @@ func (s *sessionView) sshSession(cx *el.Context) el.Element {
 		if !s.keyboardCollapsed && s.sshEnded == "" {
 			padBottom = 6
 		}
-		terminal.Pl(max(14, s.a.safeLeft)).Pr(max(14, s.a.safeRight)).Pt(52 + s.a.safeTop).Pb(padBottom)
+		terminal.Pl(max(14, s.a.safeLeft)).Pr(max(14, s.a.safeRight)).Pt(20 + s.a.safeTop).Pb(padBottom)
 	}
 	if s.terminalView.selected {
 		grid.Child(s.sshSelectionBar(cx))
@@ -117,11 +117,7 @@ func (s *sessionView) sshSession(cx *el.Context) el.Element {
 	if s.keyboardCollapsed && s.sshEnded == "" {
 		root.Child(s.keyboardButton(cx))
 	} else if s.sshEnded == "" {
-		dock := s.keyboardDock(cx)
-		if s.functionKeysFloat() {
-			dock.Absolute().Bottom(0).Left(0).Right(0)
-		}
-		root.Child(dock)
+		root.Child(s.keyboardDock(cx))
 	}
 	return root
 }

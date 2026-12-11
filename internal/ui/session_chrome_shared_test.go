@@ -126,6 +126,16 @@ func TestMobileSessionChrome(t *testing.T) {
 				}
 				h.click(t, "Show top controls", semantic.Button)
 				h.control(t, "Disconnect", semantic.Button)
+			} else {
+				// SSH top chrome follows the same auto-hide / pull-down behavior as VNC.
+				s.hideBar = true
+				s.hideDesktopTopBar()
+				h.frame()
+				if hasSessionControl(h, "Disconnect") {
+					t.Fatal("expected SSH top bar to collapse when hidden")
+				}
+				h.click(t, "Show top controls", semantic.Button)
+				h.control(t, "Disconnect", semantic.Button)
 			}
 			if dir := os.Getenv("MIRAGE_TEST_SCREENSHOTS"); dir != "" {
 				f, err := os.Create(filepath.Join(dir, "mobile-"+proto+".png"))
@@ -170,10 +180,12 @@ func prepareDockCategory(t *testing.T, h *appHarness, name string) bool {
 	if hasSessionControl(h, name) {
 		return false
 	}
-	if !hasSessionControl(h, "Keyboard layer extra") {
+	if !hasSessionControl(h, "Keyboard layer extra") && !hasSessionControl(h, "Choose key group") {
 		h.click(t, "Keyboard extensions toggle", semantic.Button)
 	}
-
+	if hasSessionControl(h, "Choose key group") {
+		h.click(t, "Choose key group", semantic.Button)
+	}
 	return false
 }
 func revealDockKey(t *testing.T, h *appHarness, name string) {

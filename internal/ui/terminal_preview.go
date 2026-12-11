@@ -12,7 +12,7 @@ import (
 
 // Draw a local sample through the SSH row and cursor painters. Only the
 // painting methods run here, so the preview never takes terminal input.
-func (s *settings) terminalPreviewCard(fontSize int) el.Element {
+func (s *settings) terminalPreviewCanvas(fontSize int) el.Element {
 	if s.terminalPreview == nil {
 		const command = "$ echo Mirage"
 		lines := []string{command, "Mirage", "$ "}
@@ -32,7 +32,7 @@ func (s *settings) terminalPreviewCard(fontSize int) el.Element {
 	}
 	view := s.terminalPreview
 	palette := terminalColors(s.prefs.TerminalTheme)
-	canvas := el.Widget(core.Func(func(g core.C) core.D {
+	return el.Widget(core.Func(func(g core.C) core.D {
 		view.measureGrid(g, fontSize)
 		size := g.Constraints.Constrain(image.Pt(g.Constraints.Max.X, view.frame.Rows*view.cellH))
 		defer clip.Rect(image.Rectangle{Max: size}).Push(g.Ops).Pop()
@@ -40,5 +40,9 @@ func (s *settings) terminalPreviewCard(fontSize int) el.Element {
 		view.paintCursor(g, s.prefs)
 		return core.D{Size: size}
 	})).WFull()
-	return el.Div().Name("Terminal preview").Bg(palette.background).Border(1, colDivider).Rounded(22).Px(18).Py(14).Child(canvas)
+}
+
+func (s *settings) terminalPreviewCard(fontSize int) el.Element {
+	return el.Div().Name("Terminal preview").Bg(terminalColors(s.prefs.TerminalTheme).background).
+		Border(1, colDivider).Rounded(22).Px(18).Py(14).Child(s.terminalPreviewCanvas(fontSize))
 }

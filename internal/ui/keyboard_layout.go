@@ -3,7 +3,6 @@ package ui
 import (
 	"fmt"
 	"slices"
-	"strings"
 
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/dyike/mirage/internal/connection"
@@ -317,14 +316,6 @@ func keyboardLayerFor(p store.Preferences, profile, id string) []string {
 
 func keyboardLayer(p store.Preferences, id string) []string {
 	return keyboardLayerFor(p, "desktop", id)
-}
-
-func isKeyboardSymbolDigit(id string) bool {
-	if !strings.HasPrefix(id, "char-3") || len(id) != 7 {
-		return false
-	}
-	c := id[6]
-	return c >= '0' && c <= '9'
 }
 
 // Fill spare slots in the default wide row with immediately useful keys.

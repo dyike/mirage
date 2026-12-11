@@ -28,6 +28,7 @@ func TestTrackpadDoesNotDrawInventedPointerWithoutServerBitmap(t *testing.T) {
 			if s.hasCursor || !s.usingTouchPointer() || !s.touchCursorVisible() {
 				t.Fatalf("trackpad did not initialize a visible default pointer: at=%v remote=%v", s.pointerAt, s.touch.cursor)
 			}
+			tapToolbarControl(t, h, "Hide toolbar")
 			at := image.Pt(int(s.pointerAt.X)+3, int(s.pointerAt.Y)+8)
 			pixels := snapshotHarness(t, h)
 			if pixel := pixels.RGBAAt(at.X, at.Y); pixel.R != 0 || pixel.G != 0 || pixel.B != 0 {
@@ -37,7 +38,9 @@ func TestTrackpadDoesNotDrawInventedPointerWithoutServerBitmap(t *testing.T) {
 			if pixel := pixels.RGBAAt(at.X, int(s.pointerAt.Y)+30); pixel.R != 0 || pixel.G != 0 || pixel.B != 0 {
 				t.Fatalf("default arrow grew with the framebuffer: %v", pixel)
 			}
+			tapToolbarControl(t, h, "Show toolbar")
 			tapToolbarControl(t, h, "Touch mode")
+			tapToolbarControl(t, h, "Hide toolbar")
 			pixels = snapshotHarness(t, h)
 			if s.usingTouchPointer() || pixels.RGBAAt(at.X, at.Y).R != 0 {
 				t.Fatal("direct-touch mode left the trackpad pointer on screen")
@@ -53,13 +56,13 @@ func TestTouchPointerStartsInVisibleKeyboardViewport(t *testing.T) {
 	s := keyboardViewportScreen()
 	s.touch.cursorSet = false
 	s.setMode(modeTrackpad)
-	if !s.touchCursorVisible() || s.pointerAt != f32.Pt(512, 165) {
+	if !s.touchCursorVisible() || s.pointerAt != f32.Pt(512, 200) {
 		t.Fatalf("pointer started behind the keyboard: %v", s.pointerAt)
 	}
 	s.setMode(modeTouch)
 	s.touch.cursor = f32.Point{} // outside the currently scrolled viewport
 	s.setMode(modeTrackpad)
-	if s.pointerAt != f32.Pt(512, 165) {
+	if s.pointerAt != f32.Pt(512, 200) {
 		t.Fatalf("mode switch restored a hidden pointer: %v", s.pointerAt)
 	}
 	if len(s.input.(*recordedInput).q) != 0 {
@@ -182,7 +185,7 @@ func TestKeyboardKeepsTrackpadInputPointVisible(t *testing.T) {
 	s.transform(image.Pt(1024, 768))
 	s.touch.cursor, s.touch.cursorSet = f32.Pt(1024, 200), true
 	s.setKeyboard(true)
-	s.keyboardInset = 70
+	s.keyboardFocusPadding = 70
 	s.transform(image.Pt(1024, 400))
 	if !s.touchCursorVisible() || s.pointerAt.Y < 16 || s.scale != 0.5 {
 		t.Fatalf("keyboard scrolled the input point out of sight: at=%v origin=%v scale=%v", s.pointerAt, s.origin, s.scale)

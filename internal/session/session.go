@@ -45,13 +45,14 @@ type Callbacks struct {
 }
 
 type Client struct {
-	mic         microphone
-	Name        string
-	ServerScale float64
-	Input       *Input
-	client      remote
-	audio       *pcmOutput // Remote PCM sound, closed when the session ends
-	rdpScale    uint32     // explicit Windows scale; 0 follows the automatic policy
+	mic                 microphone
+	Name                string
+	AppleVirtualDisplay bool
+	ServerScale         float64
+	Input               *Input
+	client              remote
+	audio               *pcmOutput // Remote PCM sound, closed when the session ends
+	rdpScale            uint32     // explicit Windows scale; 0 follows the automatic policy
 }
 
 // remote is the session lifecycle and control API shared by protocols.
@@ -104,7 +105,7 @@ func dialRFB(ctx context.Context, profile connection.Profile, password string, c
 	if err != nil {
 		return nil, authenticationError(err)
 	}
-	session := &Client{Name: client.Name, ServerScale: config.AppleScale, Input: newInput(client, callbacks.OnClipboardError), client: client, audio: out}
+	session := &Client{Name: client.Name, AppleVirtualDisplay: client.UsesAppleVirtualDisplay(), ServerScale: config.AppleScale, Input: newInput(client, callbacks.OnClipboardError), client: client, audio: out}
 	if desktopMicrophone && profile.Proto == connection.ProtocolMac && callbacks.Tunnel == nil {
 		session.mic.host = macMicrophoneHost(profile.Host, profile.User)
 		session.mic.user = profile.User

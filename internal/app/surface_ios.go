@@ -4,14 +4,17 @@ package app
 
 import (
 	"fmt"
+	"image"
 	"os"
 	"runtime/cgo"
+	"sync/atomic"
 
 	"github.com/ebitengine/purego/objc"
 )
 
 type iosSurfaceSize struct{ W, H float64 }
 
+var iosSafeCanvas atomic.Pointer[image.Point]
 var iosSurfaceRestorer objc.ID
 var iosSurfaceTrace = os.Getenv("MIRAGE_SURFACE_TRACE") == "1"
 
@@ -19,6 +22,12 @@ var iosSurfaceTrace = os.Getenv("MIRAGE_SURFACE_TRACE") == "1"
 // restore the view's full bounds while the keyboard is dismissed as a session
 // closes. Keep the native surface in agreement even if no sync frame follows.
 func init() {
+	unobscuredCanvas = func() image.Point {
+		if size := iosSafeCanvas.Load(); size != nil {
+			return *size
+		}
+		return image.Point{}
+	}
 	view := objc.GetClass("GioView")
 	if view == 0 || !view.AddMethod(iosInputSel("layoutSubviews"), objc.NewIMP(func(self objc.ID, cmd objc.SEL) {
 		self.SendSuper(cmd)
@@ -121,8 +130,25 @@ func iosSyncSurface(view objc.ID) bool {
 	if byte(layer.Send(iosInputSel("isKindOfClass:"), objc.GetClass("CAMetalLayer"))) == 0 {
 		return false
 	}
+	// UIKit can composite the previous drawable between a keyboard-induced
+	// bounds change and the next Metal present. Keep those pixels anchored
+	// at their original size through that transition.
+	const UIViewContentModeTopLeft = 9
+	if view.Send(iosInputSel("contentMode")) != UIViewContentModeTopLeft {
+		view.Send(iosInputSel("setContentMode:"), uintptr(UIViewContentModeTopLeft))
+	}
 	bounds := objc.Send[iosInputRect](view, iosInputSel("bounds"))
 	scale := objc.Send[float64](view, iosInputSel("contentScaleFactor"))
+	// Keel shortens the drawing view for the IME. Its parent still
+	// describes the actual window, including after rotation or multitasking.
+	if parent := view.Send(iosInputSel("superview")); parent != 0 {
+		guide := parent.Send(iosInputSel("safeAreaLayoutGuide"))
+		frame := objc.Send[iosInputRect](guide, iosInputSel("layoutFrame"))
+		size := iosSurfacePixels(frame.W, frame.H, scale)
+		if prev := iosSafeCanvas.Load(); prev == nil || *prev != size {
+			iosSafeCanvas.Store(&size)
+		}
+	}
 	pixels := iosSurfacePixels(bounds.W, bounds.H, scale)
 	if pixels.X == 0 || pixels.Y == 0 {
 		return false

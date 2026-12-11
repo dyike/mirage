@@ -4,7 +4,8 @@ import "math"
 
 const msgAppleDisplayConfiguration = 0x1d
 
-func (c *Client) appleAdaptiveDesktop() bool {
+// UsesAppleVirtualDisplay reports the display mode negotiated in ServerInit.
+func (c *Client) UsesAppleVirtualDisplay() bool {
 	return c.cfg.DynamicResolution && c.apple && c.appleAccepts(msgAppleDisplayConfiguration)
 }
 
@@ -61,7 +62,7 @@ func appleDesktopMessage(size [3]uint32, fps60 bool) []byte {
 // startAppleDesktop runs after encryption setup, before media negotiation.
 // A view change queued during Dial wins over the original viewport.
 func (c *Client) startAppleDesktop() error {
-	if !c.appleAdaptiveDesktop() {
+	if !c.UsesAppleVirtualDisplay() {
 		return nil
 	}
 	c.resizeMu.Lock()

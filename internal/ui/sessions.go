@@ -4,7 +4,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/mirage/internal/connection"
 )
 
@@ -104,9 +103,6 @@ func (a *App) openOrSelectSession(c connection.Profile) {
 		}
 	}
 	a.connect(c)
-}
-func (a *App) sessionPickerButton() el.Element {
-	return control().Name("Switch sessions").H(el.Dp(36)).Px(8).Rounded(8).Bg(colChromeKey).TextColor(colOnChrome).Center().OnClick(a.openSessionPicker).Child(el.Text("Sessions").TextSize(11).Medium())
 }
 
 func (a *App) updateSessionRendering() {

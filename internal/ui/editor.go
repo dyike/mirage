@@ -36,10 +36,12 @@ func newEditor(a *App, c connection.Profile) *editor {
 		prefs := a.store.Preferences()
 		c.Proto, c.Quality, c.Clip = connection.ProtocolMac, prefs.Quality, prefs.Clipboard
 		c.VideoPreset = prefs.VideoPreset
-		c.AdaptiveDisplay = true
 		if c.Quality == "" {
 			c.Quality = connection.QualityAuto
 		}
+	}
+	if c.ID == "" {
+		c.AdaptiveDisplay = c.SupportsAdaptiveDisplay()
 	}
 	return &editor{a: a, c: c, clip: kit.Switch("", c.Clip).Color(colOnline).FocusRing(false), adaptive: kit.Switch("", c.AdaptiveDisplay).Color(colOnline).FocusRing(false), sound: kit.Switch("", !c.NoAudio).Color(colOnline).FocusRing(false), remember: kit.Switch("", c.Remember).Color(colOnline).FocusRing(false)}
 }
@@ -118,7 +120,7 @@ func (e *editor) Render(cx *el.Context) el.Element {
 			rows = append(rows, el.Div().P(16).Child(videoPresetPicker("ed-video-", e.c.VideoPreset, false, false, func(value string) { e.c.VideoPreset = value })))
 		}
 		rows = append(rows, e.row("Share clipboard", e.clip.Render(cx)))
-		if e.c.Proto == connection.ProtocolMac || e.c.Proto == connection.ProtocolVNC {
+		if e.c.SupportsAdaptiveDisplay() {
 			rows = append(rows, e.row("Adaptive resolution", e.adaptive.Render(cx)))
 			if e.c.Proto == connection.ProtocolMac {
 				rows = append(rows, el.Text("Match this window using a virtual display when supported by the Mac.").TextSize(12).TextColor(colMuted).Px(16).Pb(12))

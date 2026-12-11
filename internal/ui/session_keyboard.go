@@ -1,9 +1,10 @@
 package ui
 
 import (
+	"runtime"
+
 	"github.com/dyike/keel/gio/f32"
 	"github.com/dyike/keel/ui/el"
-	"github.com/dyike/keel/ui/theme"
 	"github.com/dyike/mirage/internal/connection"
 )
 
@@ -50,6 +51,10 @@ func (s *sessionView) keyBarHeight() float32 {
 // Phone keys follow the proportions of a ten-column system keyboard.
 // Wider windows retain tablet sizing.
 func keyboardDockMetrics(width float32) (button, row float32) {
+	if runtime.GOOS == "ios" {
+		// Align the accessory to the system keyboard with the whole row tappable.
+		return dockTouchSize, dockTouchSize
+	}
 	if width < 600 {
 		return 42, 50
 	}
@@ -72,23 +77,26 @@ func (s *sessionView) keyboardDockHeight(cx *el.Context) float32 {
 		clearance = 64
 	}
 	rows := max(1, int((height-clearance)/rowHeight))
+	if s.specialKeys {
+		return min(3*rowHeight, max(rowHeight, height*0.5))
+	}
 	wanted := s.keyBarHeight() / keyRowHeight * rowHeight
+	if !s.a.desktop && compactDockPages(width, height) {
+		wanted = min(wanted, 2*rowHeight)
+	}
 	return min(wanted, float32(rows)*rowHeight)
 }
 
-// Shared by remote desktop and SSH keyboard docks.
-func keyboardExtensionButton(cx *el.Context, id, label, caption, ic string, selected bool, fn func()) el.Element {
-	bg, fg := colChromeKey, colOnChrome
-	if selected {
-		bg, fg = theme.RGB(0xE9EEF8), theme.RGB(0x14305E)
+// In a short landscape IME viewport the layer picker and its keys share one row.
+func compactDockPages(width, height float32) bool {
+	return width > height && height < 260
+}
+
+func (s *sessionView) dockBottomPadding() float32 {
+	if s.a.desktop || s.a.softwareKeyboardActive {
+		return 0
 	}
-	var face el.Element = el.Text(caption).TextSize(12).Medium()
-	if ic != "" {
-		face = icon(cx, ic, 18, fg)
-	}
-	return el.Div().ID(id).Focusable(false).NoShrink().MinW(el.Dp(sessionControlSize)).H(el.Dp(sessionControlSize)).Px(6).
-		Rounded(7).Bg(bg).TextColor(fg).Center().CursorPointer().Name(label).Selected(selected).
-		OnClick(fn).Child(face)
+	return s.a.safeBottom
 }
 
 func (s *sessionView) functionKeysFloat() bool {
@@ -118,7 +126,7 @@ func isSSHSession(s *sessionView) bool {
 }
 
 func (a *App) saveSSHKeyboard(s *sessionView) {
-	if !isSSHSession(s) {
+	if !isSSHSession(s) || s.specialKeys {
 		return
 	}
 	soft := false
@@ -150,6 +158,7 @@ func (a *App) applySSHKeyboard(s *sessionView) {
 		return
 	}
 	st := a.sshKeyboard
+	s.specialKeys = false
 	s.keyboardCollapsed = st.collapsed
 	s.showExtra = st.showExtra
 	s.showShortcuts = st.showShortcuts
@@ -187,6 +196,7 @@ func (s *sessionView) syncSSHKeyboard() {
 func (s *sessionView) collapseKeyboardDock() {
 	s.cancelDockPress()
 	s.keyboardCollapsed = true
+	s.specialKeys = false
 	s.dockViewport = f32.Point{}
 	s.desktopKeys = false
 	s.showExtra, s.showNumbers, s.showSymbols, s.showFn, s.showMore, s.showShortcuts = false, false, false, false, false, false

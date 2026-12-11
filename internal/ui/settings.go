@@ -31,8 +31,10 @@ type settings struct {
 	keyboardProfile  string
 	keyboardLayer    string
 	keyboardSelected string
-	keyboardReveal   bool
 	keyboardAddCat   string
+	keyboardEditing bool
+	keyboardOptions  bool
+	keyboardAdding   bool
 	keyboardDrag     int
 	keyboardDragging bool
 	keyboardTarget   int
@@ -145,18 +147,18 @@ func (settings *settings) persistNow() {
 // sheetNavHeader renders the Apple Store / iOS 26 sheet navigation bar:
 // circular white/glass back or close button on left, centered bold title.
 func (settings *settings) sheetNavHeader(cx *el.Context, name, title string, backFn func()) el.Element {
-	glyph, btnName, btnID := "close", "Close settings", "close-settings"
+	glyph, btnName, btnID, iconSize := "close", "Close settings", "close-settings", float32(18)
 	onTap := settings.a.closeSettings
 	if backFn != nil {
-		glyph, btnName, btnID = "hide-toolbar-left", "Back to Settings", "settings-back"
+		glyph, btnName, btnID, iconSize = "hide-toolbar-left", "Back to Settings", "settings-back", 20
 		onTap = backFn
 	}
-	leftBtn := regularGlass(control().ID(btnID).Name(btnName).Size(el.Dp(38)).NoShrink().Rounded(19)).
-		Center().CursorPointer().OnClick(onTap).Child(icon(cx, glyph, 17, colInk))
+	leftBtn := regularGlass(control().ID(btnID).Name(btnName).Size(el.Dp(40)).NoShrink().Rounded(20)).
+		Center().CursorPointer().OnClick(onTap).Child(iconBold(cx, glyph, iconSize, colInk))
 	return el.Div().Name(name).NoShrink().Px(16).Pt(8).Pb(12).Row().Items(el.Center).Child(
 		leftBtn,
 		el.Div().Grow().Center().Child(el.Text(title).TextSize(17).Bold().MaxLines(1)),
-		el.Div().Size(el.Dp(38)).NoShrink(),
+		el.Div().Size(el.Dp(40)).NoShrink(),
 	)
 }
 
@@ -205,19 +207,6 @@ func settingsNavRow(cx *el.Context, name, label, value string, fn func()) el.Ele
 	}
 	row.Child(icon(cx, "hide-toolbar-right", 16, colMuted))
 	return row
-}
-
-func (settings *settings) aboutSection() el.Element {
-	rows := []el.Element{
-		formRow("Version", el.Text(mirage.Version()).ID("about-version").TextSize(14).Mono().TextColor(colMuted)),
-	}
-	if built := mirage.BuiltAt(); built != "" {
-		rows = append(rows, formRow("Built", el.Text(built).ID("about-built").TextSize(14).Mono().TextColor(colMuted)))
-	}
-	if installed := mirage.InstalledAt(); installed != "" {
-		rows = append(rows, formRow("Installed", el.Text(installed).ID("about-installed").TextSize(14).Mono().TextColor(colMuted)))
-	}
-	return formGroup("About", rows...)
 }
 
 func (settings *settings) appearanceRow() el.Element {
@@ -311,10 +300,10 @@ func (settings *settings) Render(cx *el.Context) el.Element {
 	}
 
 	body := el.Div().ID("settings-content").Name("Settings content").H(el.Dp(0)).Grow().ScrollY().Pl(18 + settings.a.safeLeft).Pr(18 + settings.a.safeRight).Pt(6).Pb(28 + settings.a.safeBottom).Gap(22).Child(
-		settingsSection("", "Customize Mirage’s theme, SSH terminal appearance, and on-screen keyboard layout.",
+		settingsSection("", "Customize Mirage’s theme, SSH terminal appearance, and extra key bar.",
 			settings.appearanceRow(),
 			settingsNavRow(cx, "SSH Terminal", "SSH Terminal", settings.terminalSummary(), func() { settings.subpage = "terminal" }),
-			settingsNavRow(cx, "Keyboard Layout", "Keyboard Layout", "", func() { settings.keyboard = true }),
+			settingsNavRow(cx, "Extra Key Bar", "Extra Key Bar", "", func() { settings.keyboard = true }),
 		),
 		settingsSection("Connections", "Default streaming quality and clipboard behavior for new connections.",
 			settingsNavRow(cx, "Display & Quality", "Display & Quality", settings.qualitySummary(), func() { settings.subpage = "display" }),

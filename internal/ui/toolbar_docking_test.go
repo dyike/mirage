@@ -22,7 +22,7 @@ func TestToolbarStartsCollapsedAtUpperRight(t *testing.T) {
 		}
 		tapToolbarControl(t, h, "Show toolbar")
 		bar := h.control(t, "Session toolbar", semantic.Unknown)
-		if bar.Dx() != 328*density || bar.Dy() < 200*density || !bar.In(image.Rect(0, 0, 1194*density, 834*density)) {
+		if bar.Dx() != 280*density || bar.Dy() > 204*density || !bar.In(image.Rect(0, 0, 1194*density, 834*density)) {
 			t.Fatalf("right toolbar did not expand vertically: %v", bar)
 		}
 		tapToolbarControl(t, h, "Hide toolbar")
@@ -48,7 +48,12 @@ func TestControlCenterActionsReachableFromEveryDockEdge(t *testing.T) {
 				if !bar.In(image.Rectangle{Max: size}) {
 					t.Fatalf("toolbar outside viewport: %v", bar)
 				}
-				for _, label := range []string{"Trackpad mode", "Touch mode", "Input mode", "Display settings", "Zoom", "Refresh screen", "Help", "Show connection information"} {
+				for _, label := range []string{"Trackpad mode", "Touch mode"} {
+					if r := h.control(t, label, semantic.Button); !r.In(bar) || r.Dy() < 44 {
+						t.Fatalf("unreachable mode selector %s: %v", label, r)
+					}
+				}
+				for _, label := range []string{"Input mode", "Display settings", "Zoom", "Refresh screen", "Help", "Show connection information"} {
 					r := revealControl(t, h, "Session controls", label, semantic.Button)
 					if !r.In(bar) || r.Dy() < 30 {
 						t.Fatalf("unreachable control %s: %v", label, r)
@@ -61,7 +66,7 @@ func TestControlCenterActionsReachableFromEveryDockEdge(t *testing.T) {
 					t.Fatalf("input popover escaped viewport: %v", panel)
 				}
 				if size.Y >= 400 {
-					for _, label := range []string{"Touch mode", "Trackpad mode"} {
+					for _, label := range []string{"⌘ Command", "Ctrl"} {
 						if button := h.control(t, label, semantic.Button); !button.In(image.Rectangle{Max: size}) {
 							t.Fatalf("%s popover escaped viewport: %v", label, button)
 						}

@@ -61,6 +61,7 @@ func (l *library) Render(cx *el.Context) el.Element {
 	w, h := cx.ViewportSize()
 	conns := l.a.store.List()
 	extent := l.homeSidebarExtent(cx, w, h)
+	compact := l.a.isPhoneLayout(w, h) || w < 700
 	root := el.Div().Grow().TextColor(colInk).Bg(colEditor).Child(
 		l.main(cx, conns, w, h, extent),
 	)
@@ -72,6 +73,18 @@ func (l *library) Render(cx *el.Context) el.Element {
 			l.sidebar(cx, conns, w).Absolute().Left(extent - sidebarWidth).Top(0).Bottom(0),
 		)
 		root.Child(scrim, drawer)
+	}
+	if !compact && l.a.status != "" {
+		top := 14 + l.a.safeTop
+		if extent == 0 {
+			top = 64 + l.a.safeTop
+		}
+		left := max(24+l.a.safeLeft, extent+24)
+		right := 24 + l.a.safeRight
+		maxW := max(220, min(520, w-left-right))
+		root.Child(el.Div().Absolute().Top(top).Left(left).Right(right).Center().Child(
+			el.Div().W(el.Dp(maxW)).Child(l.statusBanner(cx, l.a.status)),
+		))
 	}
 	return root
 }
@@ -426,9 +439,6 @@ func (l *library) main(cx *el.Context, conns []connection.Profile, width, height
 	// iPad / wide full-bleed detail view (always 100% width underneath the overlay drawer).
 	if !compact {
 		body := el.Div().ID("library-content").Name("Connection list").H(el.Dp(0)).Grow().ScrollY().Px(32).Pt(64 + l.a.safeTop).Pb(40 + l.a.safeBottom).Gap(18)
-		if s := l.a.status; s != "" {
-			body.Child(l.statusBanner(cx, s))
-		}
 		if sel := l.resolveSelected(shown); sel != nil {
 			body.Child(l.machineDashboard(cx, *sel, activeIDs[sel.ID]))
 		} else {
@@ -592,10 +602,64 @@ func (l *library) main(cx *el.Context, conns []connection.Profile, width, height
 	return page
 }
 
+func summarizeStatusDetail(detail string) string {
+	lower := strings.ToLower(detail)
+	switch {
+	case strings.Contains(lower, "connection refused"):
+		return "Connection refused"
+	case strings.Contains(lower, "i/o timeout"), strings.Contains(lower, "timed out"):
+		return "Timed out"
+	case strings.Contains(lower, "no route to host"), strings.Contains(lower, "network is unreachable"), strings.Contains(lower, "host is down"):
+		return "Host unreachable"
+	case strings.Contains(lower, "no such host"):
+		return "Host not found"
+	case strings.Contains(lower, "eof"), strings.Contains(lower, "broken pipe"), strings.Contains(lower, "reset by peer"):
+		return "Connection closed"
+	case strings.Contains(lower, "auth"), strings.Contains(lower, "password"), strings.Contains(lower, "credentials"):
+		return "Check username or password"
+	}
+	return detail
+}
+
+func splitStatusMessage(message string) (title, detail string) {
+	message = strings.TrimSpace(message)
+	if head, rest, ok := strings.Cut(message, "\n"); ok {
+		return strings.TrimSpace(head), summarizeStatusDetail(strings.TrimSpace(rest))
+	}
+	if head, rest, ok := strings.Cut(message, ": "); ok && len(head) > 0 && len(head) <= 64 {
+		return strings.TrimSpace(head), summarizeStatusDetail(strings.TrimSpace(rest))
+	}
+	return message, ""
+}
+
 func (l *library) statusBanner(cx *el.Context, message string) el.Element {
-	return el.Div().Row().Items(el.Center).Gap(10).P(12).Rounded(14).Bg(colStatusBg).TextColor(colStatusInk).Child(
-		el.Text(message).TextSize(13).Grow(),
-		control().ID("dismiss-status").CursorPointer().OnClick(func() { l.a.status = "" }).Name("Dismiss message").Child(icon(cx, "close", 16, colStatusInk)),
+	title, detail := splitStatusMessage(message)
+	neutral := strings.HasPrefix(message, "Reconnecting") || strings.HasPrefix(message, "Connection paused")
+	dotCol := colStatusInk
+	if neutral {
+		dotCol = colAccent
+	}
+
+	textCol := el.Div().Grow().W(el.Dp(0)).Gap(1).Child(
+		el.Text(title).TextSize(13.5).Medium().TextColor(colInk).MaxLines(1),
+	)
+	if detail != "" {
+		textCol.Child(el.Text(detail).TextSize(12).TextColor(colMuted).MaxLines(1))
+	}
+
+	dismiss := control().ID("dismiss-status").Name("Dismiss message").Size(el.Dp(28)).NoShrink().Rounded(14).
+		Center().CursorPointer().OnClick(func() { l.a.status = "" }).
+		Child(icon(cx, "close", 13, colMuted))
+
+	card := el.Div().Row().Items(el.Center).Gap(10).Pl(14).Pr(10).Py(10).Rounded(16).
+		Bg(colSurface).Shadow(theme.ElevationSm)
+	if activeDarkTheme {
+		card.Border(1, colDivider)
+	}
+	return card.Child(
+		el.Div().Size(el.Dp(7)).NoShrink().Rounded(3.5).Bg(dotCol),
+		textCol,
+		dismiss,
 	)
 }
 

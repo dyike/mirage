@@ -53,15 +53,15 @@ type screen struct {
 	// and by drain while it cuts tiles from the framebuffer.
 	fbLock sync.Mutex
 
-	mu                   sync.Mutex
-	fb                   *frame.Framebuffer // guarded by mu; pixels by fbLock
-	w, h                 int                // remote size as of the last commit, guarded by mu
-	gen                  int                // bumped on resize, guarded by mu
-	posted               bool               // a drain is queued, guarded by mu
-	frames               int                // updates committed, guarded by mu
-	sourceTime           frame.Timing       // source timestamp of the latest committed picture; mu
-	drawnFrame           int                // latest committed picture included in a draw; mu
-	drawnFrames          int                // distinct pictures drawn, excluding coalesced drops; mu
+	mu                    sync.Mutex
+	fb                    *frame.Framebuffer // guarded by mu; pixels by fbLock
+	w, h                  int                // remote size as of the last commit, guarded by mu
+	gen                   int                // bumped on resize, guarded by mu
+	posted                bool               // a drain is queued, guarded by mu
+	frames                int                // updates committed, guarded by mu
+	sourceTime            frame.Timing       // source timestamp of the latest committed picture; mu
+	drawnFrame            int                // latest committed picture included in a draw; mu
+	drawnFrames           int                // distinct pictures drawn, excluding coalesced drops; mu
 	frameDelay            time.Duration
 	frameClockError       time.Duration
 	frameDelayKnown       bool
@@ -71,9 +71,9 @@ type screen struct {
 	frameDelaySmooth      time.Duration
 	frameDelaySmoothKnown bool
 	frameClockUnverified  bool // remote timestamp has no verified local clock mapping; mu
-	lastVideo            bool
-	final                *image.RGBA // detached final framebuffer used for thumbnails
-	ready                bool        // latest mode/tiles prepared; guarded by mu
+	lastVideo             bool
+	final                 *image.RGBA // detached final framebuffer used for thumbnails
+	ready                 bool        // latest mode/tiles prepared; guarded by mu
 
 	// The decoder only replaces pendingVideo, which has never been sampled.
 	// Layout publishes it to surf and rotates the last three displayed
@@ -152,14 +152,17 @@ type screen struct {
 
 	// Keep the desktop at its original scale while the software keyboard or
 	// extra key rows cover it; local panning reveals obscured content.
-	keyboardPanning   bool
-	keyboardView      image.Point
-	keyboardVisible   image.Point
-	keyboardOffset    float32
-	keyboardInset     int
-	keyboardLastInset int
-	keyboardScroll    keyboardScrollDrag
-	keyboardTopInset  int // keep the input point below the floating toolbar
+	unobscuredCanvas     image.Point
+	keyboardPanning      bool
+	keyboardView         image.Point
+	keyboardOffset       float32
+	keyboardAnchor       f32.Point // last primary click in remote coordinates
+	keyboardAnchorSet    bool
+	dockReserve          int // local dock space excluded from the widget, retained in desktop resolution requests
+	keyboardFocusPadding int
+	keyboardLastBottom   float32
+	keyboardScroll       keyboardScrollDrag
+	keyboardTopInset     int // keep the input point below the floating toolbar
 
 	// Text selection by touch (selection.go).
 	onThreeFingerEdit func(uint32)
@@ -830,6 +833,9 @@ func (s *screen) pointer(gtx core.C, ev pointer.Event) {
 		return
 	case pointer.Press:
 		s.canvasPressed = true
+		if ev.Buttons.Contain(pointer.ButtonPrimary) {
+			s.keyboardAnchor, s.keyboardAnchorSet = f32.Pt(float32(pos.X), float32(pos.Y)), true
+		}
 		// Clicking back into the window is when a viewer usually brings
 		// text copied elsewhere, so offer the local clipboard then.
 		s.resetTextInput()

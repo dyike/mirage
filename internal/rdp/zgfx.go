@@ -279,12 +279,3 @@ func (d *zgDecoder) segment(data []byte) error {
 	}
 	return nil
 }
-
-// Outbound GFX control messages fit a single uncompressed segment.
-func appendZGFXRaw(dst, message []byte) ([]byte, error) {
-	if len(message) > 65535 {
-		return nil, errZGFX
-	}
-	dst = append(dst, 0xe0, 4)
-	return append(dst, message...), nil
-}

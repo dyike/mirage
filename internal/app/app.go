@@ -3,6 +3,7 @@ package app
 
 import (
 	"flag"
+	"image"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,6 +21,9 @@ import (
 	"github.com/dyike/mirage/internal/store"
 	"github.com/dyike/mirage/internal/ui"
 )
+
+var hardwareKeyboardConnected func() bool
+var unobscuredCanvas func() image.Point
 
 func Run() {
 	locale.Apply(locale.English())
@@ -71,7 +75,7 @@ func Run() {
 	if *rdpCheckUI {
 		prefillHost = ""
 	}
-	options := ui.Options{Host: prefillHost, User: *user, Proto: *proto, RDPCert: *rdpCert, Connect: *connect, Password: os.Getenv("MIRAGE_PASSWORD"), KeyboardCapture: keyboardCapture.setActive, Appearance: setAppearance, SystemBars: setSystemBars, SoftwareKeyboard: setSoftwareKeyboard, SwitchInputSource: switchInputSource, Haptic: haptic, ScanQR: scanQR}
+	options := ui.Options{Host: prefillHost, User: *user, Proto: *proto, RDPCert: *rdpCert, Connect: *connect, Password: os.Getenv("MIRAGE_PASSWORD"), KeyboardCapture: keyboardCapture.setActive, Appearance: setAppearance, SystemBars: setSystemBars, SoftwareKeyboard: setSoftwareKeyboard, HardwareKeyboard: hardwareKeyboardConnected, UnobscuredCanvas: unobscuredCanvas, SwitchInputSource: switchInputSource, Haptic: haptic, ScanQR: scanQR}
 	if runtime.GOOS == "android" || runtime.GOOS == "ios" {
 		options.KeepAlive = mobilebackground.SetActive
 		options.BackgroundState = mobilebackground.State

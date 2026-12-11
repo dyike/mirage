@@ -121,10 +121,7 @@ func (s *sessionView) sshSelectionBar(cx *el.Context) el.Element {
 	if y < 0 {
 		y = bottom + gap
 	}
-	visibleHeight := float32(t.frame.Rows*t.cellH) / scale
-	if s.functionKeysFloat() && !s.keyboardCollapsed && s.sshEnded == "" {
-		visibleHeight -= s.keyboardDockHeight(cx) + min(14, s.a.safeBottom)
-	}
+	visibleHeight := float32(min(t.rows, t.frame.Rows)*t.cellH) / scale
 	y = max(0, min(y, visibleHeight-selectionBarHeight))
 	// Let the spacer shrink at the right edge using the bar's measured width.
 	x := max(0, float32(handle.X)/scale-24)

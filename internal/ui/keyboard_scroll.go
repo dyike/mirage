@@ -28,10 +28,13 @@ func (s *screen) keyboardScrollTop(baseY float32) float32 {
 // The scrollbar is local UI, not part of the remote desktop. Its 44 dp hit
 // area offers one-finger panning without changing trackpad/click semantics.
 func (s *screen) keyboardScrollGeometry(gtx core.C) (track, thumb image.Rectangle, minimum float32) {
-	if s.viewMode == displayFit || !s.keyboardViewportActive() || s.scale <= 0 {
+	// With only the accessory visible, direct touch keeps its normal remote
+	// gestures. The local scrollbar can reach the rows clipped by the dock.
+	dockOnly := s.dockReserve > 0 && s.canvas.Y <= s.viewSize.Y+s.dockReserve
+	if (s.viewMode == displayFit && !(dockOnly && s.mode == modeTouch)) || !s.keyboardViewportActive() || s.scale <= 0 {
 		return
 	}
-	bottom := max(1, s.viewSize.Y-s.keyboardInset)
+	bottom := s.viewSize.Y
 	baseY := s.origin.Y - s.keyboardOffset
 	minimum = min(0, float32(bottom)-(baseY+float32(s.displayBounds().Max.Y)*s.scale))
 	top := s.keyboardScrollTop(baseY)

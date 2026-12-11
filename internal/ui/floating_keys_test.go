@@ -16,7 +16,7 @@ import (
 	"github.com/dyike/mirage/internal/connection"
 )
 
-func TestFunctionKeysFloatOverCanvasAcrossRotation(t *testing.T) {
+func TestFunctionKeysReserveCanvasSpaceAcrossRotation(t *testing.T) {
 	for _, proto := range []string{connection.ProtocolSSH, connection.ProtocolVNC, connection.ProtocolRDP, connection.ProtocolMac} {
 		for _, density := range []int{1, 2} {
 			t.Run(fmt.Sprintf("%s@%d", proto, density), func(t *testing.T) {
@@ -59,8 +59,8 @@ func TestFunctionKeysFloatOverCanvasAcrossRotation(t *testing.T) {
 						h.frame()
 						canvas := h.control(t, canvasName, semantic.Unknown)
 						dock := h.control(t, "Keyboard extensions", semantic.Unknown)
-						if !dock.In(canvas) || canvas.Max != h.size || dock.Min.X != canvas.Min.X || dock.Max != canvas.Max {
-							t.Fatalf("%v expanded=%v: dock %v should span the bottom of canvas %v", size, expanded, dock, canvas)
+						if canvas.Max.Y != dock.Min.Y || dock.Max != h.size || dock.Min.X != canvas.Min.X || dock.Max.X != canvas.Max.X {
+							t.Fatalf("%v expanded=%v: dock %v must sit immediately below canvas %v", size, expanded, dock, canvas)
 						}
 						layers := 1
 						if expanded {
@@ -76,10 +76,10 @@ func TestFunctionKeysFloatOverCanvasAcrossRotation(t *testing.T) {
 							}
 						}
 						if terminal == nil {
-							if s.screen.canvas != canvas.Size() || s.screen.viewSize != canvas.Size() || s.screen.keyboardInset != 0 {
+							if s.screen.canvas != h.size || s.screen.viewSize != canvas.Size() || s.screen.keyboardFocusPadding != 0 {
 								t.Fatalf("floating keys resized the remote image: canvas=%v view=%v bounds=%v", s.screen.canvas, s.screen.viewSize, canvas)
 							}
-							if s.screen.onCanvas != nil && adapted != canvas.Size() {
+							if s.screen.onCanvas != nil && adapted != h.size {
 								t.Fatalf("adaptive resolution differs from the full canvas: %v != %v", adapted, canvas.Size())
 							}
 							bar := h.control(t, "Show toolbar", semantic.Button)
@@ -94,10 +94,10 @@ func TestFunctionKeysFloatOverCanvasAcrossRotation(t *testing.T) {
 							if dir != "" || size == image.Pt(390, 844) {
 								pixels := snapshotHarness(t, h)
 								for y := dock.Min.Y + int(row)/2; y < dock.Max.Y; y += int(row) {
-									outside := pixels.RGBAAt(dock.Min.X+1, dock.Min.Y-1)
 									got := pixels.RGBAAt(dock.Min.X+1, y)
-									if got.R <= min(outside.R, colChromeHi.R) || got.R >= max(outside.R, colChromeHi.R) {
-										t.Fatalf("expected translucent key background at y=%d: got %v, canvas %v, tint %v", y, got, outside, colChromeHi)
+									surface := dockPalette(isSSHSession(s), a.store.PreferencesSnapshot()).surface
+									if got.R != surface.R || got.G != surface.G || got.B != surface.B {
+										t.Fatalf("dock surface at y=%d: got %v, want %v", y, got, surface)
 									}
 								}
 								if dir == "" {
@@ -118,7 +118,7 @@ func TestFunctionKeysFloatOverCanvasAcrossRotation(t *testing.T) {
 					}
 				}
 				tapDockAcrossFrames(t, h, "Collapse key bar")
-				if button := h.control(t, "Keyboard", semantic.Button); button.Max != image.Pt(h.size.X, h.size.Y-keyboardFabBottom*density) || button.Dx() != fabTuckedW*density {
+				if button := h.control(t, "Keyboard", semantic.Button); button.Max != image.Pt(h.size.X-fabEdgeInset*density, h.size.Y-keyboardFabBottom*density) || button.Dx() != fabSize*density {
 					t.Fatalf("collapsed keyboard did not return to the right edge: %v", button)
 				}
 				if canvas := h.control(t, canvasName, semantic.Unknown); canvas.Max != h.size || hasSessionControl(h, "Common keys") {

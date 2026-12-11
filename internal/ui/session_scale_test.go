@@ -20,6 +20,16 @@ func TestMacAdaptiveDisplayPreservesSavedChoice(t *testing.T) {
 	if e.c.Proto != connection.ProtocolMac || !e.adaptive.Value() {
 		t.Fatal("new Mac connection should adapt its desktop")
 	}
+	for _, proto := range []string{connection.ProtocolMac, connection.ProtocolVNC} {
+		e = newEditor(a, connection.Profile{Host: "nearby.local", Proto: proto})
+		if !e.adaptive.Value() {
+			t.Fatalf("adding a nearby %s should adapt its desktop", proto)
+		}
+		preview := New(Options{Host: "nearby.local", Proto: proto, Connect: true}, a.store, a.vault)
+		if preview.autoConnect == nil || !preview.autoConnect.AdaptiveDisplay {
+			t.Fatalf("direct %s connections should use the same default as the editor", proto)
+		}
+	}
 	for _, enabled := range []bool{false, true} {
 		e = newEditor(a, connection.Profile{ID: "saved", Proto: connection.ProtocolMac, AdaptiveDisplay: enabled})
 		if e.adaptive.Value() != enabled {

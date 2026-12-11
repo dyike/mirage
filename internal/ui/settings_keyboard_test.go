@@ -31,14 +31,16 @@ func TestKeyboardLayoutSettingsPersistImmediately(t *testing.T) {
 	a.openSettings()
 	h := &appHarness{root: el.Root(a), size: image.Pt(390, 844)}
 	h.frame()
-	h.click(t, "Keyboard Layout", semantic.Button)
+	h.click(t, "Extra Key Bar", semantic.Button)
 	a.settings.moveKeyboardKey("ctrl", -1)
 	h.frame()
 	if !slices.Equal(a.settings.prefs.KeyboardKeys, []string{"ctrl", "escape", "input-source"}) {
 		t.Fatal("reorder not applied")
 	}
-	h.revealControl(t, "Keyboard layout content", "Remove escape", semantic.Button)
-	h.click(t, "Remove escape", semantic.Button)
+	h.click(t, "Edit key bar", semantic.Button)
+	h.click(t, "Layout key escape", semantic.Button)
+	h.click(t, "Remove selected key", semantic.Button)
+	h.click(t, "Add keys", semantic.Button)
 	h.revealControl(t, "Keyboard layout content", "Add tab", semantic.Button)
 	h.click(t, "Add tab", semantic.Button)
 	want := []string{"ctrl", "input-source", "tab"}
@@ -55,7 +57,7 @@ func TestKeyboardLayoutSettingsPersistImmediately(t *testing.T) {
 	if !slices.Equal(a.settings.prefs.KeyboardKeys, want) {
 		t.Fatal("reopening settings lost the stored layout")
 	}
-	h.click(t, "Keyboard Layout", semantic.Button)
+	h.click(t, "Extra Key Bar", semantic.Button)
 	h.frame()
 	if dir := os.Getenv("MIRAGE_TEST_SCREENSHOTS"); dir != "" {
 		f, err := os.Create(filepath.Join(dir, "keyboard-layout-settings.png"))
@@ -191,7 +193,9 @@ func TestReorderedKeyboardControlsWorkInBothProtocols(t *testing.T) {
 			a.openSettings()
 			a.settings.keyboard = true
 			h.frame()
-			h.click(t, "Remove keyboard", semantic.Button)
+			h.click(t, "Edit key bar", semantic.Button)
+			h.click(t, "Layout key keyboard", semantic.Button)
+			h.click(t, "Remove selected key", semantic.Button)
 			h.click(t, "Back to Settings", semantic.Button)
 			h.click(t, "Close settings", semantic.Button)
 			if hasSessionControl(h, "Keyboard") {
@@ -212,6 +216,8 @@ func TestKeyboardLayersEditIndependently(t *testing.T) {
 	h.frame()
 	a.settings.moveKeyboardKey("char-31", -1)
 	h.frame()
+	h.click(t, "Edit key bar", semantic.Button)
+	h.click(t, "Layout options", semantic.Button)
 	h.click(t, "Edit keyboard layer numbers", semantic.Button)
 	s.setKeyboardLayout([]string{"tab", "char-32"})
 	h.frame()
@@ -277,27 +283,27 @@ func TestMixedKeyboardLayersInBothProtocols(t *testing.T) {
 	}
 }
 
-func TestFloatingFunctionKeysKeepTerminalGrid(t *testing.T) {
+func TestTerminalGridFitsAboveExpandedKeys(t *testing.T) {
 	a := testApp(t)
 	s, _, _ := sshTabModel(t, a, "Shell", "host")
 	h := &appHarness{root: el.Root(a), size: image.Pt(390, 844)}
 	h.frame()
 	canvas := h.control(t, "Terminal canvas", semantic.Unknown)
-	if canvas.Max.Y != h.size.Y {
-		t.Fatalf("floating row resized the terminal canvas: %v", canvas)
+	if canvas.Max.Y != h.control(t, "Keyboard extensions", semantic.Unknown).Min.Y {
+		t.Fatalf("dock covers the terminal canvas: %v", canvas)
 	}
 	fullRows := s.terminalView.rows
 	h.click(t, "Keyboard extensions toggle", semantic.Button)
 	expanded := h.control(t, "Terminal canvas", semantic.Unknown)
-	if expanded != canvas || s.terminalView.rows != fullRows {
-		t.Fatal("expanding floating keys resized the terminal")
+	if expanded.Max.Y >= canvas.Max.Y || s.terminalView.rows >= fullRows {
+		t.Fatal("expanding the dock did not reserve terminal rows")
 	}
 	h.click(t, "Keyboard extensions toggle", semantic.Button)
 	if restored := h.control(t, "Terminal canvas", semantic.Unknown); restored != canvas {
 		t.Fatalf("canvas not restored: %v", restored)
 	}
 	h.click(t, "Keyboard", semantic.Button)
-	if s.functionKeysFloat() || s.terminalView.rows >= fullRows {
+	if s.functionKeysFloat() || s.terminalView.rows != fullRows {
 		t.Fatal("typing controls did not move next to the system keyboard")
 	}
 	h.click(t, "Hide keyboard", semantic.Button)
@@ -348,8 +354,9 @@ func TestKeyboardGridDrag(t *testing.T) {
 	a.settings.setKeyboardLayout([]string{"escape", "tab", "ctrl"})
 	h := &appHarness{root: el.Root(a), size: image.Pt(834, 1194)}
 	h.frame()
-	from := h.control(t, "Layout key escape", semantic.Unknown)
-	to := h.control(t, "Layout key ctrl", semantic.Unknown)
+	h.click(t, "Edit key bar", semantic.Button)
+	from := h.control(t, "Layout key escape", semantic.Button)
+	to := h.control(t, "Layout key ctrl", semantic.Button)
 	for _, e := range []pointer.Event{
 		{Kind: pointer.Press, Source: pointer.Touch, PointerID: 1, Position: f32.Pt(float32(from.Min.X+20), float32(from.Min.Y+30))},
 		{Kind: pointer.Move, Source: pointer.Touch, PointerID: 1, Position: f32.Pt(float32(to.Min.X+20), float32(to.Min.Y+30))},
@@ -363,16 +370,36 @@ func TestKeyboardGridDrag(t *testing.T) {
 	}
 }
 
-func TestKeyboardSettingsCenteredOnIPad(t *testing.T) {
-	for _, size := range []image.Point{image.Pt(834, 1194), image.Pt(1194, 834)} {
+func TestKeyboardPreviewCanvasMeetsKeyBar(t *testing.T) {
+	for _, size := range []image.Point{{390, 844}, {834, 1194}} {
+		a := testApp(t)
+		a.openSettings()
+		a.settings.keyboard = true
+		h := &appHarness{root: el.Root(a), size: size}
+		h.frame()
+		for _, profile := range []string{"desktop", "ssh"} {
+			h.click(t, "Keyboard profile "+profile, semantic.Button)
+			canvas := h.control(t, "Keyboard sample canvas", semantic.Unknown)
+			bar := h.control(t, "Keyboard layout preview", semantic.Unknown)
+			if canvas.Max.Y != bar.Min.Y || canvas.Min.X != bar.Min.X || canvas.Max.X != bar.Max.X {
+				t.Fatalf("%v %s: preview canvas %v and key bar %v do not align", size, profile, canvas, bar)
+			}
+		}
+	}
+}
+
+func TestKeyboardSettingsKeepParentSheetBounds(t *testing.T) {
+	for _, size := range []image.Point{{390, 844}, {834, 1194}, {1194, 834}} {
 		a := testApp(t)
 		a.openSettings()
 		h := &appHarness{root: el.Root(a), size: size}
 		h.frame()
-		h.click(t, "Keyboard Layout", semantic.Button)
-		box := h.control(t, "Keyboard layout settings", semantic.Unknown)
-		if box.Min.X != (size.X-box.Dx())/2 || box.Min.Y != (size.Y-box.Dy())/2 {
-			t.Fatalf("not centered: viewport=%v panel=%v", size, box)
+		parent := h.control(t, "Settings page", semantic.Unknown)
+		for _, action := range []string{"Extra Key Bar", "Edit key bar", "Finish editing"} {
+			h.click(t, action, semantic.Button)
+			if box := h.control(t, "Keyboard layout settings", semantic.Unknown); box != parent {
+				t.Fatalf("%v after %q: settings sheet %v, keyboard sheet %v", size, action, parent, box)
+			}
 		}
 	}
 }
@@ -385,6 +412,8 @@ func TestKeyboardIndependentDesktopAndSSHProfilesWithPresets(t *testing.T) {
 	h.frame()
 
 	// Applying Compact preset on Remote Desktop must not clobber SSH defaults.
+	h.click(t, "Edit key bar", semantic.Button)
+	h.click(t, "Layout options", semantic.Button)
 	h.click(t, "Preset Compact", semantic.Button)
 	h.click(t, "Back to Settings", semantic.Button)
 	h.click(t, "Close settings", semantic.Button)
@@ -401,6 +430,8 @@ func TestKeyboardIndependentDesktopAndSSHProfilesWithPresets(t *testing.T) {
 	a.settings.keyboard = true
 	h.frame()
 	h.click(t, "Keyboard profile ssh", semantic.Button)
+	h.click(t, "Edit key bar", semantic.Button)
+	h.click(t, "Layout options", semantic.Button)
 	h.click(t, "Preset Vim / Tmux", semantic.Button)
 	h.click(t, "Back to Settings", semantic.Button)
 	h.click(t, "Close settings", semantic.Button)
@@ -438,6 +469,7 @@ func TestKeyboardPreviewTapSelectionInspectorAndPinnedInsertion(t *testing.T) {
 	}
 
 	// Adding an ordinary key inserts before trailing dock controls so they stay pinned right.
+	h.click(t, "Add keys", semantic.Button)
 	h.click(t, "Add enter", semantic.Button)
 	got := a.settings.currentLayerKeys()
 	tail := got[len(got)-4:]
@@ -448,6 +480,8 @@ func TestKeyboardPreviewTapSelectionInspectorAndPinnedInsertion(t *testing.T) {
 	// Category tabs expose categorized keys cleanly.
 	h.click(t, "Key category Navigation", semantic.Button)
 	h.click(t, "Add home", semantic.Button)
+	h.click(t, "Done adding keys", semantic.Button)
+	h.control(t, "Layout key home", semantic.Button)
 	if !slices.Contains(a.settings.currentLayerKeys(), "home") {
 		t.Fatal("categorized Navigation drawer did not add Home")
 	}
@@ -480,14 +514,20 @@ func TestKeyboardPreviewTapSelectionInspectorAndPinnedInsertion(t *testing.T) {
 		}
 		saveSnap("redesign-phone-portrait-light.png", image.Pt(390, 844), false, nil)
 		saveSnap("redesign-phone-portrait-extra.png", image.Pt(390, 844), false, func(s *settings, sh *appHarness) {
+			sh.click(t, "Edit key bar", semantic.Button)
+			sh.click(t, "Layout options", semantic.Button)
 			sh.click(t, "Edit keyboard layer extra", semantic.Button)
 		})
 		saveSnap("redesign-phone-portrait-dark.png", image.Pt(390, 844), true, func(s *settings, sh *appHarness) {
 			sh.click(t, "Keyboard profile ssh", semantic.Button)
+			sh.click(t, "Edit key bar", semantic.Button)
+			sh.click(t, "Layout options", semantic.Button)
 			sh.click(t, "Preset Vim / Tmux", semantic.Button)
 		})
 		saveSnap("redesign-phone-landscape.png", image.Pt(844, 390), false, nil)
 		saveSnap("redesign-ipad-landscape.png", image.Pt(1194, 834), false, func(s *settings, sh *appHarness) {
+			sh.click(t, "Edit key bar", semantic.Button)
+			sh.click(t, "Add keys", semantic.Button)
 			sh.click(t, "Key category 123 & #+=", semantic.Button)
 		})
 		saveSnap("redesign-settings-main.png", image.Pt(390, 844), false, func(s *settings, sh *appHarness) {
@@ -516,11 +556,15 @@ func TestKeyboardSettingsVerticalTouchScrollOverKeyGrid(t *testing.T) {
 	a := testApp(t)
 	a.openSettings()
 	a.settings.keyboard = true
-	h := &appHarness{root: el.Root(a), size: image.Pt(390, 844)}
+	// A long custom row extends beyond the viewport even with layout options collapsed.
+	a.settings.setKeyboardLayout(append(a.settings.currentLayerKeys(), defaultKeyboardLayer("fn")...))
+	h := &appHarness{root: el.Root(a), size: image.Pt(390, 480)}
 	h.frame()
+	h.click(t, "Edit key bar", semantic.Button)
+	h.click(t, "Layout options", semantic.Button)
 
 	beforeKeys := slices.Clone(a.settings.currentLayerKeys())
-	beforeCtrl := h.control(t, "Layout key ctrl", semantic.Unknown)
+	beforeCtrl := h.control(t, "Layout key ctrl", semantic.Button)
 	start := f32.Pt(float32(beforeCtrl.Min.X+beforeCtrl.Dx()/2), float32(beforeCtrl.Min.Y+beforeCtrl.Dy()/2))
 
 	// Vertical touch swipe starting directly on a key card must scroll the page,
@@ -536,7 +580,7 @@ func TestKeyboardSettingsVerticalTouchScrollOverKeyGrid(t *testing.T) {
 		h.frame()
 	}
 
-	afterCtrl := h.control(t, "Layout key ctrl", semantic.Unknown)
+	afterCtrl := h.control(t, "Layout key ctrl", semantic.Button)
 	if afterCtrl.Min.Y >= beforeCtrl.Min.Y-100 {
 		t.Fatalf("vertical touch swipe over key grid did not scroll page: before=%v after=%v", beforeCtrl, afterCtrl)
 	}
@@ -545,20 +589,22 @@ func TestKeyboardSettingsVerticalTouchScrollOverKeyGrid(t *testing.T) {
 	}
 }
 
-func TestKeyboardPreviewAutoScrollsSelectedKeyIntoView(t *testing.T) {
+func TestKeyboardEditorWrapsReorderedKeyIntoView(t *testing.T) {
 	a := testApp(t)
 	a.openSettings()
 	a.settings.keyboard = true
 	h := &appHarness{root: el.Root(a), size: image.Pt(390, 844)}
 	h.frame()
 
-	preview := h.control(t, "Keyboard layout preview", semantic.Unknown)
+	h.click(t, "Edit key bar", semantic.Button)
+	h.click(t, "Layout key escape", semantic.Button)
+	preview := h.control(t, "Keyboard arrangement grid", semantic.Unknown)
 	// Move Escape rightward past the 7-column visible window on a 390 dp phone.
 	for range 9 {
 		h.click(t, "Move key right", semantic.Button)
 	}
 	h.frame()
-	movedEsc := h.control(t, "Preview Escape", semantic.Unknown)
+	movedEsc := h.control(t, "Layout key escape", semantic.Button)
 	if !movedEsc.In(preview) {
 		t.Fatalf("preview strip did not auto-scroll to keep moved key visible: esc=%v preview=%v", movedEsc, preview)
 	}
@@ -613,25 +659,27 @@ func TestKeyboardSettingsSwipeBackToSettings(t *testing.T) {
 	h := &appHarness{root: el.Root(a), size: image.Pt(390, 844)}
 	h.frame()
 
+	sheet := h.control(t, "Keyboard layout settings", semantic.Unknown)
+	y := float32(sheet.Min.Y + sheet.Dy()/2)
 	// Swiping rightward from the middle of the screen must NOT accidentally pop back.
 	for i, ev := range []pointer.Event{
-		{Kind: pointer.Press, Source: pointer.Touch, PointerID: 1, Position: f32.Pt(140, 420)},
-		{Kind: pointer.Move, Source: pointer.Touch, PointerID: 1, Position: f32.Pt(240, 422)},
-		{Kind: pointer.Release, Source: pointer.Touch, PointerID: 1, Position: f32.Pt(240, 422)},
+		{Kind: pointer.Press, Source: pointer.Touch, PointerID: 1, Position: f32.Pt(140, y)},
+		{Kind: pointer.Move, Source: pointer.Touch, PointerID: 1, Position: f32.Pt(240, y+2)},
+		{Kind: pointer.Release, Source: pointer.Touch, PointerID: 1, Position: f32.Pt(240, y+2)},
 	} {
 		ev.Time = time.Duration(i*16) * time.Millisecond
 		h.router.Queue(ev)
 		h.frame()
 	}
 	if a.settings == nil || !a.settings.keyboard {
-		t.Fatal("mid-screen swipe closed Keyboard Layout")
+		t.Fatal("mid-screen swipe closed Extra Key Bar")
 	}
 
 	// Swiping rightward from the left edge (<= 28dp) returns cleanly to Settings.
 	for i, ev := range []pointer.Event{
-		{Kind: pointer.Press, Source: pointer.Touch, PointerID: 2, Position: f32.Pt(10, 420)},
-		{Kind: pointer.Move, Source: pointer.Touch, PointerID: 2, Position: f32.Pt(90, 424)},
-		{Kind: pointer.Release, Source: pointer.Touch, PointerID: 2, Position: f32.Pt(90, 424)},
+		{Kind: pointer.Press, Source: pointer.Touch, PointerID: 2, Position: f32.Pt(10, y)},
+		{Kind: pointer.Move, Source: pointer.Touch, PointerID: 2, Position: f32.Pt(90, y+4)},
+		{Kind: pointer.Release, Source: pointer.Touch, PointerID: 2, Position: f32.Pt(90, y+4)},
 	} {
 		ev.Time = time.Duration(i*16) * time.Millisecond
 		h.router.Queue(ev)
@@ -650,9 +698,12 @@ func TestKeyboardSettingsZeroVerticalShiftAcrossTabsAndPresets(t *testing.T) {
 		h := &appHarness{root: el.Root(a), size: size}
 		h.frame()
 
+		h.click(t, "Edit key bar", semantic.Button)
+
+		h.click(t, "Layout options", semantic.Button)
 		baseProfile := h.control(t, "Keyboard profile desktop", semantic.Button)
 		baseMainTab := h.control(t, "Edit keyboard layer main", semantic.Button)
-		basePreview := h.control(t, "Keyboard layout preview", semantic.Unknown)
+		basePreview := h.control(t, "Keyboard arrangement grid", semantic.Unknown)
 
 		checkSteady := func(step string) {
 			t.Helper()
@@ -664,7 +715,7 @@ func TestKeyboardSettingsZeroVerticalShiftAcrossTabsAndPresets(t *testing.T) {
 			if got := h.control(t, "Edit keyboard layer main", semantic.Button); got.Min.Y != baseMainTab.Min.Y || got.Dy() != baseMainTab.Dy() {
 				t.Fatalf("%v/%s shifted layer tabs: %v -> %v", size, step, baseMainTab, got)
 			}
-			if got := h.control(t, "Keyboard layout preview", semantic.Unknown); got.Min.Y != basePreview.Min.Y || got.Dy() != basePreview.Dy() {
+			if got := h.control(t, "Keyboard arrangement grid", semantic.Unknown); got.Min.Y != basePreview.Min.Y {
 				t.Fatalf("%v/%s shifted preview bar: %v -> %v", size, step, basePreview, got)
 			}
 		}

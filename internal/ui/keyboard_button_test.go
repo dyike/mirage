@@ -21,13 +21,13 @@ func TestKeyboardButtonStaysOutsideToolbarAcrossViewportChanges(t *testing.T) {
 					s.hideBar = hidden
 					h.frame()
 					button := h.control(t, "Keyboard", semantic.Button)
-					want := image.Rect(size.X-fabTuckedW, size.Y-keyboardFabBottom-fabSize, size.X, size.Y-keyboardFabBottom)
+					want := image.Rect(size.X-fabEdgeInset-fabSize, size.Y-keyboardFabBottom-fabSize, size.X-fabEdgeInset, size.Y-keyboardFabBottom)
 					want.Min, want.Max = want.Min.Mul(density), want.Max.Mul(density)
 					if button != want {
 						t.Fatalf("hidden=%v: keyboard button moved: got=%v want=%v", hidden, button, want)
 					}
 					face := h.control(t, "Keyboard button face", semantic.Unknown)
-					if face.Size() != image.Pt(fabTuckedW, 36).Mul(density) || !face.In(button) {
+					if face.Size() != image.Pt(fabFaceWidth, fabFaceHeight).Mul(density) || !face.In(button) {
 						t.Fatalf("keyboard face is not compact inside its touch target: %v in %v", face, button)
 					}
 					name, class := "Session toolbar", semantic.Unknown
@@ -157,7 +157,10 @@ func TestKeyboardLauncherCanBeDraggedOutOfTheWay(t *testing.T) {
 	if s.screen.keyboard {
 		t.Fatal("dragging the keyboard launcher should not open the keyboard")
 	}
-	// Dragging to the left edge tucks the button into a compact edge handle.
+	// Drag all the way into the bottom gesture strip with the session pager active.
+	s.a.safeBottom, s.a.safeLeft = 34, 12
+	s.a.sessions = []*sessionView{s, {a: s.a, screen: touchScreen()}}
+	h.frame()
 	dragTo := func(from, to f32.Point) {
 		h.router.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Touch, PointerID: 2, Position: from})
 		h.frame()
@@ -167,10 +170,13 @@ func TestKeyboardLauncherCanBeDraggedOutOfTheWay(t *testing.T) {
 		h.frame()
 	}
 	cur := f32.Pt(float32(after.Min.X+after.Dx()/2), float32(after.Min.Y+after.Dy()/2))
-	dragTo(cur, f32.Pt(4, 260))
+	dragTo(cur, f32.Pt(4, float32(h.size.Y-1)))
 	tucked := h.control(t, "Keyboard", semantic.Button)
-	if s.kbdFab.tucked != -1 || tucked.Min.X != 0 || tucked.Dx() != fabTuckedW {
+	if s.kbdFab.tucked != -1 || tucked.Min.X != int(s.a.safeLeft)+fabEdgeInset || tucked.Size() != image.Pt(fabSize, fabSize) {
 		t.Fatalf("keyboard launcher did not tuck to left edge: tucked=%d bounds=%v", s.kbdFab.tucked, tucked)
+	}
+	if tucked.Max.Y != h.size.Y-int(s.a.safeBottom)-sessionPagerInset-sessionPagerHeight-fabEdgeInset {
+		t.Fatalf("drag entered the bottom gesture strip: %v", tucked)
 	}
 	// Tapping a tucked handle opens the keyboard in one tap.
 	tapToolbarControl(t, h, "Keyboard")
@@ -182,7 +188,7 @@ func TestKeyboardLauncherCanBeDraggedOutOfTheWay(t *testing.T) {
 	h.size = image.Pt(300, 200)
 	h.frame()
 	clamped := h.control(t, "Keyboard", semantic.Button)
-	if !clamped.In(image.Rectangle{Max: h.size}) {
+	if !clamped.In(image.Rect(0, 0, h.size.X, h.size.Y-int(s.a.safeBottom)-sessionPagerInset-sessionPagerHeight)) {
 		t.Fatalf("dragged launcher escaped resized viewport: %v in %v", clamped, h.size)
 	}
 }

@@ -52,7 +52,7 @@ func (s *screen) usingTouchPointer() bool {
 
 func (s *screen) touchCursorVisible() bool {
 	p := s.localPoint(s.touch.cursor)
-	return p.X >= 0 && p.X < float32(s.viewSize.X) && p.Y >= 0 && p.Y < float32(max(1, s.viewSize.Y-s.keyboardInset))
+	return p.X >= 0 && p.X < float32(s.viewSize.X) && p.Y >= 0 && p.Y < float32(s.viewSize.Y)
 }
 
 // A touch device has no OS mouse to fall back to. Start in the visible center,
@@ -61,7 +61,7 @@ func (s *screen) ensureTouchCursor() {
 	if s.touch.cursorSet || s.scale <= 0 || s.viewSize.X <= 0 || s.viewSize.Y <= 0 {
 		return
 	}
-	p := f32.Pt(float32(s.viewSize.X)/2, float32(max(1, s.viewSize.Y-s.keyboardInset))/2)
+	p := f32.Pt(float32(s.viewSize.X)/2, float32(s.viewSize.Y)/2)
 	s.touch.cursor, s.touch.cursorSet = s.clampRemote(s.remoteF(p)), true
 }
 

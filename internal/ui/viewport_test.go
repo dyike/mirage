@@ -115,32 +115,33 @@ func keyboardViewportScreen() *screen {
 	s.uiW, s.uiH = 2048, 1536
 	s.transform(image.Pt(1024, 768))
 	s.touch.cursor, s.touch.cursorSet = f32.Pt(1000, 1200), true
+	s.keyboardAnchor, s.keyboardAnchorSet = s.touch.cursor, true
 	s.setKeyboard(true)
-	s.keyboardInset = 70
+	s.keyboardFocusPadding = 70
 	s.transform(image.Pt(1024, 400))
 	return s
 }
 
 func TestKeyboardPanKeepsScaleAndInputCoordinates(t *testing.T) {
 	s := keyboardViewportScreen()
-	if s.scale != 0.5 || s.origin != f32.Pt(0, -438) {
+	if s.scale != 0.5 || s.origin != f32.Pt(0, -294) {
 		t.Fatalf("keyboard resized the picture instead of scrolling: scale=%v origin=%v", s.scale, s.origin)
 	}
-	if p := s.remotePoint(f32.Pt(500, 162)); p != image.Pt(1000, 1200) {
+	if p := s.remotePoint(f32.Pt(500, 306)); p != image.Pt(1000, 1200) {
 		t.Fatalf("shifted input points at %v", p)
 	}
-	if s.pointerAt != f32.Pt(500, 162) {
+	if s.pointerAt != f32.Pt(500, 306) {
 		t.Fatalf("cursor did not move with the picture: %v", s.pointerAt)
 	}
 	// Switching the input language can change the keyboard's candidate row.
 	s.transform(image.Pt(1024, 450))
-	if s.scale != 0.5 || s.origin.Y != -388 {
+	if s.scale != 0.5 || s.origin.Y != -294 {
 		t.Fatalf("candidate row resized the picture: scale=%v origin=%v", s.scale, s.origin)
 	}
 	// Expanding the special-key bar also reveals the input above the bar.
-	s.keyboardInset += 64
-	s.transform(s.viewSize)
-	if s.scale != 0.5 || s.origin.Y != -452 {
+	s.dockReserve += 64
+	s.transform(s.viewSize.Sub(image.Pt(0, 64)))
+	if s.scale != 0.5 || s.origin.Y != -308 {
 		t.Fatalf("function bar hid the input: scale=%v origin=%v", s.scale, s.origin)
 	}
 }
@@ -172,11 +173,58 @@ func TestKeyboardPanPreservesDisplayModesAndRestoresView(t *testing.T) {
 	}
 }
 
+func TestKeyboardAndAccessoryKeepTallDesktopStationary(t *testing.T) {
+	s := touchScreen()
+	s.uiW, s.uiH = 1200, 2600
+	s.touchPointer = true
+	var requests []image.Point
+	s.onCanvas = func(p image.Point) { requests = append(requests, p) }
+	full := image.Pt(834, 1194)
+	s.transform(full)
+	scale, origin := s.scale, s.origin
+	check := func(height, dock int) {
+		t.Helper()
+		s.dockReserve = dock
+		s.transform(image.Pt(full.X, height-dock))
+		if s.scale != scale || s.origin != origin || len(requests) != 1 || requests[0] != full {
+			t.Fatalf("height=%d dock=%d: scale=%v origin=%v canvas requests=%v", height, dock, s.scale, s.origin, requests)
+		}
+	}
+	s.setKeyboard(true)
+	check(1194, 52)
+	check(570, 52) // default trackpad pointer is now below the visible area
+	check(570, 156)
+	s.setKeyboard(false)
+	check(810, 156)
+	check(1194, 156)
+	check(1194, 52)
+	check(1194, 0)
+}
+
+func TestSystemKeyboardKeepsNativeWindowCanvas(t *testing.T) {
+	s := touchScreen()
+	s.uiW, s.uiH = 1200, 2600
+	// A system-initiated keyboard can be present at first paint and stay
+	// open across rotation. There is no prior unobscured layout to freeze.
+	for _, full := range []image.Point{{834, 1194}, {1194, 834}} {
+		s.unobscuredCanvas = full
+		s.transform(image.Pt(full.X, full.Y-370))
+		scale, origin := s.scale, s.origin
+		if s.canvas != full || !s.keyboardViewportActive() {
+			t.Fatalf("window=%v visible=%v canvas=%v", full, s.viewSize, s.canvas)
+		}
+		s.transform(full)
+		if s.scale != scale || s.origin != origin || s.keyboardViewportActive() {
+			t.Fatalf("native dismissal changed scale or position: scale=%v origin=%v", s.scale, s.origin)
+		}
+	}
+}
+
 func TestKeyboardViewportBoundsAndRealResize(t *testing.T) {
 	s := keyboardViewportScreen()
 	s.keyboardOffset = -10000
 	s.transform(s.viewSize)
-	if s.origin.Y != -438 { // picture bottom meets the unobscured viewport bottom
+	if edge := s.localPoint(f32.Pt(0, float32(s.uiH))).Y; edge != float32(s.viewSize.Y) {
 		t.Fatalf("scrolled beyond the desktop: %v", s.origin)
 	}
 	s.keyboardOffset = 10000
@@ -196,7 +244,9 @@ func TestKeyboardTrackpadRevealsPointerWithoutRemoteScroll(t *testing.T) {
 	s.transform(s.viewSize)
 	s.touch.cursor.Y = 1500
 	s.showCursor()
-	if s.pointerAt.Y != 329 || s.scale != 0.5 {
+	// At the desktop edge, the preferred pointer padding yields to the
+	// canvas boundary. The pointer remains reachable above the keys.
+	if !s.touchCursorVisible() || s.pointerAt.Y != 382 || s.scale != 0.5 {
 		t.Fatalf("trackpad pointer is obscured: %v scale=%v", s.pointerAt, s.scale)
 	}
 	if len(s.input.(*recordedInput).q) != 0 {
@@ -210,18 +260,18 @@ func TestKeyDockWithoutSoftwareKeyboardOnlyPansOnRequest(t *testing.T) {
 	full := image.Pt(1024, 768)
 	s.transform(full)
 	s.setKeyboard(true)
-	s.keyboardInset = 70
-	s.transform(full)
+	s.dockReserve = 70
+	s.transform(full.Sub(image.Pt(0, 70)))
 	if s.scale != 1 || s.origin != (f32.Point{}) || !s.keyboardViewportActive() {
 		t.Fatalf("hardware keyboard moved the picture: %v %v", s.scale, s.origin)
 	}
 	s.keyboardOffset = -1000
-	s.transform(full)
+	s.transform(s.viewSize)
 	if s.scale != 1 || s.origin.Y != -70 {
 		t.Fatalf("key dock prevented revealing the desktop bottom: %v %v", s.scale, s.origin)
 	}
 	s.setKeyboard(false)
-	s.keyboardInset = 0
+	s.dockReserve = 0
 	s.transform(full)
 	if s.origin != (f32.Point{}) || s.keyboardViewportActive() {
 		t.Fatal("closing the key dock did not restore the viewport")
@@ -230,8 +280,8 @@ func TestKeyDockWithoutSoftwareKeyboardOnlyPansOnRequest(t *testing.T) {
 
 func TestPinnedKeyDockCanRevealDesktopWithoutSystemKeyboard(t *testing.T) {
 	s := touchScreen()
-	s.keyBarPinned, s.keyboardInset = true, 70
-	s.transform(image.Pt(1024, 768))
+	s.keyBarPinned, s.dockReserve = true, 70
+	s.transform(image.Pt(1024, 698))
 	if s.keyboard || !s.keyboardViewportActive() || s.scale != 1 || s.origin != (f32.Point{}) {
 		t.Fatal("pinned keys opened the keyboard or moved the desktop without a pan request")
 	}
@@ -240,8 +290,8 @@ func TestPinnedKeyDockCanRevealDesktopWithoutSystemKeyboard(t *testing.T) {
 	if s.scale != 1 || s.origin.Y != -70 {
 		t.Fatalf("pinned keys prevent revealing the desktop bottom: scale=%v origin=%v", s.scale, s.origin)
 	}
-	s.keyBarPinned, s.keyboardInset = false, 0
-	s.transform(s.viewSize)
+	s.keyBarPinned, s.dockReserve = false, 0
+	s.transform(image.Pt(1024, 768))
 	if s.keyboardViewportActive() || s.origin != (f32.Point{}) {
 		t.Fatal("unpinning did not restore the desktop viewport")
 	}
@@ -279,14 +329,14 @@ func TestKeyboardRevealsDirectTouchInput(t *testing.T) {
 	s.transform(image.Pt(1024, 768))
 	s.touch.cursor, s.touch.cursorSet = f32.Pt(500, 200), true
 	s.setKeyboard(true)
-	s.keyboardInset = 70
+	s.keyboardFocusPadding = 70
 	s.transform(image.Pt(1024, 400))
 	at := s.localPoint(s.touch.cursor)
 	if at.Y < 24 || at.Y > 306 || s.scale != 1 {
 		t.Fatalf("input hidden after keyboard opened: position=%v scale=%v", at, s.scale)
 	}
 	s.setKeyboard(false)
-	s.keyboardInset = 0
+	s.keyboardFocusPadding = 0
 	s.transform(image.Pt(1024, 768))
 	if s.origin != (f32.Point{}) {
 		t.Fatalf("keyboard close did not restore viewport: %v", s.origin)

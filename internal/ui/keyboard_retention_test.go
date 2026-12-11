@@ -158,15 +158,15 @@ func TestNativeKeyboardRetentionPolicyLeavesAppEditorsAndDisconnectAlone(t *test
 
 func TestKeyboardRetentionDoesNotGrabTwoFingerViewportOrRemoteScroll(t *testing.T) {
 	s, h := retentionHarness(t, 1)
-	sendSwipe := func() {
+	sendSwipe := func(endY float32) {
 		t.Helper()
 		for i, ev := range []pointer.Event{
 			{Kind: pointer.Press, PointerID: 1, Position: f32.Pt(700, 150)},
 			{Kind: pointer.Press, PointerID: 2, Position: f32.Pt(900, 150)},
-			{Kind: pointer.Move, PointerID: 1, Position: f32.Pt(700, 230)},
-			{Kind: pointer.Move, PointerID: 2, Position: f32.Pt(900, 230)},
-			{Kind: pointer.Release, PointerID: 1, Position: f32.Pt(700, 230)},
-			{Kind: pointer.Release, PointerID: 2, Position: f32.Pt(900, 230)},
+			{Kind: pointer.Move, PointerID: 1, Position: f32.Pt(700, endY)},
+			{Kind: pointer.Move, PointerID: 2, Position: f32.Pt(900, endY)},
+			{Kind: pointer.Release, PointerID: 1, Position: f32.Pt(700, endY)},
+			{Kind: pointer.Release, PointerID: 2, Position: f32.Pt(900, endY)},
 		} {
 			ev.Source, ev.Time = pointer.Touch, time.Second+time.Duration(i)*20*time.Millisecond
 			h.router.Queue(ev)
@@ -176,15 +176,15 @@ func TestKeyboardRetentionDoesNotGrabTwoFingerViewportOrRemoteScroll(t *testing.
 	input := s.screen.input.(*recordedInput)
 	input.q = nil
 	before, scale := s.screen.keyboardOffset, s.screen.scale
-	sendSwipe()
-	if s.screen.keyboardOffset != before+80 || s.screen.scale != scale || len(input.q) != 0 {
+	sendSwipe(70)
+	if s.screen.keyboardOffset != before-80 || s.screen.scale != scale || len(input.q) != 0 {
 		t.Fatalf("retention interfered with local keyboard viewport pan: offset=%v before=%v scale=%v input=%+v", s.screen.keyboardOffset, before, s.screen.scale, input.q)
 	}
 	assertRemoteKeyboardOpen(t, s, h)
 	tapToolbarControl(t, h, "Hide keyboard")
 	h.size.Y = 834
 	h.frame()
-	sendSwipe()
+	sendSwipe(230)
 	wheels := 0
 	for _, ev := range input.q {
 		if ev.buttons&rfb.ButtonWheelUp != 0 {

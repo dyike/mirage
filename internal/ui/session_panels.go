@@ -95,52 +95,6 @@ func (s *sessionView) informationButton(cx *el.Context) el.Element {
 	})
 }
 
-func (s *sessionView) connectionInfo(cx *el.Context, bar toolbarBox) el.Element {
-	if !s.showInfo || bar.collapsed || s.panel != "" || s.showHelp || s.barDrag.active {
-		return nil
-	}
-	// A still desktop may produce no frames. Poll only while details are
-	// visible so its actual receive rate can fall to zero without animation.
-	s.sampleConnectionStats(time.Now())
-	cx.Poll(&s.bitrate, time.Second, func() bool {
-		changed := s.sampleRates(time.Now())
-		statsChanged := s.sampleConnectionStats(time.Now())
-		return changed || statsChanged || s.conn.Proto == connection.ProtocolRDP
-	})
-	at, size := s.informationGeometry(cx, bar)
-	if size.X <= 0 || size.Y <= 0 {
-		return nil
-	}
-	fields := s.connectionInfoFields(s.infoStats)
-
-	card := sessionPanelSurface("Connection information").ID("session-info").W(el.Dp(size.X)).
-		MaxH(el.Dp(size.Y)).ScrollY().P(12).Gap(3)
-	if size.Y < 80 {
-		// A shallow landscape viewport still exposes the current video codec;
-		// the same fields remain reachable by scrolling, without a second summary.
-		card.Px(8).Py(2).Gap(3)
-	} else {
-		card.Child(el.Div().Row().Gap(6).Child(
-			el.Text("Connection info").Grow().TextSize(13).Medium(),
-			s.copyButton(cx, "session-copy-info", "Copy connection information", s.connectionInfoText),
-		))
-	}
-	for _, field := range fields {
-		if size.X < 200 {
-			// A short keyboard viewport can leave only a narrow free region.
-			// Stack the value instead of squeezing it beside a fixed label.
-			card.Child(el.Div().Name(field.name).Gap(2).Child(
-				el.Text(field.label).TextSize(11).TextColor(colChromeDim),
-				el.Text(field.value).TextSize(12),
-			))
-		} else {
-			card.Child(connectionInfoRow(field))
-		}
-	}
-
-	return el.Div().Absolute().Left(at.X).Top(at.Y).Child(card)
-}
-
 // Messages use the same free regions as connection details. Keep their dismiss
 // button fixed while long errors scroll, and defer them while another panel is
 // open instead of stacking several opaque cards over the remote desktop.
@@ -228,22 +182,24 @@ func (s *sessionView) inputPanel(cx *el.Context) el.Element {
 			panel.Child(sessionAction(cx, "session-microphone", label, "", active, 36, 12, 16, click))
 		}
 	}
-	for _, option := range []struct {
-		mode               pointerMode
-		id, name, ic, hint string
-	}{
-		{modeTrackpad, "tb-trackpad", "Trackpad mode", "trackpad", "Move pointer; two fingers scroll."},
-		{modeTouch, "tb-touch", "Touch mode", "hand", "Tap to click; two fingers pan or scroll."},
-	} {
-		on := s.screen.mode == option.mode
-		_, ink, captionInk := choiceColors(on, true)
-		button := choiceControl(on, true).ID(option.id).Name(option.name).Row().MinH(el.Dp(44)).P(4).Gap(8).Rounded(8).
-			CursorPointer().OnClick(func() {
-			s.screen.setMode(option.mode)
-			s.panel = ""
-		}).Child(icon(cx, option.ic, 20, ink),
-			el.Div().Grow().Gap(2).Child(el.Text(option.name).TextSize(12).Medium(), el.Text(option.hint).TextSize(11).TextColor(captionInk)))
-		panel.Child(button)
+	if s.a.desktop || s.hideBar || s.autoHideBar {
+		for _, option := range []struct {
+			mode               pointerMode
+			id, name, ic, hint string
+		}{
+			{modeTrackpad, "tb-trackpad", "Trackpad mode", "trackpad", "Move pointer; two fingers scroll."},
+			{modeTouch, "tb-touch", "Touch mode", "hand", "Tap to click; two fingers pan or scroll."},
+		} {
+			on := s.screen.mode == option.mode
+			_, ink, captionInk := choiceColors(on, true)
+			button := choiceControl(on, true).ID(option.id).Name(option.name).Row().MinH(el.Dp(44)).P(4).Gap(8).Rounded(8).
+				CursorPointer().OnClick(func() {
+				s.screen.setMode(option.mode)
+				s.panel = ""
+			}).Child(icon(cx, option.ic, 20, ink),
+				el.Div().Grow().Gap(2).Child(el.Text(option.name).TextSize(12).Medium(), el.Text(option.hint).TextSize(11).TextColor(captionInk)))
+			panel.Child(button)
+		}
 	}
 	if s.a.desktop && s.conn.Proto == connection.ProtocolMac {
 		on := s.a.store.PreferencesSnapshot().SwapAltCommand
@@ -307,24 +263,14 @@ func (s *sessionView) changeShortcut(key string) {
 }
 
 func (s *sessionView) zoomPanel(cx *el.Context) el.Element {
-	zoom := s.screen.zoom
-	if zoom == 0 {
-		zoom = 1
-	}
-	adjust := func(value float32) {
-		s.screen.cancelTouch()
-		s.screen.zoom = max(0.5, min(4, value))
-		s.screen.transform(s.screen.viewSize)
-	}
+	zoom, percentage := s.screen.zoomControls()
 	button := func(id, name, label string, disabled bool, fn func()) el.Element {
 		return control().ID(id).Name(name).H(el.Dp(sessionControlSize)).MinW(el.Dp(sessionControlSize)).Px(10).Rounded(8).Center().
 			Bg(colChromeKey).CursorPointer().Disabled(disabled).OnClick(fn).Child(el.Text(label).TextSize(12))
 	}
 	var scaling el.Element
-	percentage := s.screen.scale * 100
 	if s.screen.onCanvas != nil {
 		scaling = el.Text("Resolution adapts automatically. Zoom adjusts magnification.").TextSize(12)
-		percentage = zoom * 100
 	} else {
 		scaling = s.choices("Scaling", [][2]string{{"0", "Fit"}, {"1", "Fill"}, {"2", "Actual Size"}}, fmt.Sprint(s.screen.viewMode), func(value string) {
 			mode := displayFit
@@ -339,10 +285,10 @@ func (s *sessionView) zoomPanel(cx *el.Context) el.Element {
 	return s.toolPanel(cx, "Zoom panel", "Zoom").Child(
 		scaling,
 		el.Div().Row().Gap(6).Child(
-			button("zoom-out", "Zoom out", "−", zoom <= 0.5, func() { adjust(zoom - 0.25) }),
+			button("zoom-out", "Zoom out", "−", zoom <= 0.5, func() { s.screen.setZoom(zoom - 0.25) }),
 			el.Div().Grow().Center().Child(el.Text(fmt.Sprintf("%.0f%%", percentage)).TextSize(14).Mono()),
-			button("zoom-in", "Zoom in", "+", zoom >= 4, func() { adjust(zoom + 0.25) }),
-			button("zoom-reset", "Reset zoom", "Reset", zoom == 1, func() { adjust(1) }),
+			button("zoom-in", "Zoom in", "+", zoom >= 4, func() { s.screen.setZoom(zoom + 0.25) }),
+			button("zoom-reset", "Reset zoom", "Reset", zoom == 1, func() { s.screen.setZoom(1) }),
 		),
 	)
 }
@@ -397,19 +343,4 @@ func (s *sessionView) microphoneAction() (label string, active bool, click func(
 			})
 		})
 	}
-}
-
-func (s *sessionView) mobileMicrophoneButton(cx *el.Context) el.Element {
-	label, active, click := s.microphoneAction()
-	bg, ink := colChrome, colOnChrome
-	if active {
-		bg, ink = colOnChrome, colChrome
-	} else if click == nil {
-		ink = colChromeDim
-	}
-	b := control().ID("mobile-microphone").Name(label).Focusable(false).NoShrink().Size(el.Dp(44)).Center().Selected(active).Disabled(click == nil)
-	if click != nil {
-		b.CursorPointer().OnClick(click)
-	}
-	return b.Child(el.Div().Disabled(true).Size(el.Dp(36)).Rounded(9).Bg(bg).Center().Child(icon(cx, "mic", 20, ink)))
 }

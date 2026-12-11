@@ -247,7 +247,7 @@ func TestIPadKeyboardLayoutScrollsInsteadOfRescaling(t *testing.T) {
 	screen := touchScreen()
 	screen.keyboardPanning = true
 	screen.uiW, screen.uiH = 2048, 1536
-	screen.touch.cursor, screen.touch.cursorSet = f32.Pt(1000, 1200), true
+	screen.click(rfb.ButtonLeft, f32.Pt(1000, 1200))
 	a.sess = &sessionView{a: a, hideBar: true, screen: screen, size: image.Pt(2048, 1536), rateAt: time.Now(), keyboardCollapsed: true}
 	h := &appHarness{root: el.Root(a), size: image.Pt(1024, 768)}
 	h.frame()
@@ -255,7 +255,7 @@ func TestIPadKeyboardLayoutScrollsInsteadOfRescaling(t *testing.T) {
 	h.click(t, "Keyboard", semantic.Button)
 	h.size.Y = 400
 	h.frame()
-	if screen.scale != before || screen.origin.Y != float32(400-768-keyRowHeight-12) {
+	if screen.scale != before || screen.origin.Y != float32(400-keyRowHeight-12-24-600) {
 		t.Fatalf("layout shrank the remote image: scale=%v before=%v origin=%v", screen.scale, before, screen.origin)
 	}
 	h.click(t, "Hide keyboard", semantic.Button)
@@ -263,7 +263,7 @@ func TestIPadKeyboardLayoutScrollsInsteadOfRescaling(t *testing.T) {
 	for _, height := range []int{400, 550, 700, 768} {
 		h.size.Y = height
 		h.frame()
-		if screen.canvas != wantCanvas || screen.keyboardInset != 0 || screen.scale != float32(wantCanvas.Y)/1536 {
+		if screen.canvas != wantCanvas || screen.keyboardFocusPadding != 0 || screen.scale != before {
 			t.Fatalf("keyboard dismissal used a transient size at height %d: canvas=%v scale=%v", height, screen.canvas, screen.scale)
 		}
 	}
@@ -308,11 +308,11 @@ func TestIPadKeyboardSwipeThroughLayoutKeepsFocusAndScale(t *testing.T) {
 			}
 			send(pointer.Press, 1, 300, 130, time.Second)
 			send(pointer.Press, 2, 500, 130, time.Second+10*time.Millisecond)
-			send(pointer.Drag, 1, 300, 230, time.Second+20*time.Millisecond)
-			send(pointer.Drag, 2, 500, 230, time.Second+21*time.Millisecond)
-			send(pointer.Release, 1, 300, 230, time.Second+30*time.Millisecond)
-			send(pointer.Release, 2, 500, 230, time.Second+31*time.Millisecond)
-			if s.keyboardOffset != before+100 || s.scale != 0.5 || len(input.q) != 0 {
+			send(pointer.Drag, 1, 300, 30, time.Second+20*time.Millisecond)
+			send(pointer.Drag, 2, 500, 30, time.Second+21*time.Millisecond)
+			send(pointer.Release, 1, 300, 30, time.Second+30*time.Millisecond)
+			send(pointer.Release, 2, 500, 30, time.Second+31*time.Millisecond)
+			if s.keyboardOffset != before-100 || s.scale != 0.5 || len(input.q) != 0 {
 				t.Fatalf("layout swallowed or redirected local swipe: offset=%v scale=%v input=%+v", s.keyboardOffset, s.scale, input.q)
 			}
 			// Fill mode also supports the one-finger scrollbar.

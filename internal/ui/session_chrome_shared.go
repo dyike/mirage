@@ -179,26 +179,6 @@ func (s *sessionView) sessionCorners(cx *el.Context) el.Element {
 					}
 				}
 			})
-		sessions := s.a.allSessions()
-		singleDesktop := len(sessions) <= 1 && s.conn.Proto != connection.ProtocolSSH
-		if singleDesktop {
-			sideW := float32(38)
-			hasDisconnect := s.terminalView != nil || s.hideBar || s.autoHideBar || s.hasRemoteNavigation()
-			if hasDisconnect {
-				sideW = 78
-			}
-			return floatingBar.Child(
-				el.Div().Row().Items(el.Center).W(el.Dp(sideW)).NoShrink().Child(
-					glassBtn("Switch sessions", "sessions", func() { s.revealDesktopTopBar(); s.a.openSessionPicker() }),
-				),
-				el.Div().W(el.Dp(0)).Grow().Center().Child(s.floatingDesktopPill(cx)),
-				el.Div().Row().Items(el.Center).Justify(el.End).Gap(2).W(el.Dp(sideW)).NoShrink().Child(
-					glassBtn("Settings", "settings", func() { s.revealDesktopTopBar(); s.a.openSettings() }),
-					s.cornerDisconnect(cx, glassBtn),
-				),
-			)
-		}
-
 		return floatingBar.Child(
 			glassBtn("Switch sessions", "sessions", func() { s.revealDesktopTopBar(); s.a.openSessionPicker() }),
 			s.mobileSessionTabStrip(cx),
@@ -350,22 +330,6 @@ func (s *sessionView) mobileSessionTabStrip(cx *el.Context) el.Element {
 	return el.Div().ID("ssh-tab-scroll").Name("Active session pill").W(el.Dp(0)).Grow().ScrollX().Scrollbars(el.ScrollbarHidden).Child(row)
 }
 
-func (s *sessionView) floatingDesktopPill(cx *el.Context) el.Element {
-	dotCol := s.a.sessionColor(s)
-	if s.connecting {
-		dotCol = colOffline
-	}
-	return el.Div().Name("Active session pill").Child(darkGlass(control().Name("Session overview").Row().Items(el.Center).Gap(6).H(el.Dp(32)).Px(12).MaxW(el.Dp(180)).Rounded(16).TextColor(colOnChrome)).
-		CursorPointer().
-		OnClick(func() {
-			s.showInfo = !s.showInfo
-			s.showHelp = false
-			s.panel = ""
-		}).Child(
-		el.Div().Size(el.Dp(6)).NoShrink().Rounded(3).Bg(dotCol),
-		el.Text(s.conn.Title()).TextSize(12.5).Medium().MaxLines(1),
-	))
-}
 func (s *sessionView) hasRemoteNavigation() bool {
 	return !s.a.desktop && (s.conn.Proto == connection.ProtocolVNC || s.conn.Proto == connection.ProtocolRDP || s.conn.Proto == connection.ProtocolMac)
 }

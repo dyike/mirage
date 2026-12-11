@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"runtime"
 	"time"
 
 	"github.com/dyike/keel/gio/f32"
@@ -14,6 +15,7 @@ import (
 	"github.com/dyike/keel/ui/motion"
 
 	"github.com/dyike/mirage/internal/connection"
+	"github.com/dyike/mirage/internal/mobilebackground"
 	"github.com/dyike/mirage/internal/rfb"
 	"github.com/dyike/mirage/internal/session"
 )
@@ -198,6 +200,17 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 	}
 	if s.a.inPiP() {
 		s.screen.unobscuredCanvas = image.Point{}
+		if runtime.GOOS == "ios" {
+			return root.Center().Gap(14).P(24).Child(
+				el.Div().Size(el.Dp(56)).Rounded(28).Bg(ccTileBg).Center().Child(icon(cx, "pip", 26, colOnChrome)),
+				el.Text("Picture-in-Picture Active").TextSize(17).Bold().TextColor(colWhite),
+				el.Text(s.conn.Title()+" · Switch apps to keep watching in a floating window.").TextSize(13).TextColor(colChromeDim).Center(),
+				control().ID("pip-restore").Name("Restore from Picture-in-Picture").H(el.Dp(40)).Px(20).Rounded(20).
+					Bg(colAccent).TextColor(colWhite).Center().CursorPointer().
+					OnClick(func() { mobilebackground.StopPictureInPicture() }).
+					Child(el.Text("Restore").TextSize(14).Medium()),
+			)
+		}
 		return root.Child(el.Widget(s.screen).Grow())
 	}
 	if s.a.unobscuredCanvas != nil {

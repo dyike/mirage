@@ -297,6 +297,16 @@ func (a *App) isDarkTheme() bool {
 	return a.store.PreferencesSnapshot().Appearance == "dark"
 }
 
+func (a *App) pipAllowed() bool {
+	if a == nil || a.enterPiP == nil {
+		return false
+	}
+	if a.store != nil && a.store.PreferencesSnapshot().DisablePiP {
+		return false
+	}
+	return true
+}
+
 func (a *App) inPiP() bool {
 	return a != nil && a.inPiPCheck != nil && a.inPiPCheck()
 }
@@ -305,10 +315,8 @@ func (a *App) syncPiP() {
 	if a == nil || a.configurePiP == nil {
 		return
 	}
-	// Only aspect-ratio metadata is published here. Entering PiP is always an
-	// explicit action, so a session that merely keeps running in the background
-	// stays in the ordinary keep-alive path.
-	active := a.sess != nil && !a.sess.connecting && a.sess.sshEnded == ""
+	allowed := a.pipAllowed()
+	active := allowed && a.sess != nil && !a.sess.connecting && a.sess.sshEnded == ""
 	var size image.Point
 	if active {
 		size = a.sess.size
@@ -318,9 +326,7 @@ func (a *App) syncPiP() {
 	}
 	if active != a.pipConfigured || size != a.pipSize {
 		a.pipConfigured, a.pipSize = active, size
-		if a.store != nil {
-			mobilebackground.SetAutoPictureInPicture(a.store.PreferencesSnapshot().AutoPiP)
-		}
+		mobilebackground.SetAutoPictureInPicture(allowed)
 		a.configurePiP(size.X, size.Y)
 	}
 }

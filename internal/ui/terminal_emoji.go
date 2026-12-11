@@ -40,7 +40,7 @@ func terminalHasEmoji(s string) bool {
 }
 
 func paintTerminalEmoji(g core.C, text string, size unit.Sp, width, height int) bool {
-	if runtime.GOOS != "android" || !terminalHasEmoji(text) {
+	if (runtime.GOOS != "android" && runtime.GOOS != "ios" && runtime.GOOS != "darwin") || !terminalHasEmoji(text) {
 		return false
 	}
 	key := terminalEmojiKey{text, g.Sp(size), width, height}

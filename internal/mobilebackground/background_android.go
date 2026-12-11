@@ -199,6 +199,8 @@ func EnterPictureInPicture(width, height int) bool {
 
 func PushPictureInPictureBuffer(uintptr) {}
 
+func StopPictureInPicture() {}
+
 func PushPictureInPictureRGBA([]byte, int, int, int) {}
 
 func SetAutoPictureInPicture(bool) {}

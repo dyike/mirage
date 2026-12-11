@@ -270,7 +270,7 @@ func (s *sessionView) mobileControlActions(cx *el.Context, compact bool) el.Elem
 		s.refresh()
 		s.setToolbarHidden(true)
 	}))
-	if s.a.enterPiP != nil {
+	if s.a.pipAllowed() {
 		actions.Child(action("tb-pip", "Picture-in-Picture", "PiP", "pip", func() {
 			s.setToolbarHidden(true)
 			size := s.size

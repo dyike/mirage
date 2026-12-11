@@ -3,6 +3,7 @@
 package mobilebackground
 
 import (
+	"log"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -30,7 +31,7 @@ var (
 	iosPiPController objc.ID        // AVPictureInPictureController
 
 	cmCreateFormatDesc func(uintptr, uintptr, *uintptr) int32
-	cmCreateSampleBuf  func(uintptr, uintptr, bool, uintptr, uintptr, uintptr, *cmTimingInfo, *uintptr) int32
+	cmCreateSampleBuf  func(uintptr, uintptr, uintptr, *cmTimingInfo, *uintptr) int32
 	cmGetAttachments   func(uintptr, bool) uintptr
 	cfDictSetValue     func(uintptr, uintptr, uintptr)
 	cfRelease          func(uintptr)
@@ -43,6 +44,7 @@ var (
 	cvGetBytesPerRow   func(uintptr) uintptr
 	cvUnlockBaseAddr   func(uintptr, uint64) int32
 	cvReleasePixelBuf  func(uintptr)
+	cvIOSurfaceAttrs   objc.ID
 )
 
 type cmTime struct {
@@ -100,6 +102,12 @@ func initIOSPiP() {
 		purego.RegisterLibFunc(&cvGetBytesPerRow, cv, "CVPixelBufferGetBytesPerRow")
 		purego.RegisterLibFunc(&cvUnlockBaseAddr, cv, "CVPixelBufferUnlockBaseAddress")
 		purego.RegisterLibFunc(&cvReleasePixelBuf, cv, "CVPixelBufferRelease")
+		if sym, err := purego.Dlsym(cv, "kCVPixelBufferIOSurfacePropertiesKey"); err == nil && sym != 0 {
+			key := *(*objc.ID)(unsafe.Pointer(sym))
+			empty := objc.ID(objc.GetClass("NSDictionary")).Send(iosSel("dictionary"))
+			cvIOSurfaceAttrs = objc.ID(objc.GetClass("NSDictionary")).Send(iosSel("dictionaryWithObject:forKey:"), empty, key)
+			cvIOSurfaceAttrs.Send(iosSel("retain"))
+		}
 	}
 	if sym, err := purego.Dlsym(cm, "kCMSampleAttachmentKey_DisplayImmediately"); err == nil && sym != 0 {
 		cmDisplayNowKey = *(*uintptr)(unsafe.Pointer(sym))
@@ -109,13 +117,27 @@ func initIOSPiP() {
 	}
 	methods := []objc.MethodDef{
 		{Cmd: iosSel("syncPiP"), Fn: func(_ objc.ID, _ objc.SEL) { iosSyncPiPMain() }},
+		{Cmd: iosSel("stopPiP"), Fn: func(_ objc.ID, _ objc.SEL) {
+			if iosPiPController != 0 && iosInPiP.Load() {
+				iosPiPController.Send(iosSel("stopPictureInPicture"))
+			}
+		}},
 		{Cmd: iosSel("pictureInPictureControllerDidStartPictureInPicture:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) {
+			log.Printf("mirage pip: didStart")
 			iosInPiP.Store(true)
 		}},
 		{Cmd: iosSel("pictureInPictureControllerDidStopPictureInPicture:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) {
+			log.Printf("mirage pip: didStop")
 			iosInPiP.Store(false)
 		}},
-		{Cmd: iosSel("pictureInPictureController:failedToStartPictureInPictureWithError:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID, _ objc.ID) {
+		{Cmd: iosSel("pictureInPictureController:failedToStartPictureInPictureWithError:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID, errObj objc.ID) {
+			desc := ""
+			if errObj != 0 {
+				if ns := errObj.Send(iosSel("localizedDescription")); ns != 0 {
+					desc = objc.Send[string](ns, iosSel("UTF8String"))
+				}
+			}
+			log.Printf("mirage pip: failedToStart err=%s", desc)
 			iosInPiP.Store(false)
 		}},
 		{Cmd: iosSel("pictureInPictureController:setPlaying:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID, _ bool) {}},
@@ -136,10 +158,12 @@ func initIOSPiP() {
 	}
 	cls, err := objc.RegisterClass("MiragePiPDelegate", objc.GetClass("NSObject"), protocols, nil, methods)
 	if err != nil {
+		log.Printf("mirage pip: RegisterClass failed: %v", err)
 		return
 	}
 	iosPiPDelegate = objc.ID(cls).Send(iosSel("new"))
 	iosPiPReady = true
+	log.Printf("mirage pip: ready")
 }
 
 func iosKeyWindow() objc.ID {
@@ -180,7 +204,15 @@ func iosSyncPiPMain() {
 		layer := objc.ID(objc.GetClass("AVSampleBufferDisplayLayer")).Send(iosSel("alloc")).Send(iosSel("init"))
 		layer.Send(iosSel("setFrame:"), iosPiPLayerRect())
 		layer.Send(iosSel("setOpacity:"), float32(0.01))
-		win.Send(iosSel("layer")).Send(iosSel("addSublayer:"), layer)
+		hostLayer := win.Send(iosSel("layer"))
+		if rvc := win.Send(iosSel("rootViewController")); rvc != 0 {
+			if view := rvc.Send(iosSel("view")); view != 0 {
+				if vl := view.Send(iosSel("layer")); vl != 0 {
+					hostLayer = vl
+				}
+			}
+		}
+		hostLayer.Send(iosSel("addSublayer:"), layer)
 		iosPiPLayer.Store(uintptr(layer))
 
 		src := objc.ID(objc.GetClass("AVPictureInPictureControllerContentSource")).Send(iosSel("alloc")).
@@ -196,6 +228,9 @@ func iosSyncPiPMain() {
 	}
 	if iosPiPController != 0 {
 		iosPiPController.Send(iosSel("setCanStartPictureInPictureAutomaticallyFromInline:"), prepared && iosPiPAuto.Load())
+		if iosPiPHasFrame.Load() {
+			iosPiPController.Send(iosSel("invalidatePlaybackState"))
+		}
 		if iosPiPStart.Load() && prepared && !iosInPiP.Load() {
 			iosActivatePiPAudioSession()
 			if objc.Send[bool](iosPiPController, iosSel("isPictureInPicturePossible")) {
@@ -309,6 +344,15 @@ func InPictureInPicture() bool {
 	return iosInPiP.Load()
 }
 
+func StopPictureInPicture() {
+	if !iosPiPReady {
+		return
+	}
+	iosPiPStart.Store(false)
+	iosPiPRetries.Store(0)
+	iosPiPDelegate.Send(iosSel("performSelectorOnMainThread:withObject:waitUntilDone:"), iosSel("stopPiP"), objc.ID(0), false)
+}
+
 // PushPictureInPictureBuffer feeds a hardware-decoded CVPixelBuffer into the
 // iOS AVSampleBufferDisplayLayer so Picture-in-Picture stays live.
 func PushPictureInPictureBuffer(pixelBuffer uintptr) {
@@ -327,11 +371,12 @@ func PushPictureInPictureBuffer(pixelBuffer uintptr) {
 	defer cfRelease(desc)
 	timing := cmTimingInfo{
 		Duration:              cmTime{Flags: 0},
-		PresentationTimeStamp: cmTime{Flags: 0},
+		PresentationTimeStamp: cmTime{Value: 0, Timescale: 1, Flags: 1},
 		DecodeTimeStamp:       cmTime{Flags: 0},
 	}
 	var sample uintptr
-	if cmCreateSampleBuf(0, pixelBuffer, true, 0, 0, desc, &timing, &sample) != 0 || sample == 0 {
+	if status := cmCreateSampleBuf(0, pixelBuffer, desc, &timing, &sample); status != 0 || sample == 0 {
+		log.Printf("mirage pip: CMSampleBufferCreateReadyWithImageBuffer failed status=%d", status)
 		return
 	}
 	defer cfRelease(sample)
@@ -344,7 +389,10 @@ func PushPictureInPictureBuffer(pixelBuffer uintptr) {
 		}
 	}
 	layer.Send(iosSel("enqueueSampleBuffer:"), sample)
-	iosPiPHasFrame.Store(true)
+	first := !iosPiPHasFrame.Swap(true)
+	if first && iosPiPDelegate != 0 {
+		iosPiPDelegate.Send(iosSel("performSelectorOnMainThread:withObject:waitUntilDone:"), iosSel("syncPiP"), objc.ID(0), false)
+	}
 }
 
 // PushPictureInPictureRGBA converts a CPU-decoded RGBA/NRGBA framebuffer (used
@@ -383,7 +431,8 @@ func PushPictureInPictureRGBA(pix []byte, width, height, stride int) {
 	}
 	const kCVPixelFormatType32BGRA = 0x42475241
 	var pb uintptr
-	if cvCreatePixelBuf(0, uintptr(dstW), uintptr(dstH), kCVPixelFormatType32BGRA, 0, &pb) != 0 || pb == 0 {
+	if status := cvCreatePixelBuf(0, uintptr(dstW), uintptr(dstH), kCVPixelFormatType32BGRA, uintptr(cvIOSurfaceAttrs), &pb); status != 0 || pb == 0 {
+		log.Printf("mirage pip: CVPixelBufferCreate failed status=%d", status)
 		return
 	}
 	defer cvReleasePixelBuf(pb)

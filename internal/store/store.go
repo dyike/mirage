@@ -53,7 +53,7 @@ type Preferences struct {
 	SidebarCollapsed      bool                `json:"sidebar_collapsed,omitempty"`
 	KeyBarPinned          bool                `json:"key_bar_pinned,omitempty"`
 	SwapAltCommand        bool                `json:"swap_alt_command,omitempty"`
-	AutoPiP               bool                `json:"auto_pip,omitempty"`
+	DisablePiP            bool                `json:"disable_pip,omitempty"`
 	// DefaultTunnel is the WireGuard configuration connections use unless
 	// they choose otherwise; empty for none.
 	DefaultTunnel string `json:"default_tunnel,omitempty"`

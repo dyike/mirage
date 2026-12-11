@@ -13,6 +13,8 @@ func ConfigurePictureInPicture(int, int) {}
 
 func EnterPictureInPicture(int, int) bool { return false }
 
+func StopPictureInPicture() {}
+
 func InPictureInPicture() bool { return false }
 
 func PushPictureInPictureBuffer(uintptr) {}

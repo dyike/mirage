@@ -65,7 +65,7 @@ func (a *App) openSettings() {
 		a:               a,
 		prefs:           prefs,
 		clip:            kit.Switch("", prefs.Clipboard).Color(colOnline).FocusRing(false),
-		autoPiP:         kit.Switch("", prefs.AutoPiP).Color(colOnline).FocusRing(false),
+		autoPiP:         kit.Switch("", !prefs.DisablePiP).Color(colOnline).FocusRing(false),
 		cursorBlink:     kit.Switch("", !prefs.TerminalCursorSteady).Color(colOnline).FocusRing(false),
 		keyboardProfile: profile,
 	}
@@ -141,8 +141,12 @@ func (s *settings) sheetFrame(cx *el.Context, name string, header el.Element, bo
 func (settings *settings) persistNow() {
 	settings.prefs.Clipboard = settings.clip.Value()
 	if settings.autoPiP != nil {
-		settings.prefs.AutoPiP = settings.autoPiP.Value()
-		mobilebackground.SetAutoPictureInPicture(settings.prefs.AutoPiP)
+		enabled := settings.autoPiP.Value()
+		settings.prefs.DisablePiP = !enabled
+		mobilebackground.SetAutoPictureInPicture(enabled)
+		if !enabled {
+			mobilebackground.StopPictureInPicture()
+		}
 	}
 	if err := settings.a.store.SetPreferences(settings.prefs); err != nil {
 		settings.err = "Couldn't save your settings: " + err.Error()
@@ -306,10 +310,10 @@ func (settings *settings) Render(cx *el.Context) el.Element {
 		settings.autoPiP.OnChange(func(bool) { settings.persistNow() })
 		pipRow := el.Div().Px(18).Py(14).Gap(8).Child(
 			el.Div().Row().Items(el.Center).Gap(12).Child(
-				el.Text("Auto Picture-in-Picture").TextSize(16).Medium().Grow(),
+				el.Text("Picture-in-Picture").TextSize(16).Medium().Grow(),
 				settings.autoPiP.Render(cx),
 			),
-			el.Text("Automatically float active remote desktops when switching apps. Requires System Settings → General → Picture in Picture.").TextSize(13).TextColor(colMuted).LineHeight(1.4),
+			el.Text("Allow floating active remote desktops in a PiP window and auto-float when switching apps.").TextSize(13).TextColor(colMuted).LineHeight(1.4),
 		)
 		connectionRows = append(connectionRows, pipRow)
 	}
@@ -433,8 +437,12 @@ func (s *settings) save() {
 		!reflect.DeepEqual(before.KeyboardLayers, s.prefs.KeyboardLayers)
 	s.prefs.Clipboard = s.clip.Value()
 	if s.autoPiP != nil {
-		s.prefs.AutoPiP = s.autoPiP.Value()
-		mobilebackground.SetAutoPictureInPicture(s.prefs.AutoPiP)
+		enabled := s.autoPiP.Value()
+		s.prefs.DisablePiP = !enabled
+		mobilebackground.SetAutoPictureInPicture(enabled)
+		if !enabled {
+			mobilebackground.StopPictureInPicture()
+		}
 	}
 	if err := s.a.store.SetPreferences(s.prefs); err != nil {
 		s.err = "Couldn't save your settings: " + err.Error()

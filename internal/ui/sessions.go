@@ -69,6 +69,9 @@ func (a *App) selectSession(s *sessionView) {
 func (a *App) revealSessionPager() {
 	a.pagerVisibleUntil = time.Now().Add(3 * time.Second)
 	a.pagerRevealRev++
+	if !a.desktop && a.sess != nil {
+		a.sess.revealDesktopTopBar()
+	}
 }
 
 func (a *App) stepActiveSession(delta int) {

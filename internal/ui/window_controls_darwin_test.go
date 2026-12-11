@@ -17,12 +17,14 @@ import (
 	"github.com/dyike/keel/gio/io/system"
 	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/locale"
+	"github.com/dyike/mirage/internal/connection"
 )
 
 type macTestWindow struct{ area [4]float32 }
 
-func (*macTestWindow) Frameless() bool { return true }
-func (*macTestWindow) Focused() bool   { return true }
+func (*macTestWindow) Frameless() bool            { return true }
+func (*macTestWindow) Focused() bool              { return true }
+func (*macTestWindow) NativeTitleBarInset() float32 { return 78 }
 func (w *macTestWindow) TitleBarArea(x, y, width, height float32) {
 	w.area = [4]float32{x, y, width, height}
 }
@@ -43,11 +45,12 @@ func TestMacSessionTitlebarKeepsNameCenteredAndExpandsLeft(t *testing.T) {
 		h.root = s.a.WindowContent()
 		for _, width := range []int{1280, 1000, 999, 760, 700, 600, 480, 360} {
 			h.size = image.Pt(width, 600).Mul(density)
+			titleH := int(macTitleBarHeight)
 			// With the toolbar open the titlebar is permanent and reserves its
-			// 39dp band above the remote canvas.
+			// 56dp band above the remote canvas matching AppShell's traffic light height.
 			s.hideBar = false
 			h.frame()
-			if canvas := h.control(t, "Remote desktop canvas", semantic.Unknown); canvas.Min.Y != 39*density {
+			if canvas := h.control(t, "Remote desktop canvas", semantic.Unknown); canvas.Min.Y != titleH*density {
 				t.Fatalf("second toolbar reserves canvas: %v", canvas)
 			}
 			// Hiding the toolbar lets the session fill the window; hovering the
@@ -74,7 +77,7 @@ func TestMacSessionTitlebarKeepsNameCenteredAndExpandsLeft(t *testing.T) {
 					menuLabel = "Collapse menu"
 				}
 				menu := h.control(t, menuLabel, semantic.Button)
-				if sidebar.Min.X < 86*density || sidebar.Max.Y > 39*density || sidebar.Overlaps(name) {
+				if sidebar.Min.X < 86*density || sidebar.Max.Y > titleH*density || sidebar.Overlaps(name) {
 					t.Fatalf("sidebar toggle overlaps traffic lights or name: %v", sidebar)
 				}
 				if menu.Dx() != 30*density || exit.Dx() != 30*density || menu.Max.X > exit.Min.X || exit.Min.X-menu.Max.X > 4*density || !exit.In(image.Rectangle{Max: h.size}) {
@@ -83,7 +86,7 @@ func TestMacSessionTitlebarKeepsNameCenteredAndExpandsLeft(t *testing.T) {
 				controls := []image.Rectangle{sidebar, menu, exit}
 				if expanded {
 					tools := h.control(t, "Desktop toolbar", semantic.Unknown)
-					if tools.Max.X > menu.Min.X || tools.Overlaps(name) || tools.Max.Y > 39*density {
+					if tools.Max.X > menu.Min.X || tools.Overlaps(name) || tools.Max.Y > titleH*density {
 						t.Fatalf("toolbar must extend left without covering name: tools=%v name=%v", tools, name)
 					}
 					label := "Display"
@@ -103,7 +106,7 @@ func TestMacSessionTitlebarKeepsNameCenteredAndExpandsLeft(t *testing.T) {
 				// it; collapsing returns to the floating overlay.
 				wantTop := 0
 				if !s.hideBar {
-					wantTop = 39 * density
+					wantTop = titleH * density
 				}
 				after := h.control(t, "Remote desktop canvas", semantic.Unknown)
 				if after.Min.Y != wantTop || after.Dx() != canvas.Dx() {
@@ -146,11 +149,12 @@ func TestMacSidebarChromeReachesTopAndMatchesPage(t *testing.T) {
 		t.Helper()
 		divider := h.control(t, "Sidebar divider", semantic.Unknown)
 		titleDivider := h.control(t, "Titlebar sidebar divider", semantic.Unknown)
-		if divider != image.Rect(width-1, 39, width, h.size.Y) || titleDivider != image.Rect(width-1, 0, width, 39) {
+		titleH := int(macTitleBarHeight)
+		if divider != image.Rect(width-1, titleH, width, h.size.Y) || titleDivider != image.Rect(width-1, 0, width, titleH) {
 			t.Fatalf("divider does not reach window edges: title=%v content=%v", titleDivider, divider)
 		}
 		pixels := snapshotHarness(t, h)
-		for _, at := range []image.Point{{10, 10}, {width - 10, 10}, {width - 1, 0}, {width - 1, 38}, {width - 1, h.size.Y - 1}} {
+		for _, at := range []image.Point{{10, 10}, {width - 10, 10}, {width - 1, 0}, {width - 1, titleH - 1}, {width - 1, h.size.Y - 1}} {
 			want := background
 			if at.X == width-1 {
 				want = line
@@ -174,10 +178,26 @@ func TestMacSidebarChromeReachesTopAndMatchesPage(t *testing.T) {
 			}
 		}
 	}
-	check(sidebarWidth, colSidebar, colLine)
-	h.click(t, "Hide sidebar", semantic.Button)
-	if hasSessionControl(h, "Sidebar divider") {
-		t.Fatal("collapsed sidebar left a divider")
+	// On macOS, home uses Keel AppShell with its own native sidebar toggle and resizable divider.
+	if _, err := a.store.Put(connection.Profile{Name: "Studio Mac", Host: "studio.local", Proto: connection.ProtocolMac, Favorite: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.store.Put(connection.Profile{Name: "Build SSH", Host: "build.local", User: "dev", Proto: connection.ProtocolSSH}); err != nil {
+		t.Fatal(err)
+	}
+	h.frame()
+	if hasSessionControl(h, locale.Current().Close) || hasSessionControl(h, locale.Current().Minimize) {
+		t.Fatal("AppShell drew duplicate traffic lights when macOS owns native titlebar controls")
+	}
+	if dir := os.Getenv("MIRAGE_DESKTOP_PREVIEW"); dir != "" {
+		if file, err := os.Create(filepath.Join(dir, "mac-home.png")); err == nil {
+			_ = png.Encode(file, snapshotHarness(t, h))
+			file.Close()
+		}
+	}
+	h.click(t, locale.Current().CollapseSidebar, semantic.Button)
+	if a.lib.shell == nil || !a.lib.shell.Collapsed() {
+		t.Fatal("AppShell did not collapse sidebar")
 	}
 	s.sidebarCollapsed = true
 	a.sess = s
@@ -191,7 +211,7 @@ func TestMacSidebarChromeReachesTopAndMatchesPage(t *testing.T) {
 	}
 	a.sess = nil
 	h.frame()
-	if !a.lib.sidebarCollapsed() {
+	if a.lib.shell == nil || !a.lib.shell.Collapsed() {
 		t.Fatal("session sidebar changed the home sidebar state")
 	}
 }
@@ -226,9 +246,12 @@ func TestMacSidebarDividerStaysBehindSettings(t *testing.T) {
 }
 
 func TestMacSidebarMotionKeepsTitlebarAndModalAligned(t *testing.T) {
-	a := testApp(t)
+	s, h := toolbarHarness(t, 1)
+	a := s.a
 	a.desktop = true
-	h := &appHarness{root: a.WindowContent(), size: image.Pt(834, 834)}
+	s.sidebarCollapsed = false
+	h.root = a.WindowContent()
+	h.size = image.Pt(834, 834)
 	now := time.Unix(1000, 0)
 	h.frameAt(now)
 	a.lib.toggleSessionSidebar()
@@ -237,7 +260,7 @@ func TestMacSidebarMotionKeepsTitlebarAndModalAligned(t *testing.T) {
 	content := h.control(t, "Sidebar divider", semantic.Unknown)
 	title := h.control(t, "Titlebar sidebar divider", semantic.Unknown)
 	reveal := h.control(t, "Sidebar reveal", semantic.Unknown)
-	if content.Min.X != title.Min.X || content.Max.X != reveal.Max.X || content.Min.X <= 0 || content.Max.X >= sidebarWidth {
+	if content.Min.X != title.Min.X || content.Max.X != reveal.Max.X || content.Min.X <= 0 || content.Max.X >= int(sessionSidebarWidth) {
 		t.Fatalf("titlebar and body separated during motion: title=%v content=%v reveal=%v", title, content, reveal)
 	}
 	a.openSettings()

@@ -147,13 +147,33 @@ func (w titleAreaWindow) TitleBarArea(x, y, width, height float32) {
 	*w.area = [4]float32{x, y, width, height}
 }
 
+func (w titleAreaWindow) NativeTitleBarInset() float32 {
+	if native, ok := w.WindowControls.(core.NativeTitleBarControls); ok {
+		return native.NativeTitleBarInset()
+	}
+	return 0
+}
+
+func (w titleAreaWindow) NativeGlassEnabled() bool {
+	if glass, ok := w.WindowControls.(core.NativeGlassControls); ok {
+		return glass.NativeGlassEnabled()
+	}
+	return false
+}
+
+func (w titleAreaWindow) AddGlassRegion(r core.GlassRegion) {
+	if glass, ok := w.WindowControls.(core.NativeGlassControls); ok {
+		glass.AddGlassRegion(r)
+	}
+}
+
 func (f *desktopWindowFrame) Layout(gtx core.C) core.D {
 	app := f.app()
 	f.dragArea = [4]float32{}
 	f.centerArea = image.Rectangle{}
 	f.navigationArea, f.toolsArea = image.Rectangle{}, image.Rectangle{}
 	window := core.CurrentWindow()
-	if window != nil {
+	if window != nil && !app.useMacAppShell() {
 		restore := core.SetCurrentWindow(titleAreaWindow{WindowControls: window, area: &f.dragArea})
 		defer restore()
 	}
@@ -220,7 +240,7 @@ func (f *desktopWindowFrame) Layout(gtx core.C) core.D {
 		}
 		f.dragArea[0], f.dragArea[2] = left, max(0, right-left)
 	}
-	if window != nil {
+	if window != nil && !app.useMacAppShell() {
 		a := f.dragArea
 		window.TitleBarArea(a[0], a[1], a[2], a[3])
 		syncNativeTitlebarControls(window, f.navigationArea, f.toolsArea, gtx.Metric.PxPerDp)
@@ -228,7 +248,7 @@ func (f *desktopWindowFrame) Layout(gtx core.C) core.D {
 	if content, ok := f.content.(*appWindow); ok {
 		content.syncDesktopCapture(gtx)
 	}
-	if gtx.Enabled() && f.dragArea[2] > 0 && f.dragArea[3] > 0 {
+	if gtx.Enabled() && !app.useMacAppShell() && f.dragArea[2] > 0 && f.dragArea[3] > 0 {
 		a := f.dragArea
 		rect := image.Rect(gtx.Dp(unit.Dp(a[0])), gtx.Dp(unit.Dp(a[1])), gtx.Dp(unit.Dp(a[0]+a[2])), gtx.Dp(unit.Dp(a[1]+a[3])))
 		regions := []image.Rectangle{rect}
@@ -250,19 +270,30 @@ func (f *desktopWindowFrame) Layout(gtx core.C) core.D {
 	return dims
 }
 
+func (a *App) useMacAppShell() bool {
+	return a != nil && a.desktop && a.titleNavigation && runtime.GOOS == "darwin" && a.sess == nil
+}
+
+const macTitleBarHeight = kit.AppShellTitleBarHeight
+
 func (f *desktopWindowFrame) Render(cx *el.Context) el.Element {
 	var app *App
 	if content, ok := f.content.(*appWindow); ok {
 		app = content.app
 		applyTheme(app.isDarkTheme())
 	}
+	if app.useMacAppShell() {
+		return el.Div().Grow().Child(el.Widget(f.content).Grow())
+	}
 	if app != nil && app.sess != nil {
 		f.title.Colors(colChrome, colOnChrome, colChromeKey, colChromeHi)
 	} else {
 		f.title.Colors(colGround, colInk, colLine, colField)
 	}
-	header := el.Div().NoShrink().H(el.Dp(39)).Child(f.title.Render(cx))
+	barHeight := float32(39)
+	header := el.Div().NoShrink().H(el.Dp(barHeight)).Child(f.title.Render(cx))
 	if app != nil && runtime.GOOS == "darwin" {
+		barHeight = macTitleBarHeight
 		header = f.macTitlebar(cx, app)
 	}
 	if content, ok := f.content.(*appWindow); ok {
@@ -273,7 +304,7 @@ func (f *desktopWindowFrame) Render(cx *el.Context) el.Element {
 			left := (width - groupWidth) / 2
 			ink, _ := windowControlColors(content.app)
 			group := el.Div().Name("Titlebar device name").W(el.Dp(nameWidth)).Center().Child(el.Text(s.conn.Title()).TextSize(13).Medium().MaxLines(1).TextColor(ink))
-			header.Child(el.Div().Name("Centered session controls").Absolute().Top(0).Left(left).W(el.Dp(groupWidth)).H(el.Dp(38)).Row().Items(el.Center).Child(group).
+			header.Child(el.Div().Name("Centered session controls").Absolute().Top(0).Left(left).W(el.Dp(groupWidth)).H(el.Dp(barHeight)).Row().Items(el.Center).Child(group).
 				Decorate(func(gtx core.C, draw func()) {
 					if gtx.Enabled() {
 						origin, visible := cx.PaintGeometry()
@@ -319,17 +350,17 @@ func (f *desktopWindowFrame) macTitlebar(cx *el.Context, a *App) *el.DivEl {
 	if a.sess != nil {
 		bg = colChrome
 	}
-	bar := el.Div().Name("macOS titlebar").NoShrink().H(el.Dp(39)).Bg(bg)
+	bar := el.Div().Name("macOS titlebar").NoShrink().H(el.Dp(macTitleBarHeight)).Bg(bg)
 	if sidebar, line := macSidebarChrome(cx, a, width, height); sidebar > 0 {
 		sidebarBg := colSidebar
 		if a.sess != nil {
 			sidebarBg = colChrome
 		}
-		bar.Child(el.Div().Absolute().Left(0).Top(0).W(el.Dp(sidebar)).H(el.Dp(39)).Bg(sidebarBg))
+		bar.Child(el.Div().Absolute().Left(0).Top(0).W(el.Dp(sidebar)).H(el.Dp(macTitleBarHeight)).Bg(sidebarBg))
 		bar.Child(el.Div().Name("Titlebar sidebar divider").Absolute().Left(sidebar - 1).Top(0).Bottom(0).W(el.Dp(1)).Bg(line))
 	}
 	navigation := (&titlebarControlRegion{view: &windowNavigation{app: a}, area: &f.navigationArea}).Render(cx)
-	drag := el.Div().Grow().W(el.Dp(0)).H(el.Dp(39)).Decorate(func(gtx core.C, draw func()) {
+	drag := el.Div().Grow().W(el.Dp(0)).H(el.Dp(macTitleBarHeight)).Decorate(func(gtx core.C, draw func()) {
 		if gtx.Enabled() {
 			origin, visible := cx.PaintGeometry()
 			rect := image.Rectangle{Min: origin, Max: origin.Add(gtx.Constraints.Max)}.Intersect(visible)
@@ -340,7 +371,7 @@ func (f *desktopWindowFrame) macTitlebar(cx *el.Context, a *App) *el.DivEl {
 		}
 		draw()
 	})
-	bar.Child(el.Div().Row().Items(el.Center).H(el.Dp(39)).Pl(86).Pr(12).Gap(8).Child(
+	bar.Child(el.Div().Row().Items(el.Center).H(el.Dp(macTitleBarHeight)).Pl(86).Pr(12).Gap(8).Child(
 		navigation, drag, (&titlebarControlRegion{view: &windowSessionTools{app: a}, area: &f.toolsArea}).Render(cx),
 	))
 	return bar

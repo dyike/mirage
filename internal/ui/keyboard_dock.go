@@ -326,17 +326,17 @@ func (s *sessionView) keyboardRowInteractive(cx *el.Context, prefs store.Prefere
 		itemID := currentItemID
 		kind := currentKind
 		pressed := s.dockPressedID == id
-		bg, fg := palette.field, palette.ink
-		radius := float32(9)
+		bg, fg := color.NRGBA{}, palette.ink
+		radius := float32(8)
 		h := buttonSize
-		if kind == "chrome" {
-			bg, fg = color.NRGBA{}, palette.muted
-		} else if kind == "page" {
-			bg, fg = color.NRGBA{}, palette.muted
+		if kind == "chrome" || kind == "page" {
+			fg = palette.muted
+		}
+		if kind == "page" {
 			h -= 6
 		}
 		if pressed && !on {
-			bg = palette.line
+			bg = palette.field
 		}
 		if on && kind == "chrome" {
 			bg, fg = palette.field, palette.ink

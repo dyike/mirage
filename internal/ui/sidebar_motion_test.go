@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"image"
+	"math"
 	"testing"
 	"time"
 
@@ -15,6 +16,9 @@ func TestHomeSidebarMotionReversesWithoutJump(t *testing.T) {
 		t.Run(fmt.Sprint(titleNavigation), func(t *testing.T) {
 			a := testApp(t)
 			a.desktop, a.titleNavigation = true, titleNavigation
+			if a.useMacAppShell() {
+				t.Skip("macOS home uses Keel AppShell native sidebar")
+			}
 			h := &appHarness{root: el.Root(a), size: image.Pt(1194, 834)}
 			now := time.Unix(1000, 0)
 			h.frameAt(now)
@@ -29,10 +33,10 @@ func TestHomeSidebarMotionReversesWithoutJump(t *testing.T) {
 			if mid <= 0 || mid >= sidebarWidth {
 				t.Fatalf("missing intermediate frame: %v", mid)
 			}
-			// The drawer floats above the library, so the page beneath it must
-			// keep its full width while the reveal animates.
-			if after := h.control(t, "Connection list", semantic.Unknown); after != list {
-				t.Fatalf("overlay drawer resized the page: before=%v after=%v", list, after)
+			// On desktop split view, the detail pane expands smoothly beside the
+			// animating sidebar instead of staying covered by an overlay scrim.
+			if after := h.control(t, "Connection list", semantic.Unknown); after.Min.X != int(math.Round(float64(mid))) || after.Max.X != h.size.X {
+				t.Fatalf("desktop split view did not follow sidebar motion: mid=%v before=%v after=%v", mid, list, after)
 			}
 			a.lib.toggleSessionSidebar()
 			h.frameAt(now.Add(100 * time.Millisecond))

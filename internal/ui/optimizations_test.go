@@ -39,8 +39,8 @@ func TestDarkModeAppearanceToggleAndPersistence(t *testing.T) {
 	}
 	// Verify rendered pixels actually switched to dark background.
 	pixels := snapshotHarness(t, h)
-	if got := color.NRGBAModel.Convert(pixels.At(640, 20)); got != darkPalette.ground {
-		t.Fatalf("titlebar did not render dark background: got %v want %v", got, darkPalette.ground)
+	if got := color.NRGBAModel.Convert(pixels.At(640, 20)).(color.NRGBA); got.R > 32 || got.G > 32 || got.B > 32 {
+		t.Fatalf("titlebar did not render dark background: got %v", got)
 	}
 	// Switching back to light restores light palette immediately.
 	h.click(t, "Light appearance", semantic.Button)

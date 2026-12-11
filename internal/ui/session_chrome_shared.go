@@ -341,14 +341,12 @@ func (s *sessionView) mobileSessionTabStrip(cx *el.Context) el.Element {
 		}
 		row.Child(tabChip)
 	}
-	if s.conn.Proto == connection.ProtocolSSH {
-		row.Child(
-			control().ID("ssh-new-tab").Name("New SSH tab").Size(el.Dp(32)).NoShrink().Rounded(16).
-				Bg(color.NRGBA{R: 32, G: 35, B: 42, A: 195}).Border(1, color.NRGBA{R: 255, G: 255, B: 255, A: 28}).
-				Center().CursorPointer().OnClick(func() { s.revealDesktopTopBar(); s.a.sshNewTabHost = nil; s.a.sshNewTab = true }).
-				Child(icon(cx, "plus", 15, colOnChrome)),
-		)
-	}
+	row.Child(
+		control().ID("ssh-new-tab").Name("New SSH tab").Size(el.Dp(32)).NoShrink().Rounded(16).
+			Bg(color.NRGBA{R: 32, G: 35, B: 42, A: 195}).Border(1, color.NRGBA{R: 255, G: 255, B: 255, A: 28}).
+			Center().CursorPointer().OnClick(func() { s.revealDesktopTopBar(); s.a.sshNewTabHost = nil; s.a.sshNewTab = true }).
+			Child(icon(cx, "plus", 15, colOnChrome)),
+	)
 	return el.Div().ID("ssh-tab-scroll").Name("Active session pill").W(el.Dp(0)).Grow().ScrollX().Scrollbars(el.ScrollbarHidden).Child(row)
 }
 
@@ -427,11 +425,7 @@ func (s *sessionView) sessionPagerPill(cx *el.Context) el.Element {
 
 	bottom := float32(sessionPagerInset) + s.a.safeBottom
 	if s.keyBarVisible() {
-		dockBottom := float32(0)
-		if !s.a.softwareKeyboardActive {
-			dockBottom = min(14, s.a.safeBottom)
-		}
-		bottom = s.keyboardDockHeight(cx) + 4 + dockBottom
+		bottom = s.keyboardDockHeight(cx) + 4 + s.dockBottomPadding()
 	}
 
 	// Full-width bottom swipe strip so horizontal swiping anywhere along the

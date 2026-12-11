@@ -30,6 +30,7 @@ var colWeatherSidebar = theme.RGB(0x25323C)
 //     for quick-add), and vertical stack of tall 4-corner atmospheric cards.
 type library struct {
 	a                    *App
+	shell                *kit.AppShellView
 	section              string
 	query                string
 	selectedID           string
@@ -57,11 +58,139 @@ func (a *App) isPhoneLandscape(width, height float32) bool {
 	return a.isPhoneLayout(width, height) && width > height
 }
 
+func (l *library) ensureMacShell() *kit.AppShellView {
+	if l.shell != nil {
+		return l.shell
+	}
+	l.shell = kit.AppShell("").
+		HideSidebarOnCollapse(true).
+		SidebarWidth(sidebarWidth).
+		SidebarLimits(240, 400).
+		CollapseBelow(700).
+		Sidebar(el.ViewFunc(func(cx *el.Context) el.Element {
+			w, _ := cx.ViewportSize()
+			return l.macShellSidebar(cx, l.a.store.List(), w)
+		})).
+		Actions(el.ViewFunc(func(cx *el.Context) el.Element {
+			return l.macShellActions(cx)
+		})).
+		Content(el.ViewFunc(func(cx *el.Context) el.Element {
+			w, h := cx.ViewportSize()
+			return l.macShellContent(cx, l.a.store.List(), w, h)
+		}))
+	l.shell.SetCollapsed(l.a.store.PreferencesSnapshot().SidebarCollapsed)
+	return l.shell
+}
+
+func (l *library) macShellActions(cx *el.Context) el.Element {
+	row := el.Div().Row().Items(el.Center).Gap(8)
+	if sw := l.tunnelSwitch(cx, false); sw != nil {
+		row.Child(sw)
+	}
+	row.Child(l.circleChromeButton(cx, "library-more", "Library options", "more", false, func() { l.topMenuOpen = !l.topMenuOpen }))
+	if l.topMenuOpen {
+		cx.Overlay("library-top-menu", el.Anchored("library-more", l.topMenuPopover(cx)).OnDismiss(func() { l.topMenuOpen = false }))
+	}
+	return row
+}
+
+func (l *library) macShellSidebar(cx *el.Context, conns []connection.Profile, width float32) el.Element {
+	activeIDs := l.activeSessionIDs()
+	shown := l.visible(conns)
+	selected := l.resolveSelected(shown)
+	savedByEndpoint := savedEndpoints(conns)
+	discovered := l.discoveredWith(savedByEndpoint)
+
+	deck := el.Div().Grow().ScrollY().Px(14).Pt(4).Pb(20).Gap(10)
+	if qa := l.quickAddRow(cx); qa != nil {
+		deck.Child(qa)
+	}
+	for _, c := range shown {
+		deck.Child(l.weatherLocationCard(cx, c, activeIDs[c.ID], selected != nil && selected.ID == c.ID, true))
+	}
+	for _, cand := range discovered {
+		if q := strings.ToLower(strings.TrimSpace(l.query)); q != "" && !strings.Contains(strings.ToLower(cand.Name+" "+cand.Host), q) {
+			continue
+		}
+		deck.Child(l.weatherNearbyCard(cx, cand, savedByEndpoint))
+	}
+	if len(shown) == 0 && len(discovered) == 0 {
+		emptyHint := "Search a host or tap ••• to add"
+		if l.a.desktop {
+			emptyHint = "Search a host or click ••• to add"
+		}
+		deck.Child(el.Div().Py(28).Center().Child(el.Text(emptyHint).TextSize(13).TextColor(colMuted)))
+	}
+
+	return el.Div().Grow().TextColor(colInk).Child(
+		el.Div().Px(14).Pt(10).Pb(8).NoShrink().Child(l.search(cx, false)),
+		deck,
+	)
+}
+
+func (l *library) macShellContent(cx *el.Context, conns []connection.Profile, width, height float32) el.Element {
+	activeIDs := l.activeSessionIDs()
+	shown := l.visible(conns)
+
+	body := el.Div().ID("library-content").Name("Connection list").H(el.Dp(0)).Grow().ScrollY().Px(32).Pt(24).Pb(40).Gap(18)
+	if s := l.a.status; s != "" {
+		body.Child(el.Div().Center().Child(el.Div().W(el.Dp(min(520, max(240, width-64)))).Child(l.statusBanner(cx, s))))
+	}
+	if sel := l.resolveSelected(shown); sel != nil {
+		body.Child(l.machineDashboard(cx, *sel, activeIDs[sel.ID]))
+	} else {
+		body.Child(l.emptyDashboard(cx, conns))
+	}
+	page := el.Div().Grow().Bg(colEditor).TextColor(colInk).Child(body)
+	if pill := l.floatingActiveSessionPill(cx); pill != nil {
+		page.Child(pill)
+	}
+	return page
+}
+
 func (l *library) Render(cx *el.Context) el.Element {
+	if l.a.useMacAppShell() {
+		shell := l.ensureMacShell()
+		w, _ := cx.ViewportSize()
+		if w >= 700 {
+			collapsed := shell.Collapsed()
+			if prefs := l.a.store.PreferencesSnapshot(); prefs.SidebarCollapsed != collapsed {
+				prefs.SidebarCollapsed = collapsed
+				_ = l.a.store.SetPreferences(prefs)
+			}
+		}
+		return shell.Render(cx)
+	}
 	w, h := cx.ViewportSize()
 	conns := l.a.store.List()
 	extent := l.homeSidebarExtent(cx, w, h)
 	compact := l.a.isPhoneLayout(w, h) || w < 700
+
+	// Desktop wide window: macOS Apple Weather split view (side-by-side sidebar +
+	// unobstructed detail canvas, no overlay scrim).
+	if l.a.desktop && !compact {
+		row := el.Div().Grow().Row().Items(el.Stretch).TextColor(colInk).Bg(colEditor)
+		if extent > 0 {
+			drawer := sidebarViewport(extent).H(el.Dp(h)).Child(
+				l.sidebar(cx, conns, w).Absolute().Left(extent - sidebarWidth).Top(0).Bottom(0),
+			)
+			row.Child(drawer)
+		}
+		row.Child(l.main(cx, conns, w, h, extent))
+		if l.a.status != "" {
+			top := float32(14)
+			if extent == 0 {
+				top = 60
+			}
+			left := extent + 24
+			maxW := max(220, min(520, w-left-24))
+			row.Child(el.Div().Absolute().Top(top).Left(left).Right(24).Center().Child(
+				el.Div().W(el.Dp(maxW)).Child(l.statusBanner(cx, l.a.status)),
+			))
+		}
+		return row
+	}
+
 	root := el.Div().Grow().TextColor(colInk).Bg(colEditor).Child(
 		l.main(cx, conns, w, h, extent),
 	)
@@ -240,7 +369,9 @@ func (l *library) weatherLocationCard(cx *el.Context, c connection.Profile, acti
 				return
 			}
 			l.selectedID = c.ID
-			l.collapseSidebar()
+			if !l.a.desktop {
+				l.collapseSidebar()
+			}
 			return
 		}
 		if active {
@@ -263,7 +394,11 @@ func (l *library) weatherLocationCard(cx *el.Context, c connection.Profile, acti
 		Bg(bg).TextColor(colWhite).CursorPointer().
 		OnClick(onTap).OnContextMenu(func() { l.menuFor = c.ID })
 	if selected {
-		card.Border(2, color.NRGBA{R: 255, G: 255, B: 255, A: 205})
+		if l.a.desktop && !activeDarkTheme {
+			card.Border(2, colAccent)
+		} else {
+			card.Border(2, color.NRGBA{R: 255, G: 255, B: 255, A: 205})
+		}
 	}
 
 	heroBadge := el.Div().Row().Items(el.Center).Gap(5).NoShrink()
@@ -334,28 +469,23 @@ func (l *library) quickAddRow(cx *el.Context) el.Element {
 	)
 }
 
-// sidebar renders Apple Weather's edge-to-edge overlay drawer:
-// no app title, no outer rounding, right-aligned (•••) and (sidebar) glass buttons,
-// floating Liquid Glass search bar, and a scrollable card list passing underneath.
+// sidebar renders Apple Weather's sidebar:
+//   - Desktop: adaptive colSidebar matching the native titlebar, with search +
+//     ••• menu (no duplicate sidebar toggle when titleNavigation is active).
+//   - iPad: dark atmospheric overlay drawer with right-aligned (•••) and
+//     (sidebar) glass buttons above a pill search bar.
 func (l *library) sidebar(cx *el.Context, conns []connection.Profile, width float32) *el.DivEl {
-	nav := el.Div().W(el.Dp(sidebarWidth)).NoShrink().Bg(colWeatherSidebar).TextColor(colWhite)
-
-	moreBtn := l.circleChromeButton(cx, "library-more", "Library options", "more", true, func() { l.topMenuOpen = !l.topMenuOpen })
-	topBar := el.Div().ID("sidebar-brand").Name("Mirage sidebar header").Row().H(el.Dp(42)).Items(el.Center).Justify(el.End).Gap(10)
-	if sw := l.tunnelSwitch(cx, true); sw != nil {
-		topBar.Child(sw)
+	onDark := !l.a.desktop || activeDarkTheme
+	bg, ink := colWeatherSidebar, colWhite
+	if l.a.desktop {
+		bg, ink = colSidebar, colInk
 	}
-	topBar.Child(
-		moreBtn,
-		l.circleChromeButton(cx, "toggle-sidebar", "Hide sidebar", "sidebar", true, l.toggleSidebarAction),
-	)
+	nav := el.Div().W(el.Dp(sidebarWidth)).NoShrink().Bg(bg).TextColor(ink)
+
+	moreBtn := l.circleChromeButton(cx, "library-more", "Library options", "more", onDark, func() { l.topMenuOpen = !l.topMenuOpen })
 	if l.topMenuOpen {
 		cx.Overlay("library-top-menu", el.Anchored("library-more", l.topMenuPopover(cx)).OnDismiss(func() { l.topMenuOpen = false }))
 	}
-	floatingHeader := el.Div().Absolute().Top(0).Left(0).Right(0).Pt(10 + l.a.safeTop).Px(14).Pb(12).Gap(10).ScrollEdge(false).Child(
-		topBar,
-		l.search(cx, true),
-	)
 
 	activeIDs := l.activeSessionIDs()
 	shown := l.visible(conns)
@@ -363,7 +493,7 @@ func (l *library) sidebar(cx *el.Context, conns []connection.Profile, width floa
 	savedByEndpoint := savedEndpoints(conns)
 	discovered := l.discoveredWith(savedByEndpoint)
 
-	deck := el.Div().Grow().ScrollY().Pt(110 + l.a.safeTop).Pb(20 + l.a.safeBottom).Px(14).Gap(10)
+	deck := el.Div().Grow().ScrollY().Px(14).Pb(20 + l.a.safeBottom).Gap(10)
 	if qa := l.quickAddRow(cx); qa != nil {
 		deck.Child(qa)
 	}
@@ -377,10 +507,41 @@ func (l *library) sidebar(cx *el.Context, conns []connection.Profile, width floa
 		deck.Child(l.weatherNearbyCard(cx, cand, savedByEndpoint))
 	}
 	if len(shown) == 0 && len(discovered) == 0 {
-		deck.Child(el.Div().Py(28).Center().Child(el.Text("Search a host or tap ••• to add").TextSize(13).TextColor(colMuted)))
+		emptyHint := "Search a host or tap ••• to add"
+		if l.a.desktop {
+			emptyHint = "Search a host or click ••• to add"
+		}
+		deck.Child(el.Div().Py(28).Center().Child(el.Text(emptyHint).TextSize(13).TextColor(colMuted)))
 	}
 
-	nav.Child(deck, floatingHeader)
+	if l.a.desktop {
+		headerRow := el.Div().ID("sidebar-brand").Name("Mirage sidebar header").Row().Items(el.Center).Gap(8).Px(14).Pt(12).Pb(10).NoShrink().Child(
+			el.Div().Grow().W(el.Dp(0)).Child(l.search(cx, false)),
+		)
+		if sw := l.tunnelSwitch(cx, false); sw != nil {
+			headerRow.Child(sw)
+		}
+		headerRow.Child(moreBtn)
+		if !l.a.titleNavigation {
+			headerRow.Child(l.circleChromeButton(cx, "toggle-sidebar", "Hide sidebar", "sidebar", false, l.toggleSidebarAction))
+		}
+		nav.Child(headerRow, deck.Pt(4))
+		return nav
+	}
+
+	topBar := el.Div().ID("sidebar-brand").Name("Mirage sidebar header").Row().H(el.Dp(42)).Items(el.Center).Justify(el.End).Gap(10)
+	if sw := l.tunnelSwitch(cx, true); sw != nil {
+		topBar.Child(sw)
+	}
+	topBar.Child(
+		moreBtn,
+		l.circleChromeButton(cx, "toggle-sidebar", "Hide sidebar", "sidebar", true, l.toggleSidebarAction),
+	)
+	floatingHeader := el.Div().Absolute().Top(0).Left(0).Right(0).Pt(10 + l.a.safeTop).Px(14).Pb(12).Gap(10).ScrollEdge(false).Child(
+		topBar,
+		l.search(cx, true),
+	)
+	nav.Child(deck.Pt(110+l.a.safeTop), floatingHeader)
 	return nav
 }
 
@@ -436,9 +597,13 @@ func (l *library) main(cx *el.Context, conns []connection.Profile, width, height
 	activeIDs := l.activeSessionIDs()
 	shown := l.visible(conns)
 
-	// iPad / wide full-bleed detail view (always 100% width underneath the overlay drawer).
+	// Desktop split view & iPad wide detail view.
 	if !compact {
-		body := el.Div().ID("library-content").Name("Connection list").H(el.Dp(0)).Grow().ScrollY().Px(32).Pt(64 + l.a.safeTop).Pb(40 + l.a.safeBottom).Gap(18)
+		topPad := 64 + l.a.safeTop
+		if l.a.desktop && sidebarExtent > 0 {
+			topPad = 28
+		}
+		body := el.Div().ID("library-content").Name("Connection list").H(el.Dp(0)).Grow().ScrollY().Px(32).Pt(topPad).Pb(40 + l.a.safeBottom).Gap(18)
 		if sel := l.resolveSelected(shown); sel != nil {
 			body.Child(l.machineDashboard(cx, *sel, activeIDs[sel.ID]))
 		} else {
@@ -467,7 +632,7 @@ func (l *library) main(cx *el.Context, conns []connection.Profile, width, height
 			}
 			page.Child(topRight)
 		}
-		if sidebarExtent == 0 {
+		if sidebarExtent == 0 || l.a.desktop {
 			if pill := l.floatingActiveSessionPill(cx); pill != nil {
 				page.Child(pill)
 			}
@@ -837,6 +1002,9 @@ func (l *library) previewDashboardModule(cx *el.Context, c connection.Profile, a
 		))
 	}
 	pillLabel := "Tap to connect ›"
+	if l.a.desktop {
+		pillLabel = "Click to connect ›"
+	}
 	if active {
 		pillLabel = "Resume session ›"
 	}
@@ -885,7 +1053,7 @@ func (l *library) sshDashboardModule(cx *el.Context, c connection.Profile) el.El
 			}
 			rows = append(rows, control().Row().Items(el.Center).Gap(10).Px(12).Py(10).Rounded(12).Bg(colEditor).CursorPointer().
 				OnClick(func() { l.a.activateSSHTab(s) }).Child(
-				el.Div().Size(el.Dp(8)).Rounded(4).Bg(colOnline),
+				el.Div().Size(el.Dp(8)).Rounded(4).Bg(l.a.sessionColor(s)),
 				el.Div().Grow().Gap(2).Child(
 					el.Text(title).TextSize(14).Medium().MaxLines(1),
 					el.Text(dir).TextSize(11).Mono().TextColor(colMuted).MaxLines(1),
@@ -918,6 +1086,9 @@ func (l *library) sshDashboardModule(cx *el.Context, c connection.Profile) el.El
 func (l *library) emptyDashboard(cx *el.Context, conns []connection.Profile) el.Element {
 	title := "No Saved Computers"
 	subtitle := "Search for a host or tap ••• to add one."
+	if l.a.desktop {
+		subtitle = "Search for a host or click ••• to add one."
+	}
 	if len(conns) > 0 {
 		title = "No Matching Computers"
 		subtitle = "Try another search term."

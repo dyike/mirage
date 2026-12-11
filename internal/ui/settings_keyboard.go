@@ -475,6 +475,39 @@ func (s *settings) keyboardPage(cx *el.Context) el.Element {
 				OnClick(s.resetCurrentKeyboardLayer).Child(el.Text("Restore default").TextSize(15).TextColor(colMuted)))
 	}
 	bodyChildren = append(bodyChildren, actions)
+	if !s.keyboardEditing && !s.a.desktop {
+		offset := s.prefs.KeyboardBottomOffset
+		if offset != "low" && offset != "high" {
+			offset = "standard"
+		}
+		offsetTrack := segmentedTrack().Name("Keyboard bottom height")
+		for _, opt := range []struct{ id, label string }{
+			{"low", "Low"},
+			{"standard", "Standard"},
+			{"high", "High"},
+		} {
+			opt := opt
+			offsetTrack.Child(segmentControl(offset == opt.id).ID("kbd-offset-" + opt.id).Name("Keyboard bottom height " + opt.label).
+				OnClick(func() {
+					if opt.id == "standard" {
+						s.prefs.KeyboardBottomOffset = ""
+					} else {
+						s.prefs.KeyboardBottomOffset = opt.id
+					}
+					s.persistNow()
+				}).Child(el.Text(opt.label).TextSize(13).Medium().MaxLines(1)))
+		}
+		offsetCard := el.Div().NoShrink().Bg(colSurface).Rounded(22).Child(
+			el.Div().Row().Items(el.Center).MinH(el.Dp(54)).Px(cardPad).Gap(8).Child(
+				el.Text("Bottom Height").TextSize(15).Grow(),
+				offsetTrack,
+			),
+		)
+		if activeDarkTheme {
+			offsetCard.Border(1, colDivider)
+		}
+		bodyChildren = append(bodyChildren, offsetCard)
+	}
 	if s.err != "" {
 		bodyChildren = append(bodyChildren, el.Text(s.err).TextSize(13).TextColor(colStatusInk))
 	}

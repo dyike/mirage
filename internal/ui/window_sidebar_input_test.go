@@ -12,6 +12,7 @@ import (
 	"github.com/dyike/keel/gio/io/system"
 	"github.com/dyike/keel/gio/unit"
 	"github.com/dyike/keel/ui/core"
+	"github.com/dyike/keel/ui/locale"
 )
 
 type sidebarInputWindow struct {
@@ -53,6 +54,12 @@ func TestWindowSidebarDoubleClickNeverChangesWindowSize(t *testing.T) {
 					h.frameAt(now)
 				}
 				button := func() image.Rectangle {
+					if !remote && a.useMacAppShell() {
+						if a.lib.shell != nil && a.lib.shell.Collapsed() {
+							return h.control(t, locale.Current().ExpandSidebar, semantic.Button)
+						}
+						return h.control(t, locale.Current().CollapseSidebar, semantic.Button)
+					}
 					label := "Hide sidebar"
 					if remote {
 						label = "Hide connections"
@@ -65,17 +72,24 @@ func TestWindowSidebarDoubleClickNeverChangesWindowSize(t *testing.T) {
 					}
 					return h.control(t, label, semantic.Button)
 				}
+				useShell := !remote && a.useMacAppShell()
 				checkRegions := func() {
 					t.Helper()
 					bounds := button()
-					a := window.area
-					drag := image.Rect(int(a[0]*density), int(a[1]*density), int((a[0]+a[2])*density), int((a[1]+a[3])*density))
+					area := window.area
+					drag := image.Rect(int(area[0]*density), int(area[1]*density), int((area[0]+area[2])*density), int((area[1]+area[3])*density))
 					if bounds.Overlaps(drag) {
 						t.Fatalf("sidebar overlaps native double-click region: button=%v region=%v", bounds, drag)
 					}
 					at := f32.Pt(float32(bounds.Min.X+bounds.Dx()/2), float32(bounds.Min.Y+bounds.Dy()/2))
 					if action, ok := h.router.ActionAt(at); ok && action == system.ActionMove {
 						t.Fatal("sidebar button became a window drag handle")
+					}
+					if useShell {
+						if drag.Dx() <= 0 || drag.Dy() <= 0 {
+							t.Fatalf("AppShell did not publish titlebar drag area: %v", drag)
+						}
+						return
 					}
 					blank := f32.Pt(float32(drag.Min.X)+2*density, float32(drag.Min.Y+drag.Dy()/2))
 					if action, ok := h.router.ActionAt(blank); !ok || action != system.ActionMove {

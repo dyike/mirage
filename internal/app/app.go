@@ -12,6 +12,7 @@ import (
 	gioapp "github.com/dyike/keel/gio/app"
 	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/el"
+	"github.com/dyike/keel/ui/kit"
 	"github.com/dyike/keel/ui/locale"
 	"github.com/dyike/keel/ui/window"
 
@@ -116,7 +117,7 @@ func Run() {
 		Frameless:           runtime.GOOS != "ios" && runtime.GOOS != "android",
 		EdgeToEdge:          runtime.GOOS == "ios",
 		NativeTrafficLights: runtime.GOOS == "darwin",
-		TrafficLightLayout:  &window.TrafficLightLayout{Height: 38, Left: 14, Spacing: 20},
+		TrafficLightLayout:  &window.TrafficLightLayout{Height: kit.AppShellTitleBarHeight, Left: 16, Spacing: 20},
 		Title:               "Mirage",
 		Width:               width,
 		Height:              height,

@@ -336,6 +336,15 @@ func (a *App) Render(cx *el.Context) el.Element {
 			cx.Shortcut("mod+k", func() {
 				cx.Focus("search")
 			})
+			cx.Shortcut("mod+n", func() {
+				a.openEditor(connection.Profile{})
+			})
+		}
+		if a.sess != nil && a.sess.conn.Proto == connection.ProtocolSSH && a.settings == nil {
+			cx.Shortcut("mod+t", func() {
+				a.sshNewTabHost = nil
+				a.sshNewTab = true
+			})
 		}
 	}
 	if a.keyboardCapture != nil && (a.sess == nil || a.sess.connecting) {
@@ -350,7 +359,7 @@ func (a *App) Render(cx *el.Context) el.Element {
 		if a.desktop && a.sess.conn.Proto == connection.ProtocolSSH {
 			width, _ := cx.ViewportSize()
 			extent := a.lib.sessionSidebarExtent(cx, width)
-			root = el.Div().Grow().Child(a.sess.sshHeader(cx), el.Div().Grow().Pl(extent).Child(root))
+			root = el.Div().Grow().Pl(extent).Child(a.sess.sshHeader(cx), root)
 		}
 
 		if a.desktop || a.sess.terminal != nil {
@@ -371,7 +380,7 @@ func (a *App) Render(cx *el.Context) el.Element {
 		}
 	}
 
-	if a.titleNavigation && runtime.GOOS == "darwin" {
+	if a.titleNavigation && runtime.GOOS == "darwin" && !a.useMacAppShell() {
 		width, height := cx.ViewportSize()
 		if sidebar, line := macSidebarChrome(cx, a, width, height); sidebar > 0 {
 			// Keep the content divider inside this root so its modal overlays

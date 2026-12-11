@@ -62,8 +62,7 @@ func (l *library) sessionSidebar(cx *el.Context) *el.DivEl {
 	top := float32(44)
 	if l.a.titleNavigation {
 		top = 0
-	}
-	if active.conn.Proto == connection.ProtocolSSH {
+	} else if active.conn.Proto == connection.ProtocolSSH {
 		top = 44
 	}
 	if active.desktopKeys && !active.hideBar && !active.connecting {

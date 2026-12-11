@@ -96,7 +96,14 @@ func (s *sessionView) dockBottomPadding() float32 {
 	if s.a.desktop || s.a.softwareKeyboardActive {
 		return 0
 	}
-	return s.a.safeBottom
+	switch s.a.store.PreferencesSnapshot().KeyboardBottomOffset {
+	case "low":
+		return min(12, s.a.safeBottom)
+	case "high":
+		return s.a.safeBottom + 12
+	default:
+		return s.a.safeBottom
+	}
 }
 
 func (s *sessionView) functionKeysFloat() bool {

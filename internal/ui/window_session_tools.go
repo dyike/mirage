@@ -67,7 +67,7 @@ func (s *sessionView) titleSessionActions() []titleSessionAction {
 
 func (v *windowSessionTools) Render(cx *el.Context) el.Element {
 	a, s := v.app, v.app.sess
-	if s == nil || s.terminal != nil {
+	if s == nil {
 		return el.Div().Hidden(true)
 	}
 	width, _ := cx.ViewportSize()
@@ -81,6 +81,14 @@ func (v *windowSessionTools) Render(cx *el.Context) el.Element {
 			b.Bg(hover)
 		}
 		return b
+	}
+	if s.terminal != nil {
+		row.Child(
+			button("title-ssh-new-tab", "New SSH tab", "plus", false, func() { a.sshNewTabHost = nil; a.sshNewTab = true }),
+			button("title-settings", "Settings", "settings", a.settings != nil, a.openSettings),
+			button("title-disconnect", "Disconnect", "disconnect", false, a.disconnect),
+		)
+		return row
 	}
 	if l.toolsWidth > 0 {
 		tools := el.Div().Name("Desktop toolbar").Row().Gap(l.gap).NoShrink()

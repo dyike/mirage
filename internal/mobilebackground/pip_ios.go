@@ -148,7 +148,7 @@ func initIOSPiP() {
 				Duration: cmTime{Flags: 1 | 4},
 			}
 		}},
-		{Cmd: iosSel("pictureInPictureControllerIsPlaybackPaused:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) bool { return false }},
+		{Cmd: iosSel("pictureInPictureControllerIsPlaybackPaused:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) bool { return !iosPiPPrepared.Load() }},
 		{Cmd: iosSel("pictureInPictureController:didTransitionToRenderSize:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID, _ uint64) {}},
 		{Cmd: iosSel("pictureInPictureController:skipByInterval:completionHandler:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID, _ cmTime, _ objc.ID) {}},
 	}
@@ -247,6 +247,10 @@ func iosSyncPiPMain() {
 			iosPiPStart.Store(false)
 			iosPiPRetries.Store(0)
 			iosPiPHasFrame.Store(false)
+			if layerPtr := iosPiPLayer.Load(); layerPtr != 0 {
+				objc.ID(layerPtr).Send(iosSel("flushAndRemoveImage"))
+			}
+			iosPiPController.Send(iosSel("invalidatePlaybackState"))
 			if iosInPiP.Load() {
 				iosPiPController.Send(iosSel("stopPictureInPicture"))
 			} else {

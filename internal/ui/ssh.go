@@ -102,7 +102,10 @@ func (s *sessionView) sshSession(cx *el.Context) el.Element {
 		if !s.keyboardCollapsed && s.sshEnded == "" {
 			padBottom = 6
 		}
-		terminal.Pl(max(14, s.a.safeLeft)).Pr(max(14, s.a.safeRight)).Pt(20 + s.a.safeTop).Pb(padBottom)
+		// Reserve clearance for the floating top session bar (safeTop + 8 + 38dp)
+		// without changing terminal height when the bar auto-hides, avoiding
+		// spurious PTY SIGWINCH resizes while keeping line 1 unobstructed.
+		terminal.Pl(max(14, s.a.safeLeft)).Pr(max(14, s.a.safeRight)).Pt(54 + s.a.safeTop).Pb(padBottom)
 	}
 	if s.terminalView.selected {
 		grid.Child(s.sshSelectionBar(cx))

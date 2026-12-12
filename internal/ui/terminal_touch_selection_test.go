@@ -111,7 +111,7 @@ func TestTerminalSelectionMenuStaysBesideVisibleHandle(t *testing.T) {
 	s.terminalView, a.sess = term, s
 	h := &appHarness{root: a.WindowContent(), size: image.Pt(834, 1210)}
 	h.frame()
-	gridTop := int(a.safeTop) + 20
+	gridTop := int(a.safeTop) + 54
 	term.selectAll()
 	h.frame()
 	menu := h.control(t, "Terminal selection actions", semantic.Unknown)

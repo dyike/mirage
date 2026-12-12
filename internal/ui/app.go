@@ -316,7 +316,9 @@ func (a *App) syncPiP() {
 		return
 	}
 	allowed := a.pipAllowed()
-	active := allowed && a.sess != nil && !a.sess.connecting && a.sess.sshEnded == ""
+	// Picture-in-Picture only applies to active graphical desktop sessions
+	// (VNC / Mac / RDP), never Home or SSH terminal sessions.
+	active := allowed && a.sess != nil && !a.sess.connecting && a.sess.terminalView == nil && a.sess.conn.Proto != connection.ProtocolSSH
 	var size image.Point
 	if active {
 		size = a.sess.size
@@ -326,7 +328,7 @@ func (a *App) syncPiP() {
 	}
 	if active != a.pipConfigured || size != a.pipSize {
 		a.pipConfigured, a.pipSize = active, size
-		mobilebackground.SetAutoPictureInPicture(allowed)
+		mobilebackground.SetAutoPictureInPicture(active)
 		a.configurePiP(size.X, size.Y)
 	}
 }

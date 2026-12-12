@@ -20,20 +20,25 @@ func TestDiscoveryShowsUnsavedNearbyBesideSavedCards(t *testing.T) {
 		{Name: "192.168.5.149", Host: "192.168.5.149:3389", Proto: connection.ProtocolRDP},
 		{Name: "Linux Desktop", Host: "192.168.5.150:5901", Proto: connection.ProtocolVNC},
 	}
-	// The phone list shows saved cards and unsaved nearby machines together.
+	// The default "All" phone list keeps saved cards clean without mixing Nearby items.
 	h := &appHarness{root: el.Root(a), size: image.Pt(390, 844)}
 	h.frame()
 	if found := a.lib.discovered(); len(found) != 1 || found[0].Proto != connection.ProtocolVNC {
 		t.Fatalf("home should offer only unsaved services: %+v", found)
 	}
 	h.control(t, "Connect to Work PC", semantic.Button)
-	h.control(t, "Add Linux Desktop", semantic.Button)
+	if hasSessionControl(h, "Add Linux Desktop") {
+		t.Fatal("Nearby item should not be mixed into the default All list")
+	}
 	h.click(t, "Connect to Work PC", semantic.Button)
 	if a.prompt == nil || a.prompt.c.ID != pc.ID || a.editor != nil {
 		t.Fatal("saved discovery did not use its saved connection")
 	}
 	a.prompt = nil
 	h.frame()
+	// Opening the ••• menu and choosing Nearby reveals discovered LAN hosts.
+	h.click(t, "Library options", semantic.Button)
+	h.click(t, "Filter: Nearby", semantic.Button)
 	h.click(t, "Add Linux Desktop", semantic.Button)
 	if a.editor == nil || a.editor.c.Host != "192.168.5.150:5901" || a.editor.c.Proto != connection.ProtocolVNC {
 		t.Fatal("new Linux VNC discovery did not retain its protocol and port")

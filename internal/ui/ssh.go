@@ -119,8 +119,15 @@ func (s *sessionView) sshSession(cx *el.Context) el.Element {
 	if s.sshEnded != "" {
 		root.Child(el.Div().Row().P(10).Gap(12).Bg(colChrome).TextColor(colOnChrome).Child(el.Text(s.sshEnded).TextSize(13).Grow(), button("ssh-reconnect", "Reconnect", "refresh", s.reconnectSSH)))
 	}
-	if s.notice != "" {
-		root.Child(el.Text(s.notice).TextSize(12).TextColor(colOnChrome).Bg(colChrome).P(8))
+	// Keep input hints separate from persistent session errors. The deadline
+	// also expires while this tab is hidden and its render timer is inactive.
+	message := s.notice
+	if message == "" && s.inputHint != "" && cx.Now().Before(s.inputHintUntil) {
+		message = s.inputHint
+		cx.After(s.inputHintUntil, inputHintDuration, func() {})
+	}
+	if message != "" {
+		root.Child(el.Text(message).TextSize(12).TextColor(colOnChrome).Bg(colChrome).P(8))
 	}
 	if s.keyboardCollapsed && s.sshEnded == "" {
 		root.Child(s.keyboardButton(cx))

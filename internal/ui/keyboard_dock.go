@@ -789,20 +789,30 @@ func (t *terminalView) dockModifiers() uv.KeyMod {
 	}
 	return mods
 }
+
+const inputHintDuration = 3 * time.Second
+
 func (s *sessionView) switchDockInput() {
 	if s.terminalView == nil {
 		s.screen.switchInput(s.conn.InputSwitchKey())
 		return
 	}
+	// A later tap supersedes any result still queued by UIKit.
+	until := time.Now().Add(inputHintDuration)
+	s.inputHint, s.inputHintUntil = "", until
 	if s.a.switchInputSource == nil {
-		s.notice = "Use the system keyboard’s language key to switch input."
+		s.inputHint = "Use the system keyboard’s language key to switch input."
 		return
 	}
 	s.a.switchInputSource(func(err error) {
 		if err != nil {
 			// UIKit calls back on its main thread. Updating Keel there can
 			// synchronously wake the window while it waits for UIKit to return.
-			go s.report(err.Error())
+			go core.Update(func() {
+				if s.a.sess == s && s.inputHintUntil == until {
+					s.inputHint = err.Error()
+				}
+			})
 		}
 	})
 }

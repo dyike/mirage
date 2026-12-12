@@ -107,6 +107,8 @@ type sessionView struct {
 	dockPressTags         map[string]*byte
 	password              string
 	next                  *connection.Profile
+	inputHint             string
+	inputHintUntil        time.Time
 	notice                string
 	noticeAutoHide        bool
 	noticeRevision        uint64

@@ -187,3 +187,27 @@ func TestKeyboardDockOverhaulShortcutsLockAndSizing(t *testing.T) {
 		t.Fatalf("Ctrl+Alt+Del with one-shot Ctrl = %+v, latched=%v", got, wscr.latched(rfb.XKControlL))
 	}
 }
+
+func TestSSHInputHintExpiresWithoutClearingSessionNotice(t *testing.T) {
+	a := testApp(t)
+	s, _, _ := sshTabModel(t, a, "Shell", "host")
+	h := &appHarness{root: el.Root(a), size: image.Pt(834, 1194)}
+	h.frame()
+	canvas := func() int { return h.control(t, "Terminal canvas", semantic.Unknown).Dy() }
+	full := canvas()
+	s.switchDockInput()
+	h.frame()
+	if canvas() >= full {
+		t.Fatal("input hint did not appear")
+	}
+	h.frameAt(s.inputHintUntil)
+	if canvas() != full {
+		t.Fatal("expired input hint still occupies terminal space")
+	}
+	s.switchDockInput()
+	s.setNotice("Connection warning", false)
+	h.frameAt(s.inputHintUntil)
+	if s.notice != "Connection warning" || canvas() >= full {
+		t.Fatal("input hint expiry cleared a session warning")
+	}
+}

@@ -10,7 +10,7 @@ import (
 // Hardware keyboards already provide text input. Show a one-shot action panel
 // inside the session layout so both the remote content and its focus survive.
 func (s *sessionView) specialKeyPanel(cx *el.Context, width float32, palette uiPalette) el.Element {
-	_, row := keyboardDockMetrics(width)
+	_, row := s.dockMetrics(width)
 	closePanel := func() {
 		s.specialKeys, s.keyboardCollapsed = false, true
 		s.focusDock()

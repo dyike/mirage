@@ -23,7 +23,7 @@ func (t *terminalView) touchCell(p f32.Point, cw, ch int) int {
 	if cols <= 0 || rows <= 0 {
 		return 0
 	}
-	return min(max(0, int(p.Y)/ch), rows-1)*cols + min(max(0, int(p.X)/cw), cols-1)
+	return min(max(0, (int(p.Y)-t.topSlidePx)/ch), rows-1)*cols + min(max(0, int(p.X)/cw), cols-1)
 }
 func (t *terminalView) selectionHandlePositions(cw, ch int) (image.Point, image.Point) {
 	cols := max(1, t.frame.Columns)

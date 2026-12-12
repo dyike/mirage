@@ -480,14 +480,14 @@ func (s *settings) keyboardPage(cx *el.Context) el.Element {
 		if offset != "low" && offset != "high" {
 			offset = "standard"
 		}
-		offsetTrack := segmentedTrack().Name("Keyboard bottom height")
+		offsetTrack := segmentedTrack().Name("Keyboard bar height")
 		for _, opt := range []struct{ id, label string }{
-			{"low", "Low"},
+			{"low", "Compact"},
 			{"standard", "Standard"},
-			{"high", "High"},
+			{"high", "Tall"},
 		} {
 			opt := opt
-			offsetTrack.Child(segmentControl(offset == opt.id).ID("kbd-offset-" + opt.id).Name("Keyboard bottom height " + opt.label).
+			offsetTrack.Child(segmentControl(offset == opt.id).ID("kbd-offset-" + opt.id).Name("Keyboard bar height " + opt.label).
 				OnClick(func() {
 					if opt.id == "standard" {
 						s.prefs.KeyboardBottomOffset = ""
@@ -497,11 +497,12 @@ func (s *settings) keyboardPage(cx *el.Context) el.Element {
 					s.persistNow()
 				}).Child(el.Text(opt.label).TextSize(13).Medium().MaxLines(1)))
 		}
-		offsetCard := el.Div().NoShrink().Bg(colSurface).Rounded(22).Child(
-			el.Div().Row().Items(el.Center).MinH(el.Dp(54)).Px(cardPad).Gap(8).Child(
-				el.Text("Bottom Height").TextSize(15).Grow(),
+		offsetCard := el.Div().NoShrink().Bg(colSurface).Rounded(22).Px(cardPad).Py(12).Gap(6).Child(
+			el.Div().Row().Items(el.Center).Gap(8).Child(
+				el.Text("Key Bar Height").TextSize(15).Medium().Grow(),
 				offsetTrack,
 			),
+			el.Text("Adjusts the extra key row height (38 / 44 / 56 dp) for comfortable thumb taps.").TextSize(12).TextColor(colMuted).LineHeight(1.35),
 		)
 		if activeDarkTheme {
 			offsetCard.Border(1, colDivider)

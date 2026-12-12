@@ -107,10 +107,10 @@ func (s *sessionView) sshSession(cx *el.Context) el.Element {
 		if s.desktopTopBarVisible() {
 			targetOffset = 44
 		}
-		offset := s.sshTopMotion.To(cx, targetOffset, motion.Tween(220*time.Millisecond, motion.EaseOut))
-		// Glide the top padding smoothly over 220ms; terminal.go defers PTY
-		// resize until the animation settles so there is no mid-slide flicker.
-		terminal.Pl(max(14, s.a.safeLeft)).Pr(max(14, s.a.safeRight)).Pt(10 + s.a.safeTop + offset).Pb(padBottom)
+		s.terminalView.topSlideDp = s.sshTopMotion.To(cx, targetOffset, motion.Tween(220*time.Millisecond, motion.EaseOut))
+		// Keep terminal height constant so hiding/showing the top bar never
+		// sends SIGWINCH (zero flicker); terminalView slides smoothly via GPU offset.
+		terminal.Pl(max(14, s.a.safeLeft)).Pr(max(14, s.a.safeRight)).Pt(10 + s.a.safeTop).Pb(padBottom)
 	}
 	if s.terminalView.selected {
 		grid.Child(s.sshSelectionBar(cx))

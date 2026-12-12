@@ -307,7 +307,7 @@ func (s *sessionView) keyboardRow(cx *el.Context, prefs store.Preferences, layer
 
 func (s *sessionView) keyboardRowInteractive(cx *el.Context, prefs store.Preferences, layer string, width, height float32, preview bool, onSelectItem func(string)) el.Element {
 	palette := dockPalette(isSSHSession(s), prefs)
-	buttonSize, rowHeight := keyboardDockMetrics(width)
+	buttonSize, rowHeight := s.dockMetrics(width)
 	keyWidth, chromeWidth, keyGap, sideInset := float32(dockKeyWidth), float32(38), float32(6), float32(8)
 	if width < 600 {
 		// Termius / Prompt 3 ergonomics: 38dp main keys + compact 34dp trailing
@@ -730,7 +730,7 @@ func (s *sessionView) keyboardDock(cx *el.Context) *el.DivEl {
 		return column.Child(s.specialKeyPanel(cx, width, palette))
 	}
 	renderRow := func(layer string) el.Element { return s.keyboardRow(cx, prefs, layer, width, height, false) }
-	_, rowHeight := keyboardDockMetrics(width)
+	_, rowHeight := s.dockMetrics(width)
 	if extraHeight := s.keyboardDockHeight(cx) - rowHeight; extraHeight > 0 {
 		extra := el.Div().ID("dock-extra-stack")
 		active := ""

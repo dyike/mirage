@@ -61,6 +61,23 @@ func keyboardDockMetrics(width float32) (button, row float32) {
 	return dockTouchSize, keyRowHeight
 }
 
+// dockMetrics returns the key button and row heights, scaled by the user's
+// Keyboard Height preference (compact / standard / tall) for comfortable thumb taps.
+func (s *sessionView) dockMetrics(width float32) (button, row float32) {
+	button, row = keyboardDockMetrics(width)
+	if s == nil || s.a == nil || s.a.store == nil || s.a.desktop {
+		return button, row
+	}
+	switch s.a.store.PreferencesSnapshot().KeyboardBottomOffset {
+	case "low":
+		return 38, 38
+	case "high":
+		return 56, 56
+	default:
+		return button, row
+	}
+}
+
 // Leave room for the remote desktop after the native IME resizes the window.
 // Keep the primary row pinned; optional rows scroll in the remaining space.
 func (s *sessionView) keyboardDockHeight(cx *el.Context) float32 {
@@ -68,7 +85,7 @@ func (s *sessionView) keyboardDockHeight(cx *el.Context) float32 {
 	if s.functionKeysFloat() {
 		_, height = s.fabViewport(cx, false)
 	}
-	_, rowHeight := keyboardDockMetrics(width)
+	_, rowHeight := s.dockMetrics(width)
 	// Reserve 36 dp of canvas above the dock during normal typing so landscape
 	// phones with an open soft keyboard (~140-165 dp remaining) can still show
 	// an expanded layer 2; keep 64 dp when an overlay panel/guide is open.
@@ -96,14 +113,7 @@ func (s *sessionView) dockBottomPadding() float32 {
 	if s.a.desktop || s.a.softwareKeyboardActive {
 		return 0
 	}
-	switch s.a.store.PreferencesSnapshot().KeyboardBottomOffset {
-	case "low":
-		return min(12, s.a.safeBottom)
-	case "high":
-		return s.a.safeBottom + 12
-	default:
-		return s.a.safeBottom
-	}
+	return s.a.safeBottom
 }
 
 func (s *sessionView) functionKeysFloat() bool {

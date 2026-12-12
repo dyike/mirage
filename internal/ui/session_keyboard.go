@@ -51,7 +51,7 @@ func (s *sessionView) keyBarHeight() float32 {
 // Phone keys follow the proportions of a ten-column system keyboard.
 // Wider windows retain tablet sizing.
 func keyboardDockMetrics(width float32) (button, row float32) {
-	if runtime.GOOS == "ios" {
+	if runtime.GOOS == "ios" || runtime.GOOS == "android" {
 		// Align the accessory to the system keyboard with the whole row tappable.
 		return dockTouchSize, dockTouchSize
 	}

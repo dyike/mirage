@@ -189,7 +189,9 @@ func (c *iosControl) style(active bool) {
 			ink = cls("UIColor").Send(sel("colorWithRed:green:blue:alpha:"), float64(0xF5)/255, float64(0xF6)/255, float64(0xF8)/255, float64(1))
 			paper = cls("UIColor").Send(sel("colorWithRed:green:blue:alpha:"), float64(0x1C)/255, float64(0x1E)/255, float64(0x24)/255, float64(1))
 		}
-		if bg := c.spec.Background; bg.A > 0 {
+		if c.spec.Transparent {
+			paper = cls("UIColor").Send(sel("clearColor"))
+		} else if bg := c.spec.Background; bg.A > 0 {
 			paper = cls("UIColor").Send(sel("colorWithRed:green:blue:alpha:"), float64(bg.R)/255, float64(bg.G)/255, float64(bg.B)/255, float64(bg.A)/255)
 		}
 	}

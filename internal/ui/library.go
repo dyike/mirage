@@ -15,6 +15,7 @@ import (
 
 	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/internal/discovery"
+	"github.com/dyike/mirage/internal/nativefield"
 )
 
 const sidebarWidth = 316
@@ -288,28 +289,51 @@ func (l *library) search(cx *el.Context, onDark bool) el.Element {
 		iconInk = color.NRGBA{R: 225, G: 235, B: 242, A: 215}
 		textInk = colWhite
 	}
+	height := float32(38)
+	px := float32(14)
+	gap := float32(8)
+	iconSize := float32(15)
+	textSize := float32(14)
+	clearSize := float32(22)
+	if !l.a.desktop {
+		height = 48
+		px = 16
+		gap = 10
+		iconSize = 18
+		textSize = 16
+		clearSize = 26
+	}
+	radius := height / 2
 	if nativeGlassActive() {
 		tint := color.NRGBA{R: 120, G: 120, B: 128, A: 30}
 		if onDark || activeDarkTheme {
 			tint = color.NRGBA{R: 255, G: 255, B: 255, A: 26}
 		}
-		box = surfaceGlass(el.Div().ID("search-box").FocusOnPress("search").Row().Items(el.Center).Gap(8).
-			H(el.Dp(38)).Px(14).Rounded(19).TextColor(textInk), tint)
+		box = surfaceGlass(el.Div().ID("search-box").FocusOnPress("search").Row().Items(el.Center).Gap(gap).
+			H(el.Dp(height)).Px(px).Rounded(radius).TextColor(textInk), tint)
 	} else {
 		fill := colField
 		if onDark {
 			fill = color.NRGBA{R: 255, G: 255, B: 255, A: 28}
 		}
-		box = el.Div().ID("search-box").FocusOnPress("search").Row().Items(el.Center).Gap(8).
-			H(el.Dp(38)).Px(14).Rounded(19).Bg(fill).TextColor(textInk)
+		box = el.Div().ID("search-box").FocusOnPress("search").Row().Items(el.Center).Gap(gap).
+			H(el.Dp(height)).Px(px).Rounded(radius).Bg(fill).TextColor(textInk)
 	}
+	searchIn := el.Input().H(el.Dp(height)).TextSize(textSize).Border(0, transparent).Bg(transparent).TextColor(textInk).FocusStyle(noFocusOutline).Grow()
 	box.Child(
-		icon(cx, "search", 15, iconInk),
-		el.Input().ID("search").Name("Search connections").Placeholder("Search or add host").Bind(&l.query).Border(0, transparent).Bg(transparent).TextColor(textInk).Grow(),
+		icon(cx, "search", iconSize, iconInk),
+		l.a.localField(cx, "search", &l.query, searchIn, nativefield.Style{
+			Label:       "Search connections",
+			Hint:        "Search or add host",
+			Dark:        onDark || activeDarkTheme,
+			Transparent: true,
+			Size:        int(textSize),
+			Padding:     0,
+		}, nil),
 	)
 	if l.query != "" {
-		box.Child(control().ID("clear-search").Name("Clear search").Size(el.Dp(22)).NoShrink().Rounded(11).Center().CursorPointer().
-			OnClick(func() { l.query = "" }).Child(icon(cx, "close", 13, iconInk)))
+		box.Child(control().ID("clear-search").Name("Clear search").Size(el.Dp(clearSize)).NoShrink().Rounded(clearSize / 2).Center().CursorPointer().
+			OnClick(func() { l.query = "" }).Child(icon(cx, "close", iconSize-3, iconInk)))
 	}
 	return box
 }
@@ -541,7 +565,7 @@ func (l *library) sidebar(cx *el.Context, conns []connection.Profile, width floa
 		topBar,
 		l.search(cx, true),
 	)
-	nav.Child(deck.Pt(110+l.a.safeTop), floatingHeader)
+	nav.Child(deck.Pt(120+l.a.safeTop), floatingHeader)
 	return nav
 }
 
@@ -670,7 +694,7 @@ func (l *library) main(cx *el.Context, conns []connection.Profile, width, height
 	phoneLandscape := l.a.isPhoneLandscape(width, height)
 
 	body := el.Div().ID("library-content").Name("Connection list").H(el.Dp(0)).Grow().ScrollY().
-		Pl(padL).Pr(padR).Pb(76 + l.a.safeBottom).Gap(12)
+		Pl(padL).Pr(padR).Pb(86 + l.a.safeBottom).Gap(12)
 	if !l.a.desktop {
 		var header *el.DivEl
 		var topPad float32
@@ -714,7 +738,7 @@ func (l *library) main(cx *el.Context, conns []connection.Profile, width, height
 			Row().Items(el.Center).Center().Gap(10).Child(searchWrap)
 		if sessions := l.a.allSessions(); len(sessions) > 0 {
 			label := fmt.Sprintf("%d Active", len(sessions))
-			bottomDock.Child(regularGlass(control().Name("Return to active session").Row().Items(el.Center).Gap(6).H(el.Dp(38)).Px(14).Rounded(19)).
+			bottomDock.Child(regularGlass(control().Name("Return to active session").Row().Items(el.Center).Gap(6).H(el.Dp(48)).Px(16).Rounded(24)).
 				NoShrink().CursorPointer().OnClick(func() {
 				if len(sessions) == 1 {
 					l.a.selectSession(sessions[0])

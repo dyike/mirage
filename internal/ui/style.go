@@ -215,7 +215,7 @@ func noFocusOutline(style *el.Style) {
 }
 
 func nativeGlassActive() bool {
-	if runtime.GOOS == "ios" {
+	if runtime.GOOS == "ios" || runtime.GOOS == "android" {
 		return true
 	}
 	w, ok := core.CurrentWindow().(core.NativeGlassControls)

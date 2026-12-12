@@ -21,7 +21,7 @@ import (
 type Style struct {
 	Label, Hint                     string
 	Password, Multiline, Mono, Dark bool
-	Disabled                        bool
+	Disabled, Transparent           bool
 	Size, Padding                   int
 	Background                      color.NRGBA
 }

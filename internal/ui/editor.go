@@ -308,7 +308,7 @@ func (e *editor) row(label string, value el.Element) el.Element {
 }
 
 func (e *editor) field(cx *el.Context, label, hint string, v *string, password bool) el.Element {
-	in := el.Input().Grow().TextSize(15).H(el.Dp(42)).Px(10).Border(0, colSurface).Bg(colSurface)
+	in := el.Input().Grow().TextSize(15).H(el.Dp(42)).Px(10).Border(0, colSurface).Bg(colSurface).FocusStyle(noFocusOutline)
 	if password {
 		in.Password()
 	}

@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"image/color"
 	"runtime"
 
 	"github.com/dyike/keel/ui/core"
@@ -13,10 +14,16 @@ func (a *App) localField(cx *el.Context, id string, value *string, in *el.InputE
 	if !s.Dark && activeDarkTheme {
 		s.Dark = true
 	}
-	if s.Background.A == 0 {
+	if !s.Transparent && s.Background.A == 0 {
 		s.Background = colSurface
 	}
 	if !s.Disabled && (runtime.GOOS == "android" || runtime.GOOS == "ios") {
+		if s.Transparent && (nativefield.Focused(id) || (runtime.GOOS == "ios" && value != nil && *value != "")) {
+			in.TextColor(color.NRGBA{})
+			if runtime.GOOS == "android" || (value != nil && *value != "") {
+				in.Placeholder("")
+			}
+		}
 		in.Decorate(func(g core.C, draw func()) {
 			draw()
 			nativefield.Mark(g, id, value, s, cx.Focused(id), submit)

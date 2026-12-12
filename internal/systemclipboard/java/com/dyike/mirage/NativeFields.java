@@ -97,17 +97,28 @@ public final class NativeFields {
     }
 
     private static final class Field extends EditText {
-        final int token, ink, background;
+        final int token;
+        int ink, background;
         final boolean multiline;
         boolean syncing, focusRequest, forwarding;
         float downX, downY;
+        static int parseBackground(JSONObject spec, boolean dark) {
+            if (spec.optBoolean("Transparent", false)) {
+                return Color.TRANSPARENT;
+            }
+            JSONObject bg = spec.optJSONObject("Background");
+            if (bg != null && bg.optInt("A", 0) > 0) {
+                return Color.argb(bg.optInt("A"), bg.optInt("R"), bg.optInt("G"), bg.optInt("B"));
+            }
+            return dark ? Color.rgb(28, 30, 36) : Color.WHITE;
+        }
         Field(Activity a, JSONObject spec) throws JSONException {
             super(a);
             token = spec.getInt("Token");
             multiline = spec.getBoolean("Multiline");
             boolean dark = spec.getBoolean("Dark"), password = spec.getBoolean("Password");
             ink = dark ? Color.WHITE : Color.rgb(29, 29, 31);
-            background = dark ? Color.rgb(45, 47, 51) : Color.WHITE;
+            background = parseBackground(spec, dark);
             setSingleLine(!multiline);
             setInputType(InputType.TYPE_CLASS_TEXT
                 | (password         ? InputType.TYPE_TEXT_VARIATION_PASSWORD
@@ -166,6 +177,14 @@ public final class NativeFields {
             edit(token, getText().toString().getBytes(StandardCharsets.UTF_8), submit);
         }
         void apply(JSONObject item) throws JSONException {
+            boolean dark = item.getBoolean("Dark");
+            int nextInk = dark ? Color.WHITE : Color.rgb(29, 29, 31);
+            int nextBg = parseBackground(item, dark);
+            if (nextInk != ink || nextBg != background) {
+                ink = nextInk;
+                background = nextBg;
+                style(hasFocus());
+            }
             FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) getLayoutParams();
             int x = item.getInt("X"), y = item.getInt("Y"), w = item.getInt("W"), h = item.getInt("H");
             if (p.leftMargin != x || p.topMargin != y || p.width != w || p.height != h) {

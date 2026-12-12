@@ -85,10 +85,10 @@ func TestSSHTerminalRendering(t *testing.T) {
 	prefs := a.store.Preferences()
 	prefs.SidebarCollapsed = true
 	a.store.SetPreferences(prefs)
-	h := &appHarness{root: el.Root(a)}
+	h := &appHarness{root: a.WindowContent()}
 	h.frame()
 	h.control(t, "Disconnect", semantic.Button)
-	openDockMore(t, h)
+	h.click(t, "Special keys", semantic.Button)
 	h.control(t, "Paste", semantic.Button)
 	img := snapshotHarness(t, h)
 	if dir := os.Getenv("MIRAGE_TEST_SCREENSHOTS"); dir != "" {

@@ -57,12 +57,21 @@ func (s *sessionView) titleSessionActions() []titleSessionAction {
 	return []titleSessionAction{
 		{"display", "Display", "monitor", s.panel == "display", func() { s.toggle("display") }},
 		{"zoom", "Zoom", "zoom", s.panel == "zoom", func() { s.toggle("zoom") }},
-		{"keys", "Special keys", "keyboard", s.desktopKeys, func() { s.desktopKeys = !s.desktopKeys }},
+		{"keys", "Special keys", "keyboard", s.desktopKeys, s.toggleDesktopKeys},
 		{"input", "Input", "trackpad", s.panel == "input", func() { s.toggle("input") }},
 		{"refresh", "Refresh screen", "refresh", false, s.refresh},
 		{"info", "Show connection information", "info", s.showInfo, func() { s.showInfo = !s.showInfo; s.showHelp = false; s.panel = "" }},
 		{"help", "Desktop controls", "help", s.showHelp, func() { s.showHelp = !s.showHelp; s.showInfo = false; s.panel = "" }},
 	}
+}
+
+func desktopToolButton(cx *el.Context, id, label, symbol string, selected bool, fn func()) el.Element {
+	b := control().ID(id).Name(label).Selected(selected).Size(el.Dp(30)).NoShrink().Rounded(6).Center().CursorPointer().OnClick(fn).
+		Hover(func(style *el.Style) { style.Bg(colChromeHi) }).Child(icon(cx, symbol, 17, colOnChrome))
+	if selected {
+		b.Bg(colChromeHi)
+	}
+	return b
 }
 
 func (v *windowSessionTools) Render(cx *el.Context) el.Element {
@@ -73,30 +82,23 @@ func (v *windowSessionTools) Render(cx *el.Context) el.Element {
 	width, _ := cx.ViewportSize()
 	l := titleSessionGeometry(width, !s.hideBar && !s.connecting)
 	row := el.Div().Name("Titlebar session tools").Row().Gap(l.gap).Items(el.Center).NoShrink()
-	ink, hover := windowControlColors(a)
-	button := func(id, label, symbol string, selected bool, fn func()) el.Element {
-		b := control().ID(id).Name(label).Selected(selected).Size(el.Dp(l.size)).NoShrink().Rounded(6).Center().CursorPointer().OnClick(fn).
-			Hover(func(style *el.Style) { style.Bg(hover) }).Child(icon(cx, symbol, 17, ink))
-		if selected {
-			b.Bg(hover)
+	if isSSHSession(s) {
+		if s.terminalView != nil && s.sshEnded == "" {
+			row.Child(desktopToolButton(cx, "title-keys", "Special keys", "keyboard", s.desktopKeys, s.toggleDesktopKeys))
 		}
-		return b
-	}
-	if s.terminal != nil {
 		row.Child(
-			button("title-ssh-new-tab", "New SSH tab", "plus", false, func() { a.sshNewTabHost = nil; a.sshNewTab = true }),
-			button("title-settings", "Settings", "settings", a.settings != nil, a.openSettings),
-			button("title-disconnect", "Disconnect", "disconnect", false, a.disconnect),
+			desktopToolButton(cx, "title-settings", "Settings", "settings", a.settings != nil, a.openSettings),
+			desktopToolButton(cx, "title-disconnect", "Disconnect", "disconnect", false, a.disconnect),
 		)
 		return row
 	}
 	if l.toolsWidth > 0 {
 		tools := el.Div().Name("Desktop toolbar").Row().Gap(l.gap).NoShrink()
 		for _, action := range s.titleSessionActions()[:l.visibleTools] {
-			tools.Child(button("title-"+action.id, action.label, action.symbol, action.selected, action.run))
+			tools.Child(desktopToolButton(cx, "title-"+action.id, action.label, action.symbol, action.selected, action.run))
 		}
 		if l.overflow {
-			tools.Child(button("title-more", "More tools", "more", s.panel == "more", func() { s.toggle("more") }))
+			tools.Child(desktopToolButton(cx, "title-more", "More tools", "more", s.panel == "more", func() { s.toggle("more") }))
 		}
 		row.Child(tools)
 	}
@@ -105,9 +107,9 @@ func (v *windowSessionTools) Render(cx *el.Context) el.Element {
 		if s.hideBar {
 			label = "Expand menu"
 		}
-		row.Child(button("title-menu", label, "toolbar", !s.hideBar, s.toggleDesktopMenu))
+		row.Child(desktopToolButton(cx, "title-menu", label, "toolbar", !s.hideBar, s.toggleDesktopMenu))
 	}
-	row.Child(button("title-disconnect", "Disconnect", "disconnect", false, a.disconnect))
+	row.Child(desktopToolButton(cx, "title-disconnect", "Disconnect", "disconnect", false, a.disconnect))
 	return row
 }
 

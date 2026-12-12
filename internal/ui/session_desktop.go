@@ -39,7 +39,7 @@ func (s *sessionView) desktopSession(cx *el.Context) el.Element {
 		actions.Child(
 			s.desktopAction(cx, "tb-display", "Display", "monitor", s.panel == "display", func() { s.toggle("display") }),
 			s.desktopAction(cx, "tb-zoom", "Zoom", "zoom", s.panel == "zoom", func() { s.toggle("zoom") }),
-			s.desktopAction(cx, "desktop-keys", "Special keys", "keyboard", s.desktopKeys, func() { s.desktopKeys = !s.desktopKeys }),
+			s.desktopAction(cx, "desktop-keys", "Special keys", "keyboard", s.desktopKeys, s.toggleDesktopKeys),
 			s.desktopAction(cx, "tb-input", "Input", "trackpad", s.panel == "input", func() { s.toggle("input") }),
 			s.tool(cx, "tb-refresh", "Refresh screen", "refresh", false, s.refresh),
 			s.informationButton(cx),
@@ -53,18 +53,12 @@ func (s *sessionView) desktopSession(cx *el.Context) el.Element {
 	if !s.a.titleNavigation {
 		root.Child(header)
 	}
-	if s.desktopKeys && !s.hideBar && !s.a.titleNavigation {
+	if s.desktopKeys && !s.hideBar {
 		root.Child(s.desktopKeyRow(cx))
 	}
 	body := el.Div().Row().Items(el.Stretch).Grow()
 	body.Child(el.Div().Name("Remote desktop canvas").Grow().Child(el.Widget(s.screen).Grow()))
 	root.Child(body)
-	if s.desktopKeys && !s.hideBar && s.a.titleNavigation {
-		root.Child(el.Div().Absolute().Top(0).Left(0).Right(0).Child(s.desktopKeyRow(cx)))
-	}
-	if !s.desktopKeys || s.hideBar {
-		root.Child(s.keyboardButton(cx))
-	}
 	if s.infoPinned && !s.showInfo {
 		root.Child(s.pinnedInfoHUD(cx))
 	}
@@ -104,7 +98,7 @@ func (s *sessionView) desktopSession(cx *el.Context) el.Element {
 		if s.desktopKeys && !s.hideBar {
 			top += 44
 		}
-		pane := sessionPanelSurface("Desktop tools popup").Absolute().Right(8).Top(top).
+		pane := sessionPanelSurface("Desktop tools popup").Rounded(12).Absolute().Right(8).Top(top).
 			W(el.Dp(min(384, width-16))).MaxH(el.Dp(max(0, height-top-8))).P(12).Gap(8)
 		heading := el.Div().Row().NoShrink().H(el.Dp(36)).Gap(6)
 		if s.showInfo && s.client != nil && !s.showHelp {
@@ -143,11 +137,19 @@ func (s *sessionView) toggleDesktopMenu() {
 }
 
 func (s *sessionView) desktopAction(cx *el.Context, id, label, ic string, selected bool, fn func()) el.Element {
-	return sessionAction(cx, id, label, ic, selected, 36, 12, 16, fn)
+	b := control().ID(id).Name(label).Selected(selected).NoShrink().H(el.Dp(30)).Px(10).Rounded(6).Row().Items(el.Center).Gap(6).CursorPointer().
+		Bg(colChromeKey).Hover(func(style *el.Style) { style.Bg(colChromeHi) }).OnClick(fn)
+	if selected {
+		b.Bg(colAccent)
+	}
+	if ic != "" {
+		b.Child(icon(cx, ic, 16, colOnChrome))
+	}
+	return b.Child(el.Text(label).TextSize(12).TextColor(colOnChrome))
 }
 
 func sessionAction(cx *el.Context, id, label, ic string, selected bool, height, textSize, iconSize float32, fn func()) el.Element {
-	b := control().ID(id).Name(label).Selected(selected).NoShrink().H(el.Dp(height)).Px(10).Rounded(height/2).Row().Gap(6).CursorPointer().
+	b := control().ID(id).Name(label).Selected(selected).NoShrink().H(el.Dp(height)).Px(10).Rounded(height / 2).Row().Gap(6).CursorPointer().
 		OnClick(fn).
 		Child(el.Text(label).TextSize(textSize))
 	if ic != "" {
@@ -159,28 +161,49 @@ func sessionAction(cx *el.Context, id, label, ic string, selected bool, height, 
 	return clearGlass(b)
 }
 
+func (s *sessionView) toggleDesktopKeys() {
+	s.desktopKeys = !s.desktopKeys
+	s.focusDock()
+}
+
 func (s *sessionView) desktopKeyRow(cx *el.Context) el.Element {
-	keys := el.Div().Row().Gap(4)
+	keys := el.Div().Row().Items(el.Center).Gap(4)
 	shortcut := func(id, label string, fn func()) {
-		keys.Child(s.desktopAction(cx, id, label, "", false, func() {
-			s.screen.releaseLatched()
+		keys.Child(s.desktopAction(cx, "desktop-"+id, label, "", false, func() {
+			if s.terminalView == nil {
+				s.screen.releaseLatched()
+			}
 			fn()
-			s.screen.focusKeyboard()
+			s.focusDock()
 		}))
 	}
-	shortcut("desktop-escape", "Esc", func() { s.screen.tap(rfb.XKEscape) })
-	if s.conn.Proto == connection.ProtocolMac {
-		shortcut("desktop-cmd-tab", "Cmd+Tab", func() { s.screen.shortcut(rfb.XKSuperL, rfb.XKTab) })
-		shortcut("desktop-cmd-space", "Cmd+Space", func() { s.screen.shortcut(rfb.XKSuperL, ' ') })
+	key := func(id, label string) {
+		item, ok := keyboardItemByID(id)
+		if ok {
+			shortcut(id, label, func() { s.sendDockKey(item.key) })
+		}
+	}
+	key("escape", "Esc")
+	if s.terminalView != nil {
+		key("tab", "Tab")
+		shortcut("paste", "Paste", s.pasteDock)
+		for _, sc := range sshShortcuts {
+			shortcut(sc.id, sc.name, func() { s.sendDockShortcut(sc) })
+		}
+	} else if s.conn.Proto == connection.ProtocolMac {
+		shortcut("cmd-tab", "Cmd+Tab", func() { s.screen.shortcut(rfb.XKSuperL, rfb.XKTab) })
+		shortcut("cmd-space", "Cmd+Space", func() { s.screen.shortcut(rfb.XKSuperL, ' ') })
 	} else {
-		shortcut("desktop-alt-tab", "Alt+Tab", func() { s.screen.shortcut(rfb.XKAltL, rfb.XKTab) })
-		shortcut("desktop-ctrl-alt-del", "Ctrl+Alt+Del", func() { s.screen.chord(rfb.XKControlL, rfb.XKAltL, rfb.XKDelete) })
+		shortcut("alt-tab", "Alt+Tab", func() { s.screen.shortcut(rfb.XKAltL, rfb.XKTab) })
+		shortcut("ctrl-alt-del", "Ctrl+Alt+Del", func() { s.screen.chord(rfb.XKControlL, rfb.XKAltL, rfb.XKDelete) })
 	}
-	for i := range 12 {
-		shortcut(fmt.Sprintf("desktop-f%d", i+1), fmt.Sprintf("F%d", i+1), func() { s.screen.tap(rfb.XKF1 + uint32(i)) })
+	for _, item := range keyboardItems {
+		if item.category == "fn" {
+			shortcut(item.id, item.label, func() { s.sendDockKey(item.key) })
+		}
 	}
-	return el.Div().Name("Desktop special keys").Row().NoShrink().H(el.Dp(44)).Px(8).Bg(colChrome).Child(
+	return el.Div().Name("Desktop special keys").Row().Items(el.Center).NoShrink().H(el.Dp(44)).Px(8).Bg(colChrome).Child(
 		el.Div().Grow().ScrollX().Child(keys),
-		s.tool(cx, "desktop-keys-close", "Hide special keys", "close", false, s.collapseKeyboardDock),
+		s.tool(cx, "desktop-keys-close", "Hide special keys", "close", false, s.toggleDesktopKeys),
 	)
 }

@@ -334,19 +334,34 @@ func TestKeyboardDockTouchCollapseAndFunctionKeys(t *testing.T) {
 				s.keyboardCollapsed, s.sidebarCollapsed = true, true
 				h := &appHarness{root: a.WindowContent(), size: image.Pt(390, 844)}
 				if desktop {
-					h.size.X = 834
+					h.size.X = 1280
 				}
 				h.frame()
 				for range 2 {
 					if hasSessionControl(h, "Common keys") || hasSessionControl(h, "Desktop special keys") {
 						t.Fatal("collapsed dock still shows keys")
 					}
-					tapDockAcrossFrames(t, h, "Keyboard")
+					if desktop {
+						if hasSessionControl(h, "Keyboard") {
+							t.Fatal("desktop shows a floating keyboard launcher")
+						}
+						tapDockAcrossFrames(t, h, "Special keys")
+						canvas := "Remote desktop canvas"
+						if proto == connection.ProtocolSSH {
+							canvas = "Terminal canvas"
+						}
+						keys := h.control(t, "Desktop special keys", semantic.Unknown)
+						view := h.control(t, canvas, semantic.Unknown)
+						if keys.Max.Y > view.Min.Y {
+							t.Fatalf("special keys cover content: %v %v", keys, view)
+						}
+					} else {
+						tapDockAcrossFrames(t, h, "Keyboard")
+					}
 					if desktop && (a.softwareKeyboardActive || s.screen.keyboard || s.terminalView != nil && s.terminalView.keyboard) {
 						t.Fatal("desktop launcher opened the software keyboard")
 					}
-					desktopRemote := desktop && proto != connection.ProtocolSSH
-					if !desktopRemote {
+					if !desktop {
 						tapDockAcrossFrames(t, h, "Keyboard extensions toggle")
 						tapDockAcrossFrames(t, h, "Function keys")
 					}
@@ -356,7 +371,7 @@ func TestKeyboardDockTouchCollapseAndFunctionKeys(t *testing.T) {
 						t.Fatal("function key sent no input")
 					}
 					collapse := "Collapse key bar"
-					if desktopRemote {
+					if desktop {
 						collapse = "Hide special keys"
 					}
 					tapDockAcrossFrames(t, h, collapse)

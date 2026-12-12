@@ -118,12 +118,17 @@ func (a *App) sshTabBar(cx *el.Context) el.Element {
 		}
 		cx.Poll(&s.sshMetadataAt, 10*time.Second, func() bool { s.refreshSSHMetadata(); return false })
 	}
+	tabs := a.sshTabList()
 	if a.sshRevealTab {
-		cx.ScrollToX("ssh-tab-scroll", float32(max(0, slices.Index(a.sshTabList(), a.sess)))*(sshTabWidth+4))
-		a.sshRevealTab = false
+		// A newly mounted strip has no scroll state until its first layout.
+		if _, viewport, _ := cx.ScrollStateX("ssh-tab-scroll"); viewport > 0 {
+			left := float32(max(0, slices.Index(tabs, a.sess))) * (sshTabWidth + 4)
+			cx.ScrollIntoViewX("ssh-tab-scroll", left, left+sshTabWidth)
+			a.sshRevealTab = false
+		}
 	}
 	row := el.Div().Row().Items(el.Center).Gap(4).NoShrink()
-	for i, s := range a.sshTabList() {
+	for i, s := range tabs {
 		label := fmt.Sprintf("%d · %s", i+1, s.conn.Title())
 		if s.conn.SSHKeepSession {
 			label += " · " + s.conn.SSHSession
@@ -166,9 +171,11 @@ func (a *App) sshTabBar(cx *el.Context) el.Element {
 			control().ID(id+"-close").Name("Close SSH tab: "+label).W(el.Dp(24)).H(el.Dp(34)).Center().CursorPointer().OnClick(func() { a.closeSSHTab(s) }).Child(icon(cx, "close", 13, colChromeDim)))
 		row.Child(tab)
 	}
-	row.Child(control().ID("ssh-new-tab").Name("New SSH tab").Size(el.Dp(28)).NoShrink().Center().Rounded(10).Bg(colChromeKey).CursorPointer().OnClick(func() { a.sshNewTabHost = nil; a.sshNewTab = true }).Child(icon(cx, "plus", 15, colOnChrome)))
-	return el.Div().Name("SSH tabs").Row().NoShrink().H(el.Dp(sshTabHeight)).P(3).Bg(colChrome).TextColor(colOnChrome).Child(
-		el.Div().ID("ssh-tab-scroll").W(el.Dp(0)).Grow().ScrollX().Child(row),
+	// Keep the add button beside short tab lists and outside the scrollable strip.
+	add := a.sess.tool(cx, "ssh-new-tab", "New SSH tab", "plus", false, func() { a.sshNewTabHost = nil; a.sshNewTab = true })
+	tabsWidth := float32(len(tabs) * (sshTabWidth + 4))
+	return el.Div().Name("SSH tabs").Row().Items(el.Center).Gap(4).NoShrink().H(el.Dp(sshTabHeight)).P(3).Bg(colChrome).TextColor(colOnChrome).Child(
+		el.Div().ID("ssh-tab-scroll").W(el.Dp(0)).Grow().MaxW(el.Dp(tabsWidth)).ScrollX().Child(row), add,
 	)
 }
 func (a *App) sshNewTabDialog(cx *el.Context) el.Element {

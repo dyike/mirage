@@ -342,3 +342,24 @@ func TestTerminalTabActivity(t *testing.T) {
 		}
 	}
 }
+
+func TestDesktopSSHOverflowKeepsActiveTabAndAddVisible(t *testing.T) {
+	a := testApp(t)
+	a.desktop = true
+	for range 10 {
+		s, _, _ := sshTabModel(t, a, "Shell", "local")
+		s.sidebarCollapsed = true
+	}
+	h := &appHarness{root: a.WindowContent(), size: image.Pt(640, 540)}
+	h.frame()
+	strip := h.control(t, "SSH tabs", semantic.Unknown)
+	add := h.control(t, "New SSH tab", semantic.Button)
+	active := h.control(t, "SSH tab: 10 · Shell", semantic.Button)
+	if !add.In(strip) || !active.In(strip) || active.Overlaps(add) {
+		t.Fatalf("strip=%v active=%v add=%v", strip, active, add)
+	}
+	h.click(t, "New SSH tab", semantic.Button)
+	if !a.sshNewTab {
+		t.Fatal("new tab chooser did not open")
+	}
+}

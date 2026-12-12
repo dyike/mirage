@@ -65,11 +65,11 @@ func (l *library) sessionSidebar(cx *el.Context) *el.DivEl {
 	} else if active.conn.Proto == connection.ProtocolSSH {
 		top = 44
 	}
-	if active.desktopKeys && !active.hideBar && !active.connecting {
+	if active.terminalView == nil && active.desktopKeys && !active.hideBar && !active.connecting {
 		top += 44
 	}
 	bottom := float32(0)
-	if active.terminalView != nil && !active.keyboardCollapsed {
+	if !l.a.desktop && active.terminalView != nil && !active.keyboardCollapsed {
 		bottom = active.keyboardDockHeight(cx)
 	}
 	panel := el.Div().Name("Session connections sidebar").Absolute().Left(0).Top(top).

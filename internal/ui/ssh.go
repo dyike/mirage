@@ -115,7 +115,11 @@ func (s *sessionView) sshSession(cx *el.Context) el.Element {
 	if s.terminalView.selected {
 		grid.Child(s.sshSelectionBar(cx))
 	}
-	root := el.Div().Grow().Bg(s.terminalView.palette().background).Child(terminal)
+	root := el.Div().Grow().Bg(s.terminalView.palette().background)
+	if s.a.desktop && s.desktopKeys && s.sshEnded == "" {
+		root.Child(s.desktopKeyRow(cx))
+	}
+	root.Child(terminal)
 	if s.sshEnded != "" {
 		root.Child(el.Div().Row().P(10).Gap(12).Bg(colChrome).TextColor(colOnChrome).Child(el.Text(s.sshEnded).TextSize(13).Grow(), button("ssh-reconnect", "Reconnect", "refresh", s.reconnectSSH)))
 	}
@@ -129,10 +133,12 @@ func (s *sessionView) sshSession(cx *el.Context) el.Element {
 	if message != "" {
 		root.Child(el.Text(message).TextSize(12).TextColor(colOnChrome).Bg(colChrome).P(8))
 	}
-	if s.keyboardCollapsed && s.sshEnded == "" {
-		root.Child(s.keyboardButton(cx))
-	} else if s.sshEnded == "" {
-		root.Child(s.keyboardDock(cx))
+	if !s.a.desktop && s.sshEnded == "" {
+		if s.keyboardCollapsed {
+			root.Child(s.keyboardButton(cx))
+		} else {
+			root.Child(s.keyboardDock(cx))
+		}
 	}
 	return root
 }

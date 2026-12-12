@@ -800,7 +800,9 @@ func (s *sessionView) switchDockInput() {
 	}
 	s.a.switchInputSource(func(err error) {
 		if err != nil {
-			core.Update(func() { s.notice = err.Error() })
+			// UIKit calls back on its main thread. Updating Keel there can
+			// synchronously wake the window while it waits for UIKit to return.
+			go s.report(err.Error())
 		}
 	})
 }

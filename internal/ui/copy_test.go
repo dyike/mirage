@@ -25,8 +25,7 @@ func TestEnglishConnectionControlsFit(t *testing.T) {
 					t.Fatalf("%q outside viewport: %v", name, bounds)
 				}
 			}
-			harness.openLibraryMenu(t)
-			check("New Connection", semantic.Button)
+			check("Add connection", semantic.Button)
 			harness.newConnection(t)
 			for _, label := range []string{"Cancel", "Save", "Save & Connect", "Mac", "VNC", "Windows"} {
 				check(label, semantic.Button)

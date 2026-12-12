@@ -236,3 +236,81 @@ func TestLibraryAddAndSearch(t *testing.T) {
 		})
 	}
 }
+
+func TestIPadLibraryActions(t *testing.T) {
+	for _, width := range []int{744, 834, 1194} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			a := testApp(t)
+			h := &appHarness{root: el.Root(a), size: image.Pt(width, 834)}
+			h.frame()
+			h.control(t, "Add connection", semantic.Button)
+			h.click(t, "Library options", semantic.Button)
+			if row := h.control(t, "Scan Nearby", semantic.Button); row.Min.X < 0 || row.Max.X > sidebarWidth {
+				t.Fatalf("menu extends outside sidebar: %v", row)
+			}
+			h.control(t, "Settings", semantic.Button)
+			if h.hasControl("New Connection", semantic.Button) {
+				t.Fatal("menu duplicates the add button")
+			}
+			h.click(t, "Filter: All", semantic.Button)
+			h.click(t, "Hide sidebar", semantic.Button)
+			if h.hasControl("Library options", semantic.Button) {
+				t.Fatal("menu should stay in sidebar")
+			}
+			h.newConnection(t)
+			if a.editor == nil {
+				t.Fatal("add button did not open editor")
+			}
+		})
+	}
+}
+
+func TestDesktopLibraryOptions(t *testing.T) {
+	for _, titleNavigation := range []bool{false, true} {
+		for _, width := range []int{640, 1194} {
+			t.Run(fmt.Sprintf("title=%t/width=%d", titleNavigation, width), func(t *testing.T) {
+				a := testApp(t)
+				a.desktop, a.titleNavigation = true, titleNavigation
+				h := &appHarness{root: el.Root(a), size: image.Pt(width, 834)}
+				h.frame()
+				add := h.control(t, "Add connection", semantic.Button)
+				more := h.control(t, "Library options", semantic.Button)
+				h.click(t, "Library options", semantic.Button)
+				row := h.control(t, "Scan Nearby", semantic.Button)
+				if width >= 700 && (add.Max.X > more.Min.X || more.Max.X > sidebarWidth || row.Max.X > sidebarWidth) {
+					t.Fatalf("sidebar actions misaligned: %v %v %v", add, more, row)
+				}
+				if h.hasControl("New Connection", semantic.Button) {
+					t.Fatal("menu duplicates the add button")
+				}
+				h.click(t, "Settings", semantic.Button)
+				if a.settings == nil {
+					t.Fatal("settings did not open")
+				}
+			})
+		}
+	}
+}
+
+func TestMacAddStaysLeftWhenSidebarCollapses(t *testing.T) {
+	a := testApp(t)
+	a.desktop, a.titleNavigation = true, true
+	if !a.useMacAppShell() {
+		t.Skip("macOS AppShell only")
+	}
+	h := &appHarness{root: el.Root(a), size: image.Pt(1194, 834)}
+	h.frame()
+	a.lib.shell.SetCollapsed(true)
+	for _, width := range []int{1194, 640} {
+		h.size.X = width
+		h.frame()
+		add := h.control(t, "Add connection", semantic.Button)
+		if add.Max.X > sidebarWidth || !add.In(image.Rectangle{Max: h.size}) {
+			t.Fatalf("add button outside left toolbar at %d: %v", width, add)
+		}
+	}
+	h.click(t, "Add connection", semantic.Button)
+	if a.editor == nil {
+		t.Fatal("collapsed toolbar did not open editor")
+	}
+}

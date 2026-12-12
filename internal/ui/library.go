@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image/color"
 	"net"
+	"runtime"
 	"strings"
 	"time"
 
@@ -65,6 +66,17 @@ func (l *library) ensureMacShell() *kit.AppShellView {
 		HideSidebarOnCollapse(true).
 		SidebarWidth(sidebarWidth).
 		SidebarLimits(240, 400).
+		SidebarHeader(el.ViewFunc(func(cx *el.Context) el.Element {
+			if l.shell.Collapsed() {
+				row := el.Div().Row().Items(el.Center).Gap(8).Child(l.addButton(cx))
+				// Below the breakpoint the sidebar cannot be reopened.
+				if w, _ := cx.ViewportSize(); w < 700 {
+					row.Child(l.optionsButton(cx, false))
+				}
+				return row
+			}
+			return el.Div().Grow().Row().Justify(el.End).Gap(8).Child(l.addButton(cx), l.optionsButton(cx, true))
+		})).
 		CollapseBelow(700).
 		Sidebar(el.ViewFunc(func(cx *el.Context) el.Element {
 			w, _ := cx.ViewportSize()
@@ -85,10 +97,6 @@ func (l *library) macShellActions(cx *el.Context) el.Element {
 	row := el.Div().Row().Items(el.Center).Gap(8)
 	if sw := l.tunnelSwitch(cx, false); sw != nil {
 		row.Child(sw)
-	}
-	row.Child(l.addButton(cx), l.circleChromeButton(cx, "library-more", "Library options", "more", false, func() { l.topMenuOpen = !l.topMenuOpen }))
-	if l.topMenuOpen {
-		cx.Overlay("library-top-menu", el.Anchored("library-more", l.topMenuPopover(cx)).OnDismiss(func() { l.topMenuOpen = false }))
 	}
 	return row
 }
@@ -240,6 +248,22 @@ func (l *library) addButton(cx *el.Context) el.Element {
 	return l.circleChromeButton(cx, "library-add", "Add connection", "plus", activeDarkTheme, func() { l.a.openEditor(connection.Profile{}) })
 }
 
+func (l *library) sidebarOptions(width, height float32) bool {
+	return l.a.desktop || (runtime.GOOS != "android" && width >= 700 && !l.a.isPhoneLayout(width, height))
+}
+
+func (l *library) optionsButton(cx *el.Context, inSidebar bool) el.Element {
+	btn := l.circleChromeButton(cx, "library-more", "Library options", "more", inSidebar && activeDarkTheme, func() { l.topMenuOpen = !l.topMenuOpen })
+	if l.topMenuOpen {
+		menu := el.Anchored("library-more", l.topMenuPopover(cx)).OnDismiss(func() { l.topMenuOpen = false })
+		if inSidebar && l.sidebarOptions(cx.ViewportSize()) {
+			menu.Placement(el.Bottom, el.End)
+		}
+		cx.Overlay("library-top-menu", menu)
+	}
+	return btn
+}
+
 func (l *library) topMenuPopover(cx *el.Context) el.Element {
 	menuRow := func(id, name, label, glyph string, checked bool, fn func()) el.Element {
 		checkSlot := el.Div().W(el.Dp(16)).Center().NoShrink()
@@ -265,8 +289,11 @@ func (l *library) topMenuPopover(cx *el.Context) el.Element {
 			}
 		})
 	}
-	menu := el.Div().Name("Library menu").W(el.Dp(224)).Py(8).Rounded(24).TextColor(colInk).Shadow(theme.ElevationLg).Child(
-		menuRow("new", "New Connection", "New Connection", "plus", false, func() { l.a.openEditor(connection.Profile{}) }),
+	menu := el.Div().Name("Library menu").W(el.Dp(224)).Py(8).Rounded(24).TextColor(colInk).Shadow(theme.ElevationLg)
+	if !l.sidebarOptions(cx.ViewportSize()) {
+		menu.Child(menuRow("new", "New Connection", "New Connection", "plus", false, func() { l.a.openEditor(connection.Profile{}) }))
+	}
+	menu.Child(
 		menuRow("scan-again", "Scan Nearby", "Scan Nearby", "refresh", false, l.a.scan),
 		sep(),
 		filterRow("", "All", "sessions"),
@@ -515,10 +542,7 @@ func (l *library) quickAddRow(cx *el.Context) el.Element {
 func (l *library) sidebar(cx *el.Context, conns []connection.Profile, width float32) *el.DivEl {
 	onDark := activeDarkTheme
 	nav := el.Div().W(el.Dp(sidebarWidth)).NoShrink().Bg(colSidebar).TextColor(colInk)
-	moreBtn := l.circleChromeButton(cx, "library-more", "Library options", "more", onDark, func() { l.topMenuOpen = !l.topMenuOpen })
-	if l.topMenuOpen {
-		cx.Overlay("library-top-menu", el.Anchored("library-more", l.topMenuPopover(cx)).OnDismiss(func() { l.topMenuOpen = false }))
-	}
+	moreBtn := l.optionsButton(cx, true)
 
 	deck := el.Div().Grow().ScrollY().Px(14).Pb(20 + l.a.safeBottom).Gap(10)
 	l.populateDevices(cx, deck, conns, l.visible(conns), l.activeSessionIDs(), true)
@@ -643,9 +667,9 @@ func (l *library) main(cx *el.Context, conns []connection.Profile, width, height
 			if sw := l.tunnelSwitch(cx, false); sw != nil {
 				topRight.Child(sw)
 			}
-			topRight.Child(l.addButton(cx), l.circleChromeButton(cx, "library-more", "Library options", "more", false, func() { l.topMenuOpen = !l.topMenuOpen }))
-			if l.topMenuOpen {
-				cx.Overlay("library-top-menu", el.Anchored("library-more", l.topMenuPopover(cx)).OnDismiss(func() { l.topMenuOpen = false }))
+			topRight.Child(l.addButton(cx))
+			if !l.sidebarOptions(width, height) {
+				topRight.Child(l.optionsButton(cx, false))
 			}
 			page.Child(topRight)
 		}
@@ -658,10 +682,7 @@ func (l *library) main(cx *el.Context, conns []connection.Profile, width, height
 	}
 
 	// Compact list with direct access to the editor.
-	moreBtn := l.circleChromeButton(cx, "library-more", "Library options", "more", false, func() { l.topMenuOpen = !l.topMenuOpen })
-	if l.topMenuOpen {
-		cx.Overlay("library-top-menu", el.Anchored("library-more", l.topMenuPopover(cx)).OnDismiss(func() { l.topMenuOpen = false }))
-	}
+	moreBtn := l.optionsButton(cx, false)
 	rightActions := el.Div().Row().Items(el.Center).Gap(8)
 	if sw := l.tunnelSwitch(cx, true); sw != nil {
 		rightActions.Child(sw)

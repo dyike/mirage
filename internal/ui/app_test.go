@@ -151,8 +151,7 @@ func (harness *appHarness) hasControl(name string, class semantic.ClassOp) bool 
 	return found
 }
 
-// openLibraryMenu reveals the library's ••• options, which now own New
-// Connection and Settings.
+// openLibraryMenu reveals the library's ••• options.
 func (harness *appHarness) openLibraryMenu(t *testing.T) {
 	t.Helper()
 	if harness.hasControl("New Connection", semantic.Button) || harness.hasControl("Settings", semantic.Button) {
@@ -164,8 +163,7 @@ func (harness *appHarness) openLibraryMenu(t *testing.T) {
 // newConnection opens the connection editor from the library.
 func (harness *appHarness) newConnection(t *testing.T) {
 	t.Helper()
-	harness.openLibraryMenu(t)
-	harness.click(t, "New Connection", semantic.Button)
+	harness.click(t, "Add connection", semantic.Button)
 }
 
 // openLibrarySettings opens Settings from the library.

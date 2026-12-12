@@ -455,11 +455,13 @@ func (w *appWindow) Layout(gtx core.C) core.D {
 		const extent = 1 << 20
 		edge := gtx.Dp(unit.Dp(sidebar))
 		strip := clip.Rect(image.Rect(-extent, -extent, edge, extent)).Push(gtx.Ops)
-		paint.Fill(gtx.Ops, colWeatherSidebar)
+		paint.Fill(gtx.Ops, colSidebar)
 		strip.Pop()
-		scrimArea := clip.Rect(image.Rect(edge, -extent, extent, extent)).Push(gtx.Ops)
-		paint.Fill(gtx.Ops, color.NRGBA{R: 0, G: 0, B: 0, A: 72})
-		scrimArea.Pop()
+		if !w.app.splitLibrary(width) {
+			scrimArea := clip.Rect(image.Rect(edge, -extent, extent, extent)).Push(gtx.Ops)
+			paint.Fill(gtx.Ops, color.NRGBA{R: 0, G: 0, B: 0, A: 72})
+			scrimArea.Pop()
+		}
 	}
 	// el.Modal dims only the safe content rectangle. Paint the same scrims
 	// behind that content too, so the exposed status/home-indicator regions

@@ -178,7 +178,7 @@ func (settings *settings) header(cx *el.Context, name, title string) el.Element 
 }
 
 func settingsCard(rows ...el.Element) el.Element {
-	box := el.Div().Rounded(22).Bg(colSurface)
+	box := el.Div().Rounded(18).Bg(colSurface)
 	if activeDarkTheme {
 		box.Border(1, colDivider)
 	}
@@ -198,7 +198,7 @@ func settingsSection(title, footer string, rows ...el.Element) el.Element {
 	}
 	col.Child(settingsCard(rows...))
 	if footer != "" {
-		col.Child(el.Text(footer).TextSize(12).TextColor(colMuted).LineHeight(1.4).Px(18))
+		col.Child(el.Text(footer).TextSize(13).TextColor(colMuted).LineHeight(1.4).Px(18))
 	}
 	return col
 }
@@ -327,12 +327,12 @@ func (settings *settings) Render(cx *el.Context) el.Element {
 	}
 
 	body := el.Div().ID("settings-content").Name("Settings content").H(el.Dp(0)).Grow().ScrollY().Pl(18 + settings.a.safeLeft).Pr(18 + settings.a.safeRight).Pt(6).Pb(28 + settings.a.safeBottom).Gap(22).Child(
-		settingsSection("", "Customize Mirage’s theme, SSH terminal appearance, and extra key bar.",
+		settingsSection("", "",
 			settings.appearanceRow(),
 			settingsNavRow(cx, "SSH Terminal", "SSH Terminal", settings.terminalSummary(), func() { settings.subpage = "terminal" }),
 			settingsNavRow(cx, "Extra Key Bar", "Extra Key Bar", "", func() { settings.keyboard = true }),
 		),
-		settingsSection("Connections", "Default streaming quality, clipboard, and multitasking behavior.",
+		settingsSection("Connections", "",
 			connectionRows...,
 		),
 		settingsSection("Network", "Mirage runs its own WireGuard tunnel alongside any system VPN.",

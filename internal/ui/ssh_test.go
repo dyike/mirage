@@ -165,6 +165,7 @@ func TestSSHPersistentSessionConfiguration(t *testing.T) {
 	if !a.editor.c.SSHKeepSession || a.editor.c.SSHSession == "" {
 		t.Fatal("persistent session not initialized")
 	}
+	revealControl(t, h, "Connection form", "New independent session", semantic.Button)
 	h.click(t, "New independent session", semantic.Button)
 	name := a.editor.c.SSHSession
 	a.editor.save(false)

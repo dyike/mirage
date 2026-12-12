@@ -7,6 +7,7 @@ import (
 
 	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/el"
+	"github.com/dyike/keel/ui/motion"
 	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/internal/session"
 )
@@ -102,10 +103,14 @@ func (s *sessionView) sshSession(cx *el.Context) el.Element {
 		if !s.keyboardCollapsed && s.sshEnded == "" {
 			padBottom = 6
 		}
-		// Reserve clearance for the floating top session bar (safeTop + 8 + 38dp)
-		// without changing terminal height when the bar auto-hides, avoiding
-		// spurious PTY SIGWINCH resizes while keeping line 1 unobstructed.
-		terminal.Pl(max(14, s.a.safeLeft)).Pr(max(14, s.a.safeRight)).Pt(54 + s.a.safeTop).Pb(padBottom)
+		targetOffset := float32(0)
+		if s.desktopTopBarVisible() {
+			targetOffset = 44
+		}
+		offset := s.sshTopMotion.To(cx, targetOffset, motion.Tween(220*time.Millisecond, motion.EaseOut))
+		// Glide the top padding smoothly over 220ms; terminal.go defers PTY
+		// resize until the animation settles so there is no mid-slide flicker.
+		terminal.Pl(max(14, s.a.safeLeft)).Pr(max(14, s.a.safeRight)).Pt(10 + s.a.safeTop + offset).Pb(padBottom)
 	}
 	if s.terminalView.selected {
 		grid.Child(s.sshSelectionBar(cx))

@@ -176,7 +176,8 @@ func (t *terminalView) Layout(gtx core.C) core.D {
 	t.measureGrid(gtx, fontSize)
 	cw, ch := t.cellW, t.cellH
 	cols, rows := max(1, size.X/cw), max(1, size.Y/ch)
-	if cols != t.columns || rows != t.rows {
+	animating := t.session != nil && t.session.sshTopMotion.Animating()
+	if (cols != t.columns || rows != t.rows) && (!animating || t.columns == 0 || t.rows == 0) {
 		if t.terminal.Resize(cols, rows) {
 			t.columns, t.rows = cols, rows
 		}

@@ -14,7 +14,7 @@ import (
 )
 
 const sshTabHeight = 40
-const sshTabWidth = 134
+const sshTabWidth = 144
 
 // Membership, rather than foreground focus, owns an SSH connection's lifetime.
 func (a *App) hasSSHTab(s *sessionView) bool {
@@ -139,7 +139,7 @@ func (a *App) sshTabBar(cx *el.Context) el.Element {
 		}
 		tab := el.Div().Row().Items(el.Center).NoShrink().Rounded(10).Bg(colChromeKey)
 		if a.sess == s {
-			tab.Bg(colChromeHi)
+			tab.Bg(theme.RGB(0x304967)).Border(1, theme.RGB(0x7099C9))
 		}
 		id := fmt.Sprint("ssh-tab-", s.sshTabID)
 		title, directory := s.terminalTabDetails()
@@ -157,12 +157,12 @@ func (a *App) sshTabBar(cx *el.Context) el.Element {
 			}
 			heading.Child(el.Div().Size(el.Dp(6)).NoShrink().Rounded(3).Bg(dotCol))
 		}
-		heading.Child(el.Text(caption).TextSize(12).Medium().MaxLines(1))
+		heading.Child(el.Text(caption).TextSize(13).Medium().MaxLines(1))
 		face := el.Div().Child(heading)
 		if directory != "" {
 			face.Child(el.Text(compactTerminalDirectory(directory)).TextSize(10).TextColor(colChromeDim).MaxLines(1))
 		}
-		tab.Child(control().ID(id).Name("SSH tab: "+label).Selected(a.sess == s).W(el.Dp(120)).H(el.Dp(34)).Px(8).Center().CursorPointer().OnClick(func() { a.activateSSHTab(s) }).Child(face),
+		tab.Child(control().ID(id).Name("SSH tab: "+label).Selected(a.sess == s).W(el.Dp(sshTabWidth-24)).H(el.Dp(34)).Px(8).Center().CursorPointer().OnClick(func() { a.activateSSHTab(s) }).Child(face),
 			control().ID(id+"-close").Name("Close SSH tab: "+label).W(el.Dp(24)).H(el.Dp(34)).Center().CursorPointer().OnClick(func() { a.closeSSHTab(s) }).Child(icon(cx, "close", 13, colChromeDim)))
 		row.Child(tab)
 	}
@@ -314,7 +314,7 @@ func (a *App) sshNewTabModeDialog(cx *el.Context) el.Element {
 	note := el.Text("New sessions survive disconnect (24h idle limit) via ~/.mirage. Temporary shells close when the tab closes.").
 		TextSize(12).TextColor(colMuted).Px(4)
 
-	content := el.Div().Pl(18 + a.safeLeft).Pr(18 + a.safeRight).Pt(12).Pb(24 + a.safeBottom).Gap(18).Child(
+	content := el.Div().Pl(18+a.safeLeft).Pr(18+a.safeRight).Pt(12).Pb(24+a.safeBottom).Gap(18).Child(
 		actionBar,
 		a.sshSessionCards(cx, c, names),
 		note,

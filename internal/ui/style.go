@@ -293,7 +293,7 @@ func choiceColors(selected, dark bool) (fill, ink, secondary color.NRGBA) {
 }
 
 func formGroup(title string, rows ...el.Element) el.Element {
-	box := el.Div().Rounded(14).Bg(colSurface)
+	box := el.Div().Rounded(18).Bg(colSurface)
 	if activeDarkTheme {
 		box.Border(1, colDivider)
 	}
@@ -303,7 +303,7 @@ func formGroup(title string, rows ...el.Element) el.Element {
 		}
 		box.Child(r)
 	}
-	return el.Div().Gap(8).Child(el.Text(title).TextSize(13).Medium().TextColor(colMuted).Pl(16), box)
+	return el.Div().Gap(8).Child(el.Text(title).TextSize(14).Medium().TextColor(colMuted).Pl(16), box)
 }
 
 func formRow(label string, value el.Element) el.Element {

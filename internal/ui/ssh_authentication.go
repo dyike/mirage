@@ -66,7 +66,7 @@ func (e *editor) sshSessionMode() el.Element {
 			}
 		}).Child(el.Text(mode.label).TextSize(13)))
 	}
-	section := el.Div().Child(el.Text("Session").TextSize(13).TextColor(colMuted).Px(16).Pt(12), choices)
+	section := el.Div().Child(choices)
 	if e.c.SSHKeepSession {
 		behavior := el.Div().Grid(2).Gap(4).P(12)
 		for _, option := range []struct {

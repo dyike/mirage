@@ -60,7 +60,7 @@ func TestWeatherLibraryIPhoneInteractions(t *testing.T) {
 }
 
 func TestWeatherLibraryIPadOverlayDrawer(t *testing.T) {
-	for _, width := range []int{744, 1024} {
+	for _, width := range []int{744, 819} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
 			a := testApp(t)
 			mac, err := a.store.Put(connection.Profile{Name: "Studio Mac", Host: "studio.local", Proto: connection.ProtocolMac})
@@ -180,4 +180,59 @@ func TestWeatherLibraryPreviewScreenshots(t *testing.T) {
 	a.openSettings()
 	hPad.frame()
 	save("06-ipad-settings-sheet.png", hPad)
+}
+
+func TestWideTabletKeepsSidebarOnSelection(t *testing.T) {
+	for _, width := range []int{820, 834, 1024, 1194} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			a := testApp(t)
+			for _, name := range []string{"Build", "Studio"} {
+				if _, err := a.store.Put(connection.Profile{Name: name, Host: name + ".local", Proto: connection.ProtocolSSH}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			h := &appHarness{root: el.Root(a), size: image.Pt(width, 960)}
+			h.frame()
+			h.click(t, "Select Build", semantic.Button)
+			h.control(t, "Select Studio", semantic.Button)
+			if h.hasControl("Dismiss sidebar", semantic.Button) {
+				t.Fatal("unexpected overlay")
+			}
+			h.click(t, "Options for Build", semantic.Button)
+			h.control(t, "Add to Favorites", semantic.Button)
+		})
+	}
+}
+
+func TestLibraryAddAndSearch(t *testing.T) {
+	for _, width := range []int{375, 834, 1194} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			a := testApp(t)
+			h := &appHarness{root: el.Root(a), size: image.Pt(width, 844)}
+			h.frame()
+			for _, label := range []string{"Add connection", "Create connection"} {
+				h.click(t, label, semantic.Button)
+				if a.editor == nil {
+					t.Fatalf("%s did not open the editor", label)
+				}
+				h.click(t, "Cancel", semantic.Button)
+			}
+			if _, err := a.store.Put(connection.Profile{Name: "Office", User: "alex", Host: "pc.local", Proto: connection.ProtocolRDP}); err != nil {
+				t.Fatal(err)
+			}
+			name := "Select Office"
+			if width < 700 {
+				name = "Connect to Office"
+			}
+			for _, q := range []string{"RDP", "Alex@pc.local"} {
+				a.lib.query = q
+				h.frame()
+				card := h.control(t, name, semantic.Button)
+				add := h.control(t, "Quick add "+q, semantic.Button)
+				if card.Max.Y > add.Min.Y {
+					t.Fatalf("expected saved computer above quick add: %v %v", card, add)
+				}
+			}
+		})
+	}
 }

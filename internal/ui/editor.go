@@ -52,12 +52,12 @@ func (e *editor) Render(cx *el.Context) el.Element {
 	if e.c.ID != "" {
 		title = "Edit Connection"
 	}
-	header := el.Div().Row().Items(el.Center).H(el.Dp(52)).NoShrink().Px(16).Child(
-		control().ID("ed-cancel").H(el.Dp(36)).Px(8).Rounded(10).Center().TextColor(colAccent).CursorPointer().Name("Cancel").
+	header := el.Div().Row().Items(el.Center).H(el.Dp(54)).NoShrink().Px(8).Child(
+		control().ID("ed-cancel").H(el.Dp(44)).Px(8).Rounded(10).Center().TextColor(colAccent).CursorPointer().Name("Cancel").
 			OnClick(e.a.closeEditor).Child(el.Text("Cancel").TextSize(16)),
-		el.Div().Grow().Center().Child(el.Text(title).TextSize(17).Bold()),
-		control().ID("ed-save").H(el.Dp(36)).Px(8).Rounded(10).Center().TextColor(colAccent).CursorPointer().Name("Save").
-			OnClick(func() { e.save(false) }).Child(el.Text("Save").TextSize(16).Bold()),
+		el.Div().Grow().Center().Child(el.Text(title).TextSize(16).Bold().MaxLines(1)),
+		control().ID("ed-save").H(el.Dp(44)).Px(8).Rounded(10).Center().TextColor(colAccent).CursorPointer().Name("Save").
+			OnClick(func() { e.save(false) }).Child(el.Text("Save Only").TextSize(15).Medium()),
 	)
 	body := el.Div().ID("editor-body").Name("Connection form").H(el.Dp(0)).Grow().ScrollY().Pl(20 + e.a.safeLeft).Pr(20 + e.a.safeRight).Pt(18).Pb(20).Gap(18)
 	var fields []editorField
@@ -66,7 +66,7 @@ func (e *editor) Render(cx *el.Context) el.Element {
 		fields = append(fields, editorField{id: "ed-" + label, row: row})
 		return row
 	}
-	body.Child(e.protocols(cx), e.group("Computer", field("Name", "Optional, e.g. Studio Mac", &e.c.Name, false),
+	body.Child(e.protocols(cx), e.group("Computer", field("Name", "Optional name", &e.c.Name, false),
 		field("Host", e.hostHint(), &e.c.Host, false)))
 	login := []el.Element{}
 	{
@@ -90,10 +90,7 @@ func (e *editor) Render(cx *el.Context) el.Element {
 		}
 	}
 	if e.c.Proto == connection.ProtocolSSH {
-		login = append(login, e.sshAuthentication(), e.sshSessionMode())
-		if e.c.SSHKeepSession {
-			login = append(login, field("Session name", "Same name reconnects to the same terminal", &e.c.SSHSession, false), el.Text("Installs a small Mirage helper in ~/.mirage on Mac/Linux; no tmux or root required. Disconnecting keeps programs running for up to 24 hours. End the remote session to stop its programs.").TextSize(12).TextColor(colMuted).Px(16).Pb(12))
-		}
+		login = append(login, e.sshAuthentication())
 		switch e.c.SSHAuthMethod() {
 		case connection.SSHAuthPrivateKey:
 			login = append(login, field("Private key file", "Absolute path to a private key", &e.c.SSHKeyFile, false))
@@ -110,6 +107,13 @@ func (e *editor) Render(cx *el.Context) el.Element {
 		login = append(login, e.row("Remember password", e.remember.Render(cx)))
 	}
 	body.Child(e.group("Sign In", login...))
+	if e.c.Proto == connection.ProtocolSSH {
+		sessionRows := []el.Element{e.sshSessionMode()}
+		if e.c.SSHKeepSession {
+			sessionRows = append(sessionRows, field("Session name", "Same name reconnects to the same terminal", &e.c.SSHSession, false), el.Text("Installs a small Mirage helper in ~/.mirage on Mac/Linux; no tmux or root required. Disconnecting keeps programs running for up to 24 hours. End the remote session to stop its programs.").TextSize(12).TextColor(colMuted).Px(16).Pb(12))
+		}
+		body.Child(e.group("Session", sessionRows...))
+	}
 	if e.c.Proto == connection.ProtocolVNC {
 		body.Child(el.Text("Classic VNC authentication uses only a password (first 8 characters). Username is used when the server supports account authentication. Sessions may be unencrypted; use a trusted network or VPN.").
 			TextSize(12).TextColor(colMuted).Px(4).LineHeight(1.5))
@@ -261,22 +265,22 @@ func (e *focusedFieldScroll) reveal(cx *el.Context, gtx core.C, scrollID string,
 func (e *editor) hostHint() string {
 	switch e.c.Proto {
 	case connection.ProtocolSSH:
-		return "server.example.com or 192.168.1.10:22"
+		return "server.local:22"
 	case connection.ProtocolVNC:
-		return "10.0.0.12 or 10.0.0.12:5901"
+		return "10.0.0.12:5901"
 	case connection.ProtocolRDP:
-		return "pc-name or 192.168.1.40"
+		return "pc.local"
 	}
-	return "mac.local or 192.168.1.10"
+	return "mac.local"
 }
 
 func (e *editor) protocols(cx *el.Context) el.Element {
 	seg := el.Div().Grid(4).Gap(8)
 	for _, p := range []struct{ id, label, sub, ic string }{
-		{connection.ProtocolMac, "Mac", "Screen Sharing", "os-mac"},
-		{connection.ProtocolVNC, "Linux", "VNC", "os-linux"},
+		{connection.ProtocolMac, "Mac", "Sharing", "os-mac"},
+		{connection.ProtocolVNC, "VNC", "Desktop", "monitor"},
 		{connection.ProtocolRDP, "Windows", "RDP", "os-windows"},
-		{connection.ProtocolSSH, "Terminal", "SSH", "terminal"},
+		{connection.ProtocolSSH, "SSH", "Terminal", "terminal"},
 	} {
 		on := e.c.Proto == p.id
 		fill, border, ink, captionInk := nativeSelectionColors(on, false)
@@ -293,7 +297,7 @@ func (e *editor) protocols(cx *el.Context) el.Element {
 		seg.Child(b.Child(
 			icon(cx, p.ic, 19, ink),
 			el.Text(p.label).TextSize(14).Medium(),
-			el.Text(p.sub).TextSize(10).TextColor(captionInk),
+			el.Text(p.sub).TextSize(12).TextColor(captionInk),
 		))
 	}
 	return seg

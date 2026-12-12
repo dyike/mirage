@@ -180,7 +180,7 @@ func TestProtocolTabsMarkOnlyTheSelectedProtocol(t *testing.T) {
 		}
 		return false
 	}
-	labels := []string{"Mac", "Linux", "Windows", "Terminal"}
+	labels := []string{"Mac", "VNC", "Windows", "SSH"}
 	// A new connection opens on Mac; the accent must sit on that tab alone.
 	if !hasAccentEdge(h.control(t, "Mac", semantic.Button)) {
 		t.Fatal("default Mac tab is missing its selection accent")

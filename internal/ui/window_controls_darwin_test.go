@@ -22,8 +22,8 @@ import (
 
 type macTestWindow struct{ area [4]float32 }
 
-func (*macTestWindow) Frameless() bool            { return true }
-func (*macTestWindow) Focused() bool              { return true }
+func (*macTestWindow) Frameless() bool              { return true }
+func (*macTestWindow) Focused() bool                { return true }
 func (*macTestWindow) NativeTitleBarInset() float32 { return 78 }
 func (w *macTestWindow) TitleBarArea(x, y, width, height float32) {
 	w.area = [4]float32{x, y, width, height}
@@ -53,16 +53,18 @@ func TestMacSessionTitlebarKeepsNameCenteredAndExpandsLeft(t *testing.T) {
 			if canvas := h.control(t, "Remote desktop canvas", semantic.Unknown); canvas.Min.Y != titleH*density {
 				t.Fatalf("second toolbar reserves canvas: %v", canvas)
 			}
-			// Hiding the toolbar lets the session fill the window; hovering the
-			// top edge floats the titlebar over the canvas instead.
+			// Collapsing tools must not put the remote desktop under AppKit's buttons.
 			s.hideBar, s.sidebarCollapsed = true, true
 			h.frame()
-			if canvas := h.control(t, "Remote desktop canvas", semantic.Unknown); canvas.Min.Y != 0 {
-				t.Fatalf("auto-hidden titlebar still reserved canvas: %v", canvas)
+			canvas := h.control(t, "Remote desktop canvas", semantic.Unknown)
+			if canvas.Min.Y != titleH*density || canvas.Max.Y != h.size.Y {
+				t.Fatalf("collapsed canvas does not fit below titlebar: %v", canvas)
 			}
 			h.router.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: f32.Pt(float32(width*density)/2, 3*float32(density))})
 			h.frame()
-			canvas := h.control(t, "Remote desktop canvas", semantic.Unknown)
+			if hovered := h.control(t, "Remote desktop canvas", semantic.Unknown); hovered != canvas {
+				t.Fatalf("hover changed canvas: %v -> %v", canvas, hovered)
+			}
 			for _, expanded := range []bool{false, true} {
 				name := h.control(t, "Titlebar device name", semantic.Unknown)
 				if delta := name.Min.X + name.Max.X - h.size.X; delta < -1 || delta > 1 {
@@ -70,8 +72,6 @@ func TestMacSessionTitlebarKeepsNameCenteredAndExpandsLeft(t *testing.T) {
 				}
 				sidebar := h.control(t, "Show connections", semantic.Button)
 				exit := h.control(t, "Disconnect", semantic.Button)
-				// The label always reflects the live menu state.
-				expanded = !s.hideBar
 				menuLabel := "Expand menu"
 				if expanded {
 					menuLabel = "Collapse menu"
@@ -102,19 +102,9 @@ func TestMacSessionTitlebarKeepsNameCenteredAndExpandsLeft(t *testing.T) {
 					}
 				}
 				h.click(t, menuLabel, semantic.Button)
-				// Expanding pins the titlebar again, so the canvas starts below
-				// it; collapsing returns to the floating overlay.
-				wantTop := 0
-				if !s.hideBar {
-					wantTop = titleH * density
+				if after := h.control(t, "Remote desktop canvas", semantic.Unknown); after != canvas {
+					t.Fatalf("toolbar toggle changed canvas: %v -> %v", canvas, after)
 				}
-				after := h.control(t, "Remote desktop canvas", semantic.Unknown)
-				if after.Min.Y != wantTop || after.Dx() != canvas.Dx() {
-					t.Fatalf("toolbar toggle misplaced remote canvas: %v want top=%d", after, wantTop)
-				}
-				s.hideBar, s.sidebarCollapsed = true, true
-				h.router.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: f32.Pt(float32(width*density)/2, 3*float32(density))})
-				h.frame()
 			}
 		}
 		if window.area[2] <= 0 {

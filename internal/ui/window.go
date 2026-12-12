@@ -104,6 +104,11 @@ func (f *desktopWindowFrame) app() *App {
 // toolbar menu, panels and dialogs are all closed, revealing the titlebar on
 // top-edge hover.
 func (f *desktopWindowFrame) autoHideTitlebar(app *App) bool {
+	// AppKit keeps the native traffic lights visible when our toolbar
+	// collapses. Reserve the titlebar for both painting and hit testing.
+	if runtime.GOOS == "darwin" {
+		return false
+	}
 	if app == nil || app.sess == nil || app.sess.terminal != nil || app.sess.connecting {
 		return false
 	}
@@ -217,7 +222,7 @@ func (f *desktopWindowFrame) Layout(gtx core.C) core.D {
 			gtx.Execute(op.InvalidateCmd{})
 		}
 	}
-	if app != nil && app.sess != nil && app.sess.terminal == nil && !app.sess.connecting {
+	if runtime.GOOS != "darwin" && app != nil && app.sess != nil && app.sess.terminal == nil && !app.sess.connecting {
 		area := clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops)
 		pass := pointer.PassOp{}.Push(gtx.Ops)
 		event.Op(gtx.Ops, &f.hoverSensor)

@@ -30,11 +30,11 @@ func (a *App) forgetSession(s *sessionView) {
 	a.sessions = slices.DeleteFunc(a.sessions, func(v *sessionView) bool { return v == s })
 }
 func (a *App) selectSession(s *sessionView) {
-	if a.macSessionNavigation() {
+	if a.unifiedNavigation() {
 		a.sshRevealTab = true
 	}
 	if old := a.sess; old != nil && old != s {
-		if a.macSessionNavigation() {
+		if a.unifiedNavigation() {
 			s.sidebarCollapsed = old.sidebarCollapsed
 		}
 		old.closeImagePreview()

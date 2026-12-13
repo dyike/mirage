@@ -61,7 +61,7 @@ func (l *library) sessionSidebar(cx *el.Context) *el.DivEl {
 	active := l.a.sess
 	colors := l.a.navigationColors()
 	tool := active.tool
-	if l.a.macSessionNavigation() {
+	if l.a.unifiedNavigation() {
 		tool = colors.toolButton
 	}
 	top := float32(44)
@@ -83,7 +83,7 @@ func (l *library) sessionSidebar(cx *el.Context) *el.DivEl {
 		el.Text("Connections").TextSize(15).Bold().Grow(),
 		tool(cx, "session-new-connection", "New Connection", "plus", false, func() { l.a.openEditor(connection.Profile{}) }),
 	)
-	if !l.a.macSessionNavigation() {
+	if !l.a.unifiedNavigation() {
 		heading.Child(tool(cx, "session-connection-settings", "Settings", "settings", false, l.a.openSettings))
 	}
 	panel.Child(heading)
@@ -117,7 +117,7 @@ func (l *library) sessionSidebar(cx *el.Context) *el.DivEl {
 			if selected {
 				l.sessionTarget = nil
 				active.screen.focusKeyboard()
-			} else if l.a.macSessionNavigation() {
+			} else if l.a.unifiedNavigation() {
 				l.a.openOrSelectSession(c)
 			} else {
 				l.sessionTarget = &c
@@ -155,7 +155,7 @@ func (l *library) sessionSidebar(cx *el.Context) *el.DivEl {
 		list.Child(el.Text("No other matching connections").TextSize(12).TextColor(colors.muted).Py(12))
 	}
 	panel.Child(list)
-	if l.a.macSessionNavigation() {
+	if l.a.unifiedNavigation() {
 		return panel.Child(
 			el.Div().H(el.Dp(1)).NoShrink().Bg(colors.divider),
 			l.sidebarSettings(cx, "session-connection-settings"),

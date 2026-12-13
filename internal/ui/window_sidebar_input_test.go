@@ -54,7 +54,7 @@ func TestWindowSidebarDoubleClickNeverChangesWindowSize(t *testing.T) {
 					h.frameAt(now)
 				}
 				button := func() image.Rectangle {
-					if !remote && a.useMacAppShell() {
+					if !remote && a.useLibraryShell() {
 						if a.lib.shell != nil && a.lib.shell.Collapsed() {
 							return h.control(t, locale.Current().ExpandSidebar, semantic.Button)
 						}
@@ -72,7 +72,7 @@ func TestWindowSidebarDoubleClickNeverChangesWindowSize(t *testing.T) {
 					}
 					return h.control(t, label, semantic.Button)
 				}
-				useShell := !remote && a.useMacAppShell()
+				useShell := !remote && a.useLibraryShell()
 				checkRegions := func() {
 					t.Helper()
 					bounds := button()

@@ -39,6 +39,9 @@ func TestDesktopCaptureRequiresCanvasFocus(t *testing.T) {
 	}
 	canvas()
 	s.a.RemoteHardwareKey(rfb.XKControlL, true)
+	if s.a.unifiedNavigation() {
+		h.click(t, "Session tools", semantic.Button)
+	}
 	h.click(t, "Special keys", semantic.Button)
 	local()
 	if len(s.screen.nativeKeys) != 0 {

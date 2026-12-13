@@ -37,7 +37,7 @@ type controlCenterColors struct {
 }
 
 func (s *sessionView) controlColors() controlCenterColors {
-	if s.a.macSessionNavigation() {
+	if s.a.unifiedNavigation() {
 		return controlCenterColors{colField, colLine, colDivider, colInk, colMuted}
 	}
 	return controlCenterColors{ccTileBg, color.NRGBA{A: 65}, ccDivider, colOnChrome, colChromeDim}
@@ -211,7 +211,7 @@ func (s *sessionView) controlCenterCard(cx *el.Context, panelW, maxH float32) el
 		header.Child(back, el.Div().Grow().Center().Child(el.Text(subpageTitle).TextSize(15).Bold().MaxLines(1)), closeBtn)
 	}
 	card := el.Div().Name("Session toolbar").ID("session-toolbar").Rounded(24).W(el.Dp(panelW)).MaxH(el.Dp(maxH)).P(pad).TextColor(colors.ink)
-	if s.a.macSessionNavigation() {
+	if s.a.unifiedNavigation() {
 		card.Bg(colSurface).Border(1, colors.divider).Shadow(theme.ElevationLg)
 	} else if nativeGlassActive() {
 		// Translucent dark Liquid Glass over the live desktop so the menu feels

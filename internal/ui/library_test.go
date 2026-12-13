@@ -274,7 +274,7 @@ func TestDesktopLibraryOptions(t *testing.T) {
 				h := &appHarness{root: el.Root(a), size: image.Pt(width, 834)}
 				h.frame()
 				add := h.control(t, "Add connection", semantic.Button)
-				if width >= 700 && a.useMacAppShell() {
+				if width >= 700 && a.useLibraryShell() {
 					filter := h.control(t, "Filter connections", semantic.Button)
 					if h.hasControl("Scan nearby computers", semantic.Button) {
 						t.Fatal("unexpected second nearby entry beside the search field")
@@ -312,7 +312,7 @@ func TestDesktopLibraryOptions(t *testing.T) {
 func TestMacAddStaysLeftWhenSidebarCollapses(t *testing.T) {
 	a := testApp(t)
 	a.desktop, a.titleNavigation = true, true
-	if !a.useMacAppShell() {
+	if !a.useLibraryShell() {
 		t.Skip("macOS AppShell only")
 	}
 	h := &appHarness{root: el.Root(a), size: image.Pt(1194, 834)}
@@ -329,5 +329,39 @@ func TestMacAddStaysLeftWhenSidebarCollapses(t *testing.T) {
 	h.click(t, "Add connection", semantic.Button)
 	if a.editor == nil {
 		t.Fatal("collapsed toolbar did not open editor")
+	}
+}
+
+func TestExternalTitlebarLibrary(t *testing.T) {
+	a := testApp(t)
+	a.desktop, a.externalTitlebar = true, true
+	if _, err := a.store.Put(connection.Profile{Name: "Office", Host: "office.local", Proto: connection.ProtocolSSH}); err != nil {
+		t.Fatal(err)
+	}
+	h := &appHarness{root: a.WindowContent(), size: image.Pt(960, 640)}
+	if !a.useLibraryShell() {
+		t.Skip("requires desktop library shell")
+	}
+	for _, width := range []int{960, 600} {
+		h.size.X = width
+		h.frame()
+		filter := h.control(t, "Filter connections", semantic.Button)
+		add := h.control(t, "Add connection", semantic.Button)
+		closeButton := h.control(t, "Close connection details", semantic.Button)
+		if add.Max.Y > filter.Min.Y || filter.Max.Y > 100 || closeButton.Max.Y > 56 || closeButton.Max.X > width {
+			t.Fatalf("misaligned controls: %v %v %v", add, filter, closeButton)
+		}
+		h.click(t, "Close connection details", semantic.Button)
+		if h.hasControl("Close connection details", semantic.Button) || a.lib.selectedID != "" {
+			t.Fatal("details reopened automatically")
+		}
+		h.click(t, "Select Office", semantic.Button)
+		h.control(t, "Connect to Office", semantic.Button)
+		h.click(t, "Hide sidebar", semantic.Button)
+		h.click(t, "Show sidebar", semantic.Button)
+		h.control(t, "Select Office", semantic.Button)
+		h.click(t, "Hide sidebar", semantic.Button)
+		h.click(t, "Close connection details", semantic.Button)
+		h.click(t, "Select Office", semantic.Button)
 	}
 }

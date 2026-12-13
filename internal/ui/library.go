@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dyike/keel/gio/io/key"
+	"github.com/dyike/keel/gio/io/pointer"
 	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/keel/ui/kit"
@@ -34,6 +36,9 @@ type library struct {
 	section              string
 	query                string
 	selectedID           string
+	detailClosed         bool
+	detailRoot           core.Widget
+	sidebarGrab          float32
 	menuAnchor           string
 	topMenuOpen          bool
 	homeSidebarCollapsed bool
@@ -58,7 +63,7 @@ func (a *App) isPhoneLandscape(width, height float32) bool {
 	return a.isPhoneLayout(width, height) && width > height
 }
 
-func (l *library) ensureMacShell() *kit.AppShellView {
+func (l *library) ensureLibraryShell() *kit.AppShellView {
 	if l.shell != nil {
 		return l.shell
 	}
@@ -67,10 +72,7 @@ func (l *library) ensureMacShell() *kit.AppShellView {
 		SidebarWidth(sidebarWidth).
 		SidebarLimits(240, 400).
 		SidebarHeader(el.ViewFunc(func(cx *el.Context) el.Element {
-			add := control().ID("library-add").Name("Add connection").Size(el.Dp(32)).NoShrink().Rounded(6).Center().CursorPointer().
-				Hover(func(s *el.Style) { s.Bg(theme.SubtleHover) }).FocusStyle(func(s *el.Style) { s.Bg(theme.SubtleHover) }).
-				OnClick(func() { l.a.openEditor(connection.Profile{}) }).Child(icon(cx, "plus", 18, colInk))
-			row := el.Div().Row().Items(el.Center).Gap(8).Child(add)
+			row := el.Div().Row().Items(el.Center).Gap(8).Child(l.libraryAddButton(cx))
 			// AppShell hides navigation entirely below its compact breakpoint.
 			if w, _ := cx.ViewportSize(); w < 700 {
 				row.Child(l.optionsButton(cx, false))
@@ -79,23 +81,95 @@ func (l *library) ensureMacShell() *kit.AppShellView {
 		})).
 		CollapseBelow(700).
 		Sidebar(el.ViewFunc(func(cx *el.Context) el.Element {
-			return l.macShellSidebar(cx, l.a.store.List())
+			return l.libraryShellSidebar(cx, l.a.store.List())
 		})).
 		Footer(el.ViewFunc(func(cx *el.Context) el.Element {
-			return el.Div().Px(12).Pb(8).Gap(6).Child(el.Div().H(el.Dp(1)).Bg(colLine), l.sidebarSettings(cx, "library-settings"))
+			return l.libraryFooter(cx)
 		})).
 		Actions(el.ViewFunc(func(cx *el.Context) el.Element {
-			return l.macShellActions(cx)
+			return l.libraryShellActions(cx)
 		})).
-		Content(el.ViewFunc(func(cx *el.Context) el.Element {
-			w, h := cx.ViewportSize()
-			return l.macShellContent(cx, l.a.store.List(), w, h)
-		}))
+		Content(el.ViewFunc(l.libraryShellContent))
 	l.shell.SetCollapsed(l.a.store.PreferencesSnapshot().SidebarCollapsed)
 	return l.shell
 }
 
-func (l *library) macShellActions(cx *el.Context) el.Element {
+func (l *library) libraryFooter(cx *el.Context) el.Element {
+	return el.Div().Px(12).Pb(8).Gap(6).NoShrink().Child(el.Div().H(el.Dp(1)).Bg(colLine), l.sidebarSettings(cx, "library-settings"))
+}
+
+// Hyprbars already owns the window titlebar. Use the same library panes
+// without AppShell's extra titlebar and horizontal separator.
+func (l *library) framedLibrary(cx *el.Context, width float32) el.Element {
+	shell := l.shell
+	root := el.Div().Grow().Row().Items(el.Stretch).Bg(colEditor)
+	if !shell.Collapsed() {
+		paneWidth := min(shell.SidebarSize(), max(260, width-320))
+		root.Child(el.Div().W(el.Dp(paneWidth)).NoShrink().Bg(colSidebar).Child(
+			el.Div().H(el.Dp(44)).NoShrink(),
+			l.libraryShellSidebar(cx, l.a.store.List()), l.libraryFooter(cx)))
+		resize := func(w float32) { shell.SidebarWidth(max(260, min(400, width-320, w))) }
+		root.Child(el.Div().ID("library-divider").Name("Resize sidebar").Role("separator").Focusable(true).Absolute().Left(paneWidth - 3).Top(0).Bottom(0).W(el.Dp(6)).Items(el.Center).Cursor(pointer.CursorColResize).
+			OnDrag(func(e el.DragEvent) {
+				switch e.Kind {
+				case el.DragStart:
+					l.sidebarGrab = e.X
+				case el.DragMove:
+					resize(paneWidth + e.X - l.sidebarGrab)
+				}
+			}).OnKey(func(e el.KeyEvent) bool {
+			if e.State != el.KeyPress {
+				return false
+			}
+			switch key.Name(e.Name) {
+			case key.NameLeftArrow:
+				resize(paneWidth - 16)
+			case key.NameRightArrow:
+				resize(paneWidth + 16)
+			case key.NameHome:
+				resize(260)
+			case key.NameEnd:
+				resize(400)
+			default:
+				return false
+			}
+			return true
+		}).Child(el.Div().W(el.Dp(1)).HFull().Bg(colLine)))
+	}
+	if l.detailRoot == nil {
+		l.detailRoot = el.Root(el.ViewFunc(l.libraryShellContent))
+	}
+	// Keep the same controls above the scroll viewport in both states.
+	root.Child(el.Div().Grow().W(el.Dp(0)).Child(el.Widget(l.detailRoot).Grow()),
+		l.libraryButtons(cx).Absolute().Top(10).Left(12))
+	return root
+}
+
+func libraryToolbarButton(id, name string, click func()) *el.DivEl {
+	highlight := func(s *el.Style) { s.Bg(theme.SubtleHover) }
+	return control().ID(id).Name(name).Size(el.Dp(32)).NoShrink().Rounded(6).Center().CursorPointer().
+		Hover(highlight).FocusStyle(highlight).OnClick(click)
+}
+
+func (l *library) libraryAddButton(cx *el.Context) el.Element {
+	return libraryToolbarButton("library-add", "Add connection", func() {
+		l.a.openEditor(connection.Profile{})
+	}).Child(icon(cx, "plus", 18, colInk))
+}
+
+func (l *library) libraryButtons(cx *el.Context) *el.DivEl {
+	label := "Hide sidebar"
+	if l.shell.Collapsed() {
+		label = "Show sidebar"
+	}
+	toggle := libraryToolbarButton("toggle-sidebar", label, func() {
+		l.topMenuOpen = false
+		l.shell.SetCollapsed(!l.shell.Collapsed())
+	}).Child(icon(cx, "sidebar", 18, colInk))
+	return el.Div().Row().Items(el.Center).Gap(8).NoShrink().Child(toggle, l.libraryAddButton(cx))
+}
+
+func (l *library) libraryShellActions(cx *el.Context) el.Element {
 	row := el.Div().Row().Items(el.Center).Gap(8)
 	if sw := l.tunnelSwitch(cx, false); sw != nil {
 		row.Child(sw)
@@ -103,7 +177,7 @@ func (l *library) macShellActions(cx *el.Context) el.Element {
 	return row
 }
 
-func (l *library) macShellSidebar(cx *el.Context, conns []connection.Profile) el.Element {
+func (l *library) libraryShellSidebar(cx *el.Context, conns []connection.Profile) el.Element {
 	filter := l.a.navigationColors().toolButton(cx, "library-filter", "Filter connections", "sliders", l.section != "" || l.topMenuOpen, func() {
 		l.topMenuOpen = !l.topMenuOpen
 	})
@@ -113,14 +187,14 @@ func (l *library) macShellSidebar(cx *el.Context, conns []connection.Profile) el
 	}
 	deck := el.Div().Grow().ScrollY().Px(14).Pt(4).Pb(20).Gap(10)
 	l.populateDevices(cx, deck, conns, l.visible(conns), l.activeSessionIDs(), true)
-	return el.Div().Grow().TextColor(colInk).Child(
-		el.Div().Row().Items(el.Center).Gap(4).Px(12).Pt(10).Pb(8).NoShrink().Child(
-			el.Div().W(el.Dp(0)).Grow().Child(l.search(cx, false)), filter),
-		deck,
-	)
+	header := el.Div().Row().Items(el.Center).Gap(4).Px(12).Pt(10).Pb(8).NoShrink()
+	header.Child(el.Div().W(el.Dp(0)).Grow().Child(l.search(cx, false)), filter)
+	return el.Div().Grow().TextColor(colInk).Child(header, deck)
 }
 
-func (l *library) macShellContent(cx *el.Context, conns []connection.Profile, width, height float32) el.Element {
+func (l *library) libraryShellContent(cx *el.Context) el.Element {
+	width, height := cx.ViewportSize()
+	conns := l.a.store.List()
 	activeIDs := l.activeSessionIDs()
 	shown := l.visible(conns)
 
@@ -128,12 +202,43 @@ func (l *library) macShellContent(cx *el.Context, conns []connection.Profile, wi
 	if s := l.a.status; s != "" {
 		body.Child(el.Div().Center().Child(el.Div().W(el.Dp(min(520, max(240, width-64)))).Child(l.statusBanner(cx, s))))
 	}
-	if sel := l.resolveSelected(shown); sel != nil {
+	sel := l.resolveSelected(shown)
+	if l.a.externalTitlebar && l.detailClosed && len(shown) > 0 {
+		body.Child(el.Div().Center().H(el.Dp(max(80, height-100))).Child(el.Text("Select a connection").TextSize(14).TextColor(colMuted)))
+	} else if sel != nil {
 		body.Child(l.machineDashboard(cx, *sel, activeIDs[sel.ID]))
 	} else {
 		body.Child(l.emptyDashboard(cx, conns))
 	}
-	page := el.Div().Grow().Bg(colEditor).TextColor(colInk).Child(body)
+	page := el.Div().Grow().Bg(colEditor).TextColor(colInk)
+	if l.a.externalTitlebar {
+		body.Pt(10).Pr(50)
+		if width < 520 {
+			body.Pl(12).Pr(12).Pt(54)
+		}
+		if l.shell.Collapsed() {
+			if width >= 520 {
+				body.Pl(96)
+			}
+		}
+		actions := el.Div().Absolute().Top(12).Right(10).Gap(6).Items(el.Center)
+		if width < 520 {
+			actions.Row()
+		}
+		if sel != nil {
+			actions.Child(l.a.navigationColors().toolButton(cx, "close-detail", "Close connection details", "close", false, func() {
+				l.selectedID = ""
+				l.detailClosed = true
+				l.shell.SetCollapsed(false)
+			}))
+		}
+		if sw := l.tunnelSwitch(cx, true); sw != nil {
+			actions.Child(sw)
+		}
+		page.Child(body, actions)
+	} else {
+		page.Child(body)
+	}
 	if pill := l.floatingActiveSessionPill(cx, len(shown) > 0); pill != nil {
 		page.Child(pill)
 	}
@@ -141,15 +246,18 @@ func (l *library) macShellContent(cx *el.Context, conns []connection.Profile, wi
 }
 
 func (l *library) Render(cx *el.Context) el.Element {
-	if l.a.useMacAppShell() {
-		shell := l.ensureMacShell()
+	if l.a.useLibraryShell() {
+		shell := l.ensureLibraryShell()
 		w, _ := cx.ViewportSize()
-		if w >= 700 {
+		if w >= 700 || l.a.externalTitlebar {
 			collapsed := shell.Collapsed()
 			if prefs := l.a.store.PreferencesSnapshot(); prefs.SidebarCollapsed != collapsed {
 				prefs.SidebarCollapsed = collapsed
 				_ = l.a.store.SetPreferences(prefs)
 			}
+		}
+		if l.a.externalTitlebar {
+			return l.framedLibrary(cx, w)
 		}
 		return shell.Render(cx)
 	}
@@ -444,6 +552,7 @@ func (l *library) deviceCard(cx *el.Context, c connection.Profile, active, selec
 				l.a.openOrSelectSession(c)
 				return
 			}
+			l.detailClosed = false
 			l.selectedID = c.ID
 			if w, _ := cx.ViewportSize(); !l.a.splitLibrary(w) {
 				l.collapseSidebar()
@@ -609,7 +718,7 @@ func shortProtoLabel(proto string) string {
 }
 
 func (l *library) resolveSelected(shown []connection.Profile) *connection.Profile {
-	if len(shown) == 0 {
+	if len(shown) == 0 || l.detailClosed {
 		return nil
 	}
 	for i := range shown {
@@ -909,7 +1018,7 @@ func (l *library) machineDashboard(cx *el.Context, c connection.Profile, active 
 	heroID := "card-" + c.ID
 	width, _ := cx.ViewportSize()
 	// AppShell supplies a viewport already narrowed to the detail pane.
-	if !l.a.useMacAppShell() && l.a.splitLibrary(width) && !l.sidebarCollapsed() {
+	if !l.a.useLibraryShell() && l.a.splitLibrary(width) && !l.sidebarCollapsed() {
 		width -= sidebarWidth
 	}
 	ctaRow := el.Div().Row().Wrap().Items(el.Center).Gap(10).Pt(8)

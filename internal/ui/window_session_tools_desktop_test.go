@@ -24,6 +24,18 @@ func TestDesktopUnifiedSessionTitlebar(t *testing.T) {
 	for _, size := range []image.Point{{1280, 840}, {480, 480}} {
 		h.size = size
 		h.frame()
+		if s.a.unifiedNavigation() {
+			tabs := h.control(t, "Session tabs", semantic.Unknown)
+			tools := h.control(t, "Session tools", semantic.Button)
+			canvas := h.control(t, "Remote desktop canvas", semantic.Unknown)
+			if tabs.Max.X > tools.Min.X || tabs.Max.Y > canvas.Min.Y || hasSessionControl(h, "Disconnect") {
+				t.Fatalf("invalid unified titlebar: %v %v %v", tabs, tools, canvas)
+			}
+			h.click(t, "Session tools", semantic.Button)
+			h.control(t, "Session controls", semantic.Unknown)
+			h.click(t, "Session tools", semantic.Button)
+			continue
+		}
 		// With tools collapsed and pointer away, the titlebar auto-hides so
 		// the remote desktop uses 100% of the window height without black bars.
 		canvas := h.control(t, "Remote desktop canvas", semantic.Unknown)
@@ -97,7 +109,7 @@ func TestDesktopHomeAndSessionSidebarsAreIndependent(t *testing.T) {
 	if err := a.store.SetPreferences(prefs); err != nil {
 		t.Fatal(err)
 	}
-	if !a.lib.sidebarVisible(1200) {
+	if !a.lib.sidebarVisible(1200, 840) {
 		t.Fatal("home must start expanded even after old collapsed preference")
 	}
 	a.sess = &sessionView{a: a, sidebarCollapsed: true}
@@ -110,7 +122,7 @@ func TestDesktopHomeAndSessionSidebarsAreIndependent(t *testing.T) {
 	}
 	a.lib.toggleSessionSidebar()
 	a.sess = nil
-	if !a.lib.sidebarVisible(1200) {
+	if !a.lib.sidebarVisible(1200, 840) {
 		t.Fatal("session collapse changed home sidebar")
 	}
 }

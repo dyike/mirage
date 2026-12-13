@@ -374,7 +374,7 @@ func (s *sessionView) displaySegmented(idPrefix, title, badge string, options []
 	)
 	if badge != "" {
 		badgeInk := color.NRGBA{R: 255, G: 255, B: 255, A: 115}
-		if s.a.macSessionNavigation() {
+		if s.a.unifiedNavigation() {
 			badgeInk = colMuted
 		}
 		header.Child(el.Text(badge).TextSize(10.5).TextColor(badgeInk))
@@ -530,10 +530,10 @@ func (s *sessionView) displayPanel(cx *el.Context) el.Element {
 		),
 	)
 	if s.conn.Proto == connection.ProtocolMac && s.conn.Quality == connection.QualityAuto {
-		streamCard.Child(divider(), videoPresetPicker("session-video-", s.conn.VideoPreset, !s.a.macSessionNavigation(), s.next != nil, s.changeVideoPreset))
+		streamCard.Child(divider(), videoPresetPicker("session-video-", s.conn.VideoPreset, !s.a.unifiedNavigation(), s.next != nil, s.changeVideoPreset))
 	}
 	if s.conn.Proto == connection.ProtocolRDP {
-		streamCard.Child(divider(), rdpScalePicker("session-rdp-scale-", s.conn.RDPScale, !s.a.macSessionNavigation(), s.next != nil, s.changeRDPScale))
+		streamCard.Child(divider(), rdpScalePicker("session-rdp-scale-", s.conn.RDPScale, !s.a.unifiedNavigation(), s.next != nil, s.changeRDPScale))
 	}
 	panel.Child(streamCard)
 

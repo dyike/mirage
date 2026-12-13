@@ -353,7 +353,7 @@ func TestDesktopSSHOverflowKeepsActiveTabAndAddVisible(t *testing.T) {
 	h := &appHarness{root: a.WindowContent(), size: image.Pt(640, 540)}
 	h.frame()
 	stripName, addName := "SSH tabs", "New SSH tab"
-	if a.macSessionNavigation() {
+	if a.unifiedNavigation() {
 		stripName, addName = "Session tabs", "New session"
 	}
 	strip := h.control(t, stripName, semantic.Unknown)

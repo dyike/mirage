@@ -42,6 +42,7 @@ type App struct {
 	pagerRevealRev         uint64
 	idleParkPoll           time.Time
 	sshRevealTab           bool
+	tabViewportWidth       float32
 	sshTabs                []*sessionView
 	sshTabSequence         uint64
 	sshNewTab              bool
@@ -49,6 +50,7 @@ type App struct {
 	sshSessionBrowser      sshSessionBrowser
 	sshKeyboard            sshKeyboardState
 	desktop                bool // native desktop chrome; independent of window width
+	externalTitlebar       bool
 	titleNavigation        bool // navigation toggles are hosted by the window title bar
 	store                  *store.Store
 	lib                    *library
@@ -102,6 +104,7 @@ type App struct {
 }
 
 type Options struct {
+	ExternalTitlebar     bool
 	Host, User, Password string
 	// Proto overrides the prefilled protocol (vnc, mac, rdp) and RDPCert
 	// trusts that certificate. Connect dials on startup without saving.
@@ -133,6 +136,7 @@ type Options struct {
 
 func New(options Options, storage *store.Store, vault credentials.Vault) *App {
 	a := &App{store: storage, vault: vault, keyboardCapture: options.KeyboardCapture, switchInputSource: options.SwitchInputSource, appearance: options.Appearance, systemBars: options.SystemBars, softwareKeyboard: options.SoftwareKeyboard, haptic: options.Haptic, scanQR: options.ScanQR}
+	a.externalTitlebar = options.ExternalTitlebar
 	a.hardwareKeyboard = options.HardwareKeyboard
 	a.unobscuredCanvas = options.UnobscuredCanvas
 	a.desktop = runtime.GOOS != "ios" && runtime.GOOS != "android"
@@ -380,7 +384,7 @@ func (a *App) Render(cx *el.Context) el.Element {
 		if a.desktop && isSSHSession(a.sess) {
 			width, _ := cx.ViewportSize()
 			body := el.Div().Grow().Pl(a.lib.sessionSidebarExtent(cx, width))
-			if !a.macSessionNavigation() {
+			if !a.unifiedNavigation() {
 				body.Child(a.sess.sessionHeader(cx, a.sessionTabBar(cx, width)))
 			}
 			root = body.Child(root)
@@ -404,9 +408,9 @@ func (a *App) Render(cx *el.Context) el.Element {
 		}
 	}
 
-	if a.titleNavigation && runtime.GOOS == "darwin" && !a.useMacAppShell() {
+	if a.unifiedNavigation() && !a.useLibraryShell() {
 		width, height := cx.ViewportSize()
-		if sidebar, line := macSidebarChrome(cx, a, width, height); sidebar > 0 {
+		if sidebar, line := sidebarChrome(cx, a, width, height); sidebar > 0 {
 			// Keep the content divider inside this root so its modal overlays
 			// cover and dim it along with the rest of the page.
 			root = el.Div().Grow().Child(root,
@@ -715,6 +719,7 @@ func (a *App) fail(s *sessionView, err error) {
 
 // disconnect cancels a connection in progress or closes the session.
 func (a *App) disconnect() {
+	a.parked = nil
 	a.closeSession(a.sess)
 }
 

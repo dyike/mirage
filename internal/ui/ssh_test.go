@@ -87,7 +87,11 @@ func TestSSHTerminalRendering(t *testing.T) {
 	a.store.SetPreferences(prefs)
 	h := &appHarness{root: a.WindowContent()}
 	h.frame()
-	h.control(t, "Disconnect", semantic.Button)
+	if a.unifiedNavigation() {
+		h.control(t, "Close SSH tab: 1 · "+s.conn.Title(), semantic.Button)
+	} else {
+		h.control(t, "Disconnect", semantic.Button)
+	}
 	h.click(t, "Special keys", semantic.Button)
 	h.control(t, "Paste", semantic.Button)
 	img := snapshotHarness(t, h)

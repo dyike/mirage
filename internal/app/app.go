@@ -2,12 +2,15 @@
 package app
 
 import (
+	"context"
+	"encoding/json"
 	"flag"
 	"image"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"time"
 
 	gioapp "github.com/dyike/keel/gio/app"
 	"github.com/dyike/keel/ui/core"
@@ -25,6 +28,21 @@ import (
 
 var hardwareKeyboardConnected func() bool
 var unobscuredCanvas func() image.Point
+
+// Omarchy supplies titlebar gestures and window buttons through Hyprbars.
+// Check once at launch so a missing or disabled plugin keeps the app controls.
+func omarchyTitlebar() bool {
+	if runtime.GOOS != "linux" || os.Getenv("OMARCHY_PATH") == "" || os.Getenv("HYPRLAND_INSTANCE_SIGNATURE") == "" {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	data, err := exec.CommandContext(ctx, "hyprctl", "-j", "getoption", "plugin:hyprbars:enabled").Output()
+	var option struct {
+		Enabled bool `json:"bool"`
+	}
+	return err == nil && json.Unmarshal(data, &option) == nil && option.Enabled
+}
 
 func Run() {
 	locale.Apply(locale.English())
@@ -77,6 +95,7 @@ func Run() {
 		prefillHost = ""
 	}
 	options := ui.Options{Host: prefillHost, User: *user, Proto: *proto, RDPCert: *rdpCert, Connect: *connect, Password: os.Getenv("MIRAGE_PASSWORD"), KeyboardCapture: keyboardCapture.setActive, Appearance: setAppearance, SystemBars: setSystemBars, SoftwareKeyboard: setSoftwareKeyboard, HardwareKeyboard: hardwareKeyboardConnected, UnobscuredCanvas: unobscuredCanvas, SwitchInputSource: switchInputSource, Haptic: haptic, ScanQR: scanQR}
+	options.ExternalTitlebar = omarchyTitlebar()
 	if runtime.GOOS == "android" || runtime.GOOS == "ios" {
 		options.KeepAlive = mobilebackground.SetActive
 		options.BackgroundState = mobilebackground.State

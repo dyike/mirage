@@ -87,13 +87,13 @@ func (v *windowSessionTools) Render(cx *el.Context) el.Element {
 		if s.terminalView != nil && s.sshEnded == "" {
 			row.Child(button(cx, "title-keys", "Special keys", "keyboard", s.desktopKeys, s.toggleDesktopKeys))
 		}
-		if !a.macSessionNavigation() {
+		if !a.unifiedNavigation() {
 			row.Child(button(cx, "title-settings", "Settings", "settings", a.settings != nil, a.openSettings))
 			row.Child(button(cx, "title-disconnect", "Disconnect", "disconnect", false, a.disconnect))
 		}
 		return row
 	}
-	if a.macSessionNavigation() {
+	if a.unifiedNavigation() {
 		if !s.connecting {
 			open := s.panel != "" || s.showInfo || s.showHelp
 			row.Child(button(cx, "title-more", "Session tools", "more", open, func() {

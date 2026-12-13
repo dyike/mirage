@@ -62,7 +62,7 @@ func (s *sessionView) desktopSession(cx *el.Context) el.Element {
 	if s.infoPinned && !s.showInfo {
 		root.Child(s.pinnedInfoHUD(cx))
 	}
-	if s.a.macSessionNavigation() {
+	if s.a.unifiedNavigation() {
 		if s.panel != "" || s.showHelp || s.showInfo {
 			top := float32(8)
 			if s.desktopKeyRowVisible() {
@@ -182,7 +182,7 @@ func sessionAction(cx *el.Context, id, label, ic string, selected bool, height, 
 }
 
 func (s *sessionView) desktopKeyRowVisible() bool {
-	return s.desktopKeys && (!s.hideBar || s.a.macSessionNavigation())
+	return s.desktopKeys && (!s.hideBar || s.a.unifiedNavigation())
 }
 
 func (s *sessionView) toggleDesktopKeys() {

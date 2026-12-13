@@ -16,7 +16,7 @@ func TestHomeSidebarMotionReversesWithoutJump(t *testing.T) {
 		t.Run(fmt.Sprint(titleNavigation), func(t *testing.T) {
 			a := testApp(t)
 			a.desktop, a.titleNavigation = true, titleNavigation
-			if a.useMacAppShell() {
+			if a.useLibraryShell() {
 				t.Skip("macOS home uses Keel AppShell native sidebar")
 			}
 			h := &appHarness{root: el.Root(a), size: image.Pt(1194, 834)}

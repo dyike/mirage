@@ -210,6 +210,11 @@ func (t *terminalView) Layout(gtx core.C) core.D {
 		case key.FocusEvent:
 			if ev.Focus && !t.focused {
 				t.caretEpoch = gtx.Now
+				// Wayland also gates hardware-keyboard IMEs on text input.
+				// Leave the terminal's on-screen keyboard controls unchanged.
+				if runtime.GOOS == "linux" && t.session.a != nil && t.session.a.desktop {
+					gtx.Execute(key.SoftKeyboardCmd{Show: true})
+				}
 			}
 			t.focused = ev.Focus
 			if !ev.Focus {

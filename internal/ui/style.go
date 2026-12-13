@@ -97,7 +97,7 @@ var (
 	colWhite        = theme.RGB(0xFFFFFF)
 )
 
-// Window navigation follows the Mac appearance independently of the remote
+// Window navigation follows the app appearance independently of the remote
 // canvas and terminal palette. Overlay controls retain their dark surfaces.
 type sessionNavigationColors struct {
 	bar, sidebar, field, selected, ink, muted, divider color.NRGBA
@@ -111,7 +111,7 @@ func overlayNavigationColors() sessionNavigationColors {
 }
 
 func (a *App) navigationColors() sessionNavigationColors {
-	if !a.macSessionNavigation() {
+	if !a.unifiedNavigation() {
 		return overlayNavigationColors()
 	}
 	return sessionNavigationColors{

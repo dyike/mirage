@@ -273,6 +273,17 @@ func TestDesktopSessionSwitchBesideSidebar(t *testing.T) {
 			label = "Show connections"
 		}
 		sidebar := h.control(t, label, semantic.Button)
+		if s.a.unifiedNavigation() {
+			tabs := h.control(t, "Session tabs", semantic.Unknown)
+			if tabs.Min.X < sidebar.Max.X || tabs.Min.X-sidebar.Max.X > 8 || hasSessionControl(h, "Switch sessions") {
+				t.Fatalf("unexpected tab position: %v %v", sidebar, tabs)
+			}
+			h.click(t, "New session", semantic.Button)
+			if !s.a.sshNewTab {
+				t.Fatal("session chooser did not open")
+			}
+			continue
+		}
 		switcher := h.control(t, "Switch sessions", semantic.Button)
 		if switcher.Min.X < sidebar.Max.X || switcher.Min.X-sidebar.Max.X > 8 || switcher.Min.Y != sidebar.Min.Y {
 			t.Fatalf("session switch is not beside sidebar: %v %v", sidebar, switcher)

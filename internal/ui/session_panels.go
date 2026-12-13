@@ -29,7 +29,7 @@ func sessionPanelSurface(name string) *el.DivEl {
 
 func (s *sessionView) toolPanel(cx *el.Context, name, title string) *el.DivEl {
 	width, _ := cx.ViewportSize()
-	if s.a.macSessionNavigation() {
+	if s.a.unifiedNavigation() {
 		return el.Div().Gap(12)
 	}
 	if s.a.desktop {
@@ -169,7 +169,7 @@ func (s *sessionView) choices(title string, options [][2]string, selected string
 	}
 	row := el.Div().Grid(columns).Gap(6)
 	for _, option := range options {
-		button := choiceControl(selected == option[0], !s.a.macSessionNavigation()).ID("display-" + title + "-" + option[0]).H(el.Dp(sessionControlSize)).Rounded(8).Center().CursorPointer().
+		button := choiceControl(selected == option[0], !s.a.unifiedNavigation()).ID("display-" + title + "-" + option[0]).H(el.Dp(sessionControlSize)).Rounded(8).Center().CursorPointer().
 			Name(option[1]).Disabled(s.next != nil).
 			OnClick(func() { change(option[0]) }).Child(el.Text(option[1]).TextSize(12))
 		row.Child(button)
@@ -185,7 +185,7 @@ func (s *sessionView) inputPanel(cx *el.Context) el.Element {
 			panel.Child(sessionAction(cx, "session-microphone", label, "", active, 36, 12, 16, click))
 		}
 	}
-	if !s.a.macSessionNavigation() && (s.a.desktop || s.hideBar || s.autoHideBar) {
+	if !s.a.unifiedNavigation() && (s.a.desktop || s.hideBar || s.autoHideBar) {
 		for _, option := range []struct {
 			mode               pointerMode
 			id, name, ic, hint string
@@ -229,7 +229,7 @@ func (s *sessionView) inputPanel(cx *el.Context) el.Element {
 		))
 	}
 	panel.Child(s.choices("Copy and paste keys", [][2]string{{connection.ShortcutCommand, "⌘ Command"}, {connection.ShortcutControl, "Ctrl"}}, s.conn.ShortcutKey(), s.changeShortcut))
-	panel.Child(inputSwitchPicker(s.a, cx, "input-switch-", s.conn.Proto, s.conn.InputSwitchKey(), &s.inputSwitchEdit, !s.a.macSessionNavigation(), s.next != nil, s.changeInputSwitch))
+	panel.Child(inputSwitchPicker(s.a, cx, "input-switch-", s.conn.Proto, s.conn.InputSwitchKey(), &s.inputSwitchEdit, !s.a.unifiedNavigation(), s.next != nil, s.changeInputSwitch))
 	return panel
 }
 
@@ -272,7 +272,7 @@ func (s *sessionView) zoomPanel(cx *el.Context) el.Element {
 		if highlight && !disabled {
 			bg, ink = color.NRGBA{R: 255, G: 255, B: 255, A: 24}, colWhite
 		}
-		if disabled && s.a.macSessionNavigation() {
+		if disabled && s.a.unifiedNavigation() {
 			ink = colMuted
 		} else if disabled {
 			ink = color.NRGBA{R: 255, G: 255, B: 255, A: 70}

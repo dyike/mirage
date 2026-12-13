@@ -52,25 +52,40 @@ func TestTitleSessionOverflowKeepsEveryActionReachable(t *testing.T) {
 	h.size = image.Pt(600, 600)
 	h.frame()
 	canvas := h.control(t, "Remote desktop canvas", semantic.Unknown)
-	more := h.control(t, "More tools", semantic.Button)
-	if more.Dx() != 30 {
-		t.Fatalf("overflow button was squeezed: %v", more)
-	}
-	h.click(t, "More tools", semantic.Button)
-	popup := h.control(t, "Desktop tools popup", semantic.Unknown)
-	for _, action := range s.titleSessionActions() {
-		bounds := h.control(t, action.label, semantic.Button)
-		if bounds.Min.Y >= 39 && !bounds.In(popup) {
-			t.Fatalf("overflow action is clipped: %s %v", action.label, bounds)
+	if s.a.unifiedNavigation() {
+		h.click(t, "Session tools", semantic.Button)
+		for _, label := range []string{"Display settings", "Special keys", "Input", "Refresh screen", "Show connection information", "Desktop controls"} {
+			h.control(t, label, semantic.Button)
 		}
-	}
-	h.click(t, "Desktop controls", semantic.Button)
-	if !s.showHelp || s.panel != "" || hasSessionControl(h, "More session tools") {
-		t.Fatal("overflow action did not replace menu with help")
-	}
-	h.click(t, "Collapse menu", semantic.Button)
-	if hasSessionControl(h, "Desktop tools popup") || !s.hideBar {
-		t.Fatal("collapse did not dismiss tools")
+		h.click(t, "Desktop controls", semantic.Button)
+		if !s.showHelp {
+			t.Fatal("help did not open")
+		}
+		h.click(t, "Session tools", semantic.Button)
+		if s.showHelp || hasSessionControl(h, "Session controls") {
+			t.Fatal("tools did not close")
+		}
+	} else {
+		more := h.control(t, "More tools", semantic.Button)
+		if more.Dx() != 30 {
+			t.Fatalf("overflow button was squeezed: %v", more)
+		}
+		h.click(t, "More tools", semantic.Button)
+		popup := h.control(t, "Desktop tools popup", semantic.Unknown)
+		for _, action := range s.titleSessionActions() {
+			bounds := h.control(t, action.label, semantic.Button)
+			if bounds.Min.Y >= 39 && !bounds.In(popup) {
+				t.Fatalf("overflow action is clipped: %s %v", action.label, bounds)
+			}
+		}
+		h.click(t, "Desktop controls", semantic.Button)
+		if !s.showHelp || s.panel != "" || hasSessionControl(h, "More session tools") {
+			t.Fatal("overflow action did not replace menu with help")
+		}
+		h.click(t, "Collapse menu", semantic.Button)
+		if hasSessionControl(h, "Desktop tools popup") || !s.hideBar {
+			t.Fatal("collapse did not dismiss tools")
+		}
 	}
 	if after := h.control(t, "Remote desktop canvas", semantic.Unknown); after.Dy() < canvas.Dy() {
 		t.Fatal("overflow shrank the remote canvas size")

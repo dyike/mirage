@@ -345,6 +345,9 @@ func TestKeyboardDockTouchCollapseAndFunctionKeys(t *testing.T) {
 						if hasSessionControl(h, "Keyboard") {
 							t.Fatal("desktop shows a floating keyboard launcher")
 						}
+						if a.unifiedNavigation() && proto != connection.ProtocolSSH {
+							tapDockAcrossFrames(t, h, "Session tools")
+						}
 						tapDockAcrossFrames(t, h, "Special keys")
 						canvas := "Remote desktop canvas"
 						if proto == connection.ProtocolSSH {

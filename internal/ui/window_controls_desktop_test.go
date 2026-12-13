@@ -64,7 +64,13 @@ func TestDesktopTitleDragUsesNativeHitTest(t *testing.T) {
 		h.metric = unit.Metric{PxPerDp: density, PxPerSp: density}
 		h.size = image.Pt(int(1194*density), int(834*density))
 		h.frame()
-		group := h.control(t, "Centered session controls", semantic.Unknown)
+		var group image.Rectangle
+		toolName := "Display"
+		if s.a.unifiedNavigation() {
+			toolName = "Session tools"
+		} else {
+			group = h.control(t, "Centered session controls", semantic.Unknown)
+		}
 		for _, x := range []float32{w.dragX + 10, w.dragX + w.dragWidth/2, w.dragX + w.dragWidth - 10} {
 			if image.Pt(int(x*density), int(19*density)).In(group) {
 				continue
@@ -73,7 +79,7 @@ func TestDesktopTitleDragUsesNativeHitTest(t *testing.T) {
 				t.Errorf("title at x=%v density=%v is not a native move region: action=%v found=%v", x, density, action, ok)
 			}
 		}
-		tool := h.control(t, "Display", semantic.Button)
+		tool := h.control(t, toolName, semantic.Button)
 		if action, ok := h.router.ActionAt(f32.Pt(float32(tool.Min.X+tool.Dx()/2), float32(tool.Min.Y+tool.Dy()/2))); ok && action == system.ActionMove {
 			t.Fatal("centered tool became a native drag handle")
 		}
@@ -105,11 +111,15 @@ func TestDesktopFrameRoutesRemoteAndLocalTyping(t *testing.T) {
 	if len(s.screen.input.(*recordedInput).q) != 2 {
 		t.Errorf("physical keys did not reach remote: %+v", s.screen.input.(*recordedInput).q)
 	}
-	tapToolbarControl(t, h, "Collapse menu")
+	open, closeTools := "Expand menu", "Collapse menu"
+	if s.a.unifiedNavigation() {
+		open, closeTools = "Session tools", "Session tools"
+	}
+	tapToolbarControl(t, h, closeTools)
 	if h.router.Source().Focused(s.screen) {
 		t.Error("collapsing the local session menu retained remote keyboard focus")
 	}
-	tapToolbarControl(t, h, "Expand menu")
+	tapToolbarControl(t, h, open)
 	s.screen.input.(*recordedInput).q = nil
 	h.typeIn(t, "Search session connections", "test-host")
 	if s.a.lib.query != "test-host" || len(s.screen.input.(*recordedInput).q) != 0 {
@@ -154,8 +164,8 @@ func TestDesktopTitleControlsStayOutsideSessionAndDialogs(t *testing.T) {
 	labels := locale.Current()
 	h.frame()
 	shot := snapshotHarness(t, h)
-	if got := color.NRGBAModel.Convert(shot.At(2, 2)); got != colChrome {
-		t.Fatalf("session title bar lost its dark chrome: got %v want %v", got, colChrome)
+	if got := color.NRGBAModel.Convert(shot.At(2, 2)); got != s.a.navigationColors().bar {
+		t.Fatalf("session title bar lost its theme: got %v want %v", got, s.a.navigationColors().bar)
 	}
 	if dir := os.Getenv("MIRAGE_DESKTOP_PREVIEW"); dir != "" {
 		file, err := os.Create(filepath.Join(dir, "desktop-window-controls.png"))
@@ -182,7 +192,11 @@ func TestDesktopTitleControlsStayOutsideSessionAndDialogs(t *testing.T) {
 	if w.dragWidth <= 0 || s.a.viewPx.Y != h.size.Y-39 {
 		t.Fatalf("title bar did not reserve its own area: drag=%v viewport=%v", w.dragWidth, s.a.viewPx)
 	}
-	for _, name := range []string{"Hide connections", "Collapse menu"} {
+	menu := "Collapse menu"
+	if s.a.unifiedNavigation() {
+		menu = "Session tools"
+	}
+	for _, name := range []string{"Hide connections", menu} {
 		bounds := h.control(t, name, semantic.Button)
 		_, draggable := h.router.ActionAt(f32.Pt(float32(bounds.Min.X+bounds.Dx()/2), float32(bounds.Min.Y+bounds.Dy()/2)))
 		if bounds.Max.Y > 38 || draggable {
@@ -191,14 +205,18 @@ func TestDesktopTitleControlsStayOutsideSessionAndDialogs(t *testing.T) {
 	}
 	canvas := s.screen.viewSize
 	tapToolbarControl(t, h, "Hide connections")
-	tapToolbarControl(t, h, "Collapse menu")
-	if !s.hideBar || hasSessionControl(h, "Session connections sidebar") || s.screen.viewSize.Y < canvas.Y {
+	if !s.a.unifiedNavigation() {
+		tapToolbarControl(t, h, "Collapse menu")
+	}
+	if !s.a.unifiedNavigation() && (!s.hideBar || hasSessionControl(h, "Session connections sidebar") || s.screen.viewSize.Y < canvas.Y) {
 		t.Fatal("title toggles did not collapse navigation or shrank the canvas")
 	}
 	h.router.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: f32.Pt(float32(h.size.X/2), 2)})
 	h.frame()
 	tapToolbarControl(t, h, "Show connections")
-	tapToolbarControl(t, h, "Expand menu")
+	if !s.a.unifiedNavigation() {
+		tapToolbarControl(t, h, "Expand menu")
+	}
 	tapToolbarControl(t, h, labels.Minimize)
 	tapToolbarControl(t, h, labels.Maximize)
 	if !w.minimized || !w.maximized {

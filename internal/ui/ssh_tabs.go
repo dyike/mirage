@@ -120,23 +120,25 @@ func (a *App) sessionTabBar(cx *el.Context, available float32) el.Element {
 		cx.Poll(&s.sshMetadataAt, 10*time.Second, func() bool { s.refreshSSHMetadata(); return false })
 	}
 	tabs := a.sshTabList()
-	mac := a.macSessionNavigation()
+	unified := a.unifiedNavigation()
 	colors := a.navigationColors()
 	stripName, addName := "SSH tabs", "New SSH tab"
-	if mac {
+	if unified {
 		tabs = a.allSessions()
 		stripName, addName = "Session tabs", "New session"
 	}
 	tabWidth := float32(sshTabWidth)
-	if mac {
+	if unified {
 		tabWidth = min(172, max(48, available-46))
 	}
-	if a.sshRevealTab {
-		// A newly mounted strip has no scroll state until its first layout.
-		if _, viewport, _ := cx.ScrollStateX("ssh-tab-scroll"); viewport > 0 {
+	// A sidebar transition can narrow the viewport after the tab was selected.
+	if unified || a.sshRevealTab {
+		_, viewport, _ := cx.ScrollStateX("ssh-tab-scroll")
+		if viewport > 0 && (a.sshRevealTab || viewport != a.tabViewportWidth) {
 			left := float32(max(0, slices.Index(tabs, a.sess))) * (tabWidth + 4)
 			cx.ScrollIntoViewX("ssh-tab-scroll", left, left+tabWidth)
 			a.sshRevealTab = false
+			a.tabViewportWidth = viewport
 		}
 	}
 	row := el.Div().Row().Items(el.Center).Gap(4).NoShrink()
@@ -160,7 +162,7 @@ func (a *App) sessionTabBar(cx *el.Context, available float32) el.Element {
 		}
 		id := fmt.Sprint("ssh-tab-", s.sshTabID)
 		name := "SSH tab: " + label
-		if mac {
+		if unified {
 			tab.Rounded(5).Bg(color.NRGBA{})
 			if a.sess == s {
 				tab.Bg(colors.selected).Border(0, colors.selected)
@@ -176,7 +178,7 @@ func (a *App) sessionTabBar(cx *el.Context, available float32) el.Element {
 			caption = s.conn.Title()
 		}
 		heading := el.Div().Row().Items(el.Center).Gap(5)
-		if mac {
+		if unified {
 			caption = shortSSHTabTitle(caption, s.conn.Title())
 			if !isSSHSession(s) {
 				caption = s.conn.Title()
@@ -184,7 +186,7 @@ func (a *App) sessionTabBar(cx *el.Context, available float32) el.Element {
 		}
 		if busy && isSSHSession(s) {
 			heading.Child(kit.Spinner().Size(12).Label("").Color(colors.ink).Render(cx))
-		} else if mac && !s.connecting && s.sshEnded == "" {
+		} else if unified && !s.connecting && s.sshEnded == "" {
 			heading.Child(icon(cx, protoIcon(s.conn.Proto), 14, colors.ink))
 		} else {
 			dotCol := a.sessionColor(s)
@@ -195,7 +197,7 @@ func (a *App) sessionTabBar(cx *el.Context, available float32) el.Element {
 		}
 		heading.Child(el.Text(caption).TextSize(13).Medium().MaxLines(1))
 		face := el.Div().Child(heading)
-		if directory != "" && !mac {
+		if directory != "" && !unified {
 			face.Child(el.Text(compactTerminalDirectory(directory)).TextSize(10).TextColor(colors.muted).MaxLines(1))
 		}
 		tab.Child(control().ID(id).Name(name).Selected(a.sess == s).W(el.Dp(tabWidth-24)).H(el.Dp(34)).Px(8).Center().CursorPointer().OnClick(func() {
@@ -214,8 +216,8 @@ func (a *App) sessionTabBar(cx *el.Context, available float32) el.Element {
 	strip := el.Div().Name(stripName).Row().Items(el.Center).Gap(4).NoShrink().H(el.Dp(sshTabHeight)).P(3).Bg(colors.bar).TextColor(colors.ink).Child(
 		el.Div().ID("ssh-tab-scroll").W(el.Dp(0)).Grow().MaxW(el.Dp(tabsWidth)).ScrollX().Child(row), add,
 	)
-	if mac {
-		strip.W(el.Dp(min(available, tabsWidth+46))).Bg(color.NRGBA{})
+	if unified {
+		strip.H(el.Dp(kit.TitleBarHeight)).Py(2).W(el.Dp(min(available, tabsWidth+46))).Bg(color.NRGBA{})
 	}
 	return strip
 }

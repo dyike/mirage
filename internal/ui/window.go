@@ -57,7 +57,7 @@ func (v *windowNavigation) Render(cx *el.Context) el.Element {
 	}
 	row := el.Div().Row().Gap(4).Disabled(a.editor != nil || a.prompt != nil || a.settings != nil || a.deleting != nil || a.certificate != nil || a.tunnelImport != nil)
 	ink, hover := windowControlColors(a)
-	if runtime.GOOS != "darwin" {
+	if !a.unifiedNavigation() && runtime.GOOS != "darwin" {
 		row.Child(el.Div().Name("Mirage brand").Px(8).Center().Child(el.Text("Mirage").TextSize(12).Medium().TextColor(ink)))
 	}
 	button := func(name, symbol string, on bool, click func()) el.Element {
@@ -75,14 +75,24 @@ func (v *windowNavigation) Render(cx *el.Context) el.Element {
 			label = "Show connections"
 		}
 		row.Child(button(label, "sidebar", !a.lib.sidebarCollapsed(), a.lib.toggleSessionSidebar))
-		if a.macSessionNavigation() {
+		if a.unifiedNavigation() {
 			width, _ := cx.ViewportSize()
 			// Keep the toggle beside the traffic lights. The strip follows the
 			// moving divider while reserving room for tools on narrow windows.
-			const afterToggle = macNavigationInset + 32 + 4
-			const trailing = 12 + 2*8 + 30 + 32 // inset, gaps, tools and drag area
+			afterToggle := float32(macNavigationInset + 32 + 4)
+			trailing := float32(12 + 2*8 + 30 + 32) // inset, gaps, tools and drag area
+			extent := v.sidebarExtent
+			if runtime.GOOS == "linux" {
+				// Keel places three window buttons on the right on Linux.
+				afterToggle = theme.SpaceMd + 32 + 4
+				trailing = 3*46 + 3*theme.SpaceMd + 30 + 32
+				if a.externalTitlebar {
+					trailing = 3*theme.SpaceMd + 30
+				}
+				extent = a.lib.sessionSidebarExtent(cx, width)
+			}
 			available := max(0, width-afterToggle-trailing)
-			offset := min(max(0, v.sidebarExtent+6-afterToggle), max(0, available-94))
+			offset := min(max(0, extent+6-afterToggle), max(0, available-94))
 			row.Child(el.Div().Pl(offset).Child(a.sessionTabBar(cx, max(64, available-offset))))
 		} else {
 			row.Child(button("Switch sessions", "sessions", a.sessionPicker, a.openSessionPicker))
@@ -123,9 +133,8 @@ func (f *desktopWindowFrame) app() *App {
 // toolbar menu, panels and dialogs are all closed, revealing the titlebar on
 // top-edge hover.
 func (f *desktopWindowFrame) autoHideTitlebar(app *App) bool {
-	// AppKit keeps the native traffic lights visible when our toolbar
-	// collapses. Reserve the titlebar for both painting and hit testing.
-	if runtime.GOOS == "darwin" {
+	// The unified titlebar keeps session tabs reachable while tools are closed.
+	if app.unifiedNavigation() {
 		return false
 	}
 	if app == nil || app.sess == nil || app.sess.terminal != nil || app.sess.connecting {
@@ -162,6 +171,12 @@ func (v *titlebarControlRegion) Render(cx *el.Context) el.Element {
 
 func (*desktopWindowFrame) FillsWindow() bool { return true }
 
+// Keep Keel's fallback frame disabled while letting its toolbars know
+// the compositor already supplies the native window controls.
+type decoratedWindow struct{ core.WindowControls }
+
+func (decoratedWindow) Frameless() bool { return false }
+
 type titleAreaWindow struct {
 	core.WindowControls
 	area *[4]float32
@@ -197,7 +212,10 @@ func (f *desktopWindowFrame) Layout(gtx core.C) core.D {
 	f.centerArea = image.Rectangle{}
 	f.navigationArea, f.toolsArea = image.Rectangle{}, image.Rectangle{}
 	window := core.CurrentWindow()
-	if window != nil && !app.useMacAppShell() {
+	if window != nil && app != nil && app.externalTitlebar {
+		restore := core.SetCurrentWindow(decoratedWindow{window})
+		defer restore()
+	} else if window != nil && !app.useLibraryShell() {
 		restore := core.SetCurrentWindow(titleAreaWindow{WindowControls: window, area: &f.dragArea})
 		defer restore()
 	}
@@ -241,7 +259,7 @@ func (f *desktopWindowFrame) Layout(gtx core.C) core.D {
 			gtx.Execute(op.InvalidateCmd{})
 		}
 	}
-	if runtime.GOOS != "darwin" && app != nil && app.sess != nil && app.sess.terminal == nil && !app.sess.connecting {
+	if !app.unifiedNavigation() && app != nil && app.sess != nil && app.sess.terminal == nil && !app.sess.connecting {
 		area := clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops)
 		pass := pointer.PassOp{}.Push(gtx.Ops)
 		event.Op(gtx.Ops, &f.hoverSensor)
@@ -264,7 +282,7 @@ func (f *desktopWindowFrame) Layout(gtx core.C) core.D {
 		}
 		f.dragArea[0], f.dragArea[2] = left, max(0, right-left)
 	}
-	if window != nil && !app.useMacAppShell() {
+	if window != nil && !app.useLibraryShell() {
 		a := f.dragArea
 		window.TitleBarArea(a[0], a[1], a[2], a[3])
 		syncNativeTitlebarControls(window, f.navigationArea, f.toolsArea, gtx.Metric.PxPerDp)
@@ -272,7 +290,7 @@ func (f *desktopWindowFrame) Layout(gtx core.C) core.D {
 	if content, ok := f.content.(*appWindow); ok {
 		content.syncDesktopCapture(gtx)
 	}
-	if gtx.Enabled() && !app.useMacAppShell() && f.dragArea[2] > 0 && f.dragArea[3] > 0 {
+	if gtx.Enabled() && !app.useLibraryShell() && f.dragArea[2] > 0 && f.dragArea[3] > 0 {
 		a := f.dragArea
 		rect := image.Rect(gtx.Dp(unit.Dp(a[0])), gtx.Dp(unit.Dp(a[1])), gtx.Dp(unit.Dp(a[0]+a[2])), gtx.Dp(unit.Dp(a[1]+a[3])))
 		regions := []image.Rectangle{rect}
@@ -294,12 +312,12 @@ func (f *desktopWindowFrame) Layout(gtx core.C) core.D {
 	return dims
 }
 
-func (a *App) macSessionNavigation() bool {
-	return runtime.GOOS == "darwin" && a.desktop && a.titleNavigation
+func (a *App) unifiedNavigation() bool {
+	return a != nil && a.desktop && a.titleNavigation && (runtime.GOOS == "darwin" || runtime.GOOS == "linux")
 }
 
-func (a *App) useMacAppShell() bool {
-	return a != nil && !a.welcome && a.desktop && a.titleNavigation && runtime.GOOS == "darwin" && a.sess == nil
+func (a *App) useLibraryShell() bool {
+	return a.unifiedNavigation() && !a.welcome && a.sess == nil
 }
 
 const macTitleBarHeight = kit.AppShellTitleBarHeight
@@ -310,11 +328,12 @@ func (f *desktopWindowFrame) Render(cx *el.Context) el.Element {
 		app = content.app
 		applyTheme(app.isDarkTheme())
 	}
-	if app.useMacAppShell() {
+	if app.useLibraryShell() {
 		return el.Div().Grow().Child(el.Widget(f.content).Grow())
 	}
 	if app != nil && app.sess != nil {
-		f.title.Colors(colChrome, colOnChrome, colChromeKey, colChromeHi)
+		colors := app.navigationColors()
+		f.title.Colors(colors.bar, colors.ink, colors.divider, colors.selected)
 	} else {
 		f.title.Colors(colGround, colInk, colLine, colField)
 	}
@@ -325,7 +344,7 @@ func (f *desktopWindowFrame) Render(cx *el.Context) el.Element {
 		header = f.macTitlebar(cx, app)
 	}
 	if content, ok := f.content.(*appWindow); ok {
-		if s := content.app.sess; s != nil && !content.app.macSessionNavigation() {
+		if s := content.app.sess; s != nil && !content.app.unifiedNavigation() {
 			width, _ := cx.ViewportSize()
 			nameWidth := titleSessionGeometry(width, !s.hideBar && !s.connecting).nameWidth
 			groupWidth := nameWidth
@@ -364,7 +383,7 @@ func windowControlColors(a *App) (ink, hover color.NRGBA) {
 	return colInk, colField
 }
 
-func macSidebarChrome(cx *el.Context, a *App, width, height float32) (float32, color.NRGBA) {
+func sidebarChrome(cx *el.Context, a *App, width, height float32) (float32, color.NRGBA) {
 	if a.welcome {
 		return 0, colLine
 	}
@@ -386,7 +405,7 @@ func (f *desktopWindowFrame) macTitlebar(cx *el.Context, a *App) *el.DivEl {
 		bg = a.navigationColors().bar
 	}
 	bar := el.Div().Name("macOS titlebar").NoShrink().H(el.Dp(macTitleBarHeight)).Bg(bg)
-	sidebar, line := macSidebarChrome(cx, a, width, height)
+	sidebar, line := sidebarChrome(cx, a, width, height)
 	if sidebar > 0 {
 		bar.Child(el.Div().Absolute().Left(0).Top(0).W(el.Dp(sidebar)).H(el.Dp(macTitleBarHeight)).Bg(colSidebar))
 		bar.Child(el.Div().Name("Titlebar sidebar divider").Absolute().Left(sidebar - 1).Top(0).Bottom(0).W(el.Dp(1)).Bg(line))
@@ -516,7 +535,7 @@ func (w *appWindow) Layout(gtx core.C) core.D {
 		paint.Fill(gtx.Ops, colEditor)
 		bottomSafe.Pop()
 	}
-	if w.app.macSessionNavigation() {
+	if w.app.unifiedNavigation() {
 		dark = w.app.isDarkTheme()
 	}
 	content.Add(gtx.Ops)

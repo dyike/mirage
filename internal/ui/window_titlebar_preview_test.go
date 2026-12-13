@@ -27,9 +27,16 @@ func TestDesktopSessionHeaderDensity(t *testing.T) {
 		h.frame()
 		h.router.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: f32.Pt(float32(width/2), 2)})
 		h.frame()
-		brand := h.control(t, "Mirage brand", semantic.Unknown)
-		if brand.Dy() > 20 || brand.Dx() > 70 {
-			t.Fatalf("brand overwhelms compact titlebar: %v", brand)
+		if s.a.unifiedNavigation() {
+			tabs := h.control(t, "Session tabs", semantic.Unknown)
+			if tabs.Max.Y > 39 || hasSessionControl(h, "Mirage brand") {
+				t.Fatalf("redundant or oversized header: %v", tabs)
+			}
+		} else {
+			brand := h.control(t, "Mirage brand", semantic.Unknown)
+			if brand.Dy() > 20 || brand.Dx() > 70 {
+				t.Fatalf("brand overwhelms compact titlebar: %v", brand)
+			}
 		}
 		if directory := os.Getenv("MIRAGE_DESKTOP_PREVIEW"); directory != "" {
 			name := "desktop-header.png"

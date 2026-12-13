@@ -245,6 +245,14 @@ var iconPaths = map[string]string{
 	"agent-code":          `<path d="m8 7-5 5 5 5M16 7l5 5-5 5M13.5 5l-3 14"/>`,
 }
 
+var multiColorIcons = map[string]string{
+	"agent-agy": `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><defs><linearGradient id="agy" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#EA4335"/><stop offset="33%" stop-color="#FBBC05"/><stop offset="66%" stop-color="#34A853"/><stop offset="100%" stop-color="#4285F4"/></linearGradient></defs><path d="M17.414 17.836Q16.523 16.523 15.844 15.305Q15.188 14.086 14.344 13.289Q13.477 12.492 12.07 12.469Q10.641 12.492 9.797 13.289Q8.953 14.086 8.297 15.305Q7.617 16.523 6.727 17.836Q5.836 19.148 4.312 20.227Q3.891 20.531 3.445 20.602Q3 20.672 2.695 20.531Q2.414 20.367 2.461 19.992Q2.508 19.617 3.094 19.031Q3.938 18.211 4.523 17.109Q5.133 16.008 5.602 14.719Q6.047 13.43 6.445 12.07Q6.82 10.711 7.195 9.398Q7.547 8.086 7.992 6.914Q8.414 5.766 8.977 4.875Q9.539 3.984 10.289 3.492Q11.039 2.977 12.07 2.977Q13.078 2.977 13.852 3.492Q14.602 3.984 15.164 4.875Q15.727 5.766 16.148 6.914Q16.57 8.086 16.945 9.398Q17.32 10.711 17.695 12.07Q18.07 13.43 18.539 14.719Q18.984 16.008 19.594 17.109Q20.203 18.211 21.023 19.031Q21.562 19.57 21.609 19.945Q21.656 20.32 21.375 20.484Q21.094 20.648 20.672 20.578Q20.25 20.531 19.828 20.227Q18.305 19.148 17.414 17.836Z" fill="url(#agy)" stroke="none"/></svg>`,
+	"agent-pi": `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="2" y="2" width="5" height="5" fill="#5D7FA3"/><rect x="7" y="2" width="10" height="5" fill="#E07A5F"/><rect x="12" y="7" width="5" height="5" fill="#E07A5F"/><rect x="2" y="7" width="5" height="15" fill="#6BA3D6"/><rect x="7" y="12" width="5" height="5" fill="#6BA3D6"/><rect x="17" y="12" width="5" height="10" fill="#F2B84B"/></svg>`,
+	"agent-gemini": `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><defs><linearGradient id="gem" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#4E86F5"/><stop offset="65%" stop-color="#9B72CB"/><stop offset="100%" stop-color="#D96570"/></linearGradient></defs><path d="M12 2 C12.6 7.4 16.6 11.4 22 12 C16.6 12.6 12.6 16.6 12 22 C11.4 16.6 7.4 12.6 2 12 C7.4 11.4 11.4 7.4 12 2 Z" fill="url(#gem)" stroke="none"/></svg>`,
+	"lang-neovim": `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M2.214 4.954v13.615L7.655 24V10.314L3.312 3.845 2.214 4.954z" fill="#16B0ED"/><path d="M21.786 18.477l-.862.937-4.24-6.376V0l5.068 5.092.034 13.385z" fill="#57A143"/><path d="M7.431.001l12.998 19.835-3.637 3.637L3.787 3.683 7.43 0z" fill="#81B44C"/></svg>`,
+	"lang-python": `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M14.25.18l.9.2.73.26.59.3.45.32.34.34.25.34.16.33.1.3.04.26.02.2-.01.13V8.5l-.05.63-.13.55-.21.46-.26.38-.3.31-.33.25-.35.19-.35.14-.33.1-.3.07-.26.04-.21.02H8.77l-.69.05-.59.14-.5.22-.41.27-.33.32-.27.35-.2.36-.15.37-.1.35-.07.32-.04.27-.02.21v3.06H3.17l-.21-.03-.28-.07-.32-.12-.35-.18-.36-.26-.36-.36-.35-.46-.32-.59-.28-.73-.21-.88-.14-1.05-.05-1.23.06-1.22.16-1.04.24-.87.32-.71.36-.57.4-.44.42-.33.42-.24.4-.16.36-.1.32-.05.24-.01h.16l.06.01h8.16v-.83H6.18l-.01-2.75-.02-.37.05-.34.11-.31.17-.28.25-.26.31-.23.38-.2.44-.18.51-.15.58-.12.64-.1.71-.06.77-.04.84-.02 1.27.05zm-6.3 1.98l-.23.33-.08.41.08.41.23.34.33.22.41.09.41-.09.33-.22.23-.34.08-.41-.08-.41-.23-.33-.33-.22-.41-.09-.41.09z" fill="#3776AB" fill-rule="evenodd"/><path d="M21.04 6.11l.28.06.32.12.35.18.36.27.36.35.35.47.32.59.28.73.21.88.14 1.04.05 1.23-.06 1.23-.16 1.04-.24.86-.32.71-.36.57-.4.45-.42.33-.42.24-.4.16-.36.09-.32.05-.24.02-.16-.01h-8.22v.82h5.84l.01 2.76.02.36-.05.34-.11.31-.17.29-.25.25-.31.24-.38.2-.44.17-.51.15-.58.13-.64.09-.71.07-.77.04-.84.01-1.27-.04-1.07-.14-.9-.2-.73-.25-.59-.3-.45-.33-.34-.34-.25-.34-.16-.33-.1-.3-.04-.25-.02-.2.01-.13v-5.34l.05-.64.13-.54.21-.46.26-.38.3-.32.33-.24.35-.2.35-.14.33-.1.3-.06.26-.04.21-.02.13-.01h5.84l.69-.05.59-.14.5-.21.41-.28.33-.32.27-.35.2-.36.15-.36.1-.35.07-.32.04-.28.02-.21V6.07h2.09l.14.01zm-6.47 14.25l-.23.33-.08.41.08.41.23.33.33.23.41.08.41-.08.33-.23.23-.33.08-.41-.08-.41-.23-.33-.33-.23-.41-.08-.41.08z" fill="#FFD43B" fill-rule="evenodd"/></svg>`,
+}
+
 type iconCacheKey struct {
 	name  string
 	color color.NRGBA
@@ -432,11 +440,16 @@ func iconBold(cx *el.Context, name string, size float32, c color.NRGBA) el.Eleme
 }
 
 func iconWithStroke(cx *el.Context, name string, size float32, c color.NRGBA, stroke string) el.Element {
+	multiSrc, isMulti := multiColorIcons[name]
 	cacheName := name
-	if stroke != "1.8" {
+	cacheColor := c
+	if isMulti {
+		cacheName = name + "@orig"
+		cacheColor = color.NRGBA{}
+	} else if stroke != "1.8" {
 		cacheName = name + "@" + stroke
 	}
-	key := iconCacheKey{name: cacheName, color: c}
+	key := iconCacheKey{name: cacheName, color: cacheColor}
 	iconMu.RLock()
 	v := iconCache[key]
 	iconMu.RUnlock()
@@ -444,13 +457,20 @@ func iconWithStroke(cx *el.Context, name string, size float32, c color.NRGBA, st
 		iconMu.Lock()
 		v = iconCache[key]
 		if v == nil {
-			src := fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="%s" stroke-linecap="round" stroke-linejoin="round">%s</svg>`, stroke, iconPaths[name])
+			src := multiSrc
+			if !isMulti {
+				src = fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="%s" stroke-linecap="round" stroke-linejoin="round">%s</svg>`, stroke, iconPaths[name])
+			}
 			var err error
 			if v, err = kit.SVGIcon([]byte(src)); err != nil {
 				log.Printf("icon %s: %v", name, err)
 				v = kit.Icon(kit.IconNone)
 			}
-			v.Color(c)
+			if isMulti {
+				v.OriginalColors(true)
+			} else {
+				v.Color(c)
+			}
 			iconCache[key] = v
 		}
 		iconMu.Unlock()

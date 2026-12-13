@@ -129,7 +129,7 @@ func (a *App) sessionTabBar(cx *el.Context, available float32) el.Element {
 	}
 	tabWidth := float32(sshTabWidth)
 	if unified {
-		tabBudget := max(64, available-38)
+		tabBudget := max(64, available-42)
 		tabWidth = min(156, max(48, tabBudget))
 	}
 	activeIdx := max(0, slices.Index(tabs, a.sess))
@@ -236,7 +236,7 @@ func (a *App) sessionTabBar(cx *el.Context, available float32) el.Element {
 					sym = agent
 				}
 			}
-			heading.Child(icon(cx, sym, 13, iconTint))
+			heading.Child(icon(cx, sym, 13, programIconColor(sym, iconTint, active, activeDarkTheme)))
 		} else {
 			dotCol := a.sessionColor(s)
 			if s.connecting || s.sshEnded != "" {
@@ -283,8 +283,8 @@ func (a *App) sessionTabBar(cx *el.Context, available float32) el.Element {
 	add := colors.toolButton(cx, "ssh-new-tab", addName, "plus", false, func() { a.closeTitleSwitcher(); a.sshNewTabHost = nil; a.sshNewTab = true })
 	strip := el.Div().Name(stripName).Row().Items(el.Center).Gap(4).NoShrink().H(el.Dp(sshTabHeight)).P(3).Bg(colors.bar).TextColor(colors.ink)
 	if unified {
-		strip.H(el.Dp(kit.TitleBarHeight)).Py(2).W(el.Dp(min(available, rowWidth+38))).Bg(color.NRGBA{}).Child(
-			el.Div().ID("ssh-tab-scroll").W(el.Dp(0)).Grow().MaxW(el.Dp(rowWidth)).ScrollX().Scrollbars(el.ScrollbarHidden).Child(row),
+		strip.H(el.Dp(kit.TitleBarHeight)).Py(2).W(el.Dp(min(available, rowWidth+42))).Bg(color.NRGBA{}).Child(
+			el.Div().ID("ssh-tab-scroll").W(el.Dp(0)).Grow().MaxW(el.Dp(rowWidth+2)).ScrollX().Scrollbars(el.ScrollbarHidden).Child(row),
 			add,
 		)
 		return strip

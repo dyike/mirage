@@ -209,3 +209,44 @@ func TestMobileSessionChromeRetainsFloatingPillAndWheelWithAgentIcons(t *testing
 	h.control(t, "Activate session: dev-box", semantic.Button)
 	saveVerifyPNG(t, "rex-mobile-portrait-wheel.png", h)
 }
+
+func TestDesktopLastTabCapsuleAndBrandIcons(t *testing.T) {
+	a := testApp(t)
+	a.desktop = true
+	a.titleNavigation = true
+	prefs := a.store.Preferences()
+	prefs.SidebarCollapsed = true
+	a.store.SetPreferences(prefs)
+
+	host, _ := a.store.Put(connection.Profile{Proto: connection.ProtocolSSH, Name: "Mac-mini", Host: "mac.local", User: "ityike"})
+	titles := []string{"codex", "agy", "claude", "pi", "nvim", "python3"}
+	var last *sessionView
+	for _, title := range titles {
+		m := newTerminalModel(t)
+		s := &sessionView{a: a, conn: host, screen: newScreen(), terminal: m.engine, sshTitle: title}
+		s.terminalView = &terminalView{session: s, terminal: m}
+		a.addSSHTab(s)
+		last = s
+	}
+	a.activateSSHTab(last)
+
+	h := &appHarness{root: a.WindowContent(), size: image.Pt(1280, 420)}
+	h.frame()
+	saveVerifyPNG(t, "rex-desktop-light-brands.png", h)
+
+	// Dark theme with the last tab active to verify the right capsule corner
+	// is never clipped next to the "+" button.
+	p := a.store.Preferences()
+	p.Appearance = "dark"
+	_ = a.store.SetPreferences(p)
+	applyTheme(true)
+	defer applyTheme(false)
+	h.frameAt(time.Now().Add(time.Second))
+	saveVerifyPNG(t, "rex-desktop-dark-brands.png", h)
+
+	closeBtn := h.control(t, "Close SSH tab: 6 · Mac-mini", semantic.Button)
+	addBtn := h.control(t, "New session", semantic.Button)
+	if closeBtn.Bounds().Max.X >= addBtn.Bounds().Min.X {
+		t.Fatalf("last tab close button overlaps/clips into add button: close=%v add=%v", closeBtn.Bounds(), addBtn.Bounds())
+	}
+}

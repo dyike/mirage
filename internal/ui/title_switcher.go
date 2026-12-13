@@ -225,7 +225,7 @@ func (a *App) titleSessionSwitcherPopover(cx *el.Context) el.Element {
 		if active {
 			row.Child(icon(cx, "check", 12, fg))
 		} else {
-			row.Child(el.Div().W(el.Dp(12)).H(el.Dp(12)).Center().Child(icon(cx, entry.icon, 11.5, colMuted)))
+			row.Child(el.Div().W(el.Dp(12)).H(el.Dp(12)).Center().Child(icon(cx, entry.icon, 11.5, programIconColor(entry.icon, colMuted, true, activeDarkTheme))))
 		}
 		row.Child(el.Text(entry.label).TextSize(12).Medium().TextColor(fg).MaxLines(1).Grow())
 		if entry.idx < 9 {
@@ -246,7 +246,7 @@ func (a *App) titleSessionSwitcherPopover(cx *el.Context) el.Element {
 					a.closeTitleSwitcher()
 					a.openOrSelectSession(h)
 				}).Child(
-				el.Div().W(el.Dp(12)).H(el.Dp(12)).Center().Child(icon(cx, protoIcon(h.Proto), 11.5, colMuted)),
+				el.Div().W(el.Dp(12)).H(el.Dp(12)).Center().Child(icon(cx, protoIcon(h.Proto), 11.5, programIconColor(protoIcon(h.Proto), colMuted, true, activeDarkTheme))),
 				el.Text(h.Title()).TextSize(12).TextColor(colInk).MaxLines(1).Grow(),
 				el.Text(shortProtoLabel(h.Proto)).TextSize(10.5).TextColor(colMuted).NoShrink(),
 			)

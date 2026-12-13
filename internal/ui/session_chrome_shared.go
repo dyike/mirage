@@ -300,7 +300,7 @@ func (s *sessionView) mobileSessionTabStrip(cx *el.Context) el.Element {
 				mainBtn.Child(dot)
 			}
 			if agentIcon != "" {
-				mainBtn.Child(icon(cx, agentIcon, 12, textCol))
+				mainBtn.Child(icon(cx, agentIcon, 12, programIconColor(agentIcon, textCol, active, true)))
 			}
 			lbl := el.Text(shortTitle).TextSize(12.5).Medium().TextColor(textCol).MaxLines(1)
 			if active {

@@ -1,9 +1,48 @@
 package ui
 
 import (
+	"image/color"
 	"strings"
 	"unicode"
+
+	"github.com/dyike/keel/ui/theme"
 )
+
+// programIconColor returns a recognizable brand tint for coding agents,
+// editors, languages, and remote OS icons, tuned for both light and dark UI.
+func programIconColor(sym string, fallback color.NRGBA, active, dark bool) color.NRGBA {
+	pick := func(lightHex, darkHex uint32) color.NRGBA {
+		c := theme.RGB(lightHex)
+		if dark {
+			c = theme.RGB(darkHex)
+		}
+		if !active {
+			c.A = 205
+		}
+		return c
+	}
+	switch sym {
+	case "agent-claude":
+		return pick(0xD97757, 0xE88B6B)
+	case "lang-node":
+		return pick(0x5FA04E, 0x74C365)
+	case "lang-bun":
+		return pick(0xC88A4B, 0xFBF0DF)
+	case "lang-go":
+		return pick(0x00ADD8, 0x29BEB0)
+	case "lang-rust":
+		return pick(0xCE422B, 0xF76C4E)
+	case "tool-git":
+		return pick(0xF05032, 0xF46B50)
+	case "os-windows":
+		return pick(0x0078D4, 0x4CC2FF)
+	default:
+		// OpenAI Codex, OpenCode, Apple, Linux, and plain terminals use
+		// native monochrome ink; multi-color brands (Antigravity, Pi, Gemini,
+		// Neovim, Python) render via OriginalColors(true) in multiColorIcons.
+		return fallback
+	}
+}
 
 // terminalTabIcon detects a running coding agent, editor, runtime, or tool
 // from an SSH terminal's window title so both desktop and mobile tabs can

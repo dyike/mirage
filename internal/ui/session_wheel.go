@@ -159,7 +159,7 @@ func (a *App) sessionPickerDialog(cx *el.Context) el.Element {
 			if busy {
 				heading.Child(kit.Spinner().Size(13).Label("").Color(colAccent).Render(cx))
 			} else if agentIcon != "" {
-				heading.Child(icon(cx, agentIcon, 14, colInk))
+				heading.Child(icon(cx, agentIcon, 14, programIconColor(agentIcon, colInk, true, activeDarkTheme)))
 			}
 			heading.Child(el.Text(title).TextSize(15).Medium().TextColor(colInk).MaxLines(1))
 			statusRow := el.Div().Row().Items(el.Center).Gap(5).Child(

@@ -1,274 +1,107 @@
 # Mirage
 
-Mirage 是纯 Go 原生远程桌面客户端，界面使用 Keel，支持 macOS 屏幕共享、VNC、Windows 远程桌面（RDP）和 SSH 终端。RDP 只在 Windows 11 上验证过，支持 NLA、H.264 硬解、动态分辨率、剪贴板文本、音频和断线重连；已知限制见 [RDP 实现记录](docs/rdp-implementation.md)。
+English | [简体中文](README.zh-CN.md)
 
-## 代码组织
+**Mirage** is a native, cross-platform remote desktop and SSH client written in Go and powered by [Keel](https://github.com/dyike/keel). It connects to macOS Screen Sharing, VNC, Windows Remote Desktop (RDP), and SSH terminals from macOS, iOS, iPadOS, Windows, Linux, and Android.
 
-这是应用程序，不是供其他项目导入的 SDK。实现包全部放在 `internal` 中，由 Go 的导入规则限制模块外访问；可执行入口放在 `cmd` 下。这个边界参考 [Go 官方模块布局建议](https://go.dev/doc/modules/layout)，包名按实际职责选择，参考 [Google Go 包命名规范](https://google.github.io/styleguide/go/decisions#package-names)，不是套用一份“Google 统一目录模板”。
+![Mirage Connections Library](docs/screenshots/library.png)
 
-```text
-cmd/
-  mirage/main.go             原生应用入口
-  probe/main.go              协议诊断入口
-  replay/main.go             录制流重放入口
-  fakevnc/main.go            本地测试服务器
-internal/
-  app/                       参数解析、依赖组装、窗口生命周期
-  ui/                        原生页面、弹窗、画面渲染、键盘和触控
-  connection/                连接档案、协议与画质选项、连接 ID
-  session/                   建连、会话配置、异步输入发送
-  store/                     连接档案、偏好和缩略图持久化
-  credentials/               系统凭据存储
-  discovery/                 Bonjour / mDNS 与局域网远程桌面发现
-  tunnel/                    进程内 WireGuard 隧道（用户态协议栈）与配置解析
-  rfb/                       RFB 握手、认证、编码和 Apple 协议扩展
-  ssh/                       SSH 认证、主机密钥验证、PTY 与 shell 通道
-  rdp/                       RDP 认证、会话、GFX 图形引擎、剪贴板与音频通道
-  frame/                     协议与渲染器共用的 RGBA 帧缓存
-  audio/                     音频播放
-  video/                     硬件视频解码、帧和缓冲区生命周期
-  probe/                     诊断命令的共享实现
-keel.json                    打包入口为 ./cmd/mirage
-assets/icons/                应用图标素材，平台映射由 keel.json 管理
-```
+<details>
+<summary>More screenshots (Welcome Tour & Multi-Tab SSH Terminal)</summary>
 
-应用图标集中在 `assets/icons/`：`app.png` 用于应用内 Logo 和 macOS/iOS 打包；`android.png` 保留 Android 圆形裁切需要的留白；`desktop.png` 是 Windows/Linux 共用的透明圆角成品。桌面成品由 Keel 按尺寸缩放，不重复裁切。Google Play 的 `docs/google-play/graphics/icon.png` 是 Android 图标的 512×512 商店导出件，不参与应用构建。
+![Welcome Tour](docs/screenshots/welcome.png)
 
-用 `go run github.com/dyike/keel/cmd/keel@v0.5.0 icon -o dist/icons` 预览各平台产物。Linux 应通过同版本 CLI 的 `build -target linux` 打包，并运行产物中的 `install.sh` 安装 `.desktop` 文件和 hicolor 图标；单独替换可执行文件不会更新桌面图标。已运行或固定在 Dock 的应用可能需要退出重开，或重新固定启动项以刷新图标。
+![Multi-Tab SSH Terminal](docs/screenshots/ssh-terminal.png)
 
-没有 `backend` 总包，也不建立 `model`、`common`、`utils` 之类的杂物包。存储、凭据、发现和会话不再共享一个包的私有变量或依赖。测试随对应职责包放置。
+</details>
 
-## 依赖规则
+## Features
 
-- `app` 是组装点，创建存储和凭据服务，注入 `ui.New`，再启动界面生命周期；UI 构造函数不自行打开默认存储、创建系统凭据服务或启动网络扫描。
-- `ui` 负责界面和原生事件转换，通过 `session.Client` 操作会话。输入接收接口 `inputSink` 定义在使用它的 UI 包；`session.Input` 提供实际发送队列。
-- `session` 依赖连接档案、RFB、共享帧缓存和视频帧 API，通过 `remote`、`inputTarget` 接口管理会话与输入，不依赖 UI、持久化、凭据或设备发现。会话可以经由 `tunnel.Tunnel` 拨号，隧道由 UI 启动并在会话结束后释放。
-- `store` 和 `discovery` 只依赖连接档案；`store` 另外保存不含密钥的 WireGuard 配置。`credentials` 和 `tunnel` 不依赖其他应用实现包。
-- `rfb` 依赖共享帧缓存和音视频实现，不依赖会话管理、存储或 UI；`rdp` 与 `rfb` 平级，协议包互不引用。`frame` 只依赖标准库；`connection`、`audio`、`video` 不反向依赖上层。
+- **Multi-Protocol Support**
+  - **macOS Screen Sharing (ARD / High Performance)**: HEVC/H.264 hardware-decoded streaming with adaptive bitrate, automatic fallback to RFB, 48 kHz stereo AAC-ELD audio, and bidirectional text/image clipboard sync.
+  - **VNC (RFB)**: RSA-AES-256, RSA-AES, VeNCrypt 0.2 (TLS/X509), ARD, and classic VNC authentication with server SHA-256 fingerprint pinning; Open H.264, Tight, and lossless ZRLE encodings.
+  - **Windows RDP**: NLA (CredSSP), AVC420/H.264 hardware decoding, dynamic display resize, clipboard text, audio redirection, and automatic reconnection (verified on Windows 11; see [RDP Implementation Notes](docs/rdp-implementation.md)).
+  - **SSH Terminal**: Multi-tab interactive shell with ANSI/TrueColor readability tuning, 5,000-line scrollback, bracketed paste, mouse mode, password / private key / built-in Kerberos (`gssapi-with-mic`) authentication, and SHA-256 host key verification.
+- **Built-in User-Space WireGuard**
+  - Runs inside the Mirage process (`wireguard-go` + gVisor) without taking over the system VPN, so it can coexist with other VPN or proxy apps.
+  - Imports `wg-quick` configs, Surge `[WireGuard ...]` sections, and QR codes on iOS. Smart routing automatically applies the default tunnel only for matching `AllowedIPs` outside the local subnet (`.local` always connects directly).
+- **Hardware-Accelerated Video & Native Audio**
+  - VideoToolbox (Apple Silicon macOS / iOS), Media Foundation + D3D11 (Windows amd64/arm64), MediaCodec (Android), and GStreamer VA-API / NVDEC / V4L2 with DMA-BUF zero-copy on Linux.
+  - Bundled native FDK AAC-ELD decoder via `purego` on Windows and Linux (no CGO, FFmpeg, or external DLLs required), AudioQueue on Apple platforms, and MediaCodec on Android.
+- **LAN Discovery & Microphone Forwarding**
+  - Automatic discovery of remote desktops via Bonjour/mDNS (`_rfb._tcp`, `_rdp._tcp`) and active IPv4 subnet probing.
+  - Optional microphone sharing to Linux (`mirage-server` via PipeWire-Pulse) and macOS (via SSH + BlackHole or remote voice-input shortcut).
+- **Local-First & Secure by Default**
+  - No cloud account, telemetry, or analytics SDKs.
+  - Passwords, key passphrases, and WireGuard keys are never written to JSON files; they are stored in the OS credential store (Keychain, Windows Credential Manager, Linux Secret Service, Android Keystore).
 
-UI 使用 `frame.Framebuffer` 读取帧缓存，并可读取 RFB 显示器信息、认证错误和按键常量，但不能调用 RFB 建连接口、创建协议客户端或构造协议配置。帧缓存只有一份类型定义，不设置协议包别名；数据适配不等于把握手、鉴权和报文编码写进 UI。
+## Platform Matrix
 
-## 线程与画面
+| Platform | Hardware Video Decode | Audio Playback | Credential Store |
+| :--- | :--- | :--- | :--- |
+| **macOS** | VideoToolbox (Apple Silicon) / GStreamer `vtdec_hw` (Intel) | AudioQueue | Keychain |
+| **iOS / iPadOS** | VideoToolbox | AudioQueue | Keychain |
+| **Windows** (amd64 / arm64) | Media Foundation + D3D11 | Bundled FDK AAC (`purego`) + Oto | Credential Manager |
+| **Linux** (amd64 / arm64) | GStreamer VA-API / NVDEC / V4L2 (DMA-BUF zero-copy) | Bundled FDK AAC (`purego`) + Oto | Secret Service (`secret-tool`) |
+| **Android** (API 24–36) | MediaCodec | MediaCodec | Android Keystore |
 
-桌面系统的会话界面使用独立顶栏，显示、缩放、输入和连接信息以右侧浮层打开，覆盖画面但不改变远程画面的尺寸或缩放。浮层按窗口可用高度展示内容，超出时才滚动。左上角可折叠菜单；Special keys 按需展开 Esc、系统组合键和 F1–F12，断开连接按钮始终保留。窄窗口中的工具和按键可以横向滚动。手机和 iPad 继续使用悬浮工具条和触控键盘布局。
+## Quick Start
 
-桌面端远程画面使用直接按键输入；Windows 聚焦远程画面后按美式英文物理键位发送按键，本地输入法不参与远程输入；中英文切换由远程 Mac 的输入法处理。`Ctrl+C` 中断远程终端程序，Windows 键对应 Mac 的 Command，因此 `Win+Q` 退出远程应用，`Win+C/V` 复制和粘贴。离开远程画面后，键盘交回本地应用。Mac 沿用远程焦点内的 Roman 输入源限制。Windows/Linux 使用 `Ctrl+,`、Mac 使用 `⌘+,` 打开应用设置，设置和隐私页右上角的 X 关闭设置且不保存修改。移动端不启用这些快捷键和关闭按钮，保留原有输入法行为。
+### Prerequisites
 
-连接期间也可通过左上角的侧栏按钮查看连接列表，搜索名称、主机、分组或协议。左侧导航沿用首页的折叠偏好，以覆盖方式展开，当前连接始终可见。支持新建连接和打开设置；选择其他主机后需点击“Switch connection”才会结束当前连接并开始认证。桌面连接仍只保留一个活动会话；SSH 支持多个独立 Tab。SSH 侧栏中的其他 SSH 主机可通过 Open in new SSH tab 打开；切换到桌面协议时会结束所有 SSH Tab。
+- Go (see [go.mod](go.mod) for the required toolchain version)
+- Dependencies are managed strictly via Go Modules (no `vendor/` directory)
+- **Linux**: `libsecret` / `secret-tool` for saving passwords; GStreamer + VA-API/NVDEC plugins for hardware video decoding (see [Development Guide](docs/development.md))
 
-网络回调在工作线程执行；UI 通过 `core.Update` 在帧锁内更新状态。共享帧缓存继续使用读写双方约定的锁，硬件视频继续通过原生缓冲区绘制。此次结构调整不增加图像序列化或帧拷贝。
-
-Mac 的 `Auto` 优先协商 HEVC/H.264 视频流。识别为外网时，初始视频码率上限为 3 Mbit/s；持续丢包或排队延迟升高时，依次降到 1.8、1、0.6 Mbit/s。局域网默认不限码率，但检测到拥塞后也会进入降档流程，以应对 VPN、转发连接被误判为本地网络的情况。服务端 8 秒内未返回媒体端口，或视频接收启动后 8 秒仍没有解码首帧时，客户端回退到 RFB；降档和重新协商不会重置首帧期限。已经正常出图的视频发生卡顿时，仍先尝试降档，最低档仍无法恢复则回退。连接信息中的 `Bitrate limit` 是协商上限，`Receive` 是视频、音频和 RFB 的总接收速率，两者不必相等。
-
-Windows amd64/arm64 使用系统 Media Foundation + D3D11 解码 HEVC/H.264，不依赖 CGO 或 FFmpeg。HEVC 需要系统已安装可用的 HEVC 解码扩展及支持该格式的显卡驱动。只有收到 D3D11 解码表面后，连接诊断才标记为硬解；不支持时保留错误原因并沿用 RFB 回退流程。颜色转换优先在 D3D11 视频处理器上完成，驱动不支持时回退到 CPU 转换。连接信息显示转换方式和帧输出耗时；Windows 当前仍将最终 BGRA 图像读回帧缓存，尚未实现零拷贝显示。
-
-Windows 的“Remember password”使用当前用户的 Windows 凭据管理器，密码不会写入连接 JSON。旧版 Windows 未实现凭据存储，旧连接需要重新输入一次密码并启用记住密码。
-
-Mac 音频为 AAC-ELD（48 kHz 双声道）。iOS/macOS 使用系统 AudioQueue；Windows/Linux amd64、arm64 内置原生 FDK AAC 解码库并通过 purego 调用，再交给 Oto 播放；Android 使用系统 MediaCodec 解码并交给现有输出设备。Windows/Linux 音频不需要 CGO、WASM 或用户另外安装 DLL；Android 仍沿用应用已有的 NDK/CGO 构建链。原生解码库的源码、许可证和重建方法见 [AAC-ELD 说明](internal/audio/internal/eldcodec/README.md)。连接信息区分“收到音频”和“实际播放”，系统没有报告音量时不会显示为 0%。
-
-物理键盘（含蓝牙键盘）的方向键在共用输入层显式接收，避免 iOS/Android 将其用作本地焦点导航；保留按住重复、修饰键组合和松开事件。
-
-RDP 的 AVC420/H.264 根据本机解码器探测结果启用：Apple Silicon Mac/iOS 使用 VideoToolbox，Windows amd64/arm64 使用 Media Foundation/D3D11，Android 使用 MediaCodec；Linux amd64/arm64 使用 GStreamer 的 VA-API、NVDEC 或 V4L2 硬件解码插件，Intel Mac 使用 GStreamer `vtdec_hw`。Linux/Intel Mac 需要安装 GStreamer 核心、app/video 库、`h264parse` 和对应硬件插件及驱动；不使用会静默选择软解的 `decodebin`。缺少可用后端时不通告 AVC，并在连接信息中显示原因。Windows/Android/Linux/Intel Mac 允许硬解后通过 CPU 帧缓存合成，Apple ARM64 保留原生缓冲区显示；ClearCodec、Progressive 等桌面编码仍由 CPU 处理。信息面板按解码器实际报告区分硬解、软解及硬件状态未知，不会因使用帧缓存而把 GPU 解码标为 CPU。
-
-可在 Windows GPU 机器上运行实际硬解测试（包含分辨率切换、颜色和末帧检查）：
-
-```powershell
-$env:MIRAGE_TEST_WINDOWS_VIDEO = '1'
-go test ./internal/video -run '^TestMF' -count=1 -v
-```
-
-## 麦克风回传
-
-iPad 客户端连接启用了麦克风回传的 Linux `mirage-server` 后，点按键盘按钮左侧的麦克风图标，并允许录音。再次点按可停止共享，灰色表示远端尚未提供麦克风通道。iPad 切到后台、切换会话或断开连接时会停止共享，返回后需要手动开启。
-
-Mac 连接可在编辑页的 **Microphone button → Voice shortcut** 填写远端输入法的语音快捷键，例如 `Right Option` 或 `Ctrl+Shift+V`，保存后重新连接。使用微信输入法时，填入该 Mac 上实际配置的点按快捷键。此时键盘旁的麦克风按钮每次发送一次按下和松开，微信输入法使用 Mac 当前选定的麦克风。留空恢复客户端麦克风共享。
-
-Mac 和 Linux 桌面客户端可以在会话的 **Input** 面板开启麦克风共享。Linux 客户端使用 `parec`，Mac 客户端使用 SoX（`brew install sox`），首次采集时需允许麦克风访问。语音格式为 16 kHz 单声道 PCM。点击 **Stop sharing microphone** 或断开会话即可停止；重连后需要重新开启。
-
-- **Linux 远端**：更新 `mirage-server`，在原有启动参数中加入 `-microphone`，并确认服务账户能通过 `pactl` 访问桌面用户的 PipeWire-Pulse。用 VNC 或 Mac/ARD 模式连接后点击 **Share microphone**。在远端应用中选择 **Mirage_Microphone** 录音源。每个共享会话单独创建设备，停止后释放。
-- **Mac 远端**：屏幕共享仍走系统原生服务。启用远端的“远程登录”，安装 SoX 和 [BlackHole 2ch](https://github.com/ExistentialAudio/BlackHole)。在客户端确认系统 SSH 已信任该 Mac 的主机密钥，并能使用连接档案中的账号免交互登录。直连的 Mac 会话选择 **Share microphone via SSH**，在远端应用中选择 **BlackHole 2ch** 作为输入设备。音频使用同一主机的系统 SSH 配置，独立于屏幕共享端口；Mirage 内置 WireGuard 连接暂未接入此 SSH 音频通道。
-
-## SSH
-
-SSH 顶部的“+”打开新 Tab，可以选择已保存的主机，也可以新建 SSH 连接。不同 host 可以同时连接，同一 host 也可打开多个独立 shell。切换 Tab 保留各自的终端输出、滚动位置和连接；× 和 Disconnect 只关闭对应 Tab。断线或 shell 退出后保留输出，点击 Reconnect 创建新会话。移动端会申请后台执行时间；额度耗尽后不主动关闭 SSH，返回时尽量继续原来的 shell。系统暂停或网络中断仍可能导致连接失效。
-
-新建连接时选择 SSH，填写主机和用户名；默认端口为 22，也可填写 `server.example.com:2222`。Authentication 可选择 Password、Private key 或 Kerberos。私钥登录填写本机文件路径，例如 `~/.ssh/id_ed25519`。加密私钥在 Password 中填写解锁口令，未加密私钥可留空。Remember password 将密码或私钥口令保存到系统凭据库；私钥内容不写入连接档案，连接时读取指定文件。
-
-Kerberos 在应用内完成类似 `kinit` 的取票流程，适用于 iPad、手机和桌面端：
-
-1. 选择 Kerberos，Username 填远程系统的登录用户名，Principal 填 `alice@EXAMPLE.COM`；两者可以不同。
-2. 将 Mac 上 `krb5.conf` 的完整内容粘贴到配置框，至少包含 `[libdefaults]` 和 `[realms]`，并为使用的 realm 显式填写 `kdc`。若原文件使用 `include` 或 `includedir`，需先合并内容。
-3. Password 填 principal 的密码。应用向 KDC 获取票据，再通过 SSH `gssapi-with-mic` 登录；服务器需要开启 GSSAPI 认证。
-4. 使用 IP 或别名连接时，Service host 填服务 principal `host/server.example.com@EXAMPLE.COM` 中的 `server.example.com`。留空时使用 SSH 主机名。
-
-```ini
-[libdefaults]
- default_realm = EXAMPLE.COM
-[realms]
- EXAMPLE.COM = {
-  kdc = kdc.example.com:88
- }
-[domain_realm]
- .example.com = EXAMPLE.COM
-```
-
-KDC 使用 TCP，沿用 SSH 连接的直连或 WireGuard 通道，取消连接也会终止 KDC 请求。配置和 principal 随连接保存；密码仅在启用 Remember password 时进入系统凭据库。每次连接重新取票，认证完成后释放内存中的票据，不读取 Mac 的系统票据缓存，也不向远程主机委派凭据。当前支持 principal + 密码；不支持 keytab、PKINIT 或企业 SSO 扩展。配置、取消和 KDC 转发已通过本地测试，真实 KDC 与 iPad 登录仍需联调。
-
-首次连接以及服务器主机密钥变化时，需要核对并确认 SHA-256 指纹。确认后指纹保存在该连接中；修改主机地址会清除旧指纹。SSH 复用连接的直连或 WireGuard 设置。
-
-终端默认字号为 16，在应用全局设置 Settings → SSH Terminal 中用 A− / A+ 在 12–28 之间调节，点击字号恢复默认。Dark / Light 切换深浅背景；点击 Save 后字号和主题保存在本机，并应用于所有 SSH Tab。Cancel 或关闭设置不会保存修改。低对比度的 ANSI 和真彩色文字会自动调整前景色，改善深蓝字、灰字和同色前景背景的可读性。
-
-终端支持交互式 shell、ANSI 颜色、中文显示、方向键、Tab、Ctrl+C、F1–F12 和窗口尺寸同步。滚轮查看最多 5000 行历史，支持触控板小幅滚动；可拖选当前画面中的文字，Copy screen 复制整屏，Paste 按终端的 bracketed-paste 模式粘贴。Mac 用 ⌘C/⌘V 复制选区和粘贴，其他桌面系统使用 Ctrl+Shift+C/V；Ctrl+C 始终发送到远端。远端程序开启鼠标模式后，点击、拖动和滚轮会转发到程序；按住 Shift 可改为本地选择。中文输入法的预编辑文字留在本地，确认候选词后才发送。Keyboard 按钮可唤起软键盘。选区对应当前显示的内容；画面更新或滚动时会清除选区，避免复制到已经变化的文字。断线不会自动重放命令；重新连接将创建新的 shell。
-
-当前私钥入口为文件路径，尚无移动端文件导入界面；未接入 SSH agent、跳板机或 SFTP。SSH 协议已通过本地测试服务器验证，移动端输入法和真实服务器仍需实际设备验收。
+### Run from Source
 
 ```sh
-go run ./cmd/mirage -host server.example.com -user tester -proto ssh
-go test -race ./internal/ssh ./internal/session -run 'TestAddress|TestTerminal'
-```
-
-## WireGuard
-
-设置页可以导入多个 WireGuard 配置：粘贴 wg-quick 配置（WireGuard 应用、路由器导出的格式），或 Surge 配置里的 `[WireGuard …]` 段落；iOS 上可以用相机扫描二维码。私钥和预共享密钥存进系统凭据库，`tunnels.json` 只保存地址、对端和路由。
-
-隧道运行在 Mirage 进程内（wireguard-go + gVisor 用户态协议栈），不占用系统 VPN，可以和 Surge 等 VPN 应用同时开启。隧道内的 UDP 端口原样保留，macOS 高性能模式往固定端口推流时也能收到；外层只是一条到对端的 UDP 流，代理改写这一层的端口不影响。
-
-每个连接可以选择“默认”“直连”或指定某个配置。默认配置只用于它路由（AllowedIPs）覆盖、且不在本机所在网段内的主机，所以同一个连接在家和在外都能用；`.local` 名称始终直连。
-
-## 开发与测试
-
-### 局域网设备发现
-
-Mirage 同时查询 `_rfb._tcp`、`_rdp._tcp` 的 Bonjour/mDNS 广播，并检测直连 IPv4 局域网中的 RDP、VNC 服务。没有发布 Bonjour 服务的 Windows、Linux 主机也可出现在 Nearby Computers 中；已保存且在线的连接会显示 Connect 按钮，首页只列出尚未保存的发现结果。
-
-主动检测覆盖 TCP 3389、3390、5900、5901，只进行协议识别，不提交账号密码。GNOME 同时开启 Remote Login 和 Desktop Sharing 时，后者可能使用 3390；TigerVNC 等虚拟桌面常使用 5901。检测会校验 RDP 协商响应或 VNC 版本报文，避免把其他开放端口当作远程桌面。
-
-发现结果优先使用 Bonjour 名称；未广播名称的 RDP 服务会尝试读取 TLS 证书中的主机名，其他未命名结果再尝试反向 DNS，解析失败则显示 IP。证书名称仅作为显示标签，不代表已验证设备身份，也不会保存证书信任；实际连接仍使用原有的证书确认流程。名称解析最多额外等待 800 毫秒，已保存连接的自定义名称优先显示。
-
-每次主动检测最多 6 秒、64 个并发连接，每个连接最多 300 毫秒。只检查直连的私有或链路本地 IPv4 网段，跳过回环和点对点接口；大于 `/24` 的网段只检查本机所在的 `/24`，总目标数最多 1024 个。其他端口或跨网段的服务依赖已有的 Bonjour 广播，也可手动添加；仅 IPv6 的服务请手动添加。发现不到设备时，先确认远程桌面服务已开启、防火墙允许连接、设备 IP 未变化。
-
-可显式运行当前局域网的发现测试：
-
-```sh
-MIRAGE_TEST_DISCOVERY=1 go test ./internal/discovery -run '^TestLocalDiscoveryIntegration$' -v -count=1
-```
-
-### 常规检查
-
-Linux 的 Remember password 使用桌面 Secret Service 密钥环，通过 `secret-tool` 保存密码；Arch/Omarchy 需要 `libsecret` 和已启动的密钥环服务（如 GNOME Keyring），Debian/Ubuntu 的工具包名是 `libsecret-tools`。缺少工具或密钥环未解锁时，保存会显示错误，不会退回明文存储。
-
-普通 VNC 的 Auto/Smooth 画质在本机硬解探测成功后优先协商 Open H.264（编码 50，Baseline）。服务器不支持或硬解失败时回退到 Tight（包含 Fill、调色板、梯度、四路持久 zlib 流和 JPEG），JPEG 质量提示为 7；Clear 保留无损 ZRLE。H.264 仍使用 VNC 的 TCP 连接，服务端也必须支持此扩展；WayVNC 可用 `--gpu --max-fps=60` 开启 GPU 路径并设置帧率上限（不保证实际达到 60 FPS），无需额外服务端软件。全屏原生视频表面直接显示；局部矩形或混合普通矩形更新需要像素合成，不能保证零拷贝。Apple RGB555 仅向 Mac 协议连接通告。Tight/JPEG 当前仍由 CPU 解码，不等同于 H.264/HEVC 视频硬解。重复的同尺寸桌面通知不再清空已有画面。可通过 `MIRAGE_TEST_NEATVNC=1 go test ./internal/rfb -run TestNeatVNCAnimatedFrames -count=1` 使用 NeatVNC 1.x 开发库运行独立动画服务器测试，验证连续帧和颜色，不采集真实桌面；iOS 实际帧率和闪烁仍需新包真机验证。
-
-可运行 `MIRAGE_TEST_LINUX_VIDEO=1 go test -tags purego ./internal/rfb -run TestH264HardwareProbe -v` 验证逐帧硬解。`MIRAGE_TEST_WAYVNC_H264=1 go test -tags purego ./internal/rfb -run TestWayVNCH264Hardware -v` 启动禁用远程输入、仅监听回环地址的临时 WayVNC，捕获当前桌面到内存，验证 H.264 硬解及原生表面输出，不保存桌面图像。
-
-VNC 连接支持填写可选用户名，所有平台共用认证实现。支持 RSA-AES-256（129）、RSA-AES（5）、VeNCrypt 0.2（19）的证书型 TLSNone/TLSVnc/TLSPlain、X509None/X509Vnc/X509Plain，以及原有 ARD 和传统 VNC 密码认证。优先选择 RSA-AES-256，第一次连接确认服务器 SHA-256 指纹并保存，指纹变化需重新确认；已保存指纹的连接不会自动降级到无服务器身份校验的认证。修改主机或协议会清除 VNC 指纹。
-
-VeNCrypt 要求 TLS 1.2+ 和服务器证书；匿名 DH、裸明文 Plain、SASL、RA2ne/RA2r 及其他厂商扩展尚不支持。RSA 密钥支持 2048–8192 位，RSA-AES 用户名和密码各最多 255 个 UTF-8 字节；传统 VNC challenge-response 只使用密码前 8 字节。
-
-认证测试覆盖 EAX 公开测试向量、篡改消息、加密流分块、VeNCrypt 六种子类型、指纹确认与保存。可运行 `MIRAGE_TEST_WAYVNC=1 go test ./internal/rfb -run TestWayVNCAuthentication -count=1`，启动只监听回环地址、脱离桌面的临时 WayVNC 实例，验证三种认证、错误密码、拒绝指纹及重连；不会使用用户的远程连接或账号。
-
-Linux 桌面与 Windows 共用应用标题栏、会话工具和侧栏布局。可以用 `go build -tags purego -o bin/mirage ./cmd/mirage` 构建，避免依赖 Vulkan 等图形开发头文件；`purego` 不会禁用 GPU 渲染或视频硬解，运行时仍需要图形驱动和对应媒体插件。
-
-连接 Mac 时选择 Mac 协议和 `Auto` 画质才会请求 HEVC/H.264 高性能视频。Linux 的视频解码使用 GStreamer，缺少硬解插件时会回退到 RFB；Vulkan 能正常显示界面不代表媒体解码依赖已经齐全。Arch/Omarchy 的 AMD 显卡可安装以下运行依赖（其他发行版包名不同）：
-
-```sh
-sudo pacman -S --needed gstreamer gst-plugins-base-libs gst-plugins-bad-libs gst-plugin-va libva-mesa-driver libva-utils
-vainfo --display drm
-gst-inspect-1.0 vah265dec
-MIRAGE_TEST_LINUX_VIDEO=1 go test ./internal/video -run '^TestGStreamerHardwareDecode$' -count=1 -v
-```
-
-硬解测试检查 H.264、HEVC 和 4K HEVC 的真实出图、颜色及硬解状态；已在 Radeon 8060S 上通过。Linux 的现代 VA-API 后端在 GStreamer 1.24+ 和支持 DMA-BUF 导入的 EGL/GLES 渲染器上，直接把 NV12/P010 解码表面交给外部纹理采样，连续显示不再经过 BGRA 读回、CPU 帧缓存和纹理上传。GPU fence 完成后才释放解码缓冲区；截图按需单独读回。连接信息显示 `vah265dec` 和 `Hardware decode: Yes · zero-copy`。不满足导入条件的设备保留原来的 CPU 像素输出；可通过 `MIRAGE_LINUX_ZERO_COPY=0` 显式禁用零拷贝。
-
-```sh
-MIRAGE_TEST_LINUX_VIDEO=1 go test -tags purego ./internal/video -run '^(TestGStreamerZeroCopy|TestDMABufImportFailure)' -count=1 -v
-go run -tags purego ./internal/video/testdata/windowcheck
-```
-
-第二条命令打开约四秒的独立测试窗口，不读取连接配置；连续显示 4K HEVC 并检查最大化、还原和关闭。Wayland 和 X11 已在本机各完成 179 帧实际绘制，未发生 CPU 读回。此结果不等同于真实 Mac 会话的端到端帧率测试。
-
-```sh
+# Launch the GUI app
 go run ./cmd/mirage
+
+# Connect directly from the command line
 go run ./cmd/mirage -host studio.local:5900 -user tester
-go test ./internal/ui
-go test -race ./...
-go vet ./...
+go run ./cmd/mirage -host server.example.com -user tester -proto ssh
+
+# Build a desktop binary
 go build -o bin/mirage ./cmd/mirage
+
+# On Linux, you can build without graphics development headers using purego
+go build -tags purego -o bin/mirage ./cmd/mirage
 ```
 
-分析内存和 CPU：加 `pprof` 构建标签，再用 `MIRAGE_PPROF` 指定监听地址；`cmd/fakevnc` 可以提供 5K 等大尺寸的测试桌面。
+### Tests & Checks
 
 ```sh
-go run ./cmd/fakevnc -size 5120x2880
-MIRAGE_PPROF=127.0.0.1:6060 go run -tags pprof ./cmd/mirage -host 127.0.0.1:5901
-go tool pprof http://127.0.0.1:6060/debug/pprof/heap
+go vet ./...
+go test -race ./...
 ```
 
-RDP 开发时可以让 App 启动后直接连接，不保存配置；密码从 `MIRAGE_PASSWORD` 读取，证书指纹的取法见 [Windows 测试机配置](docs/rdp-windows-testing.md)。`MIRAGE_CONNECTION_DIAGNOSTICS=1` 输出每个连接阶段和失败原因，`MIRAGE_RDP_AUDIO=0` 关闭声音重定向。
+### Packaging
 
-```sh
-MIRAGE_PASSWORD=... MIRAGE_CONNECTION_DIAGNOSTICS=1 go run ./cmd/mirage \
-  -host 192.168.1.20 -user 用户名 -proto rdp -rdp-cert 64位SHA256指纹 -connect
-```
+- **Linux**: `go run github.com/dyike/keel/cmd/keel@v0.6.5 build -target linux`
+- **Windows**: `./scripts/build-windows-installer.ps1` (Keel + Inno Setup 6)
+- **Android**: `python3 scripts/build-android.py` (dev APK) or `python3 scripts/build-android-release.py` (signed Play AAB)
+- **iOS / iPadOS**: `python3 scripts/install-ios-device.py`
 
-协议层的真机测试默认跳过，设置 `MIRAGE_RDP_TEST_HOST`、`MIRAGE_RDP_TEST_CERT`、`MIRAGE_RDP_TEST_USER`、`MIRAGE_RDP_TEST_PASS` 后运行：
+See the [Development & Packaging Guide](docs/development.md) for detailed build, signing, and hardware-test instructions.
 
-```sh
-go test ./internal/rdp -run '^TestRealServer(SecurityTransport|MCS|Activation)$' -v -count=1
-```
+## Documentation
 
-不引入 UI 的核心包可以单独构建：
+- [Architecture & Design](docs/architecture.md) — Package layout, dependency boundaries, threading, video/audio pipelines, and security model
+- [Development & Packaging Guide](docs/development.md) — Running, testing, platform dependencies, installers, and Kerberos setup
+- [RDP Implementation Notes](docs/rdp-implementation.md) — Protocol coverage, real-world Windows 11 measurements, and known limitations
+- [RDP Design](docs/rdp-design.md) & Testing ([Windows](docs/rdp-windows-testing.md) / [iPad](docs/rdp-ipad-testing.md))
+- [Android / Google Play Build Guide](docs/google-play-release.md) — Building and verifying release AABs
+- [Bundled AAC-ELD Decoder](internal/audio/internal/eldcodec/README.md) — Upstream source, notices, and rebuild steps
 
-```sh
-CGO_ENABLED=0 go build ./internal/connection ./internal/session ./internal/store ./internal/credentials ./internal/discovery ./internal/rfb ./internal/frame ./internal/audio ./internal/video
-```
+## Related Projects
 
-以上无 UI 构建已在 macOS 验证。现有媒体传输使用 Darwin 的 `syscall.SO_REUSEPORT`，Windows 和 Linux 交叉编译仍有兼容问题；此次整理不修改这部分协议行为。
+- **[Keel](https://github.com/dyike/keel)**: The Go native UI framework powering Mirage.
+- **[mirage-server](https://github.com/dyike/mirage-server)**: Companion server repository for Linux remote desktop and microphone forwarding.
 
-依赖通过 Go Modules 管理，禁止引入 vendor。Keel 使用已发布的 v0.4.3，包含所需 Linux 渲染、输入和窗口扩展；正常构建不需要本地 `go.work`、`replace` 或相邻 Keel 源码。运行 `go run -tags purego ./cmd/mirage` 即可。
+## License
 
-### Windows 安装包与签名
+Mirage is released under the [MIT License](LICENSE).
 
-`scripts/build-windows-installer.ps1` 使用 Keel 和 Inno Setup 6 打包。正式发布需要受信任的代码签名证书，将包含私钥的证书安装到当前用户的个人证书存储，然后运行：
-
-```powershell
-./scripts/build-windows-installer.ps1 -CertificateThumbprint '你的证书指纹' -RequireSignature
-```
-
-也可通过 `MIRAGE_WINDOWS_SIGN_THUMBPRINT` 指定证书。脚本先签名并验证主程序，再由 Inno Setup 签名安装程序、卸载程序和安装期间的临时副本，使用 SHA-256 和 RFC 3161 时间戳。Windows SDK 提供 `signtool.exe`；不在默认位置时传 `-SignToolPath`。安装编译器可用 `-InnoSetupPath` 指定。`-RequireSignature` 会在缺少签名配置时直接失败；不配置证书的开发构建仍可生成，但会明确提示未签名。产物旁的 `.sha256` 和 `.manifest.json` 记录最终哈希与签名状态。
-
-Defender 自动隔离与 SmartScreen 的未知发布者提示需要分别处理。已遇到主程序 `Trojan:Win32/Bearfoos.A!ml`、安装包 `Trojan:Win32/Bearfoos.B!ml` 的检测，应将实际被报毒的主程序和安装包通过 [Microsoft Security Intelligence](https://www.microsoft.com/en-us/wdsi/filesubmission/) 的 Software developer 入口提交复核。签名可以标识发布者和检测篡改，但不能保证消除恶意软件误报；更换签名或重新构建后的文件具有不同哈希，应记录对应版本。SmartScreen 信誉与签名的关系见 [微软文档](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation)。
-
-### 发布到 Google Play
-
-正式发布使用 `python3 scripts/build-android-release.py` 生成并验证上传签名 AAB；目标 API 36，包含 arm64 和 x86_64。密钥配置、商店资料与账号验证步骤见 [Google Play 发布说明](docs/google-play-release.md)。开发 APK 使用 `python3 scripts/build-android.py` 构建；加 `--preview` 可与 Google Play 版并行安装。两个脚本都会编译 Android 剪贴板和后台会话的 Java helper，注册图片 ContentProvider 和连接保活服务。直接调用 `keel build -target android` 缺少这些组件，无法跨应用粘贴图片或在后台保留连接。
-
-Mac 高性能模式开启 Share clipboard 后，macOS、Windows、Linux、Android、iOS/iPadOS 客户端可双向复制 UTF-8 文本和图片。接收的图片统一转成 PNG；文本上限为 1 MiB，图片上限为 32 MiB、3200 万像素。关闭共享或回退到普通画面模式后停用此扩展通道。iOS/iPadOS 和 macOS 若提示读取其他应用的剪贴板，需要在系统中允许。
-
-移动端切到后台后，会话最多保留 2 分钟。期间返回会先刷新画面，连接无响应时才重连；超时后关闭连接，返回时自动恢复。Android 使用前台服务，并将后台唤醒锁限制在这两分钟内；主动断开连接或关闭应用会释放保活资源。iOS/iPadOS 申请限时后台执行，系统可能提前收回执行权限，因此无法保证完整保留两分钟。
-
-### 安装到 iOS 真机
-
-连接并配对已开启开发者模式的 iPhone 或 iPad 后，运行下面的脚本。它只列出真机，选择设备后会自动匹配包含该设备、Bundle ID 和签名证书的有效描述文件，再构建和安装应用：
-
-```sh
-python3 scripts/install-ios-device.py
-```
-
-用 `--device 名称或UDID` 跳过交互选择；用 `--skip-build` 安装已有的 `dist/ios/mirage.ipa`；用 `--launch` 在安装后启动应用。脚本优先使用与 `go.mod` 中 Keel 版本一致的本机 CLI，版本不一致时通过 `go run` 调用对应版本。
-
-已配对的设备也可能离线。脚本会显示连接状态，在构建前和安装前主动连接设备；连接失败时提前退出。若安装时报 `CoreDeviceError 4016`，先解锁设备，用 USB 连接 Mac 并确认信任；使用 Wi-Fi 时，确保设备和 Mac 网络互通，且 Xcode 的 Devices and Simulators 能连接设备。已生成的 IPA 会保留，可跳过构建重试：
-
-```sh
-python3 scripts/install-ios-device.py --device '你的设备UDID' --skip-build
-```
-
-若构建时指定了 `--out`，重试时也需传入相同的目录。
-
-## 数据兼容
-
-连接记录仍保存在 `os.UserConfigDir()/Mirage`，JSON 字段和连接 ID 格式不变；密码不写入连接 JSON。macOS 钥匙串服务标识保持为 `com.dyike.mirage`，此次整理不迁移用户数据。命令行参数、`-probe`、`-exec` 和 `MIRAGE_*` 诊断开关保持不变。
-
-## Mirage Server
-
-服务端已迁移至独立仓库 [mirage-server](../mirage-server)。服务端构建、部署、ARD/SRP 认证和硬件验证说明见该仓库 README。
+Third-party bundled assets (such as FDK AAC 2.0.3 in `internal/audio/internal/eldcodec/` and fonts in `internal/app/fonts/`) remain under their respective licenses; see their accompanying `NOTICE` and `OFL.txt` files.

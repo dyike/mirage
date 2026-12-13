@@ -3,6 +3,7 @@ package ui
 import (
 	"runtime"
 
+	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/el"
 )
 
@@ -74,6 +75,15 @@ func (colors sessionNavigationColors) toolButton(cx *el.Context, id, label, symb
 	return b
 }
 
+// Use the normal window close path so all sessions are cleaned up by App.Close.
+func (a *App) windowCloseButton(cx *el.Context) el.Element {
+	return a.navigationColors().toolButton(cx, "window-close", "Close Mirage", "close", false, func() {
+		if w := core.CurrentWindow(); w != nil {
+			w.Close()
+		}
+	})
+}
+
 func (v *windowSessionTools) Render(cx *el.Context) el.Element {
 	a, s := v.app, v.app.sess
 	if s == nil {
@@ -83,15 +93,13 @@ func (v *windowSessionTools) Render(cx *el.Context) el.Element {
 	width, _ := cx.ViewportSize()
 	l := titleSessionGeometry(width, !s.hideBar && !s.connecting)
 	row := el.Div().Name("Titlebar session tools").Row().Gap(l.gap).Items(el.Center).NoShrink()
-	if isSSHSession(s) {
-		if !a.unifiedNavigation() {
-			row.Child(button(cx, "title-settings", "Settings", "settings", a.settings != nil, a.openSettings))
-			row.Child(button(cx, "title-disconnect", "Disconnect", "disconnect", false, a.disconnect))
-		}
+	if isSSHSession(s) && !a.unifiedNavigation() {
+		row.Child(button(cx, "title-settings", "Settings", "settings", a.settings != nil, a.openSettings))
+		row.Child(button(cx, "title-disconnect", "Disconnect", "disconnect", false, a.disconnect))
 		return row
 	}
 	if a.unifiedNavigation() {
-		if !s.connecting {
+		if !isSSHSession(s) && !s.connecting {
 			open := s.panel != "" || s.showInfo || s.showHelp
 			row.Child(button(cx, "title-more", "Session tools", "more", open, func() {
 				if open {
@@ -100,6 +108,9 @@ func (v *windowSessionTools) Render(cx *el.Context) el.Element {
 					s.toggle("more")
 				}
 			}))
+		}
+		if a.externalTitlebar {
+			row.Child(a.windowCloseButton(cx))
 		}
 		return row
 	}

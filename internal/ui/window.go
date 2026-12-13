@@ -88,6 +88,9 @@ func (v *windowNavigation) Render(cx *el.Context) el.Element {
 				trailing = 3*46 + 3*theme.SpaceMd + 30 + 32
 				if a.externalTitlebar {
 					trailing = 3*theme.SpaceMd + 30
+					if !isSSHSession(a.sess) && !a.sess.connecting {
+						trailing += 34 // Session tools and gap before the window close button.
+					}
 				}
 				extent = a.lib.sessionSidebarExtent(cx, width)
 			}

@@ -36,7 +36,6 @@ type library struct {
 	section              string
 	query                string
 	selectedID           string
-	detailClosed         bool
 	detailRoot           core.Widget
 	sidebarGrab          float32
 	menuAnchor           string
@@ -193,49 +192,34 @@ func (l *library) libraryShellSidebar(cx *el.Context, conns []connection.Profile
 }
 
 func (l *library) libraryShellContent(cx *el.Context) el.Element {
-	width, height := cx.ViewportSize()
+	width, _ := cx.ViewportSize()
 	conns := l.a.store.List()
 	activeIDs := l.activeSessionIDs()
 	shown := l.visible(conns)
 
 	body := el.Div().ID("library-content").Name("Connection list").H(el.Dp(0)).Grow().ScrollY().Px(32).Pt(24).Pb(40).Gap(18)
+	if l.a.externalTitlebar {
+		// Keep the scrollable content below the fixed window controls.
+		body.Pt(54)
+		if width < 520 {
+			body.Px(12)
+		}
+	}
 	if s := l.a.status; s != "" {
 		body.Child(el.Div().Center().Child(el.Div().W(el.Dp(min(520, max(240, width-64)))).Child(l.statusBanner(cx, s))))
 	}
-	sel := l.resolveSelected(shown)
-	if l.a.externalTitlebar && l.detailClosed && len(shown) > 0 {
-		body.Child(el.Div().Center().H(el.Dp(max(80, height-100))).Child(el.Text("Select a connection").TextSize(14).TextColor(colMuted)))
-	} else if sel != nil {
+	if sel := l.resolveSelected(shown); sel != nil {
 		body.Child(l.machineDashboard(cx, *sel, activeIDs[sel.ID]))
 	} else {
 		body.Child(l.emptyDashboard(cx, conns))
 	}
 	page := el.Div().Grow().Bg(colEditor).TextColor(colInk)
 	if l.a.externalTitlebar {
-		body.Pt(10).Pr(50)
-		if width < 520 {
-			body.Pl(12).Pr(12).Pt(54)
-		}
-		if l.shell.Collapsed() {
-			if width >= 520 {
-				body.Pl(96)
-			}
-		}
-		actions := el.Div().Absolute().Top(12).Right(10).Gap(6).Items(el.Center)
-		if width < 520 {
-			actions.Row()
-		}
-		if sel != nil {
-			actions.Child(l.a.navigationColors().toolButton(cx, "close-detail", "Close connection details", "close", false, func() {
-				l.selectedID = ""
-				l.detailClosed = true
-				l.shell.SetCollapsed(false)
-			}))
-		}
+		actions := el.Div().Absolute().Top(10).Right(10).Row().Gap(6).Items(el.Center)
 		if sw := l.tunnelSwitch(cx, true); sw != nil {
 			actions.Child(sw)
 		}
-		page.Child(body, actions)
+		page.Child(body, actions.Child(l.a.windowCloseButton(cx)))
 	} else {
 		page.Child(body)
 	}
@@ -552,7 +536,6 @@ func (l *library) deviceCard(cx *el.Context, c connection.Profile, active, selec
 				l.a.openOrSelectSession(c)
 				return
 			}
-			l.detailClosed = false
 			l.selectedID = c.ID
 			if w, _ := cx.ViewportSize(); !l.a.splitLibrary(w) {
 				l.collapseSidebar()
@@ -718,7 +701,7 @@ func shortProtoLabel(proto string) string {
 }
 
 func (l *library) resolveSelected(shown []connection.Profile) *connection.Profile {
-	if len(shown) == 0 || l.detailClosed {
+	if len(shown) == 0 {
 		return nil
 	}
 	for i := range shown {

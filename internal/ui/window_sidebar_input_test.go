@@ -16,8 +16,8 @@ import (
 )
 
 type sidebarInputWindow struct {
-	area                 [4]float32
-	maximizes, minimizes int
+	area                         [4]float32
+	maximizes, minimizes, closes int
 }
 
 func (*sidebarInputWindow) Frameless() bool { return true }
@@ -28,7 +28,7 @@ func (w *sidebarInputWindow) TitleBarArea(x, y, width, height float32) {
 func (w *sidebarInputWindow) Minimize()       { w.minimizes++ }
 func (w *sidebarInputWindow) ToggleMaximize() { w.maximizes++ }
 func (*sidebarInputWindow) Maximized() bool   { return false }
-func (*sidebarInputWindow) Close()            {}
+func (w *sidebarInputWindow) Close()          { w.closes++ }
 
 func TestWindowSidebarDoubleClickNeverChangesWindowSize(t *testing.T) {
 	for _, remote := range []bool{false, true} {
@@ -154,5 +154,38 @@ func TestNativeTitlebarLeavesOtherWindowActionsUntouched(t *testing.T) {
 	}
 	if capture.target(titlebarMouseUp, view, true) != 0 {
 		t.Fatal("release without a press was forwarded")
+	}
+}
+
+func TestExternalTitlebarCloseMirage(t *testing.T) {
+	for _, mode := range []string{"library", "ssh", "desktop"} {
+		t.Run(mode, func(t *testing.T) {
+			s, h := toolbarHarness(t, 1)
+			a := s.a
+			a.desktop, a.externalTitlebar = true, true
+			if mode == "library" {
+				a.sess = nil
+			}
+			if mode == "ssh" {
+				sshTabModel(t, a, "Shell", "host")
+			}
+			h.root = a.WindowContent()
+			if !a.unifiedNavigation() {
+				t.Skip("requires unified desktop navigation")
+			}
+			w := &sidebarInputWindow{}
+			defer core.SetCurrentWindow(w)()
+			h.size = image.Pt(600, 640)
+			h.frame()
+			b := h.control(t, "Close Mirage", semantic.Button)
+			if b.Max.X < 550 || b.Max.Y > 56 {
+				t.Fatalf("misplaced window close button: %v", b)
+			}
+			before := a.sess
+			h.click(t, "Close Mirage", semantic.Button)
+			if w.closes != 1 || before != a.sess {
+				t.Fatalf("expected one native close request, got %d", w.closes)
+			}
+		})
 	}
 }

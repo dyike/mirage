@@ -277,6 +277,13 @@ func prominentGlass(c *el.DivEl, tint color.NRGBA) *el.DivEl {
 }
 
 func regularGlass(c *el.DivEl) *el.DivEl {
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
+		// The glass rim grows independently of a fixed border on hover.
+		// Use one surface with a stable hit area for desktop controls.
+		return c.Bg(colField).
+			Hover(func(s *el.Style) { s.Bg(colLine) }).
+			Active(func(s *el.Style) { s.Bg(colDivider) })
+	}
 	if activeDarkTheme {
 		return applyGlass(c, el.GlassRegular, color.NRGBA{R: 255, G: 255, B: 255, A: 36}).
 			Border(1, color.NRGBA{R: 255, G: 255, B: 255, A: 54}).

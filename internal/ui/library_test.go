@@ -347,21 +347,18 @@ func TestExternalTitlebarLibrary(t *testing.T) {
 		h.frame()
 		filter := h.control(t, "Filter connections", semantic.Button)
 		add := h.control(t, "Add connection", semantic.Button)
-		closeButton := h.control(t, "Close connection details", semantic.Button)
-		if add.Max.Y > filter.Min.Y || filter.Max.Y > 100 || closeButton.Max.Y > 56 || closeButton.Max.X > width {
-			t.Fatalf("misaligned controls: %v %v %v", add, filter, closeButton)
+		h.control(t, "Settings", semantic.Button)
+		if h.hasControl("Quit Mirage", semantic.Button) || h.hasControl("Close connection details", semantic.Button) {
+			t.Fatal("unexpected extra close control in the library")
 		}
-		h.click(t, "Close connection details", semantic.Button)
-		if h.hasControl("Close connection details", semantic.Button) || a.lib.selectedID != "" {
-			t.Fatal("details reopened automatically")
+		if add.Max.Y > filter.Min.Y || filter.Max.Y > 100 {
+			t.Fatalf("misaligned controls: %v %v", add, filter)
 		}
 		h.click(t, "Select Office", semantic.Button)
 		h.control(t, "Connect to Office", semantic.Button)
 		h.click(t, "Hide sidebar", semantic.Button)
+		h.control(t, "Connect to Office", semantic.Button)
 		h.click(t, "Show sidebar", semantic.Button)
 		h.control(t, "Select Office", semantic.Button)
-		h.click(t, "Hide sidebar", semantic.Button)
-		h.click(t, "Close connection details", semantic.Button)
-		h.click(t, "Select Office", semantic.Button)
 	}
 }

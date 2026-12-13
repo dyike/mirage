@@ -2,7 +2,9 @@ package ui
 
 import (
 	"image/color"
+	"runtime"
 	"testing"
+	"time"
 
 	"github.com/dyike/keel/gio/f32"
 	"github.com/dyike/keel/gio/io/key"
@@ -106,6 +108,46 @@ func TestDeleteDialogHasNoFocusOutline(t *testing.T) {
 		harness.frame()
 		if got := sample(name); !sameFill(got, resting[name]) {
 			t.Fatalf("%s has a focus outline: got %v want %v", name, got, resting[name])
+		}
+	}
+}
+
+func TestDesktopSheetButtonHasSingleSurface(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("flat desktop sheet buttons")
+	}
+	a := testApp(t)
+	a.desktop = true
+	a.openSettings()
+	h := &appHarness{root: a.WindowContent()}
+	now := time.Now()
+	for _, appearance := range []string{"light", "dark"} {
+		a.settings.prefs.Appearance = appearance
+		now = now.Add(time.Second)
+		h.frameAt(now)
+		h.frameAt(now.Add(500 * time.Millisecond))
+		for _, hover := range []bool{false, true} {
+			b := h.control(t, "Close settings", semantic.Button)
+			p := f32.Pt(1, 1)
+			if hover {
+				p = f32.Pt(float32(b.Min.X+b.Dx()/2), float32(b.Min.Y+b.Dy()/2))
+			}
+			h.router.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: p})
+			now = now.Add(time.Second)
+			h.frameAt(now)
+			h.frameAt(now.Add(500 * time.Millisecond))
+			img := snapshotHarness(t, h)
+			want := colField
+			if hover {
+				want = colLine
+			}
+			// Sample from the inside edge toward the glyph, avoiding antialiasing.
+			for dx := 1; dx <= 6; dx++ {
+				got := color.NRGBAModel.Convert(img.At(b.Min.X+dx, b.Min.Y+b.Dy()/2)).(color.NRGBA)
+				if !sameFill(got, want) {
+					t.Fatalf("%s hover=%v edge+%d: got %v, want %v", appearance, hover, dx, got, want)
+				}
+			}
 		}
 	}
 }

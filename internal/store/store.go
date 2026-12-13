@@ -33,6 +33,7 @@ type Store struct {
 }
 
 type Preferences struct {
+	WelcomeSeen           bool                `json:"welcome_seen,omitempty"`
 	Appearance            string              `json:"appearance,omitempty"` // "", "light", or "dark"
 	KeyboardLayers        map[string][]string `json:"keyboard_layers,omitempty"`
 	KeyboardLayoutVersion int                 `json:"keyboard_layout_version,omitempty"`

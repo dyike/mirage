@@ -18,8 +18,8 @@ import (
 	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/internal/credentials"
 	"github.com/dyike/mirage/internal/discovery"
-	"github.com/dyike/mirage/internal/mobilebackground"
 	"github.com/dyike/mirage/internal/frame"
+	"github.com/dyike/mirage/internal/mobilebackground"
 	"github.com/dyike/mirage/internal/rfb"
 	"github.com/dyike/mirage/internal/session"
 	"github.com/dyike/mirage/internal/store"
@@ -30,6 +30,7 @@ var black = color.NRGBA{A: 255}
 
 // app routes between the library and a session, and owns the dialogs.
 type App struct {
+	welcome                bool
 	hardwareKeyboard       func() bool
 	unobscuredCanvas       func() image.Point
 	sessions               []*sessionView
@@ -159,6 +160,11 @@ func New(options Options, storage *store.Store, vault credentials.Vault) *App {
 }
 
 func (a *App) Start() {
+	// Do not request local network access over the first-run choices.
+	if a.editor == nil && a.autoConnect == nil && !a.store.PreferencesSnapshot().WelcomeSeen && len(a.store.List()) == 0 {
+		a.welcome = true
+		return
+	}
 	a.scan()
 	// Explicit developer launch only; reuse the existing vault without exporting credentials.
 	if target := os.Getenv("MIRAGE_DIAGNOSTIC_CONNECT_HOST"); target != "" && os.Getenv("MIRAGE_VIDEO_TRACE") == "1" {
@@ -337,6 +343,9 @@ func (a *App) Render(cx *el.Context) el.Element {
 	applyTheme(a.isDarkTheme())
 	a.pollBackground(cx)
 	a.syncPiP()
+	if a.welcome {
+		return a.welcomePage(cx)
+	}
 	noModal := a.editor == nil && a.prompt == nil && a.deleting == nil && a.certificate == nil && a.tunnelImport == nil
 	if a.desktop && noModal {
 		cx.Shortcut("mod+,", func() {

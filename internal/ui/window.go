@@ -47,6 +47,9 @@ type windowNavigation struct{ app *App }
 
 func (v *windowNavigation) Render(cx *el.Context) el.Element {
 	a := v.app
+	if a.welcome {
+		return el.Div().Hidden(true)
+	}
 	row := el.Div().Row().Gap(4).Disabled(a.editor != nil || a.prompt != nil || a.settings != nil || a.deleting != nil || a.certificate != nil || a.tunnelImport != nil)
 	ink, hover := windowControlColors(a)
 	if runtime.GOOS != "darwin" {
@@ -276,7 +279,7 @@ func (f *desktopWindowFrame) Layout(gtx core.C) core.D {
 }
 
 func (a *App) useMacAppShell() bool {
-	return a != nil && a.desktop && a.titleNavigation && runtime.GOOS == "darwin" && a.sess == nil
+	return a != nil && !a.welcome && a.desktop && a.titleNavigation && runtime.GOOS == "darwin" && a.sess == nil
 }
 
 const macTitleBarHeight = kit.AppShellTitleBarHeight
@@ -341,6 +344,9 @@ func windowControlColors(a *App) (ink, hover color.NRGBA) {
 }
 
 func macSidebarChrome(cx *el.Context, a *App, width, height float32) (float32, color.NRGBA) {
+	if a.welcome {
+		return 0, colLine
+	}
 	if a.sess != nil {
 		return a.lib.sessionSidebarExtent(cx, width), colChromeKey
 	}
@@ -352,6 +358,9 @@ func macSidebarChrome(cx *el.Context, a *App, width, height float32) (float32, c
 func (f *desktopWindowFrame) macTitlebar(cx *el.Context, a *App) *el.DivEl {
 	width, height := cx.ViewportSize()
 	bg := colGround
+	if a.welcome {
+		bg = colEditor
+	}
 	if a.sess != nil {
 		bg = colChrome
 	}
@@ -453,7 +462,7 @@ func (w *appWindow) Layout(gtx core.C) core.D {
 		bg = colEditor
 	}
 	paint.Fill(gtx.Ops, bg)
-	if sidebar := w.app.lib.sidebarMotion.Get(); !sessionActive && sidebar > 0 {
+	if sidebar := w.app.lib.sidebarMotion.Get(); !sessionActive && !w.app.welcome && sidebar > 0 {
 		// The drawing origin is already shifted into the safe area. Extend
 		// this background strip beyond it on the left, top and bottom; the
 		// framebuffer clips it to the physical screen.

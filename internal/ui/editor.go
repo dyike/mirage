@@ -31,14 +31,19 @@ type editor struct {
 	sheetDismissing bool
 }
 
+func (a *App) connectionDefaults(c connection.Profile, proto string) connection.Profile {
+	prefs := a.store.PreferencesSnapshot()
+	c.Proto, c.Quality, c.Clip = proto, prefs.Quality, prefs.Clipboard
+	c.VideoPreset = prefs.VideoPreset
+	if c.Quality == "" {
+		c.Quality = connection.QualityAuto
+	}
+	return c
+}
+
 func newEditor(a *App, c connection.Profile) *editor {
 	if c.Proto == "" {
-		prefs := a.store.Preferences()
-		c.Proto, c.Quality, c.Clip = connection.ProtocolMac, prefs.Quality, prefs.Clipboard
-		c.VideoPreset = prefs.VideoPreset
-		if c.Quality == "" {
-			c.Quality = connection.QualityAuto
-		}
+		c = a.connectionDefaults(c, connection.ProtocolMac)
 	}
 	if c.ID == "" {
 		c.AdaptiveDisplay = c.SupportsAdaptiveDisplay()

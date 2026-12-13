@@ -22,6 +22,8 @@ type backTarget struct {
 
 func (a *App) backDestination() (backTarget, func()) {
 	switch {
+	case a.welcome:
+		return backTarget{owner: &a.welcome}, a.finishWelcome
 	case a.certificate != nil:
 		p := a.certificate
 		return backTarget{owner: p}, func() { p.resolve(false) }

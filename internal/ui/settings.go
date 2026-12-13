@@ -34,7 +34,7 @@ type settings struct {
 	keyboardLayer    string
 	keyboardSelected string
 	keyboardAddCat   string
-	keyboardEditing bool
+	keyboardEditing  bool
 	keyboardOptions  bool
 	keyboardAdding   bool
 	keyboardDrag     int
@@ -326,7 +326,13 @@ func (settings *settings) Render(cx *el.Context) el.Element {
 		settingsNavRow(cx, "Privacy Policy", "Privacy Policy", "", func() { settings.privacy = true }),
 	}
 
-	body := el.Div().ID("settings-content").Name("Settings content").H(el.Dp(0)).Grow().ScrollY().Pl(18 + settings.a.safeLeft).Pr(18 + settings.a.safeRight).Pt(6).Pb(28 + settings.a.safeBottom).Gap(22).Child(
+	if settings.a.sess == nil {
+		aboutRows = append(aboutRows, settingsNavRow(cx, "Welcome to Mirage", "Welcome to Mirage", "", func() {
+			settings.a.closeSettings()
+			settings.a.welcome = true
+		}))
+	}
+	body := el.Div().ID("settings-content").Name("Settings content").H(el.Dp(0)).Grow().ScrollY().Pl(18+settings.a.safeLeft).Pr(18+settings.a.safeRight).Pt(6).Pb(28+settings.a.safeBottom).Gap(22).Child(
 		settingsSection("", "",
 			settings.appearanceRow(),
 			settingsNavRow(cx, "SSH Terminal", "SSH Terminal", settings.terminalSummary(), func() { settings.subpage = "terminal" }),

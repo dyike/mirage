@@ -17,6 +17,7 @@ import (
 	"github.com/dyike/keel/gio/io/system"
 	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/locale"
+	"github.com/dyike/keel/ui/theme"
 	"github.com/dyike/mirage/internal/connection"
 )
 
@@ -317,6 +318,12 @@ func TestMacConnectedWindowFollowsAppearance(t *testing.T) {
 	h.root = a.WindowContent()
 	terminal, _, _ := sshTabModel(t, a, "Build", "build.test")
 	for _, appearance := range []string{"light", "dark", "light"} {
+		// Light chrome contrasts with the white active tab. Derive expectations
+		// from the requested appearance so a stale active theme fails the test.
+		palette, titlebar := lightPalette, theme.RGB(0xEAEAEF)
+		if appearance == "dark" {
+			palette, titlebar = darkPalette, darkPalette.editor
+		}
 		prefs := a.store.Preferences()
 		prefs.Appearance = appearance
 		if err := a.store.SetPreferences(prefs); err != nil {
@@ -331,10 +338,10 @@ func TestMacConnectedWindowFollowsAppearance(t *testing.T) {
 			}
 			img := snapshotHarness(t, h)
 			for pt, want := range map[image.Point]color.NRGBA{
-				{10, 10}:                           colSidebar,
-				{10, h.size.Y - 10}:                colSidebar,
-				{int(sessionSidebarWidth) - 1, 10}: colLine,
-				{h.size.X - 100, 10}:               colEditor,
+				{10, 10}:                           palette.sidebar,
+				{10, h.size.Y - 10}:                palette.sidebar,
+				{int(sessionSidebarWidth) - 1, 10}: palette.line,
+				{h.size.X - 100, 10}:               titlebar,
 			} {
 				if got := color.NRGBAModel.Convert(img.At(pt.X, pt.Y)); got != want {
 					t.Fatalf("%s %s at %v: got %v, want %v", appearance, tab.conn.Proto, pt, got, want)

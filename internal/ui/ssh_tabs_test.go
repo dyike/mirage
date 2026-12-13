@@ -15,6 +15,7 @@ import (
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/mirage/internal/connection"
 	sshclient "github.com/dyike/mirage/internal/ssh"
+	cryptossh "golang.org/x/crypto/ssh"
 )
 
 func sshTabModel(t *testing.T, a *App, name, host string) (*sessionView, *terminalModel, *int) {
@@ -365,5 +366,39 @@ func TestDesktopSSHOverflowKeepsActiveTabAndAddVisible(t *testing.T) {
 	h.click(t, addName, semantic.Button)
 	if !a.sshNewTab {
 		t.Fatal("new tab chooser did not open")
+	}
+}
+
+func TestSSHExitClosesTabWhileDisconnectKeepsReconnectBanner(t *testing.T) {
+	for _, desktop := range []bool{true, false} {
+		a := testApp(t)
+		a.desktop = desktop
+		one, _, _ := sshTabModel(t, a, "One", "one.local")
+		two, _, _ := sshTabModel(t, a, "Two", "two.local")
+		three, _, _ := sshTabModel(t, a, "Three", "three.local")
+
+		// Clean exit (err == nil) closes the tab and activates its neighbor.
+		a.handleSSHWaitDone(three, nil)
+		if a.hasSSHTab(three) || len(a.sshTabs) != 2 || a.sess != two {
+			t.Fatalf("desktop=%v clean exit: has=%v len=%d active=%v", desktop, a.hasSSHTab(three), len(a.sshTabs), a.sess == two)
+		}
+
+		// Shell exit with non-zero exit status (e.g. `false; exit`) also closes the tab.
+		a.handleSSHWaitDone(two, &cryptossh.ExitError{})
+		if a.hasSSHTab(two) || len(a.sshTabs) != 1 || a.sess != one {
+			t.Fatalf("desktop=%v exit-status exit: has=%v len=%d active=%v", desktop, a.hasSSHTab(two), len(a.sshTabs), a.sess == one)
+		}
+
+		// Abnormal transport disconnect keeps the tab open with a Reconnect banner.
+		a.handleSSHWaitDone(one, errors.New("connection reset by peer"))
+		if !a.hasSSHTab(one) || one.sshEnded == "" {
+			t.Fatalf("desktop=%v abnormal disconnect: has=%v ended=%q", desktop, a.hasSSHTab(one), one.sshEnded)
+		}
+
+		// A late nil Wait() after an already-recorded pause/disconnect message does not close the tab.
+		a.handleSSHWaitDone(one, nil)
+		if !a.hasSSHTab(one) {
+			t.Fatalf("desktop=%v late nil wait closed already-ended tab", desktop)
+		}
 	}
 }

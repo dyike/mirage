@@ -195,10 +195,15 @@ func openAgent(ctx context.Context, client *cryptossh.Client, cfg Config) (*Clie
 	c := &Client{client: client, shell: shell, Input: &agentInput{pipe: stdin}, agentPath: path, agentName: cfg.PersistentSession, agentDone: make(chan error, 1)}
 	go func() {
 		var readErr error
+		var ended bool
 		for {
 			m, e := sessionwire.Read(stdout)
 			if e != nil {
 				readErr = e
+				break
+			}
+			if m.Type == "ended" {
+				ended = true
 				break
 			}
 			if m.Type != "screen" {
@@ -210,9 +215,20 @@ func openAgent(ctx context.Context, client *cryptossh.Client, cfg Config) (*Clie
 				break
 			}
 		}
-		// Always finish the channel so Wait cannot hang after a malformed frame.
-		_ = shell.Close()
+		// On clean EOF from the persistent session helper, close stdin and let
+		// sshd deliver exit-status before closing the channel; force-close on
+		// protocol or frame errors so Wait cannot hang.
+		if !ended && !errors.Is(readErr, io.EOF) {
+			_ = shell.Close()
+		} else {
+			_ = stdin.Close()
+		}
 		waitErr := shell.Wait()
+		_ = shell.Close()
+		if ended || (errors.Is(readErr, io.EOF) && waitErr == nil) {
+			c.agentDone <- nil
+			return
+		}
 		if waitErr != nil {
 			readErr = fmt.Errorf("remote session disconnected: %w", waitErr)
 		}

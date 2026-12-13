@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/dyike/keel/ui/motion"
 	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/internal/session"
+	cryptossh "golang.org/x/crypto/ssh"
 )
 
 func (a *App) dialSSH(s *sessionView, ctx context.Context) {
@@ -71,16 +73,31 @@ func (a *App) dialSSH(s *sessionView, ctx context.Context) {
 		})
 		err = terminal.Wait()
 		core.Update(func() {
-			if !a.hasSSHTab(s) {
-				return
-			}
-			message := "SSH session ended."
-			if err != nil {
-				message = "SSH disconnected: " + err.Error()
-			}
-			a.finishSSHTab(s, message)
+			a.handleSSHWaitDone(s, err)
 		})
 	}()
+}
+
+// isCleanSSHExit reports whether terminal.Wait ended because the remote shell
+// exited normally (exit / Ctrl+D, with either zero or non-zero exit status)
+// rather than due to a transport disconnect or session detach.
+func isCleanSSHExit(err error) bool {
+	if err == nil {
+		return true
+	}
+	var exitErr *cryptossh.ExitError
+	return errors.As(err, &exitErr)
+}
+
+func (a *App) handleSSHWaitDone(s *sessionView, err error) {
+	if !a.hasSSHTab(s) || s.sshEnded != "" {
+		return
+	}
+	if isCleanSSHExit(err) {
+		a.closeSSHTab(s)
+		return
+	}
+	a.finishSSHTab(s, "SSH disconnected: "+err.Error())
 }
 
 func (s *sessionView) sshSession(cx *el.Context) el.Element {

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"image/color"
 	"slices"
 	"strings"
 	"time"
@@ -111,7 +112,7 @@ func (s *sessionView) reconnectSSH() {
 	a.closeSSHTab(s)
 	a.dial(profile, password)
 }
-func (a *App) sshTabBar(cx *el.Context) el.Element {
+func (a *App) sessionTabBar(cx *el.Context, available float32) el.Element {
 	if s := a.sess; s != nil && s.terminal != nil && s.conn.SSHKeepSession {
 		if s.sshMetadataAt.IsZero() {
 			s.refreshSSHMetadata()
@@ -119,11 +120,22 @@ func (a *App) sshTabBar(cx *el.Context) el.Element {
 		cx.Poll(&s.sshMetadataAt, 10*time.Second, func() bool { s.refreshSSHMetadata(); return false })
 	}
 	tabs := a.sshTabList()
+	mac := a.macSessionNavigation()
+	colors := a.navigationColors()
+	stripName, addName := "SSH tabs", "New SSH tab"
+	if mac {
+		tabs = a.allSessions()
+		stripName, addName = "Session tabs", "New session"
+	}
+	tabWidth := float32(sshTabWidth)
+	if mac {
+		tabWidth = min(172, max(48, available-46))
+	}
 	if a.sshRevealTab {
 		// A newly mounted strip has no scroll state until its first layout.
 		if _, viewport, _ := cx.ScrollStateX("ssh-tab-scroll"); viewport > 0 {
-			left := float32(max(0, slices.Index(tabs, a.sess))) * (sshTabWidth + 4)
-			cx.ScrollIntoViewX("ssh-tab-scroll", left, left+sshTabWidth)
+			left := float32(max(0, slices.Index(tabs, a.sess))) * (tabWidth + 4)
+			cx.ScrollIntoViewX("ssh-tab-scroll", left, left+tabWidth)
 			a.sshRevealTab = false
 		}
 	}
@@ -147,14 +159,33 @@ func (a *App) sshTabBar(cx *el.Context) el.Element {
 			tab.Bg(theme.RGB(0x304967)).Border(1, theme.RGB(0x7099C9))
 		}
 		id := fmt.Sprint("ssh-tab-", s.sshTabID)
+		name := "SSH tab: " + label
+		if mac {
+			tab.Rounded(5).Bg(color.NRGBA{})
+			if a.sess == s {
+				tab.Bg(colors.selected).Border(0, colors.selected)
+			}
+			if !isSSHSession(s) {
+				name = "Session tab: " + s.conn.Title()
+				id = fmt.Sprintf("desktop-tab-%p", s)
+			}
+		}
 		title, directory := s.terminalTabDetails()
 		caption, busy := terminalTabActivity(title)
 		if caption == "" {
 			caption = s.conn.Title()
 		}
 		heading := el.Div().Row().Items(el.Center).Gap(5)
-		if busy {
-			heading.Child(kit.Spinner().Size(12).Label("").Color(colOnChrome).Render(cx))
+		if mac {
+			caption = shortSSHTabTitle(caption, s.conn.Title())
+			if !isSSHSession(s) {
+				caption = s.conn.Title()
+			}
+		}
+		if busy && isSSHSession(s) {
+			heading.Child(kit.Spinner().Size(12).Label("").Color(colors.ink).Render(cx))
+		} else if mac && !s.connecting && s.sshEnded == "" {
+			heading.Child(icon(cx, protoIcon(s.conn.Proto), 14, colors.ink))
 		} else {
 			dotCol := a.sessionColor(s)
 			if s.connecting || s.sshEnded != "" {
@@ -164,19 +195,29 @@ func (a *App) sshTabBar(cx *el.Context) el.Element {
 		}
 		heading.Child(el.Text(caption).TextSize(13).Medium().MaxLines(1))
 		face := el.Div().Child(heading)
-		if directory != "" {
-			face.Child(el.Text(compactTerminalDirectory(directory)).TextSize(10).TextColor(colChromeDim).MaxLines(1))
+		if directory != "" && !mac {
+			face.Child(el.Text(compactTerminalDirectory(directory)).TextSize(10).TextColor(colors.muted).MaxLines(1))
 		}
-		tab.Child(control().ID(id).Name("SSH tab: "+label).Selected(a.sess == s).W(el.Dp(sshTabWidth-24)).H(el.Dp(34)).Px(8).Center().CursorPointer().OnClick(func() { a.activateSSHTab(s) }).Child(face),
-			control().ID(id+"-close").Name("Close SSH tab: "+label).W(el.Dp(24)).H(el.Dp(34)).Center().CursorPointer().OnClick(func() { a.closeSSHTab(s) }).Child(icon(cx, "close", 13, colChromeDim)))
+		tab.Child(control().ID(id).Name(name).Selected(a.sess == s).W(el.Dp(tabWidth-24)).H(el.Dp(34)).Px(8).Center().CursorPointer().OnClick(func() {
+			if isSSHSession(s) {
+				a.activateSSHTab(s)
+			} else {
+				a.selectSession(s)
+			}
+		}).Child(face),
+			control().ID(id+"-close").Name("Close "+name).W(el.Dp(24)).H(el.Dp(34)).Center().CursorPointer().OnClick(func() { a.closeSession(s) }).Child(icon(cx, "close", 13, colors.muted)))
 		row.Child(tab)
 	}
 	// Keep the add button beside short tab lists and outside the scrollable strip.
-	add := a.sess.tool(cx, "ssh-new-tab", "New SSH tab", "plus", false, func() { a.sshNewTabHost = nil; a.sshNewTab = true })
-	tabsWidth := float32(len(tabs) * (sshTabWidth + 4))
-	return el.Div().Name("SSH tabs").Row().Items(el.Center).Gap(4).NoShrink().H(el.Dp(sshTabHeight)).P(3).Bg(colChrome).TextColor(colOnChrome).Child(
+	add := colors.toolButton(cx, "ssh-new-tab", addName, "plus", false, func() { a.sshNewTabHost = nil; a.sshNewTab = true })
+	tabsWidth := float32(len(tabs)) * (tabWidth + 4)
+	strip := el.Div().Name(stripName).Row().Items(el.Center).Gap(4).NoShrink().H(el.Dp(sshTabHeight)).P(3).Bg(colors.bar).TextColor(colors.ink).Child(
 		el.Div().ID("ssh-tab-scroll").W(el.Dp(0)).Grow().MaxW(el.Dp(tabsWidth)).ScrollX().Child(row), add,
 	)
+	if mac {
+		strip.W(el.Dp(min(available, tabsWidth+46))).Bg(color.NRGBA{})
+	}
+	return strip
 }
 func (a *App) sshNewTabDialog(cx *el.Context) el.Element {
 	w, h := cx.ViewportSize()

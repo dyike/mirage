@@ -310,7 +310,7 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 // tool shares the compact size of the keyboard's extension keys.
 func (s *sessionView) tool(cx *el.Context, id, name, ic string, on bool, fn func()) el.Element {
 	if s.a.desktop {
-		return desktopToolButton(cx, id, name, ic, on, fn)
+		return overlayNavigationColors().toolButton(cx, id, name, ic, on, fn)
 	}
 	b := control().ID(id).Size(el.Dp(sessionControlSize)).NoShrink().Rounded(sessionControlSize / 2).Center().CursorPointer().Name(name).Selected(on).
 		Hover(func(style *el.Style) { style.Bg(colChromeKey) }).OnClick(fn).
@@ -368,18 +368,22 @@ func qualityHint(proto string) string {
 	}
 }
 
-func displaySegmented(idPrefix, title, badge string, options [][2]string, selected string, disabled bool, change func(string)) el.Element {
+func (s *sessionView) displaySegmented(idPrefix, title, badge string, options [][2]string, selected string, disabled bool, change func(string)) el.Element {
 	header := el.Div().Row().Items(el.Center).Child(
-		el.Text(title).TextSize(11.5).Medium().TextColor(colChromeDim).Grow(),
+		el.Text(title).TextSize(11.5).Medium().TextColor(s.controlColors().muted).Grow(),
 	)
 	if badge != "" {
-		header.Child(el.Text(badge).TextSize(10.5).TextColor(color.NRGBA{R: 255, G: 255, B: 255, A: 115}))
+		badgeInk := color.NRGBA{R: 255, G: 255, B: 255, A: 115}
+		if s.a.macSessionNavigation() {
+			badgeInk = colMuted
+		}
+		header.Child(el.Text(badge).TextSize(10.5).TextColor(badgeInk))
 	}
-	track := el.Div().Rounded(10).Bg(color.NRGBA{R: 0, G: 0, B: 0, A: 65}).P(2).Grid(len(options)).Gap(2)
+	track := el.Div().Rounded(10).Bg(s.controlColors().track).P(2).Grid(len(options)).Gap(2)
 	for _, opt := range options {
 		id, label := opt[0], opt[1]
 		on := selected == id
-		bg, ink := color.NRGBA{}, colChromeDim
+		bg, ink := color.NRGBA{}, s.controlColors().muted
 		if on {
 			bg, ink = colAccent, colWhite
 		}
@@ -392,8 +396,8 @@ func displaySegmented(idPrefix, title, badge string, options [][2]string, select
 	return el.Div().Gap(6).Child(header, track)
 }
 
-func displayChip(id, name string, on bool, fn func()) el.Element {
-	bg, ink := color.NRGBA{R: 255, G: 255, B: 255, A: 16}, colOnChrome
+func (s *sessionView) displayChip(id, name string, on bool, fn func()) el.Element {
+	bg, ink := color.NRGBA{R: 255, G: 255, B: 255, A: 16}, s.controlColors().ink
 	if on {
 		bg, ink = colAccent, colWhite
 	}
@@ -404,22 +408,22 @@ func displayChip(id, name string, on bool, fn func()) el.Element {
 
 func (s *sessionView) displayPanel(cx *el.Context) el.Element {
 	panel := s.toolPanel(cx, "Display settings panel", "Display")
-	divider := func() el.Element { return el.Div().H(el.Dp(0.5)).Bg(ccDivider) }
+	divider := func() el.Element { return el.Div().H(el.Dp(0.5)).Bg(s.controlColors().divider) }
 
 	// Group 1: Live, instant display controls (no reconnect).
-	liveCard := el.Div().Rounded(14).Bg(ccTileBg).P(10).Gap(10)
+	liveCard := el.Div().Rounded(14).Bg(s.controlColors().tile).P(10).Gap(10)
 	if s.screen.onCanvas != nil {
 		liveCard.Child(el.Div().Gap(4).Child(
 			el.Div().Row().Items(el.Center).Child(
-				el.Text("Scaling").TextSize(11.5).Medium().TextColor(colChromeDim).Grow(),
+				el.Text("Scaling").TextSize(11.5).Medium().TextColor(s.controlColors().muted).Grow(),
 				el.Div().Px(8).Py(2).Rounded(8).Bg(color.NRGBA{R: 10, G: 132, B: 255, A: 45}).Child(
 					el.Text("Adaptive").TextSize(11).Medium().TextColor(colAccent),
 				),
 			),
-			el.Text("Resolution matches your viewport automatically.").TextSize(11).TextColor(colChromeDim).LineHeight(1.35),
+			el.Text("Resolution matches your viewport automatically.").TextSize(11).TextColor(s.controlColors().muted).LineHeight(1.35),
 		))
 	} else {
-		liveCard.Child(displaySegmented("display-scaling-", "Scaling", "Instant",
+		liveCard.Child(s.displaySegmented("display-scaling-", "Scaling", "Instant",
 			[][2]string{{"0", "Fit"}, {"1", "Fill"}, {"2", "Actual Size"}},
 			fmt.Sprint(s.screen.viewMode), false, func(value string) {
 				mode := displayFit
@@ -436,7 +440,7 @@ func (s *sessionView) displayPanel(cx *el.Context) el.Element {
 		chips := el.Div().Row().Wrap().Gap(6)
 		addChip := func(id uint32, all bool, name string) {
 			on := !s.displaySelected && all || s.displaySelected && !all && s.displayID == id
-			chips.Child(displayChip(fmt.Sprintf("rfb-display-%v-%d", all, id), name, on, func() {
+			chips.Child(s.displayChip(fmt.Sprintf("rfb-display-%v-%d", all, id), name, on, func() {
 				s.displayID, s.displaySelected = id, !all
 				s.applyDesktopSelection()
 				s.saveDesktopSelection()
@@ -447,14 +451,14 @@ func (s *sessionView) displayPanel(cx *el.Context) el.Element {
 			addChip(d.ID, false, fmt.Sprintf("Display %d", i+1))
 		}
 		liveCard.Child(divider(), el.Div().Gap(6).Child(
-			el.Text("Remote Displays").TextSize(11.5).Medium().TextColor(colChromeDim),
+			el.Text("Remote Displays").TextSize(11.5).Medium().TextColor(s.controlColors().muted),
 			chips,
 		))
 	}
 	if l := s.layout; l != nil && len(l.Displays) > 1 {
 		chips := el.Div().Row().Wrap().Gap(6)
 		addChip := func(id uint32, name string) {
-			chips.Child(displayChip(fmt.Sprint("disp-", id), name, l.Current == id, func() {
+			chips.Child(s.displayChip(fmt.Sprint("disp-", id), name, l.Current == id, func() {
 				if c := s.client; c != nil {
 					go func() {
 						if err := c.SelectDisplay(id); err != nil {
@@ -478,7 +482,7 @@ func (s *sessionView) displayPanel(cx *el.Context) el.Element {
 			addChip(rfb.AllDisplays, "All Displays")
 		}
 		liveCard.Child(divider(), el.Div().Gap(6).Child(
-			el.Text("Remote Displays").TextSize(11.5).Medium().TextColor(colChromeDim),
+			el.Text("Remote Displays").TextSize(11.5).Medium().TextColor(s.controlColors().muted),
 			chips,
 		))
 	}
@@ -510,7 +514,7 @@ func (s *sessionView) displayPanel(cx *el.Context) el.Element {
 		liveCard.Child(divider(), el.Div().Row().Items(el.Center).Gap(8).Child(
 			el.Div().Grow().Gap(2).Child(
 				el.Text("Half Resolution").TextSize(12.5).Medium(),
-				el.Text("Reduces bandwidth immediately.").TextSize(11).TextColor(colChromeDim).LineHeight(1.35),
+				el.Text("Reduces bandwidth immediately.").TextSize(11).TextColor(s.controlColors().muted).LineHeight(1.35),
 			),
 			sw.Render(cx),
 		))
@@ -518,24 +522,24 @@ func (s *sessionView) displayPanel(cx *el.Context) el.Element {
 	panel.Child(liveCard)
 
 	// Group 2: Stream / connection settings (reconnects to apply).
-	streamCard := el.Div().Rounded(14).Bg(ccTileBg).P(10).Gap(10)
+	streamCard := el.Div().Rounded(14).Bg(s.controlColors().tile).P(10).Gap(10)
 	streamCard.Child(
 		el.Div().Gap(6).Child(
-			displaySegmented("display-Quality-", "Quality", "Reconnects", qualityOptions(s.conn.Proto), qualitySelection(s.conn.Proto, s.conn.Quality), s.next != nil, s.changeQuality),
-			el.Text(qualityHint(s.conn.Proto)).TextSize(11).TextColor(colChromeDim).LineHeight(1.35),
+			s.displaySegmented("display-Quality-", "Quality", "Reconnects", qualityOptions(s.conn.Proto), qualitySelection(s.conn.Proto, s.conn.Quality), s.next != nil, s.changeQuality),
+			el.Text(qualityHint(s.conn.Proto)).TextSize(11).TextColor(s.controlColors().muted).LineHeight(1.35),
 		),
 	)
 	if s.conn.Proto == connection.ProtocolMac && s.conn.Quality == connection.QualityAuto {
-		streamCard.Child(divider(), videoPresetPicker("session-video-", s.conn.VideoPreset, true, s.next != nil, s.changeVideoPreset))
+		streamCard.Child(divider(), videoPresetPicker("session-video-", s.conn.VideoPreset, !s.a.macSessionNavigation(), s.next != nil, s.changeVideoPreset))
 	}
 	if s.conn.Proto == connection.ProtocolRDP {
-		streamCard.Child(divider(), rdpScalePicker("session-rdp-scale-", s.conn.RDPScale, true, s.next != nil, s.changeRDPScale))
+		streamCard.Child(divider(), rdpScalePicker("session-rdp-scale-", s.conn.RDPScale, !s.a.macSessionNavigation(), s.next != nil, s.changeRDPScale))
 	}
 	panel.Child(streamCard)
 
 	if s.notice != "" {
-		panel.Child(el.Div().Rounded(12).Bg(ccTileBg).P(8).Row().Items(el.Center).Gap(6).Child(
-			el.Text(s.notice).Grow().W(el.Dp(0)).TextSize(11).TextColor(colChromeDim),
+		panel.Child(el.Div().Rounded(12).Bg(s.controlColors().tile).P(8).Row().Items(el.Center).Gap(6).Child(
+			el.Text(s.notice).Grow().W(el.Dp(0)).TextSize(11).TextColor(s.controlColors().muted),
 			s.copyButton(cx, "display-copy-message", "Copy session message", func() string { return s.notice }),
 		))
 	}

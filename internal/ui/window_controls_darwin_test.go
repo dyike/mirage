@@ -33,7 +33,7 @@ func (*macTestWindow) ToggleMaximize() {}
 func (*macTestWindow) Maximized() bool { return false }
 func (*macTestWindow) Close()          {}
 
-func TestMacSessionTitlebarKeepsNameCenteredAndExpandsLeft(t *testing.T) {
+func TestMacSingleSessionTabKeepsNativeWindowControls(t *testing.T) {
 	window := &macTestWindow{}
 	restore := core.SetCurrentWindow(window)
 	defer restore()
@@ -65,45 +65,29 @@ func TestMacSessionTitlebarKeepsNameCenteredAndExpandsLeft(t *testing.T) {
 			if hovered := h.control(t, "Remote desktop canvas", semantic.Unknown); hovered != canvas {
 				t.Fatalf("hover changed canvas: %v -> %v", canvas, hovered)
 			}
-			for _, expanded := range []bool{false, true} {
-				name := h.control(t, "Titlebar device name", semantic.Unknown)
-				if delta := name.Min.X + name.Max.X - h.size.X; delta < -1 || delta > 1 {
-					t.Fatalf("name moved off center: width=%d expanded=%v name=%v", width, expanded, name)
+			sidebar := h.control(t, "Show connections", semantic.Button)
+			tab := h.control(t, "Session tab: "+s.conn.Title(), semantic.Button)
+			closeTab := h.control(t, "Close Session tab: "+s.conn.Title(), semantic.Button)
+			add := h.control(t, "New session", semantic.Button)
+			tools := h.control(t, "Session tools", semantic.Button)
+			last := 86 * density
+			for _, bounds := range []image.Rectangle{sidebar, tab, closeTab, add, tools} {
+				if bounds.Min.X < last || bounds.Max.Y > titleH*density || !bounds.In(image.Rectangle{Max: h.size}) {
+					t.Fatalf("titlebar controls overlap or overflow at width=%d: %v", width, bounds)
 				}
-				sidebar := h.control(t, "Show connections", semantic.Button)
-				exit := h.control(t, "Disconnect", semantic.Button)
-				menuLabel := "Expand menu"
-				if expanded {
-					menuLabel = "Collapse menu"
+				last = bounds.Max.X
+				at := f32.Pt(float32(bounds.Min.X+bounds.Dx()/2), float32(bounds.Min.Y+bounds.Dy()/2))
+				if action, ok := h.router.ActionAt(at); ok && action == system.ActionMove {
+					t.Fatalf("title control became a drag area: %v", bounds)
 				}
-				menu := h.control(t, menuLabel, semantic.Button)
-				if sidebar.Min.X < 86*density || sidebar.Max.Y > titleH*density || sidebar.Overlaps(name) {
-					t.Fatalf("sidebar toggle overlaps traffic lights or name: %v", sidebar)
+			}
+			for _, open := range []bool{true, false} {
+				h.click(t, "Session tools", semantic.Button)
+				if hasSessionControl(h, "Session controls") != open {
+					t.Fatal("session tools did not toggle")
 				}
-				if menu.Dx() != 30*density || exit.Dx() != 30*density || menu.Max.X > exit.Min.X || exit.Min.X-menu.Max.X > 4*density || !exit.In(image.Rectangle{Max: h.size}) {
-					t.Fatalf("right controls are misplaced: menu=%v exit=%v", menu, exit)
-				}
-				controls := []image.Rectangle{sidebar, menu, exit}
-				if expanded {
-					tools := h.control(t, "Desktop toolbar", semantic.Unknown)
-					if tools.Max.X > menu.Min.X || tools.Overlaps(name) || tools.Max.Y > titleH*density {
-						t.Fatalf("toolbar must extend left without covering name: tools=%v name=%v", tools, name)
-					}
-					label := "Display"
-					if !hasSessionControl(h, label) {
-						label = "More tools"
-					}
-					controls = append(controls, h.control(t, label, semantic.Button))
-				}
-				for _, bounds := range controls {
-					at := f32.Pt(float32(bounds.Min.X+bounds.Dx()/2), float32(bounds.Min.Y+bounds.Dy()/2))
-					if action, ok := h.router.ActionAt(at); ok && action == system.ActionMove {
-						t.Fatalf("title control became a drag area: %v", bounds)
-					}
-				}
-				h.click(t, menuLabel, semantic.Button)
 				if after := h.control(t, "Remote desktop canvas", semantic.Unknown); after != canvas {
-					t.Fatalf("toolbar toggle changed canvas: %v -> %v", canvas, after)
+					t.Fatalf("tools changed the canvas: %v -> %v", canvas, after)
 				}
 			}
 		}
@@ -193,7 +177,7 @@ func TestMacSidebarChromeReachesTopAndMatchesPage(t *testing.T) {
 	a.sess = s
 	h.frame()
 	h.click(t, "Show connections", semantic.Button)
-	check(int(sessionSidebarWidth), colChrome, colChromeKey)
+	check(int(sessionSidebarWidth), colSidebar, colLine)
 	canvas := s.screen.viewSize
 	h.click(t, "Hide connections", semantic.Button)
 	if hasSessionControl(h, "Sidebar divider") || canvas != s.screen.viewSize {
@@ -244,6 +228,11 @@ func TestMacSidebarMotionKeepsTitlebarAndModalAligned(t *testing.T) {
 	h.size = image.Pt(834, 834)
 	now := time.Unix(1000, 0)
 	h.frameAt(now)
+	expandedTabs := h.control(t, "Session tabs", semantic.Unknown)
+	expandedDivider := h.control(t, "Titlebar sidebar divider", semantic.Unknown)
+	if expandedTabs.Min.X != expandedDivider.Max.X+6 {
+		t.Fatalf("expanded tabs do not follow the divider: %v %v", expandedTabs, expandedDivider)
+	}
 	a.lib.toggleSessionSidebar()
 	h.frameAt(now)
 	h.frameAt(now.Add(50 * time.Millisecond))
@@ -252,6 +241,11 @@ func TestMacSidebarMotionKeepsTitlebarAndModalAligned(t *testing.T) {
 	reveal := h.control(t, "Sidebar reveal", semantic.Unknown)
 	if content.Min.X != title.Min.X || content.Max.X != reveal.Max.X || content.Min.X <= 0 || content.Max.X >= int(sessionSidebarWidth) {
 		t.Fatalf("titlebar and body separated during motion: title=%v content=%v reveal=%v", title, content, reveal)
+	}
+	toggle := h.control(t, "Show connections", semantic.Button)
+	movingTabs := h.control(t, "Session tabs", semantic.Unknown)
+	if movingTabs.Min.X != max(title.Max.X+6, toggle.Max.X+4) {
+		t.Fatalf("tabs separated from sidebar during motion: tabs=%v divider=%v toggle=%v", movingTabs, title, toggle)
 	}
 	a.openSettings()
 	h.frameAt(now.Add(50 * time.Millisecond))
@@ -268,5 +262,79 @@ func TestMacSidebarMotionKeepsTitlebarAndModalAligned(t *testing.T) {
 	h.frameAt(now.Add(210 * time.Millisecond))
 	if hasSessionControl(h, "Sidebar divider") || hasSessionControl(h, "Titlebar sidebar divider") {
 		t.Fatal("completed animation left a divider behind")
+	}
+	if tabs := h.control(t, "Session tabs", semantic.Unknown); tabs.Min.X != toggle.Max.X+4 {
+		t.Fatalf("collapsed tabs did not return to the toggle: %v %v", tabs, toggle)
+	}
+}
+
+func TestMacSessionTabsSwitchAndCloseBackgroundDesktop(t *testing.T) {
+	s, h := toolbarHarness(t, 1)
+	a := s.a
+	a.desktop = true
+	s.sidebarCollapsed = true
+	h.root = a.WindowContent()
+	terminal, _, cancelled := sshTabModel(t, a, "Build", "build.test")
+	h.frame()
+	strip := h.control(t, "Session tabs", semantic.Unknown)
+	if strip.Max.Y > int(macTitleBarHeight) || hasSessionControl(h, "Switch sessions") || hasSessionControl(h, "Disconnect") || hasSessionControl(h, "Titlebar device name") {
+		t.Fatal("session tabs must share one titlebar without duplicate navigation")
+	}
+	h.click(t, "Session tab: "+s.conn.Title(), semantic.Button)
+	if canvas := h.control(t, "Remote desktop canvas", semantic.Unknown); canvas.Min.Y != int(macTitleBarHeight) {
+		t.Fatalf("tabs reserved a second row above the desktop: %v", canvas)
+	}
+	h.click(t, "Session tools", semantic.Button)
+	h.control(t, "Trackpad mode", semantic.Button)
+	h.click(t, "Display settings", semantic.Button)
+	h.control(t, "Display settings panel", semantic.Unknown)
+	h.click(t, "Back to controls", semantic.Button)
+	h.click(t, "Special keys", semantic.Button)
+	h.control(t, "Desktop special keys", semantic.Unknown)
+	if a.sess != s || *cancelled != 0 {
+		t.Fatal("selecting desktop lost the SSH session")
+	}
+	h.click(t, "SSH tab: 2 · Build", semantic.Button)
+	if a.sess != terminal || !a.hasSession(s) {
+		t.Fatal("selecting SSH lost the desktop session")
+	}
+	h.click(t, "Close Session tab: "+s.conn.Title(), semantic.Button)
+	if a.sess != terminal || *cancelled != 0 || a.hasSession(s) {
+		t.Fatal("closing the background desktop changed the foreground SSH session")
+	}
+}
+
+func TestMacConnectedWindowFollowsAppearance(t *testing.T) {
+	s, h := toolbarHarness(t, 1)
+	a := s.a
+	a.desktop = true
+	s.sidebarCollapsed = false
+	h.root = a.WindowContent()
+	terminal, _, _ := sshTabModel(t, a, "Build", "build.test")
+	for _, appearance := range []string{"light", "dark", "light"} {
+		prefs := a.store.Preferences()
+		prefs.Appearance = appearance
+		if err := a.store.SetPreferences(prefs); err != nil {
+			t.Fatal(err)
+		}
+		for _, tab := range []*sessionView{s, terminal} {
+			a.selectSession(tab)
+			h.frame()
+			settings := h.control(t, "Settings", semantic.Button)
+			if settings.Min.Y < h.size.Y-60 || settings.Max.X > int(sessionSidebarWidth) {
+				t.Fatalf("settings is outside the sidebar footer: %v", settings)
+			}
+			img := snapshotHarness(t, h)
+			for pt, want := range map[image.Point]color.NRGBA{
+				{10, 10}:                           colSidebar,
+				{10, h.size.Y - 10}:                colSidebar,
+				{int(sessionSidebarWidth) - 1, 10}: colLine,
+				{h.size.X - 100, 10}:               colEditor,
+			} {
+				if got := color.NRGBAModel.Convert(img.At(pt.X, pt.Y)); got != want {
+					t.Fatalf("%s %s at %v: got %v, want %v", appearance, tab.conn.Proto, pt, got, want)
+				}
+			}
+		}
 	}
 }

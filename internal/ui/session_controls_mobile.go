@@ -8,6 +8,7 @@ import (
 
 	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/el"
+	"github.com/dyike/keel/ui/theme"
 	"github.com/dyike/mirage/internal/connection"
 )
 
@@ -31,6 +32,17 @@ var (
 	ccDivider = color.NRGBA{R: 255, G: 255, B: 255, A: 20}
 )
 
+type controlCenterColors struct {
+	tile, track, divider, ink, muted color.NRGBA
+}
+
+func (s *sessionView) controlColors() controlCenterColors {
+	if s.a.macSessionNavigation() {
+		return controlCenterColors{colField, colLine, colDivider, colInk, colMuted}
+	}
+	return controlCenterColors{ccTileBg, color.NRGBA{A: 65}, ccDivider, colOnChrome, colChromeDim}
+}
+
 // Place the menu beside the docked launcher, including after a drag or rotation.
 func (s *sessionView) mobileControlCenter(cx *el.Context) el.Element {
 	width, _ := cx.ViewportSize()
@@ -52,6 +64,12 @@ func (s *sessionView) mobileControlCenter(cx *el.Context) el.Element {
 	}
 	top = max(top, min(handle.at.Y, bottom-preferredHeight))
 	maxH := max(0, min(maxCardH, bottom-top))
+	// Consume taps on gaps and labels before they reach the dismiss layer.
+	return el.Div().Absolute().Top(top).Left(left).Focusable(false).OnClick(func() {}).Child(s.controlCenterCard(cx, panelW, maxH))
+}
+
+func (s *sessionView) controlCenterCard(cx *el.Context, panelW, maxH float32) el.Element {
+	colors := s.controlColors()
 	pad := float32(6)
 	if maxH < 110 {
 		pad = 0
@@ -60,8 +78,8 @@ func (s *sessionView) mobileControlCenter(cx *el.Context) el.Element {
 	}
 
 	headerButton := func(id, name, glyph string, fn func()) el.Element {
-		face := el.Div().Size(el.Dp(30)).Rounded(15).Bg(color.NRGBA{R: 255, G: 255, B: 255, A: 18}).
-			Center().Child(icon(cx, glyph, 14, colOnChrome))
+		face := el.Div().Size(el.Dp(30)).Rounded(15).Bg(colors.tile).
+			Center().Child(icon(cx, glyph, 14, colors.ink))
 		return control().ID(id).Name(name).Size(el.Dp(44)).NoShrink().Center().CursorPointer().OnClick(fn).Child(face)
 	}
 	closeBtn := headerButton("tb-toggle", "Hide toolbar", "close", func() { s.setToolbarHidden(true) })
@@ -87,7 +105,7 @@ func (s *sessionView) mobileControlCenter(cx *el.Context) el.Element {
 			return changed || statsChanged || s.conn.Proto == connection.ProtocolRDP
 		})
 		pinLabel, pinName := "Pin HUD", "Pin connection info"
-		pinBg, pinInk := ccTileBg, colOnChrome
+		pinBg, pinInk := colors.tile, colors.ink
 		if s.infoPinned {
 			pinLabel, pinName = "Pinned", "Unpin connection info"
 			pinBg, pinInk = colAccent, colWhite
@@ -103,7 +121,7 @@ func (s *sessionView) mobileControlCenter(cx *el.Context) el.Element {
 			el.Text(pinLabel).TextSize(12.5).Medium().MaxLines(1),
 		)
 		copyLabel := "Copy"
-		copyBg, copyInk := ccTileBg, colOnChrome
+		copyBg, copyInk := colors.tile, colors.ink
 		if s.copied == "session-copy-info" {
 			copyLabel = "Copied"
 			copyBg, copyInk = color.NRGBA{R: 48, G: 209, B: 88, A: 55}, colOnline
@@ -126,16 +144,16 @@ func (s *sessionView) mobileControlCenter(cx *el.Context) el.Element {
 			icon(cx, "copy", 14, copyInk),
 			el.Text(copyLabel).TextSize(12.5).Medium().MaxLines(1),
 		)
-		rows := el.Div().Rounded(14).Bg(ccTileBg)
+		rows := el.Div().Rounded(14).Bg(colors.tile)
 		fields := s.connectionInfoFields(s.infoStats)
 		for i, field := range fields {
 			if i > 0 {
-				rows.Child(el.Div().H(el.Dp(0.5)).Ml(10).Bg(ccDivider))
+				rows.Child(el.Div().H(el.Dp(0.5)).Ml(10).Bg(colors.divider))
 			}
 			rows.Child(el.Div().Name(field.name).Row().Items(el.Center).Px(10).Py(3.5).Gap(8).Child(
-				el.Text(field.label).TextSize(11).TextColor(colChromeDim).NoShrink(),
+				el.Text(field.label).TextSize(11).TextColor(colors.muted).NoShrink(),
 				el.Div().Grow().Row().Justify(el.End).Child(
-					el.Text(field.value).TextSize(11).Mono().Medium().TextColor(colOnChrome).MaxLines(1),
+					el.Text(field.value).TextSize(11).Mono().Medium().TextColor(colors.ink).MaxLines(1),
 				),
 			))
 		}
@@ -159,14 +177,22 @@ func (s *sessionView) mobileControlCenter(cx *el.Context) el.Element {
 				[2]string{"3 finger tap", "Open the editing menu"},
 			)
 		}
-		list := el.Div().Rounded(14).Bg(ccTileBg)
+		if s.a.desktop {
+			subpageTitle, bodyName = "Desktop controls", "Desktop controls help"
+			rows = [][2]string{
+				{"Remote input", "Click the desktop to send mouse and keyboard input."},
+				{"Special keys", "Show shortcuts and function keys above the desktop."},
+				{"Sessions", "Select a tab to switch, or use + to open another session."},
+			}
+		}
+		list := el.Div().Rounded(14).Bg(colors.tile)
 		for i, r := range rows {
 			if i > 0 {
-				list.Child(el.Div().H(el.Dp(0.5)).Ml(12).Bg(ccDivider))
+				list.Child(el.Div().H(el.Dp(0.5)).Ml(12).Bg(colors.divider))
 			}
 			list.Child(el.Div().Px(12).Py(8).Gap(2).Child(
-				el.Text(r[0]).TextSize(13).Medium().TextColor(colOnChrome),
-				el.Text(r[1]).TextSize(11.5).TextColor(colChromeDim),
+				el.Text(r[0]).TextSize(13).Medium().TextColor(colors.ink),
+				el.Text(r[1]).TextSize(11.5).TextColor(colors.muted),
 			))
 		}
 		subpageBody = list
@@ -178,11 +204,16 @@ func (s *sessionView) mobileControlCenter(cx *el.Context) el.Element {
 	} else {
 		back := headerButton("cc-back", "Back to controls", "hide-toolbar-left", func() {
 			s.panel, s.showInfo, s.showHelp = "", false, false
+			if s.a.desktop {
+				s.panel = "more"
+			}
 		})
 		header.Child(back, el.Div().Grow().Center().Child(el.Text(subpageTitle).TextSize(15).Bold().MaxLines(1)), closeBtn)
 	}
-	card := el.Div().Name("Session toolbar").ID("session-toolbar").Rounded(24).W(el.Dp(panelW)).MaxH(el.Dp(maxH)).P(pad).TextColor(colOnChrome)
-	if nativeGlassActive() {
+	card := el.Div().Name("Session toolbar").ID("session-toolbar").Rounded(24).W(el.Dp(panelW)).MaxH(el.Dp(maxH)).P(pad).TextColor(colors.ink)
+	if s.a.macSessionNavigation() {
+		card.Bg(colSurface).Border(1, colors.divider).Shadow(theme.ElevationLg)
+	} else if nativeGlassActive() {
 		// Translucent dark Liquid Glass over the live desktop so the menu feels
 		// light and floating rather than a heavy opaque slab.
 		surfaceGlass(card, color.NRGBA{R: 26, G: 28, B: 34, A: 145})
@@ -215,19 +246,19 @@ func (s *sessionView) mobileControlCenter(cx *el.Context) el.Element {
 		})
 	}
 	if isSubpage {
-		card.Gap(gap).Child(header, el.Div().H(el.Dp(0.5)).NoShrink().Bg(ccDivider), body)
+		card.Gap(gap).Child(header, el.Div().H(el.Dp(0.5)).NoShrink().Bg(colors.divider), body)
 	} else {
 		card.Gap(gap).Child(header, body)
 	}
 
-	// Consume taps on gaps and labels before they reach the dismiss layer.
-	return el.Div().Absolute().Top(top).Left(left).Focusable(false).OnClick(func() {}).Child(card)
+	return card
 }
 
 func (s *sessionView) mobilePointerModes(cx *el.Context) el.Element {
+	colors := s.controlColors()
 	modeButton := func(id, label, glyph string, mode pointerMode) el.Element {
 		on := mode == s.screen.mode
-		bg, ink := color.NRGBA{}, colChromeDim
+		bg, ink := color.NRGBA{}, colors.muted
 		if on {
 			bg, ink = colAccent, colWhite
 		}
@@ -237,20 +268,21 @@ func (s *sessionView) mobilePointerModes(cx *el.Context) el.Element {
 		return control().ID(id).Name(label + " mode").Selected(on).Grow().W(el.Dp(0)).H(el.Dp(44)).
 			Row().Items(el.Center).CursorPointer().OnClick(func() { s.screen.setMode(mode) }).Child(face)
 	}
-	return el.Div().Row().Grow().Px(2).Gap(2).Rounded(11).Bg(ccTileBg).Child(
+	return el.Div().Row().Grow().Px(2).Gap(2).Rounded(11).Bg(colors.tile).Child(
 		modeButton("cc-trackpad", "Trackpad", "trackpad", modeTrackpad),
 		modeButton("cc-touch", "Touch", "hand", modeTouch),
 	)
 }
 
 func (s *sessionView) mobileControlActions(cx *el.Context, compact bool) el.Element {
+	colors := s.controlColors()
 	shortcutH := float32(44)
 	actionH := float32(44)
 	shortcut := func(id, name, label, glyph string, fn func()) el.Element {
 		return control().ID(id).Name(name).Grow().W(el.Dp(0)).H(el.Dp(shortcutH)).Rounded(12).
-			Bg(ccTileBg).
+			Bg(colors.tile).
 			Row().Center().Gap(6).CursorPointer().OnClick(fn).Child(
-			icon(cx, glyph, 16, colOnChrome),
+			icon(cx, glyph, 16, colors.ink),
 			el.Text(label).TextSize(12.5).Medium().MaxLines(1),
 		)
 	}
@@ -260,9 +292,9 @@ func (s *sessionView) mobileControlActions(cx *el.Context, compact bool) el.Elem
 	)
 	action := func(id, name, label, glyph string, fn func()) el.Element {
 		return control().ID(id).Name(name).Grow().W(el.Dp(0)).H(el.Dp(actionH)).Rounded(12).
-			Bg(ccTileBg).
+			Bg(colors.tile).
 			Row().Center().Gap(6).CursorPointer().OnClick(fn).Child(
-			icon(cx, glyph, 15, colOnChrome),
+			icon(cx, glyph, 15, colors.ink),
 			el.Text(label).TextSize(12.5).Medium(),
 		)
 	}
@@ -289,22 +321,34 @@ func (s *sessionView) mobileControlActions(cx *el.Context, compact bool) el.Elem
 	if !compact {
 		body.Child(s.mobileZoomRow(cx))
 	}
-	return body.Child(shortcuts, actions)
+	body.Child(shortcuts, actions)
+	if s.a.desktop {
+		body.Child(el.Div().Row().Gap(6).Child(
+			shortcut("desktop-keys", "Special keys", "Keys", "keyboard", func() {
+				s.setToolbarHidden(true)
+				s.toggleDesktopKeys()
+			}),
+			shortcut("tb-input", "Input", "Input", "trackpad", func() { s.toggle("input") }),
+			shortcut("desktop-help", "Desktop controls", "Help", "help", func() { s.showHelp, s.panel = true, "" }),
+		))
+	}
+	return body
 }
 
 func (s *sessionView) mobileZoomRow(cx *el.Context) el.Element {
+	colors := s.controlColors()
 	zoom, percentage := s.screen.zoomControls()
 	step := func(id, name string, face el.Element, value float32, disabled bool) el.Element {
 		return control().ID(id).Name(name).Disabled(disabled).MinW(el.Dp(44)).Px(6).H(el.Dp(44)).Center().CursorPointer().OnClick(func() {
 			s.screen.setZoom(value)
 		}).Child(face)
 	}
-	return el.Div().Row().Rounded(12).Bg(ccTileBg).Items(el.Center).Child(
+	return el.Div().Row().Rounded(12).Bg(colors.tile).Items(el.Center).Child(
 		control().ID("tb-zoom").Name("Zoom").Grow().H(el.Dp(44)).Pl(10).Row().Items(el.Center).Gap(7).CursorPointer().
-			OnClick(func() { s.toggle("zoom") }).Child(icon(cx, "zoom", 16, colChromeDim), el.Text(fmt.Sprintf("%.0f%%", percentage)).TextSize(13.5).Mono().Medium(), icon(cx, "hide-toolbar-right", 12, colChromeDim)),
+			OnClick(func() { s.toggle("zoom") }).Child(icon(cx, "zoom", 16, colors.muted), el.Text(fmt.Sprintf("%.0f%%", percentage)).TextSize(13.5).Mono().Medium(), icon(cx, "hide-toolbar-right", 12, colors.muted)),
 		el.Div().Row().Child(
 			step("cc-zoom-out", "Zoom out", el.Text("−").TextSize(17), zoom-0.25, zoom <= 0.5),
 			step("cc-zoom-in", "Zoom in", el.Text("+").TextSize(17), zoom+0.25, zoom >= 4)),
-		step("cc-zoom-reset", "Reset zoom", icon(cx, "reset-zoom", 16, colChromeDim), 1, zoom == 1),
+		step("cc-zoom-reset", "Reset zoom", icon(cx, "reset-zoom", 16, colors.muted), 1, zoom == 1),
 	)
 }

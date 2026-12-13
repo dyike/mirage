@@ -274,14 +274,31 @@ func TestDesktopLibraryOptions(t *testing.T) {
 				h := &appHarness{root: el.Root(a), size: image.Pt(width, 834)}
 				h.frame()
 				add := h.control(t, "Add connection", semantic.Button)
-				more := h.control(t, "Library options", semantic.Button)
-				h.click(t, "Library options", semantic.Button)
-				row := h.control(t, "Scan Nearby", semantic.Button)
-				if width >= 700 && (add.Max.X > more.Min.X || more.Max.X > sidebarWidth || row.Max.X > sidebarWidth) {
-					t.Fatalf("sidebar actions misaligned: %v %v %v", add, more, row)
-				}
-				if h.hasControl("New Connection", semantic.Button) {
-					t.Fatal("menu duplicates the add button")
+				if width >= 700 && a.useMacAppShell() {
+					filter := h.control(t, "Filter connections", semantic.Button)
+					if h.hasControl("Scan nearby computers", semantic.Button) {
+						t.Fatal("unexpected second nearby entry beside the search field")
+					}
+					settings := h.control(t, "Settings", semantic.Button)
+					if add.Max.Y > filter.Min.Y || filter.Max.X > sidebarWidth || settings.Min.Y < h.size.Y-64 {
+						t.Fatalf("misplaced sidebar controls: add %v, filter %v, settings %v", add, filter, settings)
+					}
+					h.click(t, "Filter connections", semantic.Button)
+					h.control(t, "Filter: Nearby", semantic.Button)
+					h.click(t, "Filter: SSH", semantic.Button)
+					if a.lib.section != "ssh" || a.lib.topMenuOpen {
+						t.Fatal("SSH filter was not applied")
+					}
+				} else {
+					more := h.control(t, "Library options", semantic.Button)
+					h.click(t, "Library options", semantic.Button)
+					row := h.control(t, "Scan Nearby", semantic.Button)
+					if width >= 700 && (add.Max.X > more.Min.X || more.Max.X > sidebarWidth || row.Max.X > sidebarWidth) {
+						t.Fatalf("sidebar actions misaligned: %v %v %v", add, more, row)
+					}
+					if h.hasControl("New Connection", semantic.Button) {
+						t.Fatal("menu duplicates the add button")
+					}
 				}
 				h.click(t, "Settings", semantic.Button)
 				if a.settings == nil {

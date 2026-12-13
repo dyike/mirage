@@ -43,7 +43,12 @@ func (a *App) WindowContent() core.Widget {
 }
 
 // Leading controls are outside kit.TitleBar's drag region.
-type windowNavigation struct{ app *App }
+type windowNavigation struct {
+	app           *App
+	sidebarExtent float32
+}
+
+const macNavigationInset = 86
 
 func (v *windowNavigation) Render(cx *el.Context) el.Element {
 	a := v.app
@@ -69,8 +74,19 @@ func (v *windowNavigation) Render(cx *el.Context) el.Element {
 		if a.lib.sidebarCollapsed() {
 			label = "Show connections"
 		}
-		row.Child(button(label, "sidebar", !a.lib.sidebarCollapsed(), a.lib.toggleSessionSidebar),
-			button("Switch sessions", "sessions", a.sessionPicker, a.openSessionPicker))
+		row.Child(button(label, "sidebar", !a.lib.sidebarCollapsed(), a.lib.toggleSessionSidebar))
+		if a.macSessionNavigation() {
+			width, _ := cx.ViewportSize()
+			// Keep the toggle beside the traffic lights. The strip follows the
+			// moving divider while reserving room for tools on narrow windows.
+			const afterToggle = macNavigationInset + 32 + 4
+			const trailing = 12 + 2*8 + 30 + 32 // inset, gaps, tools and drag area
+			available := max(0, width-afterToggle-trailing)
+			offset := min(max(0, v.sidebarExtent+6-afterToggle), max(0, available-94))
+			row.Child(el.Div().Pl(offset).Child(a.sessionTabBar(cx, max(64, available-offset))))
+		} else {
+			row.Child(button("Switch sessions", "sessions", a.sessionPicker, a.openSessionPicker))
+		}
 	} else if width, _ := cx.ViewportSize(); width >= 700 {
 		label := "Hide sidebar"
 		if a.lib.sidebarCollapsed() {
@@ -278,6 +294,10 @@ func (f *desktopWindowFrame) Layout(gtx core.C) core.D {
 	return dims
 }
 
+func (a *App) macSessionNavigation() bool {
+	return runtime.GOOS == "darwin" && a.desktop && a.titleNavigation
+}
+
 func (a *App) useMacAppShell() bool {
 	return a != nil && !a.welcome && a.desktop && a.titleNavigation && runtime.GOOS == "darwin" && a.sess == nil
 }
@@ -305,7 +325,7 @@ func (f *desktopWindowFrame) Render(cx *el.Context) el.Element {
 		header = f.macTitlebar(cx, app)
 	}
 	if content, ok := f.content.(*appWindow); ok {
-		if s := content.app.sess; s != nil {
+		if s := content.app.sess; s != nil && !content.app.macSessionNavigation() {
 			width, _ := cx.ViewportSize()
 			nameWidth := titleSessionGeometry(width, !s.hideBar && !s.connecting).nameWidth
 			groupWidth := nameWidth
@@ -338,7 +358,8 @@ func (f *desktopWindowFrame) Render(cx *el.Context) el.Element {
 
 func windowControlColors(a *App) (ink, hover color.NRGBA) {
 	if a.sess != nil {
-		return colOnChrome, colChromeHi
+		colors := a.navigationColors()
+		return colors.ink, colors.selected
 	}
 	return colInk, colField
 }
@@ -348,7 +369,7 @@ func macSidebarChrome(cx *el.Context, a *App, width, height float32) (float32, c
 		return 0, colLine
 	}
 	if a.sess != nil {
-		return a.lib.sessionSidebarExtent(cx, width), colChromeKey
+		return a.lib.sessionSidebarExtent(cx, width), a.navigationColors().divider
 	}
 	return a.lib.homeSidebarExtent(cx, width, height), colLine
 }
@@ -362,18 +383,15 @@ func (f *desktopWindowFrame) macTitlebar(cx *el.Context, a *App) *el.DivEl {
 		bg = colEditor
 	}
 	if a.sess != nil {
-		bg = colChrome
+		bg = a.navigationColors().bar
 	}
 	bar := el.Div().Name("macOS titlebar").NoShrink().H(el.Dp(macTitleBarHeight)).Bg(bg)
-	if sidebar, line := macSidebarChrome(cx, a, width, height); sidebar > 0 {
-		sidebarBg := colSidebar
-		if a.sess != nil {
-			sidebarBg = colChrome
-		}
-		bar.Child(el.Div().Absolute().Left(0).Top(0).W(el.Dp(sidebar)).H(el.Dp(macTitleBarHeight)).Bg(sidebarBg))
+	sidebar, line := macSidebarChrome(cx, a, width, height)
+	if sidebar > 0 {
+		bar.Child(el.Div().Absolute().Left(0).Top(0).W(el.Dp(sidebar)).H(el.Dp(macTitleBarHeight)).Bg(colSidebar))
 		bar.Child(el.Div().Name("Titlebar sidebar divider").Absolute().Left(sidebar - 1).Top(0).Bottom(0).W(el.Dp(1)).Bg(line))
 	}
-	navigation := (&titlebarControlRegion{view: &windowNavigation{app: a}, area: &f.navigationArea}).Render(cx)
+	navigation := (&titlebarControlRegion{view: &windowNavigation{app: a, sidebarExtent: sidebar}, area: &f.navigationArea}).Render(cx)
 	drag := el.Div().Grow().W(el.Dp(0)).H(el.Dp(macTitleBarHeight)).Decorate(func(gtx core.C, draw func()) {
 		if gtx.Enabled() {
 			origin, visible := cx.PaintGeometry()
@@ -385,7 +403,7 @@ func (f *desktopWindowFrame) macTitlebar(cx *el.Context, a *App) *el.DivEl {
 		}
 		draw()
 	})
-	bar.Child(el.Div().Row().Items(el.Center).H(el.Dp(macTitleBarHeight)).Pl(86).Pr(12).Gap(8).Child(
+	bar.Child(el.Div().Row().Items(el.Center).H(el.Dp(macTitleBarHeight)).Pl(macNavigationInset).Pr(12).Gap(8).Child(
 		navigation, drag, (&titlebarControlRegion{view: &windowSessionTools{app: a}, area: &f.toolsArea}).Render(cx),
 	))
 	return bar
@@ -497,6 +515,9 @@ func (w *appWindow) Layout(gtx core.C) core.D {
 		bottomSafe := clip.Rect(image.Rect(-extent, gtx.Constraints.Max.Y, extent, extent)).Push(gtx.Ops)
 		paint.Fill(gtx.Ops, colEditor)
 		bottomSafe.Pop()
+	}
+	if w.app.macSessionNavigation() {
+		dark = w.app.isDarkTheme()
 	}
 	content.Add(gtx.Ops)
 	w.addBackGesture(gtx)

@@ -14,8 +14,7 @@ import (
 	"github.com/dyike/mirage/internal/connection"
 )
 
-// Terminals keep their tabs on desktop; mobile/iPad uses unified full-bleed
-// canvases with floating top Liquid Glass chrome across SSH, VNC, Mac and RDP.
+// Desktop tabs sit below the titlebar and outside the remote input surface.
 func (s *sessionView) sessionHeader(cx *el.Context, center el.Element) el.Element {
 	bar := el.Div().Name("Session navigation").Row().NoShrink().H(el.Dp(44)).Px(8).Pl(52).Pr(88).Gap(6).Items(el.Center).Bg(colChrome).TextColor(colOnChrome)
 	if s.a.desktop {

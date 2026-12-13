@@ -352,13 +352,17 @@ func TestDesktopSSHOverflowKeepsActiveTabAndAddVisible(t *testing.T) {
 	}
 	h := &appHarness{root: a.WindowContent(), size: image.Pt(640, 540)}
 	h.frame()
-	strip := h.control(t, "SSH tabs", semantic.Unknown)
-	add := h.control(t, "New SSH tab", semantic.Button)
+	stripName, addName := "SSH tabs", "New SSH tab"
+	if a.macSessionNavigation() {
+		stripName, addName = "Session tabs", "New session"
+	}
+	strip := h.control(t, stripName, semantic.Unknown)
+	add := h.control(t, addName, semantic.Button)
 	active := h.control(t, "SSH tab: 10 · Shell", semantic.Button)
 	if !add.In(strip) || !active.In(strip) || active.Overlaps(add) {
 		t.Fatalf("strip=%v active=%v add=%v", strip, active, add)
 	}
-	h.click(t, "New SSH tab", semantic.Button)
+	h.click(t, addName, semantic.Button)
 	if !a.sshNewTab {
 		t.Fatal("new tab chooser did not open")
 	}

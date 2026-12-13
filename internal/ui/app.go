@@ -377,10 +377,13 @@ func (a *App) Render(cx *el.Context) el.Element {
 		if a.inPiP() {
 			return root
 		}
-		if a.desktop && a.sess.conn.Proto == connection.ProtocolSSH {
+		if a.desktop && isSSHSession(a.sess) {
 			width, _ := cx.ViewportSize()
-			extent := a.lib.sessionSidebarExtent(cx, width)
-			root = el.Div().Grow().Pl(extent).Child(a.sess.sshHeader(cx), root)
+			body := el.Div().Grow().Pl(a.lib.sessionSidebarExtent(cx, width))
+			if !a.macSessionNavigation() {
+				body.Child(a.sess.sessionHeader(cx, a.sessionTabBar(cx, width)))
+			}
+			root = body.Child(root)
 		}
 
 		if a.desktop || a.sess.terminal != nil {
@@ -712,15 +715,20 @@ func (a *App) fail(s *sessionView, err error) {
 
 // disconnect cancels a connection in progress or closes the session.
 func (a *App) disconnect() {
-	a.parked = nil
-	if a.lib != nil {
-		a.lib.sessionTarget = nil
-	}
-	defer a.updateKeepAlive()
-	s := a.sess
+	a.closeSession(a.sess)
+}
+
+func (a *App) closeSession(s *sessionView) {
 	if s == nil {
 		return
 	}
+	if s == a.sess {
+		a.parked = nil
+		if a.lib != nil {
+			a.lib.sessionTarget = nil
+		}
+	}
+	defer a.updateKeepAlive()
 	if s.conn.Proto == connection.ProtocolSSH {
 		a.closeSSHTab(s)
 		return
@@ -731,10 +739,12 @@ func (a *App) disconnect() {
 	}
 	defer a.selectRemainingSession()
 	s.next = nil
-	if s.screen.keyboardCapture != nil {
-		s.screen.keyboardCapture(false)
+	if s == a.sess {
+		if s.screen.keyboardCapture != nil {
+			s.screen.keyboardCapture(false)
+		}
+		a.sess = nil
 	}
-	a.sess = nil
 	if a.certificate != nil && a.certificate.s == s {
 		a.certificate.resolve(false)
 	}

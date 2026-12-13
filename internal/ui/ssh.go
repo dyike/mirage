@@ -152,7 +152,3 @@ func (s *sessionView) trustedFingerprint() string {
 	}
 	return s.conn.RDPCert
 }
-
-func (s *sessionView) sshHeader(cx *el.Context) el.Element {
-	return s.sessionHeader(cx, s.a.sshTabBar(cx))
-}

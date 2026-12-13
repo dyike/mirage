@@ -67,20 +67,22 @@ func (l *library) ensureMacShell() *kit.AppShellView {
 		SidebarWidth(sidebarWidth).
 		SidebarLimits(240, 400).
 		SidebarHeader(el.ViewFunc(func(cx *el.Context) el.Element {
-			if l.shell.Collapsed() {
-				row := el.Div().Row().Items(el.Center).Gap(8).Child(l.addButton(cx))
-				// Below the breakpoint the sidebar cannot be reopened.
-				if w, _ := cx.ViewportSize(); w < 700 {
-					row.Child(l.optionsButton(cx, false))
-				}
-				return row
+			add := control().ID("library-add").Name("Add connection").Size(el.Dp(32)).NoShrink().Rounded(6).Center().CursorPointer().
+				Hover(func(s *el.Style) { s.Bg(theme.SubtleHover) }).FocusStyle(func(s *el.Style) { s.Bg(theme.SubtleHover) }).
+				OnClick(func() { l.a.openEditor(connection.Profile{}) }).Child(icon(cx, "plus", 18, colInk))
+			row := el.Div().Row().Items(el.Center).Gap(8).Child(add)
+			// AppShell hides navigation entirely below its compact breakpoint.
+			if w, _ := cx.ViewportSize(); w < 700 {
+				row.Child(l.optionsButton(cx, false))
 			}
-			return el.Div().Grow().Row().Justify(el.End).Gap(8).Child(l.addButton(cx), l.optionsButton(cx, true))
+			return row
 		})).
 		CollapseBelow(700).
 		Sidebar(el.ViewFunc(func(cx *el.Context) el.Element {
-			w, _ := cx.ViewportSize()
-			return l.macShellSidebar(cx, l.a.store.List(), w)
+			return l.macShellSidebar(cx, l.a.store.List())
+		})).
+		Footer(el.ViewFunc(func(cx *el.Context) el.Element {
+			return el.Div().Px(12).Pb(8).Gap(6).Child(el.Div().H(el.Dp(1)).Bg(colLine), l.sidebarSettings(cx, "library-settings"))
 		})).
 		Actions(el.ViewFunc(func(cx *el.Context) el.Element {
 			return l.macShellActions(cx)
@@ -101,11 +103,19 @@ func (l *library) macShellActions(cx *el.Context) el.Element {
 	return row
 }
 
-func (l *library) macShellSidebar(cx *el.Context, conns []connection.Profile, width float32) el.Element {
+func (l *library) macShellSidebar(cx *el.Context, conns []connection.Profile) el.Element {
+	filter := l.a.navigationColors().toolButton(cx, "library-filter", "Filter connections", "sliders", l.section != "" || l.topMenuOpen, func() {
+		l.topMenuOpen = !l.topMenuOpen
+	})
+	if l.topMenuOpen {
+		cx.Overlay("library-top-menu", el.Anchored("library-filter", l.topMenuPopover(cx, true)).Placement(el.Bottom, el.End).
+			OnDismiss(func() { l.topMenuOpen = false }))
+	}
 	deck := el.Div().Grow().ScrollY().Px(14).Pt(4).Pb(20).Gap(10)
 	l.populateDevices(cx, deck, conns, l.visible(conns), l.activeSessionIDs(), true)
 	return el.Div().Grow().TextColor(colInk).Child(
-		el.Div().Px(14).Pt(10).Pb(8).NoShrink().Child(l.search(cx, false)),
+		el.Div().Row().Items(el.Center).Gap(4).Px(12).Pt(10).Pb(8).NoShrink().Child(
+			el.Div().W(el.Dp(0)).Grow().Child(l.search(cx, false)), filter),
 		deck,
 	)
 }
@@ -255,7 +265,7 @@ func (l *library) sidebarOptions(width, height float32) bool {
 func (l *library) optionsButton(cx *el.Context, inSidebar bool) el.Element {
 	btn := l.circleChromeButton(cx, "library-more", "Library options", "more", inSidebar && activeDarkTheme, func() { l.topMenuOpen = !l.topMenuOpen })
 	if l.topMenuOpen {
-		menu := el.Anchored("library-more", l.topMenuPopover(cx)).OnDismiss(func() { l.topMenuOpen = false })
+		menu := el.Anchored("library-more", l.topMenuPopover(cx, false)).OnDismiss(func() { l.topMenuOpen = false })
 		if inSidebar && l.sidebarOptions(cx.ViewportSize()) {
 			menu.Placement(el.Bottom, el.End)
 		}
@@ -264,11 +274,11 @@ func (l *library) optionsButton(cx *el.Context, inSidebar bool) el.Element {
 	return btn
 }
 
-func (l *library) topMenuPopover(cx *el.Context) el.Element {
+func (l *library) topMenuPopover(cx *el.Context, filtersOnly bool) el.Element {
 	menuRow := func(id, name, label, glyph string, checked bool, fn func()) el.Element {
-		checkSlot := el.Div().W(el.Dp(16)).Center().NoShrink()
+		checkSlot := el.Div().Size(el.Dp(16)).Center().NoShrink()
 		if checked {
-			checkSlot.Child(iconBold(cx, "check", 13, colInk))
+			checkSlot.Child(iconBold(cx, "check", 16, colAccent))
 		}
 		return control().ID(id).Name(name).Selected(checked).H(el.Dp(42)).Px(14).Row().Items(el.Center).Gap(10).CursorPointer().
 			Hover(func(s *el.Style) { s.Bg(color.NRGBA{R: 128, G: 128, B: 128, A: 28}) }).
@@ -284,25 +294,30 @@ func (l *library) topMenuPopover(cx *el.Context) el.Element {
 	filterRow := func(id, label, glyph string) el.Element {
 		return menuRow("filter-"+label, "Filter: "+label, label, glyph, l.section == id, func() {
 			l.section = id
-			if id == "nearby" && len(l.a.found) == 0 {
+			if id == "nearby" && (filtersOnly || len(l.a.found) == 0) {
 				l.a.scan()
 			}
 		})
 	}
 	menu := el.Div().Name("Library menu").W(el.Dp(224)).Py(8).Rounded(24).TextColor(colInk).Shadow(theme.ElevationLg)
-	if !l.sidebarOptions(cx.ViewportSize()) {
+	if !filtersOnly && !l.sidebarOptions(cx.ViewportSize()) {
 		menu.Child(menuRow("new", "New Connection", "New Connection", "plus", false, func() { l.a.openEditor(connection.Profile{}) }))
 	}
+	if filtersOnly {
+		menu.Name("Connection filters").W(el.Dp(170)).Rounded(12)
+	} else {
+		menu.Child(menuRow("scan-again", "Scan Nearby", "Scan Nearby", "refresh", false, l.a.scan), sep())
+	}
 	menu.Child(
-		menuRow("scan-again", "Scan Nearby", "Scan Nearby", "refresh", false, l.a.scan),
-		sep(),
 		filterRow("", "All", "sessions"),
 		filterRow("desktop", "Desktop", "monitor"),
 		filterRow("ssh", "SSH", "terminal"),
 		filterRow("nearby", "Nearby", "nearby"),
-		sep(),
-		menuRow("menu-settings", "Settings", "Settings", "settings", false, l.a.openSettings),
 	)
+	if !filtersOnly {
+		menu.Child(sep(),
+			menuRow("menu-settings", "Settings", "Settings", "settings", false, l.a.openSettings))
+	}
 	if nativeGlassActive() {
 		tint := color.NRGBA{R: 255, G: 255, B: 255, A: 175}
 		if activeDarkTheme {
@@ -1161,7 +1176,7 @@ func (l *library) emptyDashboard(cx *el.Context, conns []connection.Profile) el.
 	} else if strings.TrimSpace(l.query) != "" {
 		title, subtitle = "No Matching Computers", "Try a different name, address or protocol."
 	} else if len(conns) > 0 {
-		title, subtitle = "No Matching Computers", "Choose All in the library menu to see every computer."
+		title, subtitle = "No Matching Computers", "Select the All filter to see every computer."
 	}
 	empty := el.Div().Py(52).Center().Gap(10).Child(
 		el.Div().Size(el.Dp(58)).Rounded(17).Bg(colField).Center().Child(icon(cx, "monitor", 28, colMuted)),

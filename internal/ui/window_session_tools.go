@@ -65,11 +65,11 @@ func (s *sessionView) titleSessionActions() []titleSessionAction {
 	}
 }
 
-func desktopToolButton(cx *el.Context, id, label, symbol string, selected bool, fn func()) el.Element {
+func (colors sessionNavigationColors) toolButton(cx *el.Context, id, label, symbol string, selected bool, fn func()) el.Element {
 	b := control().ID(id).Name(label).Selected(selected).Size(el.Dp(30)).NoShrink().Rounded(6).Center().CursorPointer().OnClick(fn).
-		Hover(func(style *el.Style) { style.Bg(colChromeHi) }).Child(icon(cx, symbol, 17, colOnChrome))
+		Hover(func(style *el.Style) { style.Bg(colors.selected) }).Child(icon(cx, symbol, 17, colors.ink))
 	if selected {
-		b.Bg(colChromeHi)
+		b.Bg(colors.selected)
 	}
 	return b
 }
@@ -79,26 +79,40 @@ func (v *windowSessionTools) Render(cx *el.Context) el.Element {
 	if s == nil {
 		return el.Div().Hidden(true)
 	}
+	button := a.navigationColors().toolButton
 	width, _ := cx.ViewportSize()
 	l := titleSessionGeometry(width, !s.hideBar && !s.connecting)
 	row := el.Div().Name("Titlebar session tools").Row().Gap(l.gap).Items(el.Center).NoShrink()
 	if isSSHSession(s) {
 		if s.terminalView != nil && s.sshEnded == "" {
-			row.Child(desktopToolButton(cx, "title-keys", "Special keys", "keyboard", s.desktopKeys, s.toggleDesktopKeys))
+			row.Child(button(cx, "title-keys", "Special keys", "keyboard", s.desktopKeys, s.toggleDesktopKeys))
 		}
-		row.Child(
-			desktopToolButton(cx, "title-settings", "Settings", "settings", a.settings != nil, a.openSettings),
-			desktopToolButton(cx, "title-disconnect", "Disconnect", "disconnect", false, a.disconnect),
-		)
+		if !a.macSessionNavigation() {
+			row.Child(button(cx, "title-settings", "Settings", "settings", a.settings != nil, a.openSettings))
+			row.Child(button(cx, "title-disconnect", "Disconnect", "disconnect", false, a.disconnect))
+		}
+		return row
+	}
+	if a.macSessionNavigation() {
+		if !s.connecting {
+			open := s.panel != "" || s.showInfo || s.showHelp
+			row.Child(button(cx, "title-more", "Session tools", "more", open, func() {
+				if open {
+					s.setToolbarHidden(true)
+				} else {
+					s.toggle("more")
+				}
+			}))
+		}
 		return row
 	}
 	if l.toolsWidth > 0 {
 		tools := el.Div().Name("Desktop toolbar").Row().Gap(l.gap).NoShrink()
 		for _, action := range s.titleSessionActions()[:l.visibleTools] {
-			tools.Child(desktopToolButton(cx, "title-"+action.id, action.label, action.symbol, action.selected, action.run))
+			tools.Child(button(cx, "title-"+action.id, action.label, action.symbol, action.selected, action.run))
 		}
 		if l.overflow {
-			tools.Child(desktopToolButton(cx, "title-more", "More tools", "more", s.panel == "more", func() { s.toggle("more") }))
+			tools.Child(button(cx, "title-more", "More tools", "more", s.panel == "more", func() { s.toggle("more") }))
 		}
 		row.Child(tools)
 	}
@@ -107,9 +121,9 @@ func (v *windowSessionTools) Render(cx *el.Context) el.Element {
 		if s.hideBar {
 			label = "Expand menu"
 		}
-		row.Child(desktopToolButton(cx, "title-menu", label, "toolbar", !s.hideBar, s.toggleDesktopMenu))
+		row.Child(button(cx, "title-menu", label, "toolbar", !s.hideBar, s.toggleDesktopMenu))
 	}
-	row.Child(desktopToolButton(cx, "title-disconnect", "Disconnect", "disconnect", false, a.disconnect))
+	row.Child(button(cx, "title-disconnect", "Disconnect", "disconnect", false, a.disconnect))
 	return row
 }
 
@@ -119,8 +133,9 @@ func (s *sessionView) desktopOverflowTools(cx *el.Context) el.Element {
 	if !l.overflow {
 		return nil
 	}
+	actions := s.titleSessionActions()[l.visibleTools:]
 	menu := el.Div().Name("More session tools").Gap(6)
-	for _, action := range s.titleSessionActions()[l.visibleTools:] {
+	for _, action := range actions {
 		menu.Child(s.desktopAction(cx, "overflow-"+action.id, action.label, action.symbol, action.selected, func() {
 			s.panel = ""
 			action.run()

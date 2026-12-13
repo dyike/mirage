@@ -59,13 +59,18 @@ func (l *library) toggleSessionSidebar() {
 func (l *library) sessionSidebar(cx *el.Context) *el.DivEl {
 	width, height := cx.ViewportSize()
 	active := l.a.sess
+	colors := l.a.navigationColors()
+	tool := active.tool
+	if l.a.macSessionNavigation() {
+		tool = colors.toolButton
+	}
 	top := float32(44)
 	if l.a.titleNavigation {
 		top = 0
 	} else if active.conn.Proto == connection.ProtocolSSH {
 		top = 44
 	}
-	if active.terminalView == nil && active.desktopKeys && !active.hideBar && !active.connecting {
+	if active.terminalView == nil && active.desktopKeyRowVisible() && !active.connecting {
 		top += 44
 	}
 	bottom := float32(0)
@@ -73,22 +78,25 @@ func (l *library) sessionSidebar(cx *el.Context) *el.DivEl {
 		bottom = active.keyboardDockHeight(cx)
 	}
 	panel := el.Div().Name("Session connections sidebar").Absolute().Left(0).Top(top).
-		W(el.Dp(min(sessionSidebarWidth, width))).H(el.Dp(max(0, height-top-bottom))).Bg(colChrome).TextColor(colOnChrome).P(12).Gap(12)
-	panel.Child(el.Div().Row().NoShrink().H(el.Dp(36)).Child(
+		W(el.Dp(min(sessionSidebarWidth, width))).H(el.Dp(max(0, height-top-bottom))).Bg(colors.sidebar).TextColor(colors.ink).P(12).Gap(12)
+	heading := el.Div().Row().NoShrink().H(el.Dp(36)).Child(
 		el.Text("Connections").TextSize(15).Bold().Grow(),
-		active.tool(cx, "session-new-connection", "New Connection", "plus", false, func() { l.a.openEditor(connection.Profile{}) }),
-		active.tool(cx, "session-connection-settings", "Settings", "settings", false, l.a.openSettings),
-	))
+		tool(cx, "session-new-connection", "New Connection", "plus", false, func() { l.a.openEditor(connection.Profile{}) }),
+	)
+	if !l.a.macSessionNavigation() {
+		heading.Child(tool(cx, "session-connection-settings", "Settings", "settings", false, l.a.openSettings))
+	}
+	panel.Child(heading)
 	panel.Child(el.Input().ID("session-connection-search").Name("Search session connections").
-		Placeholder("Search connections").Bind(&l.query).Bg(colChromeKey).TextColor(colOnChrome).Border(0, colChromeKey).Rounded(8).P(10))
+		Placeholder("Search connections").Bind(&l.query).Bg(colors.field).TextColor(colors.ink).Border(0, colors.field).Rounded(8).P(10))
 	list := el.Div().Name("Session saved connections").Grow().ScrollY().Gap(6)
 	current := func(c connection.Profile) bool {
 		return c.ID != "" && c.ID == active.conn.ID
 	}
 	row := func(c connection.Profile, selected bool) el.Element {
-		bg := colChromeKey
+		bg := colors.field
 		if selected {
-			bg = colChromeHi
+			bg = colors.selected
 		}
 		protocol := protoLabel[c.Proto]
 		if protocol == "" {
@@ -109,14 +117,16 @@ func (l *library) sessionSidebar(cx *el.Context) *el.DivEl {
 			if selected {
 				l.sessionTarget = nil
 				active.screen.focusKeyboard()
+			} else if l.a.macSessionNavigation() {
+				l.a.openOrSelectSession(c)
 			} else {
 				l.sessionTarget = &c
 			}
 		}).Child(el.Text(c.Title()).TextSize(13).Medium().MaxLines(1),
-			el.Text(c.Host).TextSize(11).TextColor(colChromeDim).MaxLines(1),
-			el.Text(status).TextSize(11).TextColor(colChromeDim).MaxLines(1))
+			el.Text(c.Host).TextSize(11).TextColor(colors.muted).MaxLines(1),
+			el.Text(status).TextSize(11).TextColor(colors.muted).MaxLines(1))
 	}
-	list.Child(el.Text("Current connection").TextSize(11).TextColor(colChromeDim), row(active.conn, true))
+	list.Child(el.Text("Current connection").TextSize(11).TextColor(colors.muted), row(active.conn, true))
 	profiles := l.a.store.List()
 	slices.SortStableFunc(profiles, func(a, b connection.Profile) int {
 		if n := cmp.Compare(a.Group, b.Group); n != 0 {
@@ -136,23 +146,29 @@ func (l *library) sessionSidebar(cx *el.Context) *el.DivEl {
 			if label == "" {
 				label = "Saved connections"
 			}
-			list.Child(el.Text(label).TextSize(11).TextColor(colChromeDim).Pt(10))
+			list.Child(el.Text(label).TextSize(11).TextColor(colors.muted).Pt(10))
 		}
 		list.Child(row(c, false))
 		count++
 	}
 	if count == 0 {
-		list.Child(el.Text("No other matching connections").TextSize(12).TextColor(colChromeDim).Py(12))
+		list.Child(el.Text("No other matching connections").TextSize(12).TextColor(colors.muted).Py(12))
 	}
 	panel.Child(list)
+	if l.a.macSessionNavigation() {
+		return panel.Child(
+			el.Div().H(el.Dp(1)).NoShrink().Bg(colors.divider),
+			l.sidebarSettings(cx, "session-connection-settings"),
+		)
+	}
 	if target := l.sessionTarget; target != nil && active.conn.Proto == connection.ProtocolSSH && target.Proto == connection.ProtocolSSH {
 		panel.Child(active.desktopAction(cx, "session-open-ssh-tab", "Open in new SSH tab", "", false, func() { l.sessionTarget = nil; l.a.connect(*target) }))
 		return panel
 	}
 	if target := l.sessionTarget; target != nil {
-		panel.Child(el.Div().Name("Switch connection confirmation").MaxH(el.Dp(min(240, max(80, height-top-160)))).ScrollY().P(10).Rounded(8).Bg(colChromeKey).Gap(8).Child(
+		panel.Child(el.Div().Name("Switch connection confirmation").MaxH(el.Dp(min(240, max(80, height-top-160)))).ScrollY().P(10).Rounded(8).Bg(colors.field).Gap(8).Child(
 			el.Text("Connect to "+target.Title()+"?").TextSize(13).Medium(),
-			el.Text("The current connection stays open in the background.").TextSize(12).TextColor(colChromeDim),
+			el.Text("The current connection stays open in the background.").TextSize(12).TextColor(colors.muted),
 			active.desktopAction(cx, "session-switch-confirm", "Switch connection", "", false, func() {
 				l.sessionTarget = nil
 				l.a.openOrSelectSession(*target)
@@ -161,4 +177,12 @@ func (l *library) sessionSidebar(cx *el.Context) *el.DivEl {
 		))
 	}
 	return panel
+}
+
+func (l *library) sidebarSettings(cx *el.Context, id string) el.Element {
+	colors := l.a.navigationColors()
+	return control().ID(id).Name("Settings").NoShrink().H(el.Dp(34)).Px(8).
+		Row().Items(el.Center).Gap(8).Rounded(6).CursorPointer().
+		Hover(func(style *el.Style) { style.Bg(colors.selected) }).OnClick(l.a.openSettings).
+		Child(icon(cx, "settings", 16, colors.ink), el.Text("Settings").TextSize(13).TextColor(colors.ink))
 }

@@ -53,7 +53,7 @@ func (s *sessionView) desktopSession(cx *el.Context) el.Element {
 	if !s.a.titleNavigation {
 		root.Child(header)
 	}
-	if s.desktopKeys && !s.hideBar {
+	if s.desktopKeyRowVisible() {
 		root.Child(s.desktopKeyRow(cx))
 	}
 	body := el.Div().Row().Items(el.Stretch).Grow()
@@ -62,6 +62,40 @@ func (s *sessionView) desktopSession(cx *el.Context) el.Element {
 	if s.infoPinned && !s.showInfo {
 		root.Child(s.pinnedInfoHUD(cx))
 	}
+	if s.a.macSessionNavigation() {
+		if s.panel != "" || s.showHelp || s.showInfo {
+			top := float32(8)
+			if s.desktopKeyRowVisible() {
+				top += 44
+			}
+			root.Child(control().Name("Dismiss session tools").Absolute().Top(0).Bottom(0).Left(0).Right(0).
+				OnClick(func() { s.setToolbarHidden(true) }))
+			root.Child(el.Div().Absolute().Right(8).Top(top).OnClick(func() {}).Child(
+				s.controlCenterCard(cx, min(300, max(0, width-16)), min(416, max(0, height-top-8))),
+			))
+		}
+	} else if panel := s.desktopToolsPopup(cx, width, height); panel != nil {
+		root.Child(panel)
+	}
+	if s.notice != "" {
+		if s.noticeAutoHide {
+			rev := s.noticeRevision
+			cx.AfterEnabled("desktop-notice-auto-hide", rev, 5*time.Second, func() {
+				if s.noticeRevision == rev {
+					s.notice, s.noticeAutoHide = "", false
+				}
+			})
+		}
+		root.Child(el.Div().Name("Session message").Row().NoShrink().Bg(colChrome).Px(12).Gap(8).Child(
+			el.Div().Grow().MaxH(el.Dp(64)).ScrollY().Child(el.Text(s.notice).TextSize(12)),
+			s.tool(cx, "desktop-dismiss", "Dismiss session message", "close", false, func() { s.notice, s.noticeAutoHide = "", false }),
+		))
+	}
+	s.microphoneControl(cx, root)
+	return root
+}
+
+func (s *sessionView) desktopToolsPopup(cx *el.Context, width, height float32) el.Element {
 	var panel el.Element
 	switch s.panel {
 	case "display":
@@ -83,11 +117,12 @@ func (s *sessionView) desktopSession(cx *el.Context) el.Element {
 		panel = info
 	}
 	if s.showHelp {
+		navigation := "Collapse menu hides the tools and special keys. Expand menu restores them. Disconnect ends only this connection."
 		panel = el.Div().Gap(12).Child(
 			el.Text("Desktop controls").TextSize(14).Bold(),
 			el.Text("Use your mouse and physical keyboard directly in the remote desktop. Click the picture to return keyboard focus.").TextSize(12),
 			el.Text("Special keys provides shortcuts and F1–F12. Display, Zoom and Input float over the picture without resizing it.").TextSize(12),
-			el.Text("Collapse menu hides the tools and special keys. Expand menu restores them. Disconnect ends only this connection.").TextSize(12),
+			el.Text(navigation).TextSize(12),
 		)
 	}
 	if panel != nil {
@@ -95,7 +130,7 @@ func (s *sessionView) desktopSession(cx *el.Context) el.Element {
 		if s.a.titleNavigation {
 			top = 8
 		}
-		if s.desktopKeys && !s.hideBar {
+		if s.desktopKeyRowVisible() {
 			top += 44
 		}
 		pane := sessionPanelSurface("Desktop tools popup").Rounded(12).Absolute().Right(8).Top(top).
@@ -110,24 +145,9 @@ func (s *sessionView) desktopSession(cx *el.Context) el.Element {
 			s.panel, s.showInfo, s.showHelp = "", false, false
 		})))
 		pane.Child(el.Div().Name("Desktop tools content").MaxH(el.Dp(max(0, height-top-78))).ScrollY().Child(panel))
-		root.Child(pane)
+		return pane
 	}
-	if s.notice != "" {
-		if s.noticeAutoHide {
-			rev := s.noticeRevision
-			cx.AfterEnabled("desktop-notice-auto-hide", rev, 5*time.Second, func() {
-				if s.noticeRevision == rev {
-					s.notice, s.noticeAutoHide = "", false
-				}
-			})
-		}
-		root.Child(el.Div().Name("Session message").Row().NoShrink().Bg(colChrome).Px(12).Gap(8).Child(
-			el.Div().Grow().MaxH(el.Dp(64)).ScrollY().Child(el.Text(s.notice).TextSize(12)),
-			s.tool(cx, "desktop-dismiss", "Dismiss session message", "close", false, func() { s.notice, s.noticeAutoHide = "", false }),
-		))
-	}
-	s.microphoneControl(cx, root)
-	return root
+	return nil
 }
 
 func (s *sessionView) toggleDesktopMenu() {
@@ -159,6 +179,10 @@ func sessionAction(cx *el.Context, id, label, ic string, selected bool, height, 
 		return prominentGlass(b, colChromeHi)
 	}
 	return clearGlass(b)
+}
+
+func (s *sessionView) desktopKeyRowVisible() bool {
+	return s.desktopKeys && (!s.hideBar || s.a.macSessionNavigation())
 }
 
 func (s *sessionView) toggleDesktopKeys() {

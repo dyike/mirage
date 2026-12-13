@@ -29,6 +29,9 @@ func sessionPanelSurface(name string) *el.DivEl {
 
 func (s *sessionView) toolPanel(cx *el.Context, name, title string) *el.DivEl {
 	width, _ := cx.ViewportSize()
+	if s.a.macSessionNavigation() {
+		return el.Div().Gap(12)
+	}
 	if s.a.desktop {
 		// The desktop popup owns scrolling; do not nest the mobile 360 dp
 		// scroll area inside it or leave most of a tall window unused.
@@ -166,12 +169,12 @@ func (s *sessionView) choices(title string, options [][2]string, selected string
 	}
 	row := el.Div().Grid(columns).Gap(6)
 	for _, option := range options {
-		button := choiceControl(selected == option[0], true).ID("display-" + title + "-" + option[0]).H(el.Dp(sessionControlSize)).Rounded(8).Center().CursorPointer().
+		button := choiceControl(selected == option[0], !s.a.macSessionNavigation()).ID("display-" + title + "-" + option[0]).H(el.Dp(sessionControlSize)).Rounded(8).Center().CursorPointer().
 			Name(option[1]).Disabled(s.next != nil).
 			OnClick(func() { change(option[0]) }).Child(el.Text(option[1]).TextSize(12))
 		row.Child(button)
 	}
-	return el.Div().Gap(6).Child(el.Text(title).TextSize(11).TextColor(colChromeDim), row)
+	return el.Div().Gap(6).Child(el.Text(title).TextSize(11).TextColor(s.controlColors().muted), row)
 }
 
 func (s *sessionView) inputPanel(cx *el.Context) el.Element {
@@ -182,7 +185,7 @@ func (s *sessionView) inputPanel(cx *el.Context) el.Element {
 			panel.Child(sessionAction(cx, "session-microphone", label, "", active, 36, 12, 16, click))
 		}
 	}
-	if s.a.desktop || s.hideBar || s.autoHideBar {
+	if !s.a.macSessionNavigation() && (s.a.desktop || s.hideBar || s.autoHideBar) {
 		for _, option := range []struct {
 			mode               pointerMode
 			id, name, ic, hint string
@@ -220,13 +223,13 @@ func (s *sessionView) inputPanel(cx *el.Context) el.Element {
 		panel.Child(el.Div().Row().Items(el.Center).Gap(8).Child(
 			el.Div().Grow().Gap(2).Child(
 				el.Text("Use Alt as ⌘ Command").TextSize(12).Medium(),
-				el.Text("Maps Alt to Command on Mac so host Super shortcuts stay free.").TextSize(11).TextColor(colChromeDim).LineHeight(1.4),
+				el.Text("Maps Alt to Command on Mac so host Super shortcuts stay free.").TextSize(11).TextColor(s.controlColors().muted).LineHeight(1.4),
 			),
 			sw.Render(cx),
 		))
 	}
 	panel.Child(s.choices("Copy and paste keys", [][2]string{{connection.ShortcutCommand, "⌘ Command"}, {connection.ShortcutControl, "Ctrl"}}, s.conn.ShortcutKey(), s.changeShortcut))
-	panel.Child(inputSwitchPicker(s.a, cx, "input-switch-", s.conn.Proto, s.conn.InputSwitchKey(), &s.inputSwitchEdit, true, s.next != nil, s.changeInputSwitch))
+	panel.Child(inputSwitchPicker(s.a, cx, "input-switch-", s.conn.Proto, s.conn.InputSwitchKey(), &s.inputSwitchEdit, !s.a.macSessionNavigation(), s.next != nil, s.changeInputSwitch))
 	return panel
 }
 
@@ -265,11 +268,13 @@ func (s *sessionView) changeShortcut(key string) {
 func (s *sessionView) zoomPanel(cx *el.Context) el.Element {
 	zoom, percentage := s.screen.zoomControls()
 	stepBtn := func(id, name, label string, textSize float32, disabled, grow, highlight bool, fn func()) el.Element {
-		bg, ink := color.NRGBA{}, colOnChrome
+		bg, ink := color.NRGBA{}, s.controlColors().ink
 		if highlight && !disabled {
 			bg, ink = color.NRGBA{R: 255, G: 255, B: 255, A: 24}, colWhite
 		}
-		if disabled {
+		if disabled && s.a.macSessionNavigation() {
+			ink = colMuted
+		} else if disabled {
 			ink = color.NRGBA{R: 255, G: 255, B: 255, A: 70}
 		}
 		b := control().ID(id).Name(name).H(el.Dp(sessionControlSize)).MinW(el.Dp(sessionControlSize)).Px(10).
@@ -281,14 +286,14 @@ func (s *sessionView) zoomPanel(cx *el.Context) el.Element {
 		return b
 	}
 	vSep := func() el.Element {
-		return el.Div().W(el.Dp(0.5)).H(el.Dp(18)).Bg(ccDivider).NoShrink()
+		return el.Div().W(el.Dp(0.5)).H(el.Dp(18)).Bg(s.controlColors().divider).NoShrink()
 	}
-	zoomCard := el.Div().Rounded(14).Bg(ccTileBg).P(10).Gap(8).Child(
+	zoomCard := el.Div().Rounded(14).Bg(s.controlColors().tile).P(10).Gap(8).Child(
 		el.Div().Row().Items(el.Center).Child(
-			el.Text("Magnification").TextSize(11.5).Medium().TextColor(colChromeDim).Grow(),
-			el.Text(fmt.Sprintf("%.0f%%", percentage)).TextSize(13).Mono().Bold().TextColor(colOnChrome),
+			el.Text("Magnification").TextSize(11.5).Medium().TextColor(s.controlColors().muted).Grow(),
+			el.Text(fmt.Sprintf("%.0f%%", percentage)).TextSize(13).Mono().Bold().TextColor(s.controlColors().ink),
 		),
-		el.Div().Rounded(10).Bg(color.NRGBA{R: 0, G: 0, B: 0, A: 65}).P(2).Row().Items(el.Center).Gap(2).Child(
+		el.Div().Rounded(10).Bg(s.controlColors().track).P(2).Row().Items(el.Center).Gap(2).Child(
 			stepBtn("zoom-out", "Zoom out", "−", 17, zoom <= 0.5, true, false, func() { s.screen.setZoom(zoom - 0.25) }),
 			vSep(),
 			stepBtn("zoom-in", "Zoom in", "+", 17, zoom >= 4, true, false, func() { s.screen.setZoom(zoom + 0.25) }),
@@ -298,18 +303,18 @@ func (s *sessionView) zoomPanel(cx *el.Context) el.Element {
 	)
 	var scalingCard el.Element
 	if s.screen.onCanvas != nil {
-		scalingCard = el.Div().Rounded(14).Bg(ccTileBg).P(10).Gap(4).Child(
+		scalingCard = el.Div().Rounded(14).Bg(s.controlColors().tile).P(10).Gap(4).Child(
 			el.Div().Row().Items(el.Center).Child(
-				el.Text("Scaling").TextSize(11.5).Medium().TextColor(colChromeDim).Grow(),
+				el.Text("Scaling").TextSize(11.5).Medium().TextColor(s.controlColors().muted).Grow(),
 				el.Div().Px(8).Py(2).Rounded(8).Bg(color.NRGBA{R: 10, G: 132, B: 255, A: 45}).Child(
 					el.Text("Adaptive").TextSize(11).Medium().TextColor(colAccent),
 				),
 			),
-			el.Text("Resolution adapts automatically. Zoom adjusts magnification.").TextSize(11).TextColor(colChromeDim).LineHeight(1.35),
+			el.Text("Resolution adapts automatically. Zoom adjusts magnification.").TextSize(11).TextColor(s.controlColors().muted).LineHeight(1.35),
 		)
 	} else {
-		scalingCard = el.Div().Rounded(14).Bg(ccTileBg).P(10).Child(
-			displaySegmented("zoom-scaling-", "Scaling", "Instant",
+		scalingCard = el.Div().Rounded(14).Bg(s.controlColors().tile).P(10).Child(
+			s.displaySegmented("zoom-scaling-", "Scaling", "Instant",
 				[][2]string{{"0", "Fit"}, {"1", "Fill"}, {"2", "Actual Size"}},
 				fmt.Sprint(s.screen.viewMode), false, func(value string) {
 					mode := displayFit

@@ -150,6 +150,14 @@ func libraryToolbarButton(id, name string, click func()) *el.DivEl {
 		Hover(highlight).FocusStyle(highlight).OnClick(click)
 }
 
+// Match AppShell's sidebar outline and transient highlight in custom title bars.
+func sidebarToolbarButton(label string, click func()) el.Element {
+	pane := el.Div().Absolute().Left(5).Top(1).Bottom(1).W(el.Dp(1)).Bg(theme.Text)
+	outline := el.Div().W(el.Dp(18)).H(el.Dp(14)).Rounded(3).Border(1, theme.Text).Child(pane)
+	return libraryToolbarButton("toggle-sidebar", label, click).Focusable(true).
+		OnDoubleClick(func() {}).Child(outline)
+}
+
 func (l *library) libraryAddButton(cx *el.Context) el.Element {
 	return libraryToolbarButton("library-add", "Add connection", func() {
 		l.a.openEditor(connection.Profile{})
@@ -161,10 +169,10 @@ func (l *library) libraryButtons(cx *el.Context) *el.DivEl {
 	if l.shell.Collapsed() {
 		label = "Show sidebar"
 	}
-	toggle := libraryToolbarButton("toggle-sidebar", label, func() {
+	toggle := sidebarToolbarButton(label, func() {
 		l.topMenuOpen = false
 		l.shell.SetCollapsed(!l.shell.Collapsed())
-	}).Child(icon(cx, "sidebar", 18, colInk))
+	})
 	return el.Div().Row().Items(el.Center).Gap(8).NoShrink().Child(toggle, l.libraryAddButton(cx))
 }
 

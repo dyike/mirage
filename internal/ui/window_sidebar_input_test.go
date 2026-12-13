@@ -189,3 +189,41 @@ func TestExternalTitlebarCloseMirage(t *testing.T) {
 		})
 	}
 }
+
+func TestSessionSidebarMatchesLibraryToggle(t *testing.T) {
+	a := testApp(t)
+	a.desktop = true
+	a.externalTitlebar = false
+	h := &appHarness{root: a.WindowContent(), size: image.Pt(1116, 826)}
+	if !a.useLibraryShell() {
+		t.Skip("requires the desktop AppShell")
+	}
+	h.frame()
+	// Compare the silhouette relative to each bar's own background.
+	mask := func(label string) []bool {
+		t.Helper()
+		r := h.control(t, label, semantic.Button)
+		if r.Size() != image.Pt(32, 32) {
+			t.Fatalf("%s button bounds %v", label, r)
+		}
+		img := snapshotHarness(t, h)
+		bg := img.RGBAAt(r.Min.X, r.Min.Y)
+		var pixels []bool
+		for y := r.Min.Y; y < r.Max.Y; y++ {
+			for x := r.Min.X; x < r.Max.X; x++ {
+				diff := int(img.RGBAAt(x, y).R) - int(bg.R)
+				pixels = append(pixels, diff > 12 || diff < -12)
+			}
+		}
+		return pixels
+	}
+	home := mask(locale.Current().CollapseSidebar)
+	s, _, _ := sshTabModel(t, a, "Shell", "host")
+	s.sidebarCollapsed = false
+	h.frame()
+	for i, ink := range mask("Hide connections") {
+		if ink != home[i] {
+			t.Fatalf("sidebar toggle differs at (%d,%d)", i%32, i/32)
+		}
+	}
+}

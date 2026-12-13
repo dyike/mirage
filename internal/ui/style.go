@@ -284,16 +284,13 @@ func regularGlass(c *el.DivEl) *el.DivEl {
 			Hover(func(s *el.Style) { s.Bg(colLine) }).
 			Active(func(s *el.Style) { s.Bg(colDivider) })
 	}
+	// The glass renderer expands its own rim on press. A separate border or
+	// shadow would stay at the resting bounds and leave an inner ring.
+	tint := color.NRGBA{R: 255, G: 255, B: 255, A: 218}
 	if activeDarkTheme {
-		return applyGlass(c, el.GlassRegular, color.NRGBA{R: 255, G: 255, B: 255, A: 36}).
-			Border(1, color.NRGBA{R: 255, G: 255, B: 255, A: 54}).
-			Shadow(theme.ElevationSm)
+		tint.A = 36
 	}
-	// Translucent white Liquid Glass with crisp specular rim and soft elevation
-	// so circular navigation buttons read clearly over #F2F2F7 sheet surfaces.
-	return applyGlass(c, el.GlassRegular, color.NRGBA{R: 255, G: 255, B: 255, A: 218}).
-		Border(1, color.NRGBA{R: 255, G: 255, B: 255, A: 245}).
-		Shadow(theme.ElevationSm)
+	return applyGlass(c, el.GlassRegular, tint)
 }
 
 func clearGlass(c *el.DivEl) *el.DivEl {

@@ -25,6 +25,7 @@ import (
 	"github.com/dyike/keel/gio/widget/material"
 	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/theme"
+	mclip "github.com/dyike/mirage/internal/clip"
 	"github.com/dyike/mirage/internal/session"
 )
 
@@ -45,6 +46,7 @@ type terminalMetricsKey struct {
 
 type terminalView struct {
 	pastePending                      bool
+	readClipboard                     func() ([]mclip.Content, error)
 	auxiliaryMods                     uv.KeyMod
 	lockedMods                        uv.KeyMod
 	modLastTap                        map[uv.KeyMod]time.Time
@@ -235,7 +237,8 @@ func (t *terminalView) Layout(gtx core.C) core.D {
 			if ev.State != key.Press {
 				continue
 			}
-			if t.ime.composing && !ev.Modifiers.Contain(key.ModCommand) {
+			localCommand := ev.Modifiers.Contain(key.ModCommand) || ev.Modifiers.Contain(key.ModSuper)
+			if t.ime.composing && !localCommand {
 				continue
 			}
 			t.flushIME()
@@ -243,7 +246,7 @@ func (t *terminalView) Layout(gtx core.C) core.D {
 				continue
 			} // Keep control keys behind an unsent IME commit.
 			t.caretEpoch = time.Time{}
-			if ev.State == key.Press && (ev.Modifiers.Contain(key.ModCommand) || ev.Modifiers.Contain(key.ModCtrl|key.ModShift)) {
+			if localCommand || ev.Modifiers.Contain(key.ModCtrl|key.ModShift) {
 				if ev.Name == "A" {
 					t.selectAll()
 					continue
@@ -257,7 +260,17 @@ func (t *terminalView) Layout(gtx core.C) core.D {
 					continue
 				}
 			}
-			if ev.Modifiers.Contain(key.ModCommand) {
+			if ev.Name == key.NameInsert {
+				if ev.Modifiers == key.ModShift {
+					t.paste = true
+					continue
+				}
+				if ev.Modifiers == key.ModCtrl {
+					t.copySelected = true
+					continue
+				}
+			}
+			if localCommand {
 				continue
 			}
 			if k, ok := terminalKey(ev); ok && t.session.sshEnded == "" {

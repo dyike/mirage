@@ -2,7 +2,9 @@ package ui
 
 import (
 	"context"
+	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/dyike/keel/gio/io/transfer"
@@ -19,9 +21,13 @@ func (t *terminalView) requestNativePaste() {
 	}
 	t.pastePending = true
 	term := t.terminal
+	read := t.readClipboard
+	if read == nil {
+		read = systemclipboard.ReadForPaste
+	}
 	go func() {
-		content, err := systemclipboard.Read()
-		if err == nil && content.MIME == clip.PNG && len(content.Data) > 0 {
+		items, err := read()
+		if err == nil && len(items) > 0 && items[0].MIME == clip.PNG && len(items[0].Data) > 0 {
 			uploader, ok := term.(interface {
 				UploadTempFile(context.Context, string, []byte) (string, error)
 			})
@@ -32,14 +38,30 @@ func (t *terminalView) requestNativePaste() {
 				})
 				return
 			}
+			uploadingMsg := "Uploading clipboard image…"
+			if len(items) > 1 {
+				uploadingMsg = "Uploading clipboard images…"
+			}
 			core.Update(func() {
 				a := t.session.a
 				if a != nil && a.hasSSHTab(t.session) && t.session.sshEnded == "" {
-					t.session.notice = "Uploading clipboard image…"
+					t.session.notice = uploadingMsg
 				}
 			})
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			remotePath, uploadErr := uploader.UploadTempFile(ctx, ".png", content.Data)
+			remotePaths := make([]string, 0, len(items))
+			var uploadErr error
+			for _, item := range items {
+				if item.MIME != clip.PNG || len(item.Data) == 0 {
+					continue
+				}
+				remotePath, err := uploader.UploadTempFile(ctx, ".png", item.Data)
+				if err != nil {
+					uploadErr = err
+					break
+				}
+				remotePaths = append(remotePaths, remotePath)
+			}
 			cancel()
 			core.Update(func() {
 				t.pastePending = false
@@ -51,9 +73,12 @@ func (t *terminalView) requestNativePaste() {
 					t.session.notice = "Couldn't upload clipboard image: " + uploadErr.Error()
 					return
 				}
-				msg := "Image uploaded: " + remotePath
+				msg := "Image uploaded: " + remotePaths[0]
+				if len(remotePaths) > 1 {
+					msg = fmt.Sprintf("%d images uploaded", len(remotePaths))
+				}
 				t.session.notice = msg
-				t.acceptPaste([]byte(remotePath))
+				t.acceptPaste([]byte(strings.Join(remotePaths, " ")))
 				go func() {
 					time.Sleep(4 * time.Second)
 					core.Update(func() {
@@ -71,11 +96,14 @@ func (t *terminalView) requestNativePaste() {
 			if a == nil || !a.hasSSHTab(t.session) || t.session.sshEnded != "" {
 				return
 			}
-			if err != nil || content.MIME != clip.Text {
+			if err != nil || len(items) == 0 || items[0].MIME != clip.Text || len(items[0].Data) == 0 {
 				t.session.notice = "Clipboard is empty or unsupported. Copy text or an image and try again."
 				return
 			}
-			t.acceptPaste(content.Data)
+			if strings.HasPrefix(t.session.notice, "Clipboard ") || strings.HasPrefix(t.session.notice, "Couldn't ") {
+				t.session.notice = ""
+			}
+			t.acceptPaste(items[0].Data)
 		})
 	}()
 }

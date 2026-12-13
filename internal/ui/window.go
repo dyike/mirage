@@ -48,7 +48,13 @@ type windowNavigation struct {
 	sidebarExtent float32
 }
 
-const macNavigationInset = 86
+func macNavigationInset() float32 {
+	// AppShell leaves an 8dp gap after the native traffic lights.
+	if w, ok := core.CurrentWindow().(core.NativeTitleBarControls); ok && w.NativeTitleBarInset() > 0 {
+		return w.NativeTitleBarInset() + 8
+	}
+	return 86
+}
 
 func (v *windowNavigation) Render(cx *el.Context) el.Element {
 	a := v.app
@@ -61,6 +67,9 @@ func (v *windowNavigation) Render(cx *el.Context) el.Element {
 		row.Child(el.Div().Name("Mirage brand").Px(8).Center().Child(el.Text("Mirage").TextSize(12).Medium().TextColor(ink)))
 	}
 	button := func(name, symbol string, on bool, click func()) el.Element {
+		if symbol == "sidebar" && a.unifiedNavigation() {
+			return sidebarToolbarButton(name, click)
+		}
 		b := control().ID("window-navigation-" + symbol).Name(name).Selected(on).Size(el.Dp(32)).NoShrink().Rounded(6).Center().CursorPointer().
 			OnClick(click).OnDoubleClick(func() {}).Hover(func(style *el.Style) { style.Bg(hover) }).
 			Child(icon(cx, symbol, 18, ink))
@@ -79,7 +88,7 @@ func (v *windowNavigation) Render(cx *el.Context) el.Element {
 			width, _ := cx.ViewportSize()
 			// Keep the toggle beside the traffic lights. The strip follows the
 			// moving divider while reserving room for tools on narrow windows.
-			afterToggle := float32(macNavigationInset + 32 + 4)
+			afterToggle := macNavigationInset() + 32 + 4
 			trailing := float32(12 + 2*8 + 30 + 32) // inset, gaps, tools and drag area
 			extent := v.sidebarExtent
 			if runtime.GOOS == "linux" {
@@ -440,7 +449,7 @@ func (f *desktopWindowFrame) macTitlebar(cx *el.Context, a *App) *el.DivEl {
 		}
 		draw()
 	})
-	bar.Child(el.Div().Row().Items(el.Center).H(el.Dp(macTitleBarHeight)).Pl(macNavigationInset).Pr(12).Gap(8).Child(
+	bar.Child(el.Div().Row().Items(el.Center).H(el.Dp(macTitleBarHeight)).Pl(macNavigationInset()).Pr(12).Gap(8).Child(
 		navigation, drag, (&titlebarControlRegion{view: &windowSessionTools{app: a}, area: &f.toolsArea}).Render(cx),
 	))
 	return bar

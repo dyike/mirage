@@ -22,6 +22,7 @@ import (
 )
 
 const sidebarWidth = 316
+const dashboardMaxWidth = 780
 
 // Keep at least 504 dp for the detail pane beside the iPad sidebar.
 func (a *App) splitLibrary(width float32) bool {
@@ -212,7 +213,7 @@ func (l *library) libraryShellContent(cx *el.Context) el.Element {
 	}
 	if l.a.externalTitlebar {
 		// Keep the scrollable content below the fixed window controls.
-		body.Pt(54)
+		body.Pt(54).Pb(24)
 		if width < 520 {
 			body.Px(12)
 		}
@@ -357,7 +358,7 @@ func (l *library) macLibraryShell(cx *el.Context) el.Element {
 	defer theme.Scope(p)()
 	root := el.Div().Grow().Child(l.shell.Render(cx))
 	if !l.shell.Collapsed() {
-		root.Child(el.Div().Absolute().Left(l.shell.SidebarSize()-1).Top(0).Bottom(0).W(el.Dp(1)).Bg(colDivider))
+		root.Child(el.Div().Absolute().Left(l.shell.SidebarSize() - 1).Top(0).Bottom(0).W(el.Dp(1)).Bg(colDivider))
 	}
 	return root
 }
@@ -1099,11 +1100,24 @@ func (l *library) machineDashboard(cx *el.Context, c connection.Profile, active 
 		cx.Overlay("card-menu", el.Anchored(l.menuAnchor, l.cardMenu(c)).OnDismiss(func() { l.menuAnchor = "" }))
 	}
 
-	dash := el.Div().Gap(16).MaxW(el.Dp(780)).Child(hero)
+	dash := el.Div().Gap(16).MaxW(el.Dp(dashboardMaxWidth)).Child(hero)
+	var sidePreview el.Element
 	if c.Proto == connection.ProtocolSSH {
 		dash.Child(l.sshDashboardModule(cx, c))
 	} else {
-		dash.Child(l.previewDashboardModule(cx, c, active))
+		preview, ratio := l.previewDashboardModule(cx, c, active)
+		// Squarer screens fit beside the two stacked information cards.
+		if ratio > 0 && ratio < 1.5 && width >= 784 {
+			sidePreview = preview
+		} else {
+			// Reserve space for the heading, actions and information row.
+			// On short windows favour a readable preview and allow scrolling.
+			if ratio > 0 {
+				_, height := cx.ViewportSize()
+				dash.MaxW(el.Dp(min(dashboardMaxWidth, max(620, (height-430)*ratio))))
+			}
+			dash.Child(preview)
+		}
 	}
 
 	quality := c.Quality
@@ -1175,7 +1189,13 @@ func (l *library) machineDashboard(cx *el.Context, c connection.Profile, active 
 	if width < 600 {
 		columns = 1
 	}
-	dash.Child(el.Div().Grid(columns).Gap(16).Child(connTile, prefsTile))
+	if sidePreview != nil {
+		dash.Child(el.Div().Row().Items(el.Center).Gap(16).Child(
+			el.Div().W(el.Dp(0)).Grow().Child(sidePreview),
+			el.Div().W(el.Dp(286)).Gap(16).Child(connTile, prefsTile)))
+	} else {
+		dash.Child(el.Div().Grid(columns).Gap(16).Child(connTile, prefsTile))
+	}
 	return el.Div().Center().Child(dash)
 }
 
@@ -1186,7 +1206,7 @@ func boolLabel(v bool) string {
 	return "No"
 }
 
-func (l *library) previewDashboardModule(cx *el.Context, c connection.Profile, active bool) el.Element {
+func (l *library) previewDashboardModule(cx *el.Context, c connection.Profile, active bool) (el.Element, float32) {
 	openCard := func() {
 		if active {
 			l.a.openOrSelectSession(c)
@@ -1194,39 +1214,23 @@ func (l *library) previewDashboardModule(cx *el.Context, c connection.Profile, a
 		}
 		l.a.connect(c)
 	}
-	preview := control().H(el.Dp(220)).Rounded(14).Bg(theme.RGB(0x1E2A34)).Center().CursorPointer().
-		Name("Open preview of " + c.Title()).OnClick(openCard)
-	if img := l.a.store.ThumbnailAsync(c.ID, func() { core.Update(func() {}) }); img != nil {
-		preview.Child(kit.Image(img, "Preview of "+c.Title()).Size(0, 220).Fit(kit.ImageContain).Rounded(14).Render(cx))
-	} else {
-		preview.Child(el.Div().Grow().Center().Gap(8).Child(
-			icon(cx, protoIcon(c.Proto), 30, theme.RGB(0xB8C7D1)),
-			el.Text("Connect to see a live preview").TextSize(13).TextColor(theme.RGB(0xB8C7D1)),
-		))
+	preview := control().Name("Open preview of " + c.Title()).Rounded(16).CursorPointer().OnClick(openCard)
+	img := l.a.store.ThumbnailAsync(c.ID, func() { core.Update(func() {}) })
+	if img == nil || img.Bounds().Empty() {
+		return preview.H(el.Dp(128)).Bg(colSurface).Center().Gap(8).Child(
+			icon(cx, protoIcon(c.Proto), 30, colMuted),
+			el.Text("Connect to see a screen preview").TextSize(13).TextColor(colMuted),
+		), 0
 	}
-	pillLabel := "Tap to connect ›"
-	if l.a.desktop {
-		pillLabel = "Click to connect ›"
-	}
-	if active {
-		pillLabel = "Resume session ›"
-	}
-	preview.Child(
-		el.Div().Absolute().Right(10).Bottom(10).Px(10).Py(5).Rounded(12).Bg(color.NRGBA{R: 16, G: 20, B: 26, A: 185}).Child(
-			el.Text(pillLabel).TextSize(11).Medium().TextColor(colWhite),
-		),
-	)
-	module := el.Div().Rounded(20).Bg(colSurface).P(16).Gap(10)
-	if activeDarkTheme {
-		module.Border(1, colDivider)
-	}
-	return module.Child(
-		el.Div().Row().Items(el.Center).Gap(6).Child(
-			icon(cx, "monitor", 13, colMuted),
-			el.Text("Screen Preview").TextSize(16).Medium().TextColor(colInk).Grow(),
-		),
-		preview,
-	)
+
+	// Let the image determine the height. Limit portrait desktops to the
+	// visible area without stretching or cropping their menu bar and dock.
+	_, height := cx.ViewportSize()
+	ratio := float32(img.Bounds().Dx()) / float32(img.Bounds().Dy())
+	maxWidth := min(float32(dashboardMaxWidth), max(300, height-240)*ratio)
+	return preview.WFull().MaxW(el.Dp(maxWidth)).Self(el.Center).Child(
+		kit.Image(img, "Preview of "+c.Title()).Width(maxWidth).Rounded(10).Render(cx),
+	), ratio
 }
 
 func (l *library) sshDashboardModule(cx *el.Context, c connection.Profile) el.Element {

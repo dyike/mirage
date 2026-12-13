@@ -362,3 +362,33 @@ func TestExternalTitlebarLibrary(t *testing.T) {
 		h.control(t, "Select Office", semantic.Button)
 	}
 }
+
+func TestDashboardPreviewTracksThumbnailAspect(t *testing.T) {
+	for _, tc := range []struct{ window, thumb image.Point }{
+		{image.Pt(1280, 840), image.Pt(480, 240)},
+		{image.Pt(1194, 834), image.Pt(480, 360)},
+		{image.Pt(834, 1194), image.Pt(480, 270)},
+		{image.Pt(1024, 768), image.Pt(480, 800)},
+	} {
+		t.Run(fmt.Sprint(tc.window, tc.thumb), func(t *testing.T) {
+			a := testApp(t)
+			c, err := a.store.Put(connection.Profile{Name: "Studio", Host: "studio.invalid", Proto: connection.ProtocolMac})
+			if err != nil {
+				t.Fatal(err)
+			}
+			a.store.SaveThumbnail(c.ID, image.NewRGBA(image.Rectangle{Max: tc.thumb}))
+			h := &appHarness{root: el.Root(a), size: tc.window}
+			h.frame()
+			r := h.control(t, "Open preview of Studio", semantic.Button)
+			if want := r.Dx() * tc.thumb.Y / tc.thumb.X; r.Dy() < want-1 || r.Dy() > want+1 {
+				t.Fatalf("preview %v has wrong aspect for %v", r, tc.thumb)
+			}
+			if !r.In(image.Rectangle{Max: tc.window}) || r.Dx() < 200 {
+				t.Fatalf("preview clipped or too small: %v", r)
+			}
+			if tc.thumb.Y == 240 && r.Dx() != dashboardMaxWidth {
+				t.Fatalf("wide preview did not fill dashboard: %v", r)
+			}
+		})
+	}
+}

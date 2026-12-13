@@ -31,6 +31,7 @@ var black = color.NRGBA{A: 255}
 // app routes between the library and a session, and owns the dialogs.
 type App struct {
 	welcome                bool
+	tour                   welcomeTour
 	hardwareKeyboard       func() bool
 	unobscuredCanvas       func() image.Point
 	sessions               []*sessionView

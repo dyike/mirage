@@ -384,7 +384,7 @@ func (f *desktopWindowFrame) Render(cx *el.Context) el.Element {
 		app = content.app
 		applyTheme(app.isDarkTheme())
 	}
-	if app.useLibraryShell() {
+	if app.useLibraryShell() || (app != nil && app.welcome && app.externalTitlebar) {
 		return el.Div().Grow().Child(el.Widget(f.content).Grow())
 	}
 	barHeight := float32(39)

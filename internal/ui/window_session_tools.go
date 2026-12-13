@@ -84,9 +84,6 @@ func (v *windowSessionTools) Render(cx *el.Context) el.Element {
 	l := titleSessionGeometry(width, !s.hideBar && !s.connecting)
 	row := el.Div().Name("Titlebar session tools").Row().Gap(l.gap).Items(el.Center).NoShrink()
 	if isSSHSession(s) {
-		if s.terminalView != nil && s.sshEnded == "" {
-			row.Child(button(cx, "title-keys", "Special keys", "keyboard", s.desktopKeys, s.toggleDesktopKeys))
-		}
 		if !a.unifiedNavigation() {
 			row.Child(button(cx, "title-settings", "Settings", "settings", a.settings != nil, a.openSettings))
 			row.Child(button(cx, "title-disconnect", "Disconnect", "disconnect", false, a.disconnect))

@@ -92,8 +92,9 @@ func TestSSHTerminalRendering(t *testing.T) {
 	} else {
 		h.control(t, "Disconnect", semantic.Button)
 	}
-	h.click(t, "Special keys", semantic.Button)
-	h.control(t, "Paste", semantic.Button)
+	if hasSessionControl(h, "Special keys") {
+		t.Fatal("SSH titlebar still contains the on-screen keyboard")
+	}
 	img := snapshotHarness(t, h)
 	if dir := os.Getenv("MIRAGE_TEST_SCREENSHOTS"); dir != "" {
 		os.MkdirAll(dir, 0755)

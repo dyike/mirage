@@ -11,6 +11,7 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/dyike/keel/gio/f32"
 	"github.com/dyike/keel/gio/io/input"
+	"github.com/dyike/keel/gio/io/key"
 	"github.com/dyike/keel/gio/io/pointer"
 	"github.com/dyike/keel/gio/io/semantic"
 	"github.com/dyike/mirage/internal/connection"
@@ -345,16 +346,24 @@ func TestKeyboardDockTouchCollapseAndFunctionKeys(t *testing.T) {
 						if hasSessionControl(h, "Keyboard") {
 							t.Fatal("desktop shows a floating keyboard launcher")
 						}
-						if a.unifiedNavigation() && proto != connection.ProtocolSSH {
+						if proto == connection.ProtocolSSH {
+							if hasSessionControl(h, "Special keys") || !h.router.Source().Focused(s.terminalView) {
+								t.Fatal("SSH should accept physical keys without a launcher")
+							}
+							before := sent()
+							h.router.Queue(key.Event{Name: key.NameF1, State: key.Press}, key.Event{Name: key.NameF1, State: key.Release})
+							h.frame()
+							if sent() != before+1 {
+								t.Fatal("physical F1 was not delivered exactly once")
+							}
+							continue
+						}
+						if a.unifiedNavigation() {
 							tapDockAcrossFrames(t, h, "Session tools")
 						}
 						tapDockAcrossFrames(t, h, "Special keys")
-						canvas := "Remote desktop canvas"
-						if proto == connection.ProtocolSSH {
-							canvas = "Terminal canvas"
-						}
 						keys := h.control(t, "Desktop special keys", semantic.Unknown)
-						view := h.control(t, canvas, semantic.Unknown)
+						view := h.control(t, "Remote desktop canvas", semantic.Unknown)
 						if keys.Max.Y > view.Min.Y {
 							t.Fatalf("special keys cover content: %v %v", keys, view)
 						}

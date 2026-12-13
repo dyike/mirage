@@ -208,6 +208,21 @@ func (w titleAreaWindow) AddGlassRegion(r core.GlassRegion) {
 
 func (f *desktopWindowFrame) Layout(gtx core.C) core.D {
 	app := f.app()
+	// Reserve the app shortcut before a focused terminal or remote canvas
+	// can consume it. Drain releases too, without stealing other chords.
+	if app != nil && !app.welcome && gtx.Enabled() {
+		for {
+			ev, ok := gtx.Event(key.Filter{Name: ",", Required: key.ModShortcut})
+			if !ok {
+				break
+			}
+			if ev.(key.Event).State == key.Press && app.settings == nil && app.editor == nil && app.prompt == nil &&
+				app.deleting == nil && app.certificate == nil && app.tunnelImport == nil && !app.sshNewTab && !app.sessionPicker &&
+				(app.sess == nil || app.sess.sshIdentity == nil) {
+				app.openSettings()
+			}
+		}
+	}
 	f.dragArea = [4]float32{}
 	f.centerArea = image.Rectangle{}
 	f.navigationArea, f.toolsArea = image.Rectangle{}, image.Rectangle{}
@@ -476,9 +491,14 @@ func (w *appWindow) Layout(gtx core.C) core.D {
 	recording := op.Record(gtx.Ops)
 	inputArea := clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops)
 	event.Op(gtx.Ops, &w.keyboardPress)
+	settingsOpen := w.app.settings != nil
 	dims := w.content.Layout(gtx)
 	inputArea.Pop()
 	content := recording.Stop()
+	// Modal teardown can clear the focus requested during terminal layout.
+	if s := w.app.sess; settingsOpen && w.app.settings == nil && w.app.desktop && s != nil && s.terminalView != nil && gtx.Enabled() {
+		gtx.Execute(key.FocusCmd{Tag: s.terminalView})
+	}
 	w.keepRemoteKeyboard(gtx)
 	w.syncDesktopCapture(gtx)
 	sessionActive := w.app.sess != nil

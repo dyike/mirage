@@ -116,9 +116,6 @@ func (s *sessionView) sshSession(cx *el.Context) el.Element {
 		grid.Child(s.sshSelectionBar(cx))
 	}
 	root := el.Div().Grow().Bg(s.terminalView.palette().background)
-	if s.a.desktop && s.desktopKeys && s.sshEnded == "" {
-		root.Child(s.desktopKeyRow(cx))
-	}
 	root.Child(terminal)
 	if s.sshEnded != "" {
 		root.Child(el.Div().Row().P(10).Gap(12).Bg(colChrome).TextColor(colOnChrome).Child(el.Text(s.sshEnded).TextSize(13).Grow(), button("ssh-reconnect", "Reconnect", "refresh", s.reconnectSSH)))

@@ -5,14 +5,13 @@ import (
 
 	"github.com/dyike/keel/gio/io/key"
 	"github.com/dyike/keel/gio/io/semantic"
-	"github.com/dyike/keel/ui/el"
 )
 
 func TestDesktopSettingsShortcutAndClose(t *testing.T) {
 	for _, desktop := range []bool{true, false} {
 		a := testApp(t)
 		a.desktop = desktop
-		h := &appHarness{root: el.Root(a)}
+		h := &appHarness{root: a.WindowContent()}
 		h.frame()
 		h.router.Queue(key.Event{Name: ",", Modifiers: key.ModShortcut, State: key.Press})
 		h.frame()
@@ -49,5 +48,25 @@ func TestRemoteSettingsShortcutStaysLocal(t *testing.T) {
 	h.frame()
 	if h.router.Source().Focused(s.screen) {
 		t.Fatal("closing local settings stole keyboard focus for the remote canvas")
+	}
+}
+
+func TestFocusedSSHSettingsShortcut(t *testing.T) {
+	a := testApp(t)
+	a.desktop = true
+	s, m, _ := sshTabModel(t, a, "Shell", "host")
+	h := &appHarness{root: a.WindowContent()}
+	h.frame()
+	for i := range 2 {
+		if !h.router.Source().Focused(s.terminalView) {
+			t.Fatalf("terminal not focused pass=%d requested=%v", i, s.terminalView.focusRequested)
+		}
+		h.router.Queue(key.Event{Name: ",", Modifiers: key.ModShortcut, State: key.Press}, key.Event{Name: ",", Modifiers: key.ModShortcut, State: key.Release})
+		h.frame()
+		if a.settings == nil || len(m.keys) != 0 || len(m.text) != 0 {
+			t.Fatal("settings shortcut was not handled locally")
+		}
+		h.click(t, "Close settings", semantic.Button)
+		h.frame()
 	}
 }

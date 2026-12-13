@@ -352,11 +352,6 @@ func (a *App) Render(cx *el.Context) el.Element {
 	}
 	noModal := a.editor == nil && a.prompt == nil && a.deleting == nil && a.certificate == nil && a.tunnelImport == nil
 	if a.desktop && noModal {
-		cx.Shortcut("mod+,", func() {
-			if a.settings == nil {
-				a.openSettings()
-			}
-		})
 		if a.sess == nil && a.settings == nil {
 			cx.Shortcut("mod+k", func() {
 				cx.Focus("search")

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"cmp"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -181,8 +182,13 @@ func (l *library) sessionSidebar(cx *el.Context) *el.DivEl {
 
 func (l *library) sidebarSettings(cx *el.Context, id string) el.Element {
 	colors := l.a.navigationColors()
+	shortcut := "Ctrl+,"
+	if runtime.GOOS == "darwin" {
+		shortcut = "⌘,"
+	}
 	return control().ID(id).Name("Settings").NoShrink().H(el.Dp(34)).Px(8).
 		Row().Items(el.Center).Gap(8).Rounded(6).CursorPointer().
 		Hover(func(style *el.Style) { style.Bg(colors.selected) }).OnClick(l.a.openSettings).
-		Child(icon(cx, "settings", 16, colors.ink), el.Text("Settings").TextSize(13).TextColor(colors.ink))
+		Child(icon(cx, "settings", 16, colors.ink), el.Text("Settings").TextSize(13).TextColor(colors.ink).Grow(),
+			el.Text(shortcut).TextSize(12).TextColor(colors.muted))
 }

@@ -198,6 +198,10 @@ func (l *library) libraryShellContent(cx *el.Context) el.Element {
 	shown := l.visible(conns)
 
 	body := el.Div().ID("library-content").Name("Connection list").H(el.Dp(0)).Grow().ScrollY().Px(32).Pt(24).Pb(40).Gap(18)
+	if runtime.GOOS == "darwin" {
+		// The dashboard heading adds 6dp, aligning it with the search field's 10dp inset.
+		body.Pt(4)
+	}
 	if l.a.externalTitlebar {
 		// Keep the scrollable content below the fixed window controls.
 		body.Pt(54)
@@ -242,6 +246,9 @@ func (l *library) Render(cx *el.Context) el.Element {
 		}
 		if l.a.externalTitlebar {
 			return l.framedLibrary(cx, w)
+		}
+		if runtime.GOOS == "darwin" {
+			return l.macLibraryShell(cx)
 		}
 		return shell.Render(cx)
 	}
@@ -332,6 +339,19 @@ func (l *library) toggleSidebarAction() {
 		return
 	}
 	l.setSidebarCollapsed(!l.sidebarCollapsed())
+}
+
+// AppShell shares one separator color between its header and resize handle.
+// Keep the native drag and resize regions, drawing only the vertical rule.
+func (l *library) macLibraryShell(cx *el.Context) el.Element {
+	p := theme.Current()
+	p.Bg, p.Border = colEditor, color.NRGBA{}
+	defer theme.Scope(p)()
+	root := el.Div().Grow().Child(l.shell.Render(cx))
+	if !l.shell.Collapsed() {
+		root.Child(el.Div().Absolute().Left(l.shell.SidebarSize()-1).Top(0).Bottom(0).W(el.Dp(1)).Bg(colDivider))
+	}
+	return root
 }
 
 func (l *library) circleChromeButton(cx *el.Context, id, name, glyph string, onDark bool, fn func()) el.Element {

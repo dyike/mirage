@@ -243,9 +243,10 @@ func TestMacSidebarMotionKeepsTitlebarAndModalAligned(t *testing.T) {
 		t.Fatalf("titlebar and body separated during motion: title=%v content=%v reveal=%v", title, content, reveal)
 	}
 	toggle := h.control(t, "Show connections", semantic.Button)
+	switcher := h.control(t, "Session switcher", semantic.Button)
 	movingTabs := h.control(t, "Session tabs", semantic.Unknown)
-	if movingTabs.Min.X != max(title.Max.X+6, toggle.Max.X+4) {
-		t.Fatalf("tabs separated from sidebar during motion: tabs=%v divider=%v toggle=%v", movingTabs, title, toggle)
+	if movingTabs.Min.X != max(title.Max.X+6, switcher.Max.X+4) {
+		t.Fatalf("tabs separated from sidebar during motion: tabs=%v divider=%v switcher=%v toggle=%v", movingTabs, title, switcher, toggle)
 	}
 	a.openSettings()
 	h.frameAt(now.Add(50 * time.Millisecond))
@@ -263,8 +264,12 @@ func TestMacSidebarMotionKeepsTitlebarAndModalAligned(t *testing.T) {
 	if hasSessionControl(h, "Sidebar divider") || hasSessionControl(h, "Titlebar sidebar divider") {
 		t.Fatal("completed animation left a divider behind")
 	}
-	if tabs := h.control(t, "Session tabs", semantic.Unknown); tabs.Min.X != toggle.Max.X+4 {
-		t.Fatalf("collapsed tabs did not return to the toggle: %v %v", tabs, toggle)
+	switcher = h.control(t, "Session switcher", semantic.Button)
+	if switcher.Min.X != toggle.Max.X+4 {
+		t.Fatalf("collapsed switcher did not return beside toggle: %v %v", switcher, toggle)
+	}
+	if tabs := h.control(t, "Session tabs", semantic.Unknown); tabs.Min.X != switcher.Max.X+4 {
+		t.Fatalf("collapsed tabs did not return to the switcher: %v %v", tabs, switcher)
 	}
 }
 

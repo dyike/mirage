@@ -35,6 +35,9 @@ type App struct {
 	unobscuredCanvas       func() image.Point
 	sessions               []*sessionView
 	sessionPicker          bool
+	titleSwitcherOpen      bool
+	titleSwitcherQuery     string
+	titleSwitcherFocus     bool
 	sessionWheel           sessionWheelState
 	pagerDragStartX        float32
 	pagerDragging          bool

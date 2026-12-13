@@ -81,6 +81,7 @@ type sessionView struct {
 	topChromeRev          uint64
 	topChromeInit         bool
 	sidebarCollapsed      bool
+	detectedAgent         string
 	sidebarMotion         motion.Value
 	sshTopMotion          motion.Value
 	autoHideBar           bool

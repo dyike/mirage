@@ -104,8 +104,14 @@ func (v *windowNavigation) Render(cx *el.Context) el.Element {
 				extent = a.lib.sessionSidebarExtent(cx, width)
 			}
 			available := max(0, width-afterToggle-trailing)
-			offset := min(max(0, extent+6-afterToggle), max(0, available-94))
-			row.Child(el.Div().Pl(offset).Child(a.sessionTabBar(cx, max(64, available-offset))))
+			const switcherW = float32(32)
+			switcherPad := max(0, extent-12-switcherW-afterToggle)
+			switcherPad = min(switcherPad, max(0, available-switcherW-4-64))
+			row.Child(el.Div().Pl(switcherPad).Row().Items(el.Center).Child(a.titleSwitcherButton(cx)))
+			afterSwitcher := afterToggle + switcherPad + switcherW + 4
+			tabAvailable := max(0, width-afterSwitcher-trailing)
+			tabOffset := min(max(0, extent+6-afterSwitcher), max(0, tabAvailable-64))
+			row.Child(el.Div().Pl(tabOffset).Child(a.sessionTabBar(cx, max(64, tabAvailable-tabOffset))))
 		} else {
 			row.Child(button("Switch sessions", "sessions", a.sessionPicker, a.openSessionPicker))
 		}
@@ -152,7 +158,7 @@ func (f *desktopWindowFrame) autoHideTitlebar(app *App) bool {
 	if app == nil || app.sess == nil || app.sess.terminal != nil || app.sess.connecting {
 		return false
 	}
-	if app.sessionPicker || app.editor != nil || app.settings != nil || app.prompt != nil ||
+	if app.sessionPicker || app.titleSwitcherOpen || app.editor != nil || app.settings != nil || app.prompt != nil ||
 		app.deleting != nil || app.certificate != nil || app.tunnelImport != nil {
 		return false
 	}
@@ -223,15 +229,38 @@ func (f *desktopWindowFrame) Layout(gtx core.C) core.D {
 	// Reserve the app shortcut before a focused terminal or remote canvas
 	// can consume it. Drain releases too, without stealing other chords.
 	if app != nil && !app.welcome && gtx.Enabled() {
+		noModal := app.settings == nil && app.editor == nil && app.prompt == nil &&
+			app.deleting == nil && app.certificate == nil && app.tunnelImport == nil && !app.sshNewTab && !app.sessionPicker &&
+			(app.sess == nil || app.sess.sshIdentity == nil)
 		for {
-			ev, ok := gtx.Event(key.Filter{Name: ",", Required: key.ModShortcut})
+			ev, ok := gtx.Event(
+				key.Filter{Name: ",", Required: key.ModShortcut},
+				key.Filter{Name: "1", Required: key.ModShortcut},
+				key.Filter{Name: "2", Required: key.ModShortcut},
+				key.Filter{Name: "3", Required: key.ModShortcut},
+				key.Filter{Name: "4", Required: key.ModShortcut},
+				key.Filter{Name: "5", Required: key.ModShortcut},
+				key.Filter{Name: "6", Required: key.ModShortcut},
+				key.Filter{Name: "7", Required: key.ModShortcut},
+				key.Filter{Name: "8", Required: key.ModShortcut},
+				key.Filter{Name: "9", Required: key.ModShortcut},
+			)
 			if !ok {
 				break
 			}
-			if ev.(key.Event).State == key.Press && app.settings == nil && app.editor == nil && app.prompt == nil &&
-				app.deleting == nil && app.certificate == nil && app.tunnelImport == nil && !app.sshNewTab && !app.sessionPicker &&
-				(app.sess == nil || app.sess.sshIdentity == nil) {
+			ke := ev.(key.Event)
+			if ke.State != key.Press || !noModal {
+				continue
+			}
+			if ke.Name == "," {
+				app.closeTitleSwitcher()
 				app.openSettings()
+				continue
+			}
+			if app.unifiedNavigation() && app.sess != nil && len(ke.Name) == 1 && ke.Name[0] >= '1' && ke.Name[0] <= '9' {
+				if app.selectSessionByIndex(int(ke.Name[0] - '1')) {
+					app.closeTitleSwitcher()
+				}
 			}
 		}
 	}
@@ -358,17 +387,35 @@ func (f *desktopWindowFrame) Render(cx *el.Context) el.Element {
 	if app.useLibraryShell() {
 		return el.Div().Grow().Child(el.Widget(f.content).Grow())
 	}
-	if app != nil && app.sess != nil {
-		colors := app.navigationColors()
-		f.title.Colors(colors.bar, colors.ink, colors.divider, colors.selected)
-	} else {
-		f.title.Colors(colGround, colInk, colLine, colField)
-	}
 	barHeight := float32(39)
-	header := el.Div().NoShrink().H(el.Dp(barHeight)).Child(f.title.Render(cx))
+	var header *el.DivEl
 	if app != nil && runtime.GOOS == "darwin" {
 		barHeight = macTitleBarHeight
 		header = f.macTitlebar(cx, app)
+	} else if app != nil && app.unifiedNavigation() && app.sess != nil {
+		colors := app.navigationColors()
+		f.title.Colors(color.NRGBA{}, colors.ink, color.NRGBA{}, colors.selected)
+		width, height := cx.ViewportSize()
+		sidebar, line := sidebarChrome(cx, app, width, height)
+		header = el.Div().NoShrink().H(el.Dp(barHeight)).Bg(colors.bar)
+		if sidebar > 0 {
+			header.Child(
+				el.Div().Absolute().Left(0).Top(0).W(el.Dp(sidebar)).H(el.Dp(barHeight)).Bg(colSidebar),
+				el.Div().Name("Titlebar sidebar divider").Absolute().Left(sidebar - 1).Top(0).Bottom(0).W(el.Dp(1)).Bg(line),
+				el.Div().Absolute().Left(sidebar).Right(0).Bottom(0).H(el.Dp(1)).Bg(colors.divider),
+			)
+		} else {
+			header.Child(el.Div().Absolute().Left(0).Right(0).Bottom(0).H(el.Dp(1)).Bg(colors.divider))
+		}
+		header.Child(f.title.Render(cx))
+	} else {
+		if app != nil && app.sess != nil {
+			colors := app.navigationColors()
+			f.title.Colors(colors.bar, colors.ink, colors.divider, colors.selected)
+		} else {
+			f.title.Colors(colGround, colInk, colLine, colField)
+		}
+		header = el.Div().NoShrink().H(el.Dp(barHeight)).Child(f.title.Render(cx))
 	}
 	if content, ok := f.content.(*appWindow); ok {
 		if s := content.app.sess; s != nil && !content.app.unifiedNavigation() {
@@ -655,7 +702,7 @@ func (w *appWindow) keepRemoteKeyboard(gtx core.C) {
 			scr := s.screen
 			newSession := w.desktopSession != s
 			w.desktopSession = s
-			noOverlay := a.settings == nil && a.editor == nil && a.prompt == nil && a.deleting == nil && a.certificate == nil && a.tunnelImport == nil && !a.sessionPicker && s.sidebarCollapsed && s.panel == ""
+			noOverlay := a.settings == nil && a.editor == nil && a.prompt == nil && a.deleting == nil && a.certificate == nil && a.tunnelImport == nil && !a.sessionPicker && !a.titleSwitcherOpen && s.sidebarCollapsed && s.panel == ""
 			if scr.canvasPressed {
 				// Reapply only this real canvas press after el.Root's background
 				// focus clearing; toolbar/side-panel clicks must never do this.
@@ -677,7 +724,7 @@ func (w *appWindow) keepRemoteKeyboard(gtx core.C) {
 	}
 	keep := s != nil && !s.connecting && (s.screen.keyboard || a.desktop && s.screen.refocusing) &&
 		!(s.panel == "input" && s.inputSwitchEdit.open) &&
-		a.editor == nil && a.prompt == nil && a.settings == nil && a.deleting == nil && a.certificate == nil
+		a.editor == nil && a.prompt == nil && a.settings == nil && a.deleting == nil && a.certificate == nil && !a.titleSwitcherOpen
 	if window := core.CurrentWindow(); window != nil && !window.Focused() {
 		keep = false
 	}
@@ -719,7 +766,7 @@ func (w *appWindow) syncDesktopCapture(gtx core.C) {
 		return
 	}
 	scr := s.screen
-	active := gtx.Source.Focused(scr) && a.settings == nil && a.editor == nil && a.prompt == nil && a.deleting == nil && a.certificate == nil
+	active := gtx.Source.Focused(scr) && a.settings == nil && a.editor == nil && a.prompt == nil && a.deleting == nil && a.certificate == nil && !a.titleSwitcherOpen
 	if window := core.CurrentWindow(); window != nil && !window.Focused() {
 		active = false
 	}

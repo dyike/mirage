@@ -129,14 +129,24 @@ func (a *App) sessionTabBar(cx *el.Context, available float32) el.Element {
 	}
 	tabWidth := float32(sshTabWidth)
 	if unified {
-		tabWidth = min(172, max(48, available-46))
+		tabBudget := max(64, available-38)
+		tabWidth = min(156, max(48, tabBudget))
 	}
+	activeIdx := max(0, slices.Index(tabs, a.sess))
+	stride := tabWidth + 4
+	if unified {
+		stride = tabWidth + 9 // tab + 4dp gap + 1dp divider slot + 4dp gap
+	}
+	rowWidth := float32(0)
+	if len(tabs) > 0 {
+		rowWidth = float32(len(tabs))*tabWidth + float32(len(tabs)-1)*(stride-tabWidth)
+	}
+	activeLeft := float32(activeIdx) * stride
 	// A sidebar transition can narrow the viewport after the tab was selected.
 	if unified || a.sshRevealTab {
 		_, viewport, _ := cx.ScrollStateX("ssh-tab-scroll")
 		if viewport > 0 && (a.sshRevealTab || viewport != a.tabViewportWidth) {
-			left := float32(max(0, slices.Index(tabs, a.sess))) * (tabWidth + 4)
-			cx.ScrollIntoViewX("ssh-tab-scroll", left, left+tabWidth)
+			cx.ScrollIntoViewX("ssh-tab-scroll", activeLeft, activeLeft+tabWidth)
 			a.sshRevealTab = false
 			a.tabViewportWidth = viewport
 		}
@@ -157,12 +167,39 @@ func (a *App) sessionTabBar(cx *el.Context, available float32) el.Element {
 			label += " · Ended"
 		}
 		active := a.sess == s
-		fill, border, _, _ := nativeSelectionColors(active, !unified)
-		tab := el.Div().Row().Items(el.Center).NoShrink().W(el.Dp(tabWidth)).Rounded(7).Bg(fill)
-		if active {
-			tab.Border(1, border)
+		if unified && i > 0 {
+			divCol := colors.divider
+			if active || a.sess == tabs[i-1] {
+				divCol = color.NRGBA{}
+			}
+			row.Child(el.Div().W(el.Dp(1)).H(el.Dp(14)).NoShrink().Bg(divCol))
+		}
+		var tab *el.DivEl
+		if unified {
+			tab = el.Div().Row().Items(el.Center).NoShrink().W(el.Dp(tabWidth)).H(el.Dp(26)).Rounded(13)
+			if active {
+				pillBg := colWhite
+				pillBorder := color.NRGBA{R: 0, G: 0, B: 0, A: 54}
+				if activeDarkTheme {
+					pillBg = theme.RGB(0x2B3240)
+					pillBorder = color.NRGBA{R: 255, G: 255, B: 255, A: 36}
+				}
+				tab.Bg(pillBg).Border(1, pillBorder)
+			} else {
+				hoverBg := color.NRGBA{R: 0, G: 0, B: 0, A: 10}
+				if activeDarkTheme {
+					hoverBg = color.NRGBA{R: 255, G: 255, B: 255, A: 12}
+				}
+				tab.Hover(func(style *el.Style) { style.Bg(hoverBg) })
+			}
 		} else {
-			tab.Bg(colors.field).Border(1, colors.divider).Hover(func(style *el.Style) { style.Bg(colors.selected) })
+			fill, border, _, _ := nativeSelectionColors(active, true)
+			tab = el.Div().Row().Items(el.Center).NoShrink().W(el.Dp(tabWidth)).Rounded(7).Bg(fill)
+			if active {
+				tab.Border(1, border)
+			} else {
+				tab.Bg(colors.field).Border(1, colors.divider).Hover(func(style *el.Style) { style.Bg(colors.selected) })
+			}
 		}
 		id := fmt.Sprint("ssh-tab-", s.sshTabID)
 		name := "SSH tab: " + label
@@ -177,17 +214,29 @@ func (a *App) sessionTabBar(cx *el.Context, available float32) el.Element {
 		if caption == "" {
 			caption = s.conn.Title()
 		}
-		heading := el.Div().Row().Items(el.Center).Gap(5)
+		heading := el.Div().Row().Items(el.Center).Gap(6)
 		if unified {
 			caption = shortSSHTabTitle(caption, s.conn.Title())
 			if !isSSHSession(s) {
 				caption = s.conn.Title()
 			}
 		}
+		iconTint := colors.ink
+		textTint := colors.ink
+		if unified && !active {
+			iconTint = colors.muted
+			textTint = colors.muted
+		}
 		if busy && isSSHSession(s) {
-			heading.Child(kit.Spinner().Size(12).Label("").Color(colors.ink).Render(cx))
+			heading.Child(kit.Spinner().Size(11).Label("").Color(iconTint).Render(cx))
 		} else if unified && !s.connecting && s.sshEnded == "" {
-			heading.Child(icon(cx, protoIcon(s.conn.Proto), 14, colors.ink))
+			sym := protoIcon(s.conn.Proto)
+			if isSSHSession(s) {
+				if agent := s.sessionAgentIcon(title); agent != "" {
+					sym = agent
+				}
+			}
+			heading.Child(icon(cx, sym, 13, iconTint))
 		} else {
 			dotCol := a.sessionColor(s)
 			if s.connecting || s.sshEnded != "" {
@@ -195,7 +244,7 @@ func (a *App) sessionTabBar(cx *el.Context, available float32) el.Element {
 			}
 			heading.Child(el.Div().Size(el.Dp(6)).NoShrink().Rounded(3).Bg(dotCol))
 		}
-		labelText := el.Text(caption).TextSize(13).Medium().MaxLines(1)
+		labelText := el.Text(caption).TextSize(12).Medium().TextColor(textTint).MaxLines(1)
 		if active {
 			labelText.Bold()
 		}
@@ -204,26 +253,46 @@ func (a *App) sessionTabBar(cx *el.Context, available float32) el.Element {
 		if directory != "" && !unified {
 			face.Child(el.Text(compactTerminalDirectory(directory)).TextSize(10).TextColor(colors.muted).MaxLines(1))
 		}
-		tab.Child(control().ID(id).Name(name).Selected(a.sess == s).W(el.Dp(0)).Grow().H(el.Dp(32)).Px(8).Center().CursorPointer().OnClick(func() {
+		tabH := float32(32)
+		closeTint := colors.muted
+		closeHover := color.NRGBA{R: 0, G: 0, B: 0, A: 14}
+		if activeDarkTheme {
+			closeHover = color.NRGBA{R: 255, G: 255, B: 255, A: 18}
+		}
+		mainBtn := control().ID(id).Name(name).Selected(a.sess == s).W(el.Dp(0)).Grow().H(el.Dp(tabH)).Px(8).Center().CursorPointer().OnClick(func() {
 			if isSSHSession(s) {
 				a.activateSSHTab(s)
 			} else {
 				a.selectSession(s)
 			}
-		}).Child(face),
-			control().ID(id+"-close").Name("Close "+name).W(el.Dp(24)).NoShrink().H(el.Dp(32)).Center().CursorPointer().OnClick(func() { a.closeSession(s) }).Child(icon(cx, "close", 13, colors.muted)))
+		}).Child(face)
+		closeBtn := control().ID(id+"-close").Name("Close "+name).W(el.Dp(22)).NoShrink().H(el.Dp(tabH)).Center().CursorPointer().OnClick(func() { a.closeSession(s) })
+		if unified {
+			tabH = 26
+			mainBtn.H(el.Dp(tabH)).Pl(10).Pr(4).Row().Items(el.Center).Justify(el.Start)
+			closeBtn.Size(el.Dp(20)).Rounded(10).Mr(3).Hover(func(style *el.Style) { style.Bg(closeHover) })
+			if !active {
+				closeTint.A = 72
+			}
+		}
+		closeBtn.Child(icon(cx, "close", 11, closeTint))
+		tab.Child(mainBtn, closeBtn)
 		row.Child(tab)
 	}
 	// Keep the add button beside short tab lists and outside the scrollable strip.
-	add := colors.toolButton(cx, "ssh-new-tab", addName, "plus", false, func() { a.sshNewTabHost = nil; a.sshNewTab = true })
-	tabsWidth := float32(len(tabs)) * (tabWidth + 4)
-	strip := el.Div().Name(stripName).Row().Items(el.Center).Gap(4).NoShrink().H(el.Dp(sshTabHeight)).P(3).Bg(colors.bar).TextColor(colors.ink).Child(
-		el.Div().ID("ssh-tab-scroll").W(el.Dp(0)).Grow().MaxW(el.Dp(tabsWidth)).ScrollX().Scrollbars(el.ScrollbarHidden).Child(row), add,
-	)
+	add := colors.toolButton(cx, "ssh-new-tab", addName, "plus", false, func() { a.closeTitleSwitcher(); a.sshNewTabHost = nil; a.sshNewTab = true })
+	strip := el.Div().Name(stripName).Row().Items(el.Center).Gap(4).NoShrink().H(el.Dp(sshTabHeight)).P(3).Bg(colors.bar).TextColor(colors.ink)
 	if unified {
-		strip.H(el.Dp(kit.TitleBarHeight)).Py(2).W(el.Dp(min(available, tabsWidth+46))).Bg(color.NRGBA{})
+		strip.H(el.Dp(kit.TitleBarHeight)).Py(2).W(el.Dp(min(available, rowWidth+38))).Bg(color.NRGBA{}).Child(
+			el.Div().ID("ssh-tab-scroll").W(el.Dp(0)).Grow().MaxW(el.Dp(rowWidth)).ScrollX().Scrollbars(el.ScrollbarHidden).Child(row),
+			add,
+		)
+		return strip
 	}
-	return strip
+	return strip.Child(
+		el.Div().ID("ssh-tab-scroll").W(el.Dp(0)).Grow().MaxW(el.Dp(rowWidth)).ScrollX().Scrollbars(el.ScrollbarHidden).Child(row),
+		add,
+	)
 }
 func (a *App) sshNewTabDialog(cx *el.Context) el.Element {
 	w, h := cx.ViewportSize()

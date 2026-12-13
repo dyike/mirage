@@ -164,7 +164,17 @@ func TestDesktopTitleControlsStayOutsideSessionAndDialogs(t *testing.T) {
 	labels := locale.Current()
 	h.frame()
 	shot := snapshotHarness(t, h)
-	if got := color.NRGBAModel.Convert(shot.At(2, 2)); got != s.a.navigationColors().bar {
+	if s.a.unifiedNavigation() && !s.a.lib.sidebarCollapsed() {
+		if got := color.NRGBAModel.Convert(shot.At(2, 2)); got != colSidebar {
+			t.Fatalf("expanded sidebar title area: got %v want %v", got, colSidebar)
+		}
+		if got := color.NRGBAModel.Convert(shot.At(int(sessionSidebarWidth)-1, 2)); got != s.a.navigationColors().divider {
+			t.Fatalf("sidebar titlebar vertical divider did not reach top: got %v want %v", got, s.a.navigationColors().divider)
+		}
+		if got := color.NRGBAModel.Convert(shot.At(int(sessionSidebarWidth)+2, 2)); got != s.a.navigationColors().bar {
+			t.Fatalf("session title bar lost its theme: got %v want %v", got, s.a.navigationColors().bar)
+		}
+	} else if got := color.NRGBAModel.Convert(shot.At(2, 2)); got != s.a.navigationColors().bar {
 		t.Fatalf("session title bar lost its theme: got %v want %v", got, s.a.navigationColors().bar)
 	}
 	if dir := os.Getenv("MIRAGE_DESKTOP_PREVIEW"); dir != "" {

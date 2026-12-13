@@ -130,9 +130,13 @@ func (a *App) sessionPickerDialog(cx *el.Context) el.Element {
 		for i, s := range sessions {
 			title, detail := s.conn.Title(), s.conn.Host
 			busy := false
+			agentIcon := ""
 			if s.conn.Proto == connection.ProtocolSSH {
 				rawTitle, rawDetail := s.terminalTabDetails()
 				title, busy = terminalTabActivity(rawTitle)
+				if !busy && !s.connecting && s.sshEnded == "" {
+					agentIcon = s.sessionAgentIcon(rawTitle)
+				}
 				if title == "" {
 					title = s.conn.Title()
 				}
@@ -154,6 +158,8 @@ func (a *App) sessionPickerDialog(cx *el.Context) el.Element {
 			heading := el.Div().Row().Items(el.Center).Gap(6)
 			if busy {
 				heading.Child(kit.Spinner().Size(13).Label("").Color(colAccent).Render(cx))
+			} else if agentIcon != "" {
+				heading.Child(icon(cx, agentIcon, 14, colInk))
 			}
 			heading.Child(el.Text(title).TextSize(15).Medium().TextColor(colInk).MaxLines(1))
 			statusRow := el.Div().Row().Items(el.Center).Gap(5).Child(

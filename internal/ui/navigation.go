@@ -41,6 +41,8 @@ func (a *App) backDestination() (backTarget, func()) {
 		return backTarget{owner: a.prompt}, func() { a.prompt = nil }
 	case a.sess != nil && a.sess.imagePreview != nil:
 		return backTarget{owner: a.sess.imagePreview}, a.sess.closeImagePreview
+	case a.titleSwitcherOpen:
+		return backTarget{owner: a}, a.closeTitleSwitcher
 	case a.sessionPicker:
 		return backTarget{owner: a}, func() { a.sessionPicker = false }
 	case a.sshNewTab:

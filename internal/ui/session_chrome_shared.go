@@ -236,11 +236,15 @@ func (s *sessionView) mobileSessionTabStrip(cx *el.Context) el.Element {
 
 		shortTitle := t.conn.Title()
 		busy := false
+		agentIcon := ""
 		if isSSH {
 			rawTitle, _ := t.terminalTabDetails()
 			caption, b := terminalTabActivity(rawTitle)
 			busy = b
 			shortTitle = shortSSHTabTitle(caption, t.conn.Title())
+			if !busy && !t.connecting && t.sshEnded == "" {
+				agentIcon = t.sessionAgentIcon(rawTitle)
+			}
 		}
 
 		var dot el.Element
@@ -256,16 +260,20 @@ func (s *sessionView) mobileSessionTabStrip(cx *el.Context) el.Element {
 			dot = el.Div().Size(el.Dp(6)).NoShrink().Rounded(3).Bg(dotCol)
 		}
 
-		pillBg := color.NRGBA{R: 32, G: 35, B: 42, A: 195}
-		pillBorder := color.NRGBA{R: 255, G: 255, B: 255, A: 22}
+		pillBg := color.NRGBA{R: 24, G: 27, B: 34, A: 165}
+		pillBorder := color.NRGBA{R: 255, G: 255, B: 255, A: 16}
 		textCol := colChromeDim
 		if active {
-			pillBg = color.NRGBA{R: 54, G: 59, B: 70, A: 235}
-			pillBorder = color.NRGBA{R: 255, G: 255, B: 255, A: 54}
+			pillBg = color.NRGBA{R: 56, G: 62, B: 74, A: 242}
+			pillBorder = color.NRGBA{R: 255, G: 255, B: 255, A: 68}
 			textCol = colWhite
 		}
 
-		tabChip := el.Div().Row().Items(el.Center).NoShrink().H(el.Dp(32)).Rounded(16).Bg(pillBg).Border(1, pillBorder)
+		chipW := float32(124)
+		if len(sessions) > 1 {
+			chipW = 114
+		}
+		tabChip := el.Div().Row().Items(el.Center).NoShrink().W(el.Dp(chipW)).H(el.Dp(32)).Rounded(16).Bg(pillBg).Border(1, pillBorder)
 		if isSSH {
 			idx := sshIndex[t]
 			if idx == 0 {
@@ -276,7 +284,7 @@ func (s *sessionView) mobileSessionTabStrip(cx *el.Context) el.Element {
 				label += " · " + t.conn.SSHSession
 			}
 			mainBtn := control().ID(fmt.Sprint("ssh-tab-", t.sshTabID)).Name("SSH tab: " + label).Selected(active).
-				Row().Items(el.Center).Gap(5).H(el.Dp(32)).Px(11).MaxW(el.Dp(130)).CursorPointer().
+				Row().Items(el.Center).Gap(5).W(el.Dp(0)).Grow().H(el.Dp(32)).Pl(10).Pr(6).CursorPointer().
 				OnClick(func() {
 					s.revealDesktopTopBar()
 					if active {
@@ -291,7 +299,14 @@ func (s *sessionView) mobileSessionTabStrip(cx *el.Context) el.Element {
 			if dot != nil {
 				mainBtn.Child(dot)
 			}
-			mainBtn.Child(el.Text(shortTitle).TextSize(12.5).Medium().TextColor(textCol).MaxLines(1))
+			if agentIcon != "" {
+				mainBtn.Child(icon(cx, agentIcon, 12, textCol))
+			}
+			lbl := el.Text(shortTitle).TextSize(12.5).Medium().TextColor(textCol).MaxLines(1)
+			if active {
+				lbl.Bold()
+			}
+			mainBtn.Child(lbl)
 			tabChip.Child(mainBtn)
 			if active && len(sshTabs) > 1 {
 				tabChip.Child(control().ID(fmt.Sprint("ssh-tab-", t.sshTabID, "-close")).Name("Close SSH tab: " + label).
@@ -301,7 +316,7 @@ func (s *sessionView) mobileSessionTabStrip(cx *el.Context) el.Element {
 			}
 		} else {
 			mainBtn := control().Name("Session tab: " + t.conn.Title()).Selected(active).
-				Row().Items(el.Center).Gap(5).H(el.Dp(32)).Px(11).MaxW(el.Dp(132)).CursorPointer().
+				Row().Items(el.Center).Gap(5).W(el.Dp(0)).Grow().H(el.Dp(32)).Px(10).CursorPointer().
 				OnClick(func() {
 					s.revealDesktopTopBar()
 					if active {

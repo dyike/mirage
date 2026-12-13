@@ -35,7 +35,9 @@ func mobileShaper(faces []font.FontFace) *text.Shaper {
 		}
 		faces = append(faces, added...)
 	}
-	return tabAwareShaper(faces)
+	// Only bundled faces have the tab mapping. A system CJK face with the
+	// same family name can otherwise win font matching and draw a missing glyph.
+	return tabAwareShaper(faces, text.NoSystemFonts())
 }
 
 type fieldFace struct{ source font.Face }
@@ -54,10 +56,10 @@ func (f fieldFace) Face() *gotext.Face {
 	return gotext.NewFace(&copyFont)
 }
 
-func tabAwareShaper(faces []font.FontFace) *text.Shaper {
+func tabAwareShaper(faces []font.FontFace, options ...text.ShaperOption) *text.Shaper {
 	wrapped := append([]font.FontFace(nil), faces...)
 	for i := range wrapped {
 		wrapped[i].Face = fieldFace{wrapped[i].Face}
 	}
-	return text.NewShaper(text.WithCollection(wrapped))
+	return text.NewShaper(append(options, text.WithCollection(wrapped))...)
 }

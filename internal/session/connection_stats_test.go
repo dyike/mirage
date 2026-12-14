@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dyike/mirage/internal/rdp"
-	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/pkg/protocol/rdp"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
 )
 
 type measuredRemote struct {

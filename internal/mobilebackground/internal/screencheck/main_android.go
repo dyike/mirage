@@ -10,7 +10,7 @@ import (
 	"github.com/dyike/keel/ui/theme"
 	"github.com/dyike/keel/ui/window"
 	"github.com/dyike/mirage/internal/mobilebackground"
-	_ "github.com/dyike/mirage/internal/systemclipboard"
+	_ "github.com/dyike/mirage/pkg/systemclipboard"
 )
 
 type view struct {

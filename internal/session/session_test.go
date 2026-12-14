@@ -7,9 +7,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/dyike/mirage/internal/clip"
+	"github.com/dyike/mirage/pkg/clip"
 	"github.com/dyike/mirage/internal/connection"
-	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
 )
 
 func TestMacAdaptiveDesktopUsesClientViewport(t *testing.T) {

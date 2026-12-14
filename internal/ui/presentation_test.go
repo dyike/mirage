@@ -9,7 +9,7 @@ import (
 	"github.com/dyike/keel/gio/io/input"
 	"github.com/dyike/keel/gio/op"
 	"github.com/dyike/keel/gio/unit"
-	"github.com/dyike/mirage/internal/video"
+	"github.com/dyike/mirage/pkg/media/video"
 )
 
 type testPresentation struct {

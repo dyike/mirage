@@ -1,7 +1,7 @@
 package ui
 
 import (
-	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
 	"reflect"
 	"testing"
 )

@@ -19,7 +19,7 @@ import (
 	"github.com/dyike/keel/ui/locale"
 	"github.com/dyike/keel/ui/window"
 
-	"github.com/dyike/mirage/internal/credentials"
+	"github.com/dyike/mirage/pkg/credentials"
 	"github.com/dyike/mirage/internal/mobilebackground"
 	"github.com/dyike/mirage/internal/probe"
 	"github.com/dyike/mirage/internal/store"

@@ -1,6 +1,6 @@
 package app
 
-import "github.com/dyike/mirage/internal/rfb"
+import "github.com/dyike/mirage/pkg/protocol/rfb"
 
 // VK state is owned exclusively by the hook thread. A captured physical down
 // consumes its matching up, including after focus leaves the remote canvas.

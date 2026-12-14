@@ -4,7 +4,7 @@ import (
 	"image"
 
 	"github.com/dyike/keel/gio/f32"
-	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
 )
 
 type inputEvent struct {

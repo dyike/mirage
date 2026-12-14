@@ -8,15 +8,24 @@ import (
 	"runtime"
 	"sync"
 
-	"github.com/dyike/mirage/internal/audio"
-	"github.com/dyike/mirage/internal/clip"
 	"github.com/dyike/mirage/internal/connection"
-	"github.com/dyike/mirage/internal/frame"
-	"github.com/dyike/mirage/internal/rdp"
-	"github.com/dyike/mirage/internal/rfb"
-	"github.com/dyike/mirage/internal/tunnel"
-	"github.com/dyike/mirage/internal/video"
+	"github.com/dyike/mirage/internal/inputtrace"
+	"github.com/dyike/mirage/pkg/clip"
+	"github.com/dyike/mirage/pkg/media/audio"
+	"github.com/dyike/mirage/pkg/media/frame"
+	"github.com/dyike/mirage/pkg/media/video"
+	"github.com/dyike/mirage/pkg/protocol/rdp"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
+	"github.com/dyike/mirage/pkg/protocol/tunnel"
 )
+
+func init() {
+	rfb.SetTracer(rfb.Tracer{
+		Printf: inputtrace.Printf,
+		Video:  inputtrace.Video,
+		Cursor: inputtrace.Cursor,
+	})
+}
 
 type Callbacks struct {
 	FramebufferLock    sync.Locker

@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
 )
 
 func TestWindowsCaptureResumesLocalControlBeforeTerminalShortcut(t *testing.T) {

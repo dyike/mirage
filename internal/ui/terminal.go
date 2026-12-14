@@ -25,7 +25,7 @@ import (
 	"github.com/dyike/keel/gio/widget/material"
 	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/theme"
-	mclip "github.com/dyike/mirage/internal/clip"
+	mclip "github.com/dyike/mirage/pkg/clip"
 	"github.com/dyike/mirage/internal/session"
 )
 

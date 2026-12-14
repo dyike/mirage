@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	"github.com/dyike/keel/gio/gpu/headless"
-	"github.com/dyike/mirage/internal/frame"
-	"github.com/dyike/mirage/internal/video"
+	"github.com/dyike/mirage/pkg/media/frame"
+	"github.com/dyike/mirage/pkg/media/video"
 )
 
 // Exercise the GPU's cached textures, not just the CPU tile data. In

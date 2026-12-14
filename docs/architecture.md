@@ -17,28 +17,29 @@ internal/
   connection/                连接档案、协议与画质选项、连接 ID
   session/                   建连、会话配置、异步输入发送
   sessionagent/              远端 SSH 会话代理实现
-  sessionwire/               会话代理通信协议
   store/                     连接档案、偏好和缩略图持久化
-  credentials/               系统凭据存储（macOS Keychain / Windows Credential Manager / Linux Secret Service / Android Keystore）
-  discovery/                 Bonjour / mDNS 与局域网主动发现
-  tunnel/                    进程内 WireGuard 隧道（wireguard-go + gVisor 用户态协议栈）与配置解析
-  rfb/                       RFB 握手、认证、编码和 Apple 协议扩展
-  ssh/                       SSH 认证（密码/私钥/Kerberos）、主机密钥验证、PTY 与 shell 通道
-  rdp/                       RDP 认证、会话、GFX 图形引擎、剪贴板与音频通道
-  frame/                     协议与渲染器共用的 RGBA 帧缓存
-  audio/                     跨平台音频播放与 AAC-ELD 解码
-  video/                     硬件视频解码、帧与原生缓冲区生命周期
-  clip/                      剪贴板内容模型与编解码
-  systemclipboard/           各平台系统剪贴板适配（含 Android Java helper）
   mobilebackground/          移动端后台会话保活（iOS / Android）
   nativefield/               移动端原生输入框桥接
-  terminalemoji/             终端 Emoji 渲染适配
-  displaymeta/               显示器元信息
-  netstats/                  网络 RTT 与连接统计
-  vncfeedback/               VNC 画面与延迟反馈
   inputtrace/                输入与光标诊断追踪
   privacy/                   内置离线隐私政策文本
   probe/                     诊断命令共享实现
+pkg/
+  media/
+    frame/                   协议与渲染器共用的 RGBA 帧缓存
+    audio/                   跨平台音频播放与内置 AAC-ELD 解码
+    video/                   全平台硬件视频解码、帧与原生缓冲区生命周期
+  protocol/
+    rfb/                     RFB 握手、认证、编码与 Apple 屏幕共享协议扩展
+    rdp/                     RDP 认证（NLA）、会话、GFX 图形引擎、剪贴板与音频通道
+    ssh/                     SSH 认证（密码/私钥/Kerberos）、主机密钥验证、PTY 与 shell 通道
+    sessionwire/             SSH 持久化会话代理通信协议
+    tunnel/                  进程内 WireGuard 隧道（wireguard-go + gVisor 用户态协议栈）与配置解析
+  clip/                      剪贴板内容模型与编解码
+  credentials/               跨平台系统凭据存储（Keychain / Windows 凭据管理器 / Secret Service / Android Keystore）
+  discovery/                 Bonjour / mDNS 与局域网 VNC/RDP 主动发现
+  netstats/                  跨平台 TCP RTT 与连接统计
+  systemclipboard/           各平台系统剪贴板适配（含 Android Java helper）
+  terminalemoji/             终端彩色 Emoji 位图渲染适配
 keel.json                    Keel 打包配置（入口 ./cmd/mirage）
 assets/icons/                各平台应用图标素材
 ```
@@ -73,7 +74,7 @@ assets/icons/                各平台应用图标素材
 
 ## 音频与麦克风回传
 
-- **远程音频（Mac AAC-ELD 48 kHz 双声道）**：Apple 平台使用 AudioQueue；Windows/Linux amd64 & arm64 内置原生 FDK AAC 2.0.3 解码库通过 `purego` 调用并由 Oto 播放（无需 CGO、WASM 或额外安装 DLL）；Android 使用 MediaCodec。详见 [AAC-ELD 说明](../internal/audio/internal/eldcodec/README.md)。
+- **远程音频（Mac AAC-ELD 48 kHz 双声道）**：Apple 平台使用 AudioQueue；Windows/Linux amd64 & arm64 内置原生 FDK AAC 2.0.3 解码库通过 `purego` 调用并由 Oto 播放（无需 CGO、WASM 或额外安装 DLL）；Android 使用 MediaCodec。详见 [AAC-ELD 说明](../pkg/media/audio/internal/eldcodec/README.md)。
 - **麦克风回传（16 kHz 单声道 PCM）**：
   - **Linux 远端**：配合启用 `-microphone` 参数的 `mirage-server`，在远端 PipeWire-Pulse 中动态创建 `Mirage_Microphone` 录音源，停止共享后自动释放。
   - **Mac 远端**：通过系统 SSH 通道配合远端 SoX 和 [BlackHole 2ch](https://github.com/ExistentialAudio/BlackHole) 回传音频（直连会话）；或在连接配置中设置 **Microphone button → Voice shortcut** 直接触发远端语音输入法快捷键。

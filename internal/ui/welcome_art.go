@@ -147,7 +147,7 @@ func welcomePointer(gtx core.C, draw func()) {
 	var p clip.Path
 	p.Begin(gtx.Ops)
 	p.MoveTo(f32.Pt(.08*w, .08*h))
-	for _, pt := range []f32.Point{{.93, .52}, {.58, .56}, {.82, .89}, {.58, .97}, {.34, .63}, {.1, .83}} {
+	for _, pt := range []f32.Point{{X: .93, Y: .52}, {X: .58, Y: .56}, {X: .82, Y: .89}, {X: .58, Y: .97}, {X: .34, Y: .63}, {X: .1, Y: .83}} {
 		p.LineTo(f32.Pt(pt.X*w, pt.Y*h))
 	}
 	p.Close()

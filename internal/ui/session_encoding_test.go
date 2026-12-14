@@ -8,9 +8,9 @@ import (
 
 	"github.com/dyike/keel/gio/io/semantic"
 	"github.com/dyike/mirage/internal/connection"
-	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
 	"github.com/dyike/mirage/internal/session"
-	"github.com/dyike/mirage/internal/video"
+	"github.com/dyike/mirage/pkg/media/video"
 )
 
 func TestProtocolLeadsInformationAtCompactSizes(t *testing.T) {

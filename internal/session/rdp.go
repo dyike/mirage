@@ -9,10 +9,10 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/dyike/mirage/internal/audio"
+	"github.com/dyike/mirage/pkg/media/audio"
 	"github.com/dyike/mirage/internal/connection"
-	"github.com/dyike/mirage/internal/rdp"
-	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/pkg/protocol/rdp"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
 )
 
 // AuthError is the protocol-independent credential rejection used by UI.

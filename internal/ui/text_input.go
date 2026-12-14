@@ -5,7 +5,7 @@ import (
 
 	"github.com/dyike/keel/gio/io/key"
 	"github.com/dyike/keel/ui/core"
-	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
 )
 
 // Android edits a local document, even for a remote desktop. Echo its snippet

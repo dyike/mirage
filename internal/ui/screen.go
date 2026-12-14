@@ -26,13 +26,13 @@ import (
 	"github.com/dyike/keel/gio/unit"
 	"github.com/dyike/keel/ui/core"
 
-	clipcontent "github.com/dyike/mirage/internal/clip"
-	"github.com/dyike/mirage/internal/frame"
+	clipcontent "github.com/dyike/mirage/pkg/clip"
+	"github.com/dyike/mirage/pkg/media/frame"
 	"github.com/dyike/mirage/internal/inputtrace"
 	"github.com/dyike/mirage/internal/mobilebackground"
-	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
 	"github.com/dyike/mirage/internal/session"
-	"github.com/dyike/mirage/internal/video"
+	"github.com/dyike/mirage/pkg/media/video"
 )
 
 // screen shows the remote framebuffer and turns local input into RFB events.

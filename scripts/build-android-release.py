@@ -140,23 +140,23 @@ def configure_manifest(manifest, version):
 def prepare_clipboard(sdk, target):
     """Keel discovers JARs beside imported Go packages. Build ours from source."""
     run(["python3", ROOT / "scripts/build-session-agent.py"])
-    for folder, source_name, jar_name in (
-        ("systemclipboard", "ClipboardProvider", "clipboard_android.jar"),
-        ("mobilebackground", "SessionService", "background_android.jar"),
-        ("terminalemoji", "TerminalEmoji", "emoji_android.jar"),
+    for package_rel, source_name, jar_name in (
+        ("pkg/systemclipboard", "ClipboardProvider", "clipboard_android.jar"),
+        ("internal/mobilebackground", "SessionService", "background_android.jar"),
+        ("pkg/terminalemoji", "TerminalEmoji", "emoji_android.jar"),
     ):
-        package = ROOT / "internal" / folder
+        package = ROOT / package_rel
         source = package / f"java/com/dyike/mirage/{source_name}.java"
         destination = package / jar_name
         with tempfile.TemporaryDirectory(prefix="mirage-native-java-") as directory:
             classes = Path(directory) / "classes"
             classes.mkdir()
             run(["javac", "-source", "8", "-target", "8", "-bootclasspath",
-                 sdk / f"platforms/android-{target}/android.jar", "-d", classes, source, *([source.with_name("NativeFields.java")] if folder == "systemclipboard" else [])])
+                 sdk / f"platforms/android-{target}/android.jar", "-d", classes, source, *([source.with_name("NativeFields.java")] if package_rel == "pkg/systemclipboard" else [])])
             jar = Path(directory) / jar_name
             run(["jar", "cf", jar, "-C", classes, "."])
             shutil.copyfile(jar, destination)
-    return ROOT / "internal/systemclipboard/clipboard_android.jar"
+    return ROOT / "pkg/systemclipboard/clipboard_android.jar"
 
 
 def main():

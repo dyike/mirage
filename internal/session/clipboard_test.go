@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dyike/mirage/internal/clip"
-	"github.com/dyike/mirage/internal/rfb"
-	"github.com/dyike/mirage/internal/systemclipboard"
+	"github.com/dyike/mirage/pkg/clip"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
+	"github.com/dyike/mirage/pkg/systemclipboard"
 )
 
 func TestBackgroundClipboardDoesNotRequestPastePermission(t *testing.T) {

@@ -6,7 +6,7 @@ import (
 
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/mirage/internal/connection"
-	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
 )
 
 // Only the persistent toolbar and key row reserve canvas space. Transient tools

@@ -5,7 +5,7 @@ import (
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/internal/nativefield"
-	sshclient "github.com/dyike/mirage/internal/ssh"
+	sshclient "github.com/dyike/mirage/pkg/protocol/ssh"
 	"strings"
 )
 

@@ -2,9 +2,9 @@ package session
 
 import (
 	"encoding/binary"
-	"github.com/dyike/mirage/internal/audio"
+	"github.com/dyike/mirage/pkg/media/audio"
 	"github.com/dyike/mirage/internal/inputtrace"
-	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
 	"time"
 )
 

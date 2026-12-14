@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/dyike/mirage/internal/connection"
-	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
 )
 
 func TestSessionWithoutUI(t *testing.T) {

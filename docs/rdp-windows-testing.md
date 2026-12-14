@@ -82,14 +82,14 @@ try {
   printf '\n'
   export MIRAGE_RDP_TEST_PASS
 
-  go test ./internal/rdp -run '^TestRealServerSecurityTransport$' -v -count=1
+  go test ./pkg/protocol/rdp -run '^TestRealServerSecurityTransport$' -v -count=1
 )
 ```
 
 基础连接通过后，仍用上面的环境与隐藏输入方式，把最后一条测试命令换成：
 
 ```zsh
-MIRAGE_RDP_TEST_GFX=1 go test ./internal/rdp -run '^TestRealServerGraphics$' -v -count=1
+MIRAGE_RDP_TEST_GFX=1 go test ./pkg/protocol/rdp -run '^TestRealServerGraphics$' -v -count=1
 ```
 
 图形测试需要持续变化的桌面。先用现有 RDP 客户端，以同一测试账号进入 Windows 会话，打开一段本地视频并循环播放，然后选择**断开连接，保留会话**，再运行上述测试。Windows 11 的远程登录可能接管该账号的本地桌面，先保存正在编辑的内容。

@@ -16,7 +16,7 @@ parser.add_argument('--source', required=True, type=Path)
 parser.add_argument('--platform', choices=['windows_amd64','windows_arm64','linux_amd64','linux_arm64'], required=True)
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[1]
-dest = root / 'internal/audio/internal/eldcodec'
+dest = root / 'pkg/media/audio/internal/eldcodec'
 libraries = ['libAACdec', 'libArithCoding', 'libDRCdec', 'libFDK', 'libMpegTPDec',
              'libPCMutils', 'libSACdec', 'libSBRdec', 'libSYS']
 includes = [f'-I{p}' for p in sorted(args.source.glob('lib*/include'))]

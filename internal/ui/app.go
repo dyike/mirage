@@ -14,16 +14,16 @@ import (
 	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/el"
 
-	"github.com/dyike/mirage/internal/clip"
+	"github.com/dyike/mirage/pkg/clip"
 	"github.com/dyike/mirage/internal/connection"
-	"github.com/dyike/mirage/internal/credentials"
-	"github.com/dyike/mirage/internal/discovery"
-	"github.com/dyike/mirage/internal/frame"
+	"github.com/dyike/mirage/pkg/credentials"
+	"github.com/dyike/mirage/pkg/discovery"
+	"github.com/dyike/mirage/pkg/media/frame"
 	"github.com/dyike/mirage/internal/mobilebackground"
-	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
 	"github.com/dyike/mirage/internal/session"
 	"github.com/dyike/mirage/internal/store"
-	"github.com/dyike/mirage/internal/tunnel"
+	"github.com/dyike/mirage/pkg/protocol/tunnel"
 )
 
 var black = color.NRGBA{A: 255}

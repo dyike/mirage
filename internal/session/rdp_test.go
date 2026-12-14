@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	"github.com/dyike/mirage/internal/connection"
-	"github.com/dyike/mirage/internal/rdp"
-	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/pkg/protocol/rdp"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
 )
 
 func TestRDPConfigUserQualityAndPin(t *testing.T) {

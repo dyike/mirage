@@ -93,7 +93,7 @@ go test -race ./...
 - [RDP 实现记录](docs/rdp-implementation.md) — 协议覆盖范围、Windows 11 实测结论与已知限制
 - [RDP 设计方案](docs/rdp-design.md) 与测试指南（[Windows](docs/rdp-windows-testing.md) / [iPad](docs/rdp-ipad-testing.md)）
 - [Android / Google Play 构建指南](docs/google-play-release.md) — 正式 AAB 构建、签名与 16 KB 对齐校验
-- [内置 AAC-ELD 解码库说明](internal/audio/internal/eldcodec/README.md) — 上游源码、许可证与重建方法
+- [内置 AAC-ELD 解码库说明](pkg/media/audio/internal/eldcodec/README.md) — 上游源码、许可证与重建方法
 
 ## 相关项目
 
@@ -104,4 +104,4 @@ go test -race ./...
 
 Mirage 基于 [MIT License](LICENSE) 开源。
 
-仓库内嵌的第三方组件（如 `internal/audio/internal/eldcodec/` 中的 FDK AAC 2.0.3 与 `internal/app/fonts/` 中的字体文件）遵循各自原有的许可证，请保留对应的 `NOTICE` 与 `OFL.txt` 文件。
+仓库内嵌的第三方组件（如 `pkg/media/audio/internal/eldcodec/` 中的 FDK AAC 2.0.3 与 `internal/app/fonts/` 中的字体文件）遵循各自原有的许可证，请保留对应的 `NOTICE` 与 `OFL.txt` 文件。

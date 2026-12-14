@@ -15,7 +15,7 @@ import (
 	"golang.org/x/image/draw"
 
 	"github.com/dyike/mirage/internal/connection"
-	"github.com/dyike/mirage/internal/tunnel"
+	"github.com/dyike/mirage/pkg/protocol/tunnel"
 )
 
 // store keeps the saved connections in connections.json under the user's

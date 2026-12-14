@@ -8,7 +8,7 @@ import (
 
 	"github.com/dyike/keel/gio/io/key"
 	"github.com/dyike/keel/gio/unit"
-	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
 )
 
 func TestAndroidInputConnectionEchoesEditsAcrossScaleAndResize(t *testing.T) {

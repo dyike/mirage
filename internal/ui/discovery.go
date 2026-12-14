@@ -6,7 +6,7 @@ import (
 
 	"github.com/dyike/keel/ui/core"
 
-	"github.com/dyike/mirage/internal/discovery"
+	"github.com/dyike/mirage/pkg/discovery"
 )
 
 func (a *App) scan() {

@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/dyike/mirage/internal/connection"
-	"github.com/dyike/mirage/internal/credentials"
-	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/pkg/credentials"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
 	"github.com/dyike/mirage/internal/store"
 )
 

@@ -7,7 +7,7 @@ import (
 	"net"
 	"syscall"
 
-	"github.com/dyike/mirage/internal/rdp"
+	"github.com/dyike/mirage/pkg/protocol/rdp"
 )
 
 // Retryable reports whether a session ended for a network reason that a

@@ -11,7 +11,7 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/vt"
-	"github.com/dyike/mirage/internal/sessionwire"
+	"github.com/dyike/mirage/pkg/protocol/sessionwire"
 )
 
 // The host owns terminal state, so detached output and alternate-screen apps

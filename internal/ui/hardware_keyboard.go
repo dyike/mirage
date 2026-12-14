@@ -1,6 +1,6 @@
 package ui
 
-import "github.com/dyike/mirage/internal/rfb"
+import "github.com/dyike/mirage/pkg/protocol/rfb"
 
 // RemoteHardwareKey runs on the UI loop; the bridge validates focus/generation.
 func (a *App) RemoteHardwareKey(sym uint32, down bool) {

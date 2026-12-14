@@ -12,7 +12,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
 )
 
 const desktopMicrophone = runtime.GOOS == "linux" || runtime.GOOS == "darwin"

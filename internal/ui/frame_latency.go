@@ -6,7 +6,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/dyike/mirage/internal/frame"
+	"github.com/dyike/mirage/pkg/media/frame"
 )
 
 func (s *screen) frameForDraw(enabled bool) (int, frame.Timing) {

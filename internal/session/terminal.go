@@ -15,8 +15,8 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/vt"
 	"github.com/dyike/mirage/internal/connection"
-	"github.com/dyike/mirage/internal/sessionwire"
-	sshclient "github.com/dyike/mirage/internal/ssh"
+	"github.com/dyike/mirage/pkg/protocol/sessionwire"
+	sshclient "github.com/dyike/mirage/pkg/protocol/ssh"
 )
 
 // Terminal owns the emulator and serializes input without blocking UI frames.

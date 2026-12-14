@@ -14,7 +14,7 @@ import (
 	"github.com/dyike/keel/gio/io/semantic"
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/mirage/internal/connection"
-	sshclient "github.com/dyike/mirage/internal/ssh"
+	sshclient "github.com/dyike/mirage/pkg/protocol/ssh"
 	cryptossh "golang.org/x/crypto/ssh"
 )
 

@@ -5,8 +5,8 @@ import (
 	"runtime"
 	"sync"
 
-	"github.com/dyike/mirage/internal/rfb"
-	"github.com/dyike/mirage/internal/systemclipboard"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
+	"github.com/dyike/mirage/pkg/systemclipboard"
 )
 
 // inputTarget is implemented by each remote desktop protocol. Coordinates

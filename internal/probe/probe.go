@@ -27,8 +27,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/dyike/mirage/internal/frame"
-	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/pkg/media/frame"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
 )
 
 // Run parses args (without the program name), probes, and writes the

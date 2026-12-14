@@ -2,7 +2,7 @@ package ui
 
 import (
 	"github.com/dyike/keel/gio/io/semantic"
-	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
 	"testing"
 )
 

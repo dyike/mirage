@@ -14,9 +14,9 @@ import (
 	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/el"
 
-	"github.com/dyike/mirage/internal/clip"
+	"github.com/dyike/mirage/pkg/clip"
 	"github.com/dyike/mirage/internal/connection"
-	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
 )
 
 func TestAndroidRemoteClipboardStaysInSession(t *testing.T) {

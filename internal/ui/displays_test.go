@@ -8,7 +8,7 @@ import (
 	"github.com/dyike/keel/gio/io/semantic"
 	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/mirage/internal/connection"
-	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
 )
 
 func TestRememberStandardDisplayWithoutReconnecting(t *testing.T) {

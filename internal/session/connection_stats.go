@@ -2,11 +2,11 @@ package session
 
 import (
 	"fmt"
-	"github.com/dyike/mirage/internal/video"
+	"github.com/dyike/mirage/pkg/media/video"
 	"time"
 
-	"github.com/dyike/mirage/internal/rdp"
-	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/pkg/protocol/rdp"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
 )
 
 // ConnectionStats contains only live connection metadata, never credentials.

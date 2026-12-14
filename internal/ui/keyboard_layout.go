@@ -6,7 +6,7 @@ import (
 
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/dyike/mirage/internal/connection"
-	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
 	"github.com/dyike/mirage/internal/store"
 )
 

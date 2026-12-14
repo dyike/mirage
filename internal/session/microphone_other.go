@@ -6,7 +6,7 @@ import (
 	"context"
 	"io"
 
-	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
 )
 
 func streamMicrophone(ctx context.Context, peer *rfb.Client) error {

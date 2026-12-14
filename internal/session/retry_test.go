@@ -9,7 +9,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/dyike/mirage/internal/rdp"
+	"github.com/dyike/mirage/pkg/protocol/rdp"
 )
 
 func TestRetryable(t *testing.T) {

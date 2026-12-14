@@ -12,7 +12,7 @@ import (
 	"github.com/dyike/keel/gio/unit"
 	"github.com/dyike/keel/ui/core"
 
-	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
 )
 
 // tickAt runs the selection timer as a frame at wall-clock time now.

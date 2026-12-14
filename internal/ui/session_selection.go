@@ -7,7 +7,7 @@ import (
 	"github.com/dyike/keel/ui/theme"
 
 	"github.com/dyike/mirage/internal/connection"
-	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
 )
 
 const bubbleWidth, bubbleHeight = 268, 36 // dp

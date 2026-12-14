@@ -1,7 +1,7 @@
 package ui
 
 import (
-	"github.com/dyike/mirage/internal/rdp"
+	"github.com/dyike/mirage/pkg/protocol/rdp"
 	"strings"
 	"testing"
 )

@@ -76,9 +76,9 @@
 ```sh
 go test -race ./...
 go vet ./...
-CGO_ENABLED=0 go test ./internal/rdp/... ./internal/session ./internal/connection ./internal/store
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build ./internal/rdp/... ./internal/session
-CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build ./internal/rdp/... ./internal/session
+CGO_ENABLED=0 go test ./pkg/protocol/rdp/... ./internal/session ./internal/connection ./internal/store
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build ./pkg/protocol/rdp/... ./internal/session
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build ./pkg/protocol/rdp/... ./internal/session
 git diff --check
 ```
 
@@ -111,4 +111,4 @@ Go 自有稳态路径另有 AllocsPerRun 断言；RemoteFX / Progressive worker 
 - RGBA 光标 API 无法表示 AND/XOR 的目标像素反色；当前保留透明区域，反色点近似为不透明 XOR 色。
 - 1440p60 / 4K30、端到端输入延迟、GC CPU 占比和原生内存峰值仍没有系统测量。`TestRealServerGraphics` 要求收到 AVC420，静止桌面上会超时；它只验证协议和硬解，不代表 UI 性能。
 
-协议参考：[MS-RDPEGFX](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/)、[MS-RDPELE](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpele/3d3f160a-3ab3-4dfb-ba4e-47c27cd79409)、[ITU-T H.264](https://www.itu.int/rec/T-REC-H.264)。像素/系数样例的具体出处见 `internal/rdp/testdata/README.md`。
+协议参考：[MS-RDPEGFX](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/)、[MS-RDPELE](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpele/3d3f160a-3ab3-4dfb-ba4e-47c27cd79409)、[ITU-T H.264](https://www.itu.int/rec/T-REC-H.264)。像素/系数样例的具体出处见 `pkg/protocol/rdp/testdata/README.md`。

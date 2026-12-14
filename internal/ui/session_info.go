@@ -6,7 +6,7 @@ import (
 
 	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/internal/session"
-	"github.com/dyike/mirage/internal/video"
+	"github.com/dyike/mirage/pkg/media/video"
 )
 
 func (s *sessionView) sampleConnectionStats(now time.Time) bool {

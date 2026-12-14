@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dyike/mirage/internal/clip"
-	"github.com/dyike/mirage/internal/rdp"
-	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/pkg/clip"
+	"github.com/dyike/mirage/pkg/protocol/rdp"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
 )
 
 func TestSlowClipboardDoesNotBlockMouseOrTyping(t *testing.T) {

@@ -8,7 +8,7 @@ import (
 	"io"
 	"time"
 
-	"github.com/dyike/mirage/internal/rdp"
+	"github.com/dyike/mirage/pkg/protocol/rdp"
 )
 
 // RunRDPSecurity checks the app's own device network path with no credentials.

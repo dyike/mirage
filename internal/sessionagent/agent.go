@@ -23,7 +23,7 @@ import (
 	"time"
 
 	"github.com/creack/pty"
-	"github.com/dyike/mirage/internal/sessionwire"
+	"github.com/dyike/mirage/pkg/protocol/sessionwire"
 	"golang.org/x/sys/unix"
 )
 

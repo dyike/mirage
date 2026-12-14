@@ -12,7 +12,7 @@ import (
 	"github.com/dyike/keel/gio/io/pointer"
 	"github.com/dyike/keel/gio/unit"
 	"github.com/dyike/mirage/internal/connection"
-	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
 )
 
 func retentionHarness(t *testing.T, density int) (*sessionView, *appHarness) {

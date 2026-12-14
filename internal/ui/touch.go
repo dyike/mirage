@@ -13,7 +13,7 @@ import (
 	"github.com/dyike/keel/ui/core"
 
 	"github.com/dyike/mirage/internal/inputtrace"
-	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
 )
 
 // Touch input on iPad, and the keyboard pieces the session view drives.

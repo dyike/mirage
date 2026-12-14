@@ -15,7 +15,7 @@ import (
 	"github.com/dyike/keel/ui/kit"
 	"github.com/dyike/keel/ui/theme"
 	"github.com/dyike/mirage/internal/connection"
-	sshclient "github.com/dyike/mirage/internal/ssh"
+	sshclient "github.com/dyike/mirage/pkg/protocol/ssh"
 )
 
 type sshSessionBrowser struct {

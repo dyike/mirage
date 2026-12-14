@@ -1,6 +1,6 @@
 package ui
 
-import "github.com/dyike/mirage/internal/rdp"
+import "github.com/dyike/mirage/pkg/protocol/rdp"
 
 func rdpStreamDescription(g rdp.GraphicsStats) string {
 	if g.Encoding != "" && g.Encoding != "H.264" {

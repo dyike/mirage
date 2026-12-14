@@ -18,7 +18,7 @@ import (
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/keel/ui/window"
 	"github.com/dyike/mirage/internal/mobilebackground"
-	_ "github.com/dyike/mirage/internal/systemclipboard" // APK manifest's image provider
+	_ "github.com/dyike/mirage/pkg/systemclipboard" // APK manifest's image provider
 )
 
 type view struct {

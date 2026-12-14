@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/dyike/mirage/internal/connection"
-	"github.com/dyike/mirage/internal/tunnel"
+	"github.com/dyike/mirage/pkg/protocol/tunnel"
 )
 
 // WireGuard keys are kept in the vault under this prefix and the

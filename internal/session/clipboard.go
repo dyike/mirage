@@ -5,10 +5,10 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/dyike/mirage/internal/clip"
+	"github.com/dyike/mirage/pkg/clip"
 	"github.com/dyike/mirage/internal/inputtrace"
-	"github.com/dyike/mirage/internal/rfb"
-	"github.com/dyike/mirage/internal/systemclipboard"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
+	"github.com/dyike/mirage/pkg/systemclipboard"
 )
 
 type richClipboardTarget interface {

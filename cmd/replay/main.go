@@ -19,8 +19,8 @@ import (
 	"sort"
 	"time"
 
-	"github.com/dyike/mirage/internal/frame"
-	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/pkg/media/frame"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
 )
 
 func main() {

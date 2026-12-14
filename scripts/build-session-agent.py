@@ -8,12 +8,12 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-DEST = ROOT / "internal/ssh/agentassets"
+DEST = ROOT / "pkg/protocol/ssh/agentassets"
 
 
 def build():
     sources = [ROOT / "go.mod", ROOT / "go.sum"]
-    for folder in ("cmd/mirage-session", "internal/sessionagent", "internal/sessionwire"):
+    for folder in ("cmd/mirage-session", "internal/sessionagent", "pkg/protocol/sessionwire"):
         sources += sorted((ROOT / folder).glob("*.go"))
     digest = hashlib.sha256()
     digest.update(subprocess.check_output(["go", "version"]))

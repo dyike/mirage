@@ -5,8 +5,8 @@ import (
 	"image"
 	"testing"
 
-	"github.com/dyike/mirage/internal/frame"
-	"github.com/dyike/mirage/internal/video"
+	"github.com/dyike/mirage/pkg/media/frame"
+	"github.com/dyike/mirage/pkg/media/video"
 )
 
 func testFramebuffer(w, h int) *frame.Framebuffer {

@@ -93,7 +93,7 @@ See the [Development & Packaging Guide](docs/development.md) for detailed build,
 - [RDP Implementation Notes](docs/rdp-implementation.md) — Protocol coverage, real-world Windows 11 measurements, and known limitations
 - [RDP Design](docs/rdp-design.md) & Testing ([Windows](docs/rdp-windows-testing.md) / [iPad](docs/rdp-ipad-testing.md))
 - [Android / Google Play Build Guide](docs/google-play-release.md) — Building and verifying release AABs
-- [Bundled AAC-ELD Decoder](internal/audio/internal/eldcodec/README.md) — Upstream source, notices, and rebuild steps
+- [Bundled AAC-ELD Decoder](pkg/media/audio/internal/eldcodec/README.md) — Upstream source, notices, and rebuild steps
 
 ## Related Projects
 
@@ -104,4 +104,4 @@ See the [Development & Packaging Guide](docs/development.md) for detailed build,
 
 Mirage is released under the [MIT License](LICENSE).
 
-Third-party bundled assets (such as FDK AAC 2.0.3 in `internal/audio/internal/eldcodec/` and fonts in `internal/app/fonts/`) remain under their respective licenses; see their accompanying `NOTICE` and `OFL.txt` files.
+Third-party bundled assets (such as FDK AAC 2.0.3 in `pkg/media/audio/internal/eldcodec/` and fonts in `internal/app/fonts/`) remain under their respective licenses; see their accompanying `NOTICE` and `OFL.txt` files.

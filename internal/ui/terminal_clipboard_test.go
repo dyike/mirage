@@ -18,7 +18,7 @@ import (
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/keel/ui/theme"
 	"github.com/dyike/keel/ui/window"
-	"github.com/dyike/mirage/internal/clip"
+	"github.com/dyike/mirage/pkg/clip"
 	"github.com/dyike/mirage/internal/connection"
 )
 

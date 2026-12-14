@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dyike/mirage/internal/frame"
+	"github.com/dyike/mirage/pkg/media/frame"
 )
 
 func TestFrameLatencyFollowsDrawnPictureAndCountsCoalescedOutputOnce(t *testing.T) {

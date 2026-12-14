@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dyike/mirage/internal/audio"
+	"github.com/dyike/mirage/pkg/media/audio"
 	"github.com/dyike/mirage/internal/session"
 )
 

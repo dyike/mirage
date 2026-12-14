@@ -7,7 +7,7 @@ import (
 	"slices"
 
 	"github.com/dyike/mirage/internal/connection"
-	"github.com/dyike/mirage/internal/tunnel"
+	"github.com/dyike/mirage/pkg/protocol/tunnel"
 )
 
 // WireGuard configurations live in tunnels.json, without their keys: the

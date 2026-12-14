@@ -6,7 +6,7 @@ import (
 
 	"github.com/dyike/keel/gio/f32"
 	"github.com/dyike/keel/ui/core"
-	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
 )
 
 func TestVNCWheelPreservesFramebufferCoordinates(t *testing.T) {

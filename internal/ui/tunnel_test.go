@@ -14,7 +14,7 @@ import (
 
 	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/internal/store"
-	"github.com/dyike/mirage/internal/tunnel"
+	"github.com/dyike/mirage/pkg/protocol/tunnel"
 )
 
 const (

@@ -8,7 +8,7 @@ import (
 
 	"github.com/dyike/keel/gio/io/key"
 
-	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
 )
 
 type inputSink interface {

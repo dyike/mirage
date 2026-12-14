@@ -31,8 +31,9 @@ go test -race ./...
 ```sh
 CGO_ENABLED=0 go build \
   ./internal/connection ./internal/session ./internal/store \
-  ./internal/credentials ./internal/discovery ./internal/rfb \
-  ./internal/frame ./internal/audio ./internal/video
+  ./pkg/credentials ./pkg/discovery ./pkg/protocol/rfb \
+  ./pkg/protocol/rdp ./pkg/protocol/ssh ./pkg/protocol/tunnel \
+  ./pkg/media/frame ./pkg/media/audio ./pkg/media/video
 ```
 
 ### 性能分析（pprof）与本地测试服务器
@@ -74,18 +75,18 @@ gst-inspect-1.0 vah265dec
 Linux 硬解与 DMA-BUF 零拷贝验证：
 
 ```sh
-MIRAGE_TEST_LINUX_VIDEO=1 go test ./internal/video -run '^TestGStreamerHardwareDecode$' -count=1 -v
-MIRAGE_TEST_LINUX_VIDEO=1 go test -tags purego ./internal/video -run '^(TestGStreamerZeroCopy|TestDMABufImportFailure)' -count=1 -v
-go run -tags purego ./internal/video/testdata/windowcheck
+MIRAGE_TEST_LINUX_VIDEO=1 go test ./pkg/media/video -run '^TestGStreamerHardwareDecode$' -count=1 -v
+MIRAGE_TEST_LINUX_VIDEO=1 go test -tags purego ./pkg/media/video -run '^(TestGStreamerZeroCopy|TestDMABufImportFailure)' -count=1 -v
+go run -tags purego ./pkg/media/video/testdata/windowcheck
 ```
 
 WayVNC / NeatVNC 专项测试：
 
 ```sh
-MIRAGE_TEST_LINUX_VIDEO=1 go test -tags purego ./internal/rfb -run TestH264HardwareProbe -v
-MIRAGE_TEST_WAYVNC_H264=1 go test -tags purego ./internal/rfb -run TestWayVNCH264Hardware -v
-MIRAGE_TEST_WAYVNC=1 go test ./internal/rfb -run TestWayVNCAuthentication -count=1
-MIRAGE_TEST_NEATVNC=1 go test ./internal/rfb -run TestNeatVNCAnimatedFrames -count=1
+MIRAGE_TEST_LINUX_VIDEO=1 go test -tags purego ./pkg/protocol/rfb -run TestH264HardwareProbe -v
+MIRAGE_TEST_WAYVNC_H264=1 go test -tags purego ./pkg/protocol/rfb -run TestWayVNCH264Hardware -v
+MIRAGE_TEST_WAYVNC=1 go test ./pkg/protocol/rfb -run TestWayVNCAuthentication -count=1
+MIRAGE_TEST_NEATVNC=1 go test ./pkg/protocol/rfb -run TestNeatVNCAnimatedFrames -count=1
 ```
 
 ### Windows 视频硬解测试
@@ -94,20 +95,20 @@ MIRAGE_TEST_NEATVNC=1 go test ./internal/rfb -run TestNeatVNCAnimatedFrames -cou
 
 ```powershell
 $env:MIRAGE_TEST_WINDOWS_VIDEO = '1'
-go test ./internal/video -run '^TestMF' -count=1 -v
+go test ./pkg/media/video -run '^TestMF' -count=1 -v
 ```
 
 ### 局域网发现、SSH 与 RDP 真机测试
 
 ```sh
 # 局域网设备发现集成测试
-MIRAGE_TEST_DISCOVERY=1 go test ./internal/discovery -run '^TestLocalDiscoveryIntegration$' -v -count=1
+MIRAGE_TEST_DISCOVERY=1 go test ./pkg/discovery -run '^TestLocalDiscoveryIntegration$' -v -count=1
 
 # SSH 终端测试
-go test -race ./internal/ssh ./internal/session -run 'TestAddress|TestTerminal'
+go test -race ./pkg/protocol/ssh ./internal/session -run 'TestAddress|TestTerminal'
 
 # RDP 真机协议测试（需设置 MIRAGE_RDP_TEST_HOST / CERT / USER / PASS）
-go test ./internal/rdp -run '^TestRealServer(SecurityTransport|MCS|Activation)$' -v -count=1
+go test ./pkg/protocol/rdp -run '^TestRealServer(SecurityTransport|MCS|Activation)$' -v -count=1
 ```
 
 ---

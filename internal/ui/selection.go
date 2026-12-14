@@ -11,7 +11,7 @@ import (
 	"github.com/dyike/keel/gio/op/paint"
 	"github.com/dyike/keel/ui/core"
 
-	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
 )
 
 // Selecting text by touch: in direct mode a finger held still presses the

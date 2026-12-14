@@ -14,7 +14,7 @@ import (
 	"github.com/dyike/keel/gio/io/input"
 	"github.com/dyike/keel/gio/op"
 	"github.com/dyike/keel/gio/unit"
-	"github.com/dyike/mirage/internal/video"
+	"github.com/dyike/mirage/pkg/media/video"
 )
 
 func TestNativeVideoSurvivesDecoderBurstBeforeRender(t *testing.T) {
@@ -27,7 +27,7 @@ func TestNativeVideoSurvivesDecoderBurstBeforeRender(t *testing.T) {
 		{video.HEVC, "red_blue.hevc", 35},
 	} {
 		t.Run(tc.codec.String(), func(t *testing.T) {
-			stream, err := os.ReadFile(filepath.Join("..", "video", "testdata", tc.file))
+			stream, err := os.ReadFile(filepath.Join("..", "..", "pkg", "media", "video", "testdata", tc.file))
 			if err != nil {
 				// Device test bundles carry the same fixtures beside the executable.
 				executable, _ := os.Executable()

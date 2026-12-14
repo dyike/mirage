@@ -8,11 +8,11 @@ import (
 	"time"
 
 	"github.com/dyike/keel/gio/io/semantic"
-	"github.com/dyike/mirage/internal/audio"
+	"github.com/dyike/mirage/pkg/media/audio"
 	"github.com/dyike/mirage/internal/connection"
-	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
 	"github.com/dyike/mirage/internal/session"
-	"github.com/dyike/mirage/internal/video"
+	"github.com/dyike/mirage/pkg/media/video"
 )
 
 func TestVNCVideoStatusDistinguishesServerChoiceFromDecoderFailure(t *testing.T) {

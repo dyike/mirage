@@ -5,11 +5,11 @@ bin/
 *.p12
 *.apks
 __pycache__/
-internal/systemclipboard/clipboard_android.jar
+pkg/systemclipboard/clipboard_android.jar
 internal/mobilebackground/background_android.jar
-internal/terminalemoji/emoji_android.jar
-internal/ssh/agentassets/*.gz
-internal/ssh/agentassets/*.stamp
+pkg/terminalemoji/emoji_android.jar
+pkg/protocol/ssh/agentassets/*.gz
+pkg/protocol/ssh/agentassets/*.stamp
 
 # Local Go workspace; dependencies must not be vendored.
 /vendor/

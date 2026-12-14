@@ -9,8 +9,8 @@ import (
 
 	"github.com/dyike/keel/gio/io/transfer"
 	"github.com/dyike/keel/ui/core"
-	"github.com/dyike/mirage/internal/clip"
-	"github.com/dyike/mirage/internal/systemclipboard"
+	"github.com/dyike/mirage/pkg/clip"
+	"github.com/dyike/mirage/pkg/systemclipboard"
 )
 
 // Read native clipboard so both text and images work across iOS and desktop

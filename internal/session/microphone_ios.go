@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 
-	"github.com/dyike/mirage/internal/audio"
+	"github.com/dyike/mirage/pkg/media/audio"
 	"github.com/dyike/mirage/internal/mobilebackground"
-	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
 )
 
 func streamMicrophone(parent context.Context, peer *rfb.Client) error {

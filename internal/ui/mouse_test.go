@@ -14,8 +14,8 @@ import (
 	"github.com/dyike/keel/ui/el"
 
 	"github.com/dyike/mirage/internal/connection"
-	"github.com/dyike/mirage/internal/frame"
-	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/pkg/media/frame"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
 )
 
 // Locate a marker in the rendered picture, then click that actual pixel.

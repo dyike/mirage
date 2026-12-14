@@ -9,7 +9,7 @@ import (
 
 	"github.com/dyike/keel/gio/io/semantic"
 	"github.com/dyike/keel/gio/io/transfer"
-	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
 )
 
 func TestSessionMessageCopiesFullTextLocally(t *testing.T) {

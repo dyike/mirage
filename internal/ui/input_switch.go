@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/dyike/mirage/internal/connection"
-	"github.com/dyike/mirage/internal/rfb"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
 )
 
 // Keep the saved-device form and session panel's choices in agreement.

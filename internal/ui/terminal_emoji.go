@@ -7,7 +7,7 @@ import (
 	"github.com/dyike/keel/gio/op/paint"
 	"github.com/dyike/keel/gio/unit"
 	"github.com/dyike/keel/ui/core"
-	"github.com/dyike/mirage/internal/terminalemoji"
+	"github.com/dyike/mirage/pkg/terminalemoji"
 )
 
 type terminalEmojiKey struct {

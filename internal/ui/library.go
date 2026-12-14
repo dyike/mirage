@@ -17,7 +17,7 @@ import (
 	"github.com/dyike/keel/ui/theme"
 
 	"github.com/dyike/mirage/internal/connection"
-	"github.com/dyike/mirage/internal/discovery"
+	"github.com/dyike/mirage/pkg/discovery"
 	"github.com/dyike/mirage/internal/nativefield"
 )
 

@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dyike/mirage/internal/sessionwire"
+	"github.com/dyike/mirage/pkg/protocol/sessionwire"
 )
 
 func TestDetachedShellReconnectAndEnd(t *testing.T) {

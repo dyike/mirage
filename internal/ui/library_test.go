@@ -30,6 +30,10 @@ func TestWeatherLibraryIPhoneInteractions(t *testing.T) {
 				h := &appHarness{root: el.Root(a), size: image.Pt(width, 844).Mul(density), metric: unit.Metric{PxPerDp: float32(density), PxPerSp: float32(density)}}
 				h.frame()
 
+				add := h.control(t, "Add connection", semantic.Button)
+				if !add.In(image.Rectangle{Max: h.size}) {
+					t.Fatalf("add button clipped: %v", add)
+				}
 				more := h.control(t, "Library options", semantic.Button)
 				if !more.In(image.Rectangle{Max: h.size}) {
 					t.Fatalf("more button clipped: %v", more)
@@ -37,9 +41,12 @@ func TestWeatherLibraryIPhoneInteractions(t *testing.T) {
 				h.control(t, "Search connections", semantic.Editor)
 				h.control(t, "Connect to Studio Mac", semantic.Button)
 
-				// Open the subtle ••• menu to reach Settings and New Connection.
+				// Open the subtle ••• menu to reach Scan Nearby and Settings without duplicating Add.
 				h.click(t, "Library options", semantic.Button)
-				h.control(t, "New Connection", semantic.Button)
+				if h.hasControl("New Connection", semantic.Button) {
+					t.Fatal("duplicate New Connection row shown in library menu")
+				}
+				h.control(t, "Scan Nearby", semantic.Button)
 				h.click(t, "Settings", semantic.Button)
 				if a.settings == nil {
 					t.Fatal("settings did not open from library menu")

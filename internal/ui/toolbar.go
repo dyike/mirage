@@ -104,7 +104,7 @@ func (s *sessionView) toolbarGeometry(cx *el.Context, collapsed bool) toolbarBox
 // bottom-right. The expanded key bar owns the single collapse control.
 const (
 	fabSize           = 44
-	fabEdgeInset      = 9
+	fabEdgeInset      = 0 // 44dp touch target already gives the 34dp orb a 5dp visual margin from the edge
 	fabFaceWidth      = 34
 	fabFaceHeight     = 34
 	fabTuckMargin     = 14

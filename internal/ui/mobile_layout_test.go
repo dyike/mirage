@@ -31,9 +31,12 @@ func TestLibraryScrollKeepsTitleAndActionsFixed(t *testing.T) {
 				}
 				h := &appHarness{root: el.Root(a), size: size.Mul(density), metric: unit.Metric{PxPerDp: float32(density), PxPerSp: float32(density)}}
 				h.frame()
-				// The ••• menu owns New Connection and Settings; the title and the
-				// menu button stay pinned while the cards scroll beneath them.
-				fixed := map[string]image.Rectangle{"Library options": h.control(t, "Library options", semantic.Button)}
+				// The header owns Add connection (+) and Library options (•••); the title
+				// and header buttons stay pinned while the cards scroll beneath them.
+				fixed := map[string]image.Rectangle{
+					"Add connection":  h.control(t, "Add connection", semantic.Button),
+					"Library options": h.control(t, "Library options", semantic.Button),
+				}
 				title := h.control(t, "Connection section title", semantic.Unknown)
 				body := h.control(t, "Connection list", semantic.Unknown)
 				at := f32.Pt(float32(body.Min.X+body.Dx()/2), float32(body.Min.Y+body.Dy()/2))
@@ -49,7 +52,10 @@ func TestLibraryScrollKeepsTitleAndActionsFixed(t *testing.T) {
 					}
 				}
 				h.click(t, "Library options", semantic.Button)
-				for _, name := range []string{"New Connection", "Settings"} {
+				if h.hasControl("New Connection", semantic.Button) {
+					t.Fatal("duplicate New Connection row shown in library options menu")
+				}
+				for _, name := range []string{"Scan Nearby", "Settings"} {
 					if bounds := h.control(t, name, semantic.Button); !bounds.In(image.Rectangle{Max: size.Mul(density)}) {
 						t.Fatalf("%s menu row outside viewport: %v", name, bounds)
 					}

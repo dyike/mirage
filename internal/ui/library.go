@@ -421,9 +421,6 @@ func (l *library) topMenuPopover(cx *el.Context, filtersOnly bool) el.Element {
 		})
 	}
 	menu := el.Div().Name("Library menu").W(el.Dp(224)).Py(8).Rounded(24).TextColor(colInk).Shadow(theme.ElevationLg)
-	if !filtersOnly && !l.sidebarOptions(cx.ViewportSize()) {
-		menu.Child(menuRow("new", "New Connection", "New Connection", "plus", false, func() { l.a.openEditor(connection.Profile{}) }))
-	}
 	if filtersOnly {
 		menu.Name("Connection filters").W(el.Dp(170)).Rounded(12)
 	} else {

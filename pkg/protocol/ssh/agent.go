@@ -2,7 +2,6 @@ package ssh
 
 import (
 	"bytes"
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"embed"
@@ -16,10 +15,11 @@ import (
 	"sync"
 
 	"github.com/dyike/mirage/pkg/protocol/sessionwire"
+	"github.com/klauspost/compress/zstd"
 	cryptossh "golang.org/x/crypto/ssh"
 )
 
-//go:generate python3 ../../scripts/build-session-agent.py
+//go:generate python3 ../../../scripts/build-session-agent.py
 //go:embed agentassets
 var agentFiles embed.FS
 
@@ -79,16 +79,16 @@ func ensureAgent(ctx context.Context, client *cryptossh.Client, install bool) (s
 	if system == "" || arch == "" {
 		return "", fmt.Errorf("persistent terminals support Mac/Linux amd64 and arm64, got %s; choose Temporary terminal", strings.TrimSpace(string(output)))
 	}
-	packed, err := agentFiles.ReadFile("agentassets/" + system + "-" + arch + ".gz")
+	packed, err := agentFiles.ReadFile("agentassets/" + system + "-" + arch + ".zst")
 	if err != nil {
 		return "", errors.New("persistent terminal helper missing from this build; run scripts/build-session-agent.py")
 	}
-	gz, err := gzip.NewReader(bytes.NewReader(packed))
+	zr, err := zstd.NewReader(bytes.NewReader(packed))
 	if err != nil {
 		return "", err
 	}
-	binary, err := io.ReadAll(io.LimitReader(gz, 32<<20))
-	gz.Close()
+	binary, err := io.ReadAll(io.LimitReader(zr, 32<<20))
+	zr.Close()
 	if err != nil {
 		return "", err
 	}

@@ -11,13 +11,23 @@ import (
 	"github.com/dyike/keel/gio/font/opentype"
 )
 
-// A font can expose character mappings but no usable outlines, as the iOS
-// system font did. Check both with the renderer's own parser.
-func TestIOSFontHasChineseOutlines(t *testing.T) {
-	data, err := os.ReadFile("fonts/NotoSansCJKsc-Regular.otf")
+func readTestFont(t *testing.T, path string) []byte {
+	t.Helper()
+	compressed, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
+	data, err := decompressEmbeddedFont(compressed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// A font can expose character mappings but no usable outlines, as the iOS
+// system font did. Check both with the renderer's own parser.
+func TestIOSFontHasChineseOutlines(t *testing.T) {
+	data := readTestFont(t, "fonts/NotoSansCJKsc-Regular.otf.zst")
 	fonts, err := opentype.ParseCollection(data)
 	if err != nil {
 		t.Fatal(err)
@@ -67,10 +77,7 @@ func TestAndroidSystemSymbolAndEmojiGlyphs(t *testing.T) {
 }
 
 func TestMobileTabIsBlank(t *testing.T) {
-	data, err := os.ReadFile("fonts/NotoSansCJKsc-Regular.otf")
-	if err != nil {
-		t.Fatal(err)
-	}
+	data := readTestFont(t, "fonts/NotoSansCJKsc-Regular.otf.zst")
 	faces, err := opentype.ParseCollectionShared(data)
 	if err != nil {
 		t.Fatal(err)
@@ -90,10 +97,7 @@ func TestMobileTabIsBlank(t *testing.T) {
 }
 
 func TestTabShaperDoesNotMutateSharedFont(t *testing.T) {
-	data, err := os.ReadFile("fonts/NotoSansCJKsc-Regular.otf")
-	if err != nil {
-		t.Fatal(err)
-	}
+	data := readTestFont(t, "fonts/NotoSansCJKsc-Regular.otf.zst")
 	faces, err := opentype.ParseCollectionShared(data)
 	if err != nil {
 		t.Fatal(err)
@@ -107,5 +111,22 @@ func TestTabShaperDoesNotMutateSharedFont(t *testing.T) {
 	a, b := (fieldFace{faces[0].Face}).Face(), (fieldFace{faces[0].Face}).Face()
 	if a == b || a.Font == b.Font || a.Font == original {
 		t.Fatal("shapers share mutable font state")
+	}
+}
+
+func TestMobileMonoFontOutlines(t *testing.T) {
+	for _, path := range []string{"fonts/JetBrainsMonoNerdFont-Regular.ttf.zst", "fonts/JetBrainsMonoNerdFont-Bold.ttf.zst"} {
+		data := readTestFont(t, path)
+		faces, err := opentype.ParseCollectionShared(data)
+		if err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		face := faces[0].Face.Face()
+		for _, r := range "abcXYZ0123{}[]()─│┌┐└┘❯➜\ue0b0\uf113" {
+			glyph, ok := face.NominalGlyph(r)
+			if !ok || glyph == 0 {
+				t.Errorf("%s: missing glyph for %q (U+%04X)", path, r, r)
+			}
+		}
 	}
 }

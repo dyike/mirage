@@ -220,7 +220,7 @@ def main():
                 "-target", "android", "-arch", "arm64,amd64", "-minsdk", str(minimum),
                 "-targetsdk", str(target), "-appid", cfg["appid"], "-name", cfg["name"],
                 "-version", f"{cfg['version']}.{cfg['build']}", "-icon", cfg.get("icons", {}).get("android", cfg["icon"]),
-                "-ldflags", f"-X github.com/dyike/keel/gio/app.ID={cfg['appid']}",
+                "-ldflags", f"-s -w -X github.com/dyike/keel/gio/app.ID={cfg['appid']}",
                 "-work", "-o", str(tmp / "intermediate.apk"), cfg["main"]],
                 cwd=ROOT, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             match = re.search(r"^WORKDIR=(.+)$", result.stdout, re.M)

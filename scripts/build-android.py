@@ -79,9 +79,9 @@ def main():
     env = os.environ.copy()
     env["ANDROID_HOME"] = str(sdk)
     profile_flags = ["-tags", "pprof"] if args.profile else []
-    ldflags = f"-X github.com/dyike/keel/gio/app.ID={appid}"
+    ldflags = f"-s -w -X github.com/dyike/keel/gio/app.ID={appid}"
     if args.profile:
-        ldflags += " -X github.com/dyike/mirage/internal/app.profileAddress=127.0.0.1:6060"
+        ldflags = f"-X github.com/dyike/keel/gio/app.ID={appid} -X github.com/dyike/mirage/internal/app.profileAddress=127.0.0.1:6060"
     work = None
     with tempfile.TemporaryDirectory(prefix="mirage-apk-") as directory:
         temporary = Path(directory)

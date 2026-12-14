@@ -8,7 +8,7 @@ __pycache__/
 pkg/systemclipboard/clipboard_android.jar
 internal/mobilebackground/background_android.jar
 pkg/terminalemoji/emoji_android.jar
-pkg/protocol/ssh/agentassets/*.gz
+pkg/protocol/ssh/agentassets/*.zst
 pkg/protocol/ssh/agentassets/*.stamp
 
 # Local Go workspace; dependencies must not be vendored.

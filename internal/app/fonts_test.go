@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/dyike/keel/gio/font/opentype"
+	"github.com/dyike/keel/ui/theme"
 )
 
 func readTestFont(t *testing.T, path string) []byte {
@@ -108,7 +109,8 @@ func TestTabShaperDoesNotMutateSharedFont(t *testing.T) {
 	if after, ok := original.Cmap.Lookup('\t'); after != glyph || ok != found {
 		t.Fatal("tab-aware shaper mutated shared font")
 	}
-	a, b := (fieldFace{faces[0].Face}).Face(), (fieldFace{faces[0].Face}).Face()
+	wrapped := theme.TabAwareFaces(faces)
+	a, b := wrapped[0].Face.Face(), wrapped[0].Face.Face()
 	if a == b || a.Font == b.Font || a.Font == original {
 		t.Fatal("shapers share mutable font state")
 	}

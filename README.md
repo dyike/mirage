@@ -79,7 +79,7 @@ go test -race ./...
 
 ### Packaging
 
-- **Linux**: `go run github.com/dyike/keel/cmd/keel@v0.6.5 build -target linux`
+- **Linux**: `go run github.com/dyike/keel/cmd/keel@v0.6.6 build -target linux`
 - **Windows**: `./scripts/build-windows-installer.ps1` (Keel + Inno Setup 6)
 - **Android**: `python3 scripts/build-android.py` (dev APK) or `python3 scripts/build-android-release.py` (signed Play AAB)
 - **iOS / iPadOS**: `python3 scripts/install-ios-device.py`

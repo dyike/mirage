@@ -18,12 +18,13 @@ import (
 	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/theme"
 	"github.com/dyike/mirage/internal/session"
+	"github.com/klauspost/compress/zstd"
 )
 
 func useAndroidTerminalShaper(t *testing.T) {
 	t.Helper()
 	faces := append([]font.FontFace(nil), gofont.Collection()...)
-	paths := []string{"../app/fonts/NotoSansCJKsc-Regular.otf"}
+	paths := []string{"../app/fonts/NotoSansCJKsc-Regular.otf.zst"}
 	if path := os.Getenv("MIRAGE_TEST_ANDROID_MONO_FONT"); path != "" {
 		paths = append(paths, path)
 	}
@@ -37,6 +38,17 @@ func useAndroidTerminalShaper(t *testing.T) {
 		data, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if strings.HasSuffix(path, ".zst") {
+			dec, err := zstd.NewReader(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err = dec.DecodeAll(data, nil)
+			dec.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
 		}
 		parsed, err := opentype.ParseCollection(data)
 		if err != nil {

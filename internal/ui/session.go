@@ -83,7 +83,6 @@ type sessionView struct {
 	sidebarCollapsed      bool
 	detectedAgent         string
 	sidebarMotion         motion.Value
-	sshTopMotion          motion.Value
 	autoHideBar           bool
 	chromeSpace           f32.Point
 	barPosition           f32.Point // horizontal centre and top edge, in dp

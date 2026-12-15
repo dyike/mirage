@@ -58,8 +58,6 @@ type terminalView struct {
 	metricsKey                        terminalMetricsKey
 	metricsValid                      bool
 	cellW, cellH                      int
-	topSlideDp                        float32
-	topSlidePx                        int
 	semanticText                      string
 	semanticValid                     bool
 	semanticCols, semanticRows        int
@@ -317,18 +315,6 @@ func (t *terminalView) Layout(gtx core.C) core.D {
 			t.selected = false
 			t.selecting = false
 		}
-	}
-	slidePx := 0
-	if t.topSlideDp > 0 && ch > 0 {
-		slidePx = gtx.Dp(unit.Dp(t.topSlideDp))
-		if t.scroll == 0 && t.frame.Cursor.Y >= 0 {
-			maxSlide := max(0, size.Y-(t.frame.Cursor.Y+1)*ch)
-			slidePx = min(slidePx, maxSlide)
-		}
-	}
-	t.topSlidePx = slidePx
-	if slidePx > 0 {
-		defer op.Offset(image.Pt(0, slidePx)).Push(gtx.Ops).Pop()
 	}
 	t.updateTouchSelection(gtx, cw, ch)
 	t.paintTerminalRows(gtx, fontSize, t.palette())

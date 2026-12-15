@@ -8,7 +8,6 @@ import (
 
 	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/el"
-	"github.com/dyike/keel/ui/motion"
 	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/internal/session"
 	cryptossh "golang.org/x/crypto/ssh"
@@ -120,13 +119,8 @@ func (s *sessionView) sshSession(cx *el.Context) el.Element {
 		if !s.keyboardCollapsed && s.sshEnded == "" {
 			padBottom = 6
 		}
-		targetOffset := float32(0)
-		if s.desktopTopBarVisible() {
-			targetOffset = 44
-		}
-		s.terminalView.topSlideDp = s.sshTopMotion.To(cx, targetOffset, motion.Tween(220*time.Millisecond, motion.EaseOut))
-		// Keep terminal height constant so hiding/showing the top bar never
-		// sends SIGWINCH (zero flicker); terminalView slides smoothly via GPU offset.
+		// Overlay the floating top tab bar directly over the terminal without
+		// shifting the canvas so showing or hiding chrome never bounces content.
 		terminal.Pl(max(14, s.a.safeLeft)).Pr(max(14, s.a.safeRight)).Pt(10 + s.a.safeTop).Pb(padBottom)
 	}
 	if s.terminalView.selected {

@@ -114,12 +114,11 @@ func (s *sessionView) sshSelectionBar(cx *el.Context) el.Element {
 		handle = end
 	}
 	scale := cx.PixelScale()
-	slideDp := float32(t.topSlidePx) / scale
-	bottom := float32(handle.Y)/scale + slideDp
+	bottom := float32(handle.Y) / scale
 	top := bottom - float32(t.cellH)/scale
 	const gap = 8
 	y := top - selectionBarHeight - gap
-	if y < slideDp {
+	if y < 0 {
 		y = bottom + gap
 	}
 	visibleHeight := float32(min(t.rows, t.frame.Rows)*t.cellH) / scale

@@ -41,12 +41,21 @@ public final class NativeFields {
                 if (activity != ClipboardProvider.foregroundActivity)
                     return;
                 try {
-                    if ("input-method-picker".equals(new String(data, StandardCharsets.UTF_8))) {
+                    String payload = new String(data, StandardCharsets.UTF_8);
+                    if ("input-method-picker".equals(payload)) {
                         ((InputMethodManager) activity.getSystemService(Context.INPUT_METHOD_SERVICE)).showInputMethodPicker();
                         return;
                     }
                     FrameLayout content = activity.findViewById(android.R.id.content);
                     FrameLayout layer = (FrameLayout) content.getChildAt(0);
+                    if ("dismiss".equals(payload)) {
+                        for (Field field : fields.values()) {
+                            if (field.hasFocus()) field.dismiss();
+                        }
+                        ((InputMethodManager) activity.getSystemService(Context.INPUT_METHOD_SERVICE))
+                            .hideSoftInputFromWindow(layer.getWindowToken(), 0);
+                        return;
+                    }
                     // Observe touches delivered to Gio without consuming them. Native
                     // fields receive their own touches and can switch focus normally.
                     layer.getChildAt(0).setOnTouchListener(new View.OnTouchListener() {

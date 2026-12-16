@@ -24,6 +24,7 @@ var iosControls = map[int]*iosControl{} // UIKit main thread only
 var iosDelegate objc.ID
 var iosDismissTap objc.ID
 var iosLayoutBlock objc.Block
+var iosDismissBlock objc.Block
 var iosPending struct {
 	sync.Mutex
 	fields    []field
@@ -52,11 +53,7 @@ var loadIOSFields = sync.OnceValues(func() (*iosDispatcher, error) {
 	purego.RegisterLibFunc(&dispatch, lib, "dispatch_async")
 	methods := []objc.MethodDef{
 		{Cmd: sel("dismissFields:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) {
-			for _, c := range iosControls {
-				if objc.Send[bool](c.view, sel("isFirstResponder")) {
-					c.view.Send(sel("resignFirstResponder"))
-				}
-			}
+			iosDismissAll()
 		}},
 		{Cmd: sel("gestureRecognizer:shouldReceiveTouch:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID, touch objc.ID) bool {
 			view := touch.Send(sel("view"))
@@ -66,6 +63,11 @@ var loadIOSFields = sync.OnceValues(func() (*iosDispatcher, error) {
 					return false
 				}
 				active = active || objc.Send[bool](c.view, sel("isFirstResponder"))
+			}
+			if !active {
+				if host := iosHost(); host != 0 {
+					active = iosHasFirstResponder(host)
+				}
 			}
 			return active
 		}},
@@ -107,8 +109,50 @@ var loadIOSFields = sync.OnceValues(func() (*iosDispatcher, error) {
 		defer pool.Send(sel("drain"))
 		iosApply(snapshot)
 	})
+	iosDismissBlock = objc.NewBlock(func(_ objc.Block) {
+		pool := cls("NSAutoreleasePool").Send(sel("new"))
+		defer pool.Send(sel("drain"))
+		iosDismissAll()
+	})
 	return &iosDispatcher{dispatch, queue}, nil
 })
+
+func iosHasFirstResponder(view objc.ID) bool {
+	if view == 0 {
+		return false
+	}
+	if objc.Send[bool](view, sel("isFirstResponder")) {
+		return true
+	}
+	children := view.Send(sel("subviews"))
+	n := objc.Send[uintptr](children, sel("count"))
+	for i := uintptr(0); i < n; i++ {
+		if iosHasFirstResponder(children.Send(sel("objectAtIndex:"), i)) {
+			return true
+		}
+	}
+	return false
+}
+
+func iosDismissAll() {
+	for _, c := range iosControls {
+		if objc.Send[bool](c.view, sel("isFirstResponder")) {
+			c.view.Send(sel("resignFirstResponder"))
+		}
+	}
+	if host := iosHost(); host != 0 {
+		host.Send(sel("endEditing:"), true)
+	}
+	focusChanged(0, false)
+}
+
+func dismissPlatform() {
+	bridge, err := loadIOSFields()
+	if err != nil {
+		return
+	}
+	bridge.dispatch(bridge.queue, iosDismissBlock)
+}
 
 func present(data []byte) {
 	var snapshot []field

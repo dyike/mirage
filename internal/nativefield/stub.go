@@ -3,3 +3,4 @@
 package nativefield
 
 func present([]byte) {}
+func dismissPlatform() {}

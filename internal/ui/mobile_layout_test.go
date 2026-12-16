@@ -201,3 +201,40 @@ func TestPhoneSafeAreasAndSystemBarsFollowFullScreenPages(t *testing.T) {
 	a.sess = nil
 	check(colEditor, false)
 }
+
+func TestMobileSearchVisibleAboveKeyboardAndTapOutsideDismisses(t *testing.T) {
+	a := testApp(t)
+	a.safeTop, a.safeBottom = 54, 34
+	var kbHidden int
+	a.softwareKeyboard = func(show bool) {
+		if !show {
+			kbHidden++
+		}
+	}
+	_, _ = a.store.Put(connection.Profile{Name: "Studio Mac", Host: "studio.local", Proto: connection.ProtocolMac})
+	h := &appHarness{root: el.Root(a), size: image.Pt(390, 844)}
+	h.frame()
+
+	// Tap search field, then simulate keyboard opening (viewport shrinks, safeBottom clears).
+	h.click(t, "Search connections", semantic.Editor)
+	h.size = image.Pt(390, 508)
+	a.safeBottom = 0
+	h.frame()
+
+	searchBounds := h.control(t, "Search connections", semantic.Editor)
+	if !searchBounds.In(image.Rectangle{Max: h.size}) || searchBounds.Dy() < 40 {
+		t.Fatalf("search box clipped or hidden above keyboard: bounds=%v viewport=%v", searchBounds, h.size)
+	}
+
+	// Tapping empty space in the connection list outside the search box dismisses the keyboard.
+	body := h.control(t, "Connection list", semantic.Unknown)
+	empty := f32.Pt(float32(body.Min.X+body.Dx()/2), float32(searchBounds.Min.Y-40))
+	h.router.Queue(
+		pointer.Event{Kind: pointer.Press, Source: pointer.Touch, PointerID: 1, Position: empty},
+		pointer.Event{Kind: pointer.Release, Source: pointer.Touch, PointerID: 1, Position: empty},
+	)
+	h.frame()
+	if kbHidden == 0 {
+		t.Fatal("tapping outside search field did not dismiss mobile keyboard")
+	}
+}

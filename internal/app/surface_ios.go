@@ -52,8 +52,12 @@ func iosInstallSurfaceRestorer() {
 		self.Send(iosInputSel("performSelector:withObject:afterDelay:"), selector, objc.ID(0), float64(0))
 	}
 	class, err := objc.RegisterClass("MirageSurfaceRestorer", objc.GetClass("NSObject"), nil, nil, []objc.MethodDef{
-		{Cmd: iosInputSel("keyboardWillShow:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) {
+		{Cmd: iosInputSel("keyboardWillShow:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) {
 			keyboard.willShow()
+			queue(self)
+		}},
+		{Cmd: iosInputSel("keyboardDidShow:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) {
+			queue(self)
 		}},
 		{Cmd: iosInputSel("keyboardWillHide:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) {
 			keyboard.willHide()
@@ -99,6 +103,7 @@ func iosInstallSurfaceRestorer() {
 	center := objc.ID(objc.GetClass("NSNotificationCenter")).Send(iosInputSel("defaultCenter"))
 	for _, notice := range []struct{ name, selector string }{
 		{"UIKeyboardWillShowNotification", "keyboardWillShow:"},
+		{"UIKeyboardDidShowNotification", "keyboardDidShow:"},
 		{"UIKeyboardWillHideNotification", "keyboardWillHide:"},
 		{"UIKeyboardDidHideNotification", "keyboardDidHide:"},
 		{"UISceneDidActivateNotification", "sceneDidActivate:"},

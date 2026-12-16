@@ -69,3 +69,5 @@ func platformFocus(token, active C.int) { focusChanged(int(token), active != 0) 
 
 // ShowInputMethodPicker uses the existing Java bridge, without adding JNI calls.
 func ShowInputMethodPicker() { present([]byte("input-method-picker")) }
+
+func dismissPlatform() { present([]byte("dismiss")) }

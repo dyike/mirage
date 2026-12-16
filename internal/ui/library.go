@@ -508,6 +508,14 @@ func (l *library) search(cx *el.Context, onDark bool) el.Element {
 	return box
 }
 
+func (l *library) dismissSearch(cx *el.Context) {
+	cx.Focus("")
+	nativefield.Dismiss()
+	if l.a.softwareKeyboard != nil {
+		l.a.softwareKeyboard(false)
+	}
+}
+
 func (l *library) activeSessionIDs() map[string]bool {
 	activeSessions := l.a.allSessions()
 	activeIDs := make(map[string]bool, len(activeSessions))
@@ -889,6 +897,9 @@ func (l *library) main(cx *el.Context, conns []connection.Profile, width, height
 		}
 		header.OnScroll(el.ScrollRange{Min: -1, Max: 1}, el.ScrollRange{Min: -1, Max: 1}, func(el.ScrollEvent) {})
 		body.Pt(topPad)
+		if cx.Focused("search") || nativefield.Focused("search") {
+			titleBlock.OnClick(func() { l.dismissSearch(cx) })
+		}
 
 		// Unified bottom floating Liquid Glass search pill in BOTH portrait and landscape
 		// (matching iOS 26 Apple Weather for effortless thumb reach and consistent UX).
@@ -928,6 +939,9 @@ func (l *library) main(cx *el.Context, conns []connection.Profile, width, height
 		page.Child(header, body)
 	}
 
+	if !l.a.desktop && (cx.Focused("search") || nativefield.Focused("search")) {
+		body.Child(el.Div().Name("Dismiss search").Absolute().Top(0).Bottom(0).Left(0).Right(0).OnClick(func() { l.dismissSearch(cx) }))
+	}
 	if s := l.a.status; s != "" {
 		body.Child(l.statusBanner(cx, s))
 	}

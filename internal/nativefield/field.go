@@ -167,8 +167,16 @@ func focusChanged(token int, focused bool) {
 		defer fields.Unlock()
 		if focused {
 			fields.focused = token
-		} else if fields.focused == token {
+		} else if token == 0 || fields.focused == token {
 			fields.focused = 0
 		}
 	})
+}
+
+// Dismiss resigns focus from any active native text control and hides the soft keyboard.
+func Dismiss() {
+	fields.Lock()
+	fields.focused = 0
+	fields.Unlock()
+	dismissPlatform()
 }

@@ -211,3 +211,44 @@ func TestSSHInputHintExpiresWithoutClearingSessionNotice(t *testing.T) {
 		t.Fatal("input hint expiry cleared a session warning")
 	}
 }
+
+func TestIPadDockSpacingAndVerticalInset(t *testing.T) {
+	a := testApp(t)
+	a.safeBottom = 20
+	s, _, _ := sshTabModel(t, a, "Shell", "host")
+	h := &appHarness{root: el.Root(a), size: image.Pt(744, 1133)}
+	h.frame()
+
+	esc := h.control(t, "Escape", semantic.Button)
+	tab := h.control(t, "Tab", semantic.Button)
+	if gap := tab.Min.X - esc.Max.X; gap != 2 {
+		t.Fatalf("tablet key gap = %d, want 2", gap)
+	}
+	row := h.control(t, "Common keys", semantic.Unknown)
+	if esc.Dy() >= row.Dy() {
+		t.Fatalf("key height %d should leave vertical breathing room inside row height %d", esc.Dy(), row.Dy())
+	}
+
+	// Safe bottom padding follows safeBottom directly (0 when keyboard opens, >0 when closed).
+	a.softwareKeyboardActive = true
+	if got := s.dockBottomPadding(); got != 20 {
+		t.Fatalf("dockBottomPadding with safeBottom=20 = %v, want 20", got)
+	}
+	a.safeBottom = 0
+	if got := s.dockBottomPadding(); got != 0 {
+		t.Fatalf("dockBottomPadding with safeBottom=0 = %v, want 0", got)
+	}
+
+	// Custom height presets also keep vertical inset between button and row.
+	for _, offset := range []string{"low", "", "high"} {
+		prefs := a.store.Preferences()
+		prefs.KeyboardBottomOffset = offset
+		if err := a.store.SetPreferences(prefs); err != nil {
+			t.Fatal(err)
+		}
+		btn, r := s.dockMetrics(744)
+		if btn >= r {
+			t.Fatalf("offset %q: button %v should be smaller than row %v", offset, btn, r)
+		}
+	}
+}

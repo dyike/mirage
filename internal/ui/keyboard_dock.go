@@ -308,14 +308,14 @@ func (s *sessionView) keyboardRow(cx *el.Context, prefs store.Preferences, layer
 func (s *sessionView) keyboardRowInteractive(cx *el.Context, prefs store.Preferences, layer string, width, height float32, preview bool, onSelectItem func(string)) el.Element {
 	palette := dockPalette(isSSHSession(s), prefs)
 	buttonSize, rowHeight := s.dockMetrics(width)
-	keyWidth, chromeWidth, keyGap, sideInset := float32(dockKeyWidth), float32(38), float32(6), float32(8)
+	keyWidth, chromeWidth, keyGap, sideInset := float32(dockKeyWidth), float32(38), float32(2), float32(8)
 	if width < 600 {
 		// Termius / Prompt 3 ergonomics: 38dp main keys + compact 34dp trailing
 		// utility buttons so Esc, Tab, Ctrl and arrow keys are immediately reachable.
 		keyWidth, chromeWidth, keyGap, sideInset = 38, 34, 2, 6
 	} else if height > 0 && height < 420 {
 		// Landscape phones are wider than 600 dp but still phone-sized.
-		keyWidth, chromeWidth, keyGap, sideInset = 38, 34, 5, 8
+		keyWidth, chromeWidth, keyGap, sideInset = 38, 34, 2, 8
 	}
 
 	var currentItemID string
@@ -470,7 +470,7 @@ func (s *sessionView) keyboardRowInteractive(cx *el.Context, prefs store.Prefere
 		rowEl := el.Div().ID(idPrefix + "row-" + layerKey).Name(name).Row().Items(el.Center).NoShrink().H(el.Dp(rowHeight)).
 			Px(sideInset).Gap(keyGap).Child(strip)
 		if len(trailing) > 0 {
-			rowEl.Child(el.Div().W(el.Dp(1)).H(el.Dp(22)).NoShrink().Bg(palette.line))
+			rowEl.Child(el.Div().W(el.Dp(1)).H(el.Dp(22)).Mx(4).NoShrink().Bg(palette.line))
 			rowEl.Child(trailing...)
 		}
 		return rowEl

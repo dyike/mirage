@@ -52,8 +52,9 @@ func (s *sessionView) keyBarHeight() float32 {
 // Wider windows retain tablet sizing.
 func keyboardDockMetrics(width float32) (button, row float32) {
 	if runtime.GOOS == "ios" || runtime.GOOS == "android" {
-		// Align the accessory to the system keyboard with the whole row tappable.
-		return dockTouchSize, dockTouchSize
+		// Keep 4dp top/bottom breathing room inside the 44dp accessory row so
+		// active/latched button highlights never collide with the bar borders.
+		return dockTouchSize - 8, dockTouchSize
 	}
 	if width < 600 {
 		return 42, 50
@@ -70,9 +71,9 @@ func (s *sessionView) dockMetrics(width float32) (button, row float32) {
 	}
 	switch s.a.store.PreferencesSnapshot().KeyboardBottomOffset {
 	case "low":
-		return 38, 38
+		return 32, 38
 	case "high":
-		return 56, 56
+		return 46, 56
 	default:
 		return button, row
 	}
@@ -110,7 +111,7 @@ func compactDockPages(width, height float32) bool {
 }
 
 func (s *sessionView) dockBottomPadding() float32 {
-	if s.a.desktop || s.a.softwareKeyboardActive {
+	if s.a.desktop {
 		return 0
 	}
 	return s.a.safeBottom

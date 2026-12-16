@@ -53,7 +53,7 @@ var loadIOSFields = sync.OnceValues(func() (*iosDispatcher, error) {
 	purego.RegisterLibFunc(&dispatch, lib, "dispatch_async")
 	methods := []objc.MethodDef{
 		{Cmd: sel("dismissFields:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) {
-			iosDismissAll()
+			iosDismissControls()
 		}},
 		{Cmd: sel("gestureRecognizer:shouldReceiveTouch:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID, touch objc.ID) bool {
 			view := touch.Send(sel("view"))
@@ -62,12 +62,7 @@ var loadIOSFields = sync.OnceValues(func() (*iosDispatcher, error) {
 				if view == c.view || objc.Send[bool](view, sel("isDescendantOfView:"), c.view) {
 					return false
 				}
-				active = active || objc.Send[bool](c.view, sel("isFirstResponder"))
-			}
-			if !active {
-				if host := iosHost(); host != 0 {
-					active = iosHasFirstResponder(host)
-				}
+				active = active || iosHasFirstResponder(c.view)
 			}
 			return active
 		}},
@@ -134,16 +129,21 @@ func iosHasFirstResponder(view objc.ID) bool {
 	return false
 }
 
-func iosDismissAll() {
+func iosDismissControls() {
 	for _, c := range iosControls {
-		if objc.Send[bool](c.view, sel("isFirstResponder")) {
+		if iosHasFirstResponder(c.view) {
 			c.view.Send(sel("resignFirstResponder"))
+			c.view.Send(sel("endEditing:"), true)
 		}
 	}
+	focusChanged(0, false)
+}
+
+func iosDismissAll() {
+	iosDismissControls()
 	if host := iosHost(); host != 0 {
 		host.Send(sel("endEditing:"), true)
 	}
-	focusChanged(0, false)
 }
 
 func dismissPlatform() {

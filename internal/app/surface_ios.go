@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"image"
 	"os"
-	"runtime/cgo"
 	"sync/atomic"
 
+	"github.com/dyike/keel/ui/core"
 	"github.com/ebitengine/purego/objc"
 )
 
@@ -172,14 +172,9 @@ func iosSyncSurface(view objc.ID) bool {
 	return true
 }
 
-func iosInvalidateSurface(view objc.ID) {
-	handle := uintptr(view.Send(iosInputSel("handle")))
-	if handle == 0 {
-		return
-	}
-	// The GioView can outlive its Go handle during teardown.
-	defer func() { _ = recover() }()
-	if window, ok := cgo.Handle(handle).Value().(interface{ Invalidate() }); ok {
-		window.Invalidate()
-	}
+func iosInvalidateSurface(_ objc.ID) {
+	// Purego Keel windows do not expose a cgo.Handle property on GioView.
+	// Schedule an async frame update off UIKit's main thread so Metal presents
+	// a fresh drawable matching the updated bounds after keyboard transitions.
+	go core.Update(func() {})
 }

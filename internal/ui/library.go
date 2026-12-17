@@ -862,9 +862,9 @@ func (l *library) main(cx *el.Context, conns []connection.Profile, width, height
 
 	body := el.Div().ID("library-content").Name("Connection list").H(el.Dp(0)).Grow().ScrollY().
 		Pl(padL).Pr(padR).Pb(86 + l.a.safeBottom).Gap(12)
+	var topPad float32
 	if !l.a.desktop {
 		var header *el.DivEl
-		var topPad float32
 		if phoneLandscape {
 			// Landscape: compact single-row frosted bar; top-right buttons stay at
 			// physical right edge above the Dynamic Island, while cards clear safeLeft/safeRight.
@@ -939,13 +939,19 @@ func (l *library) main(cx *el.Context, conns []connection.Profile, width, height
 		page.Child(header, body)
 	}
 
+	bodyContent := body
 	if !l.a.desktop && (cx.Focused("search") || nativefield.Focused("search")) {
-		body.Child(el.Div().Name("Dismiss search").Absolute().Top(0).Bottom(0).Left(0).Right(0).OnClick(func() { l.dismissSearch(cx) }))
+		minContentH := max(float32(0), height-topPad-(86+l.a.safeBottom))
+		wrap := el.Div().MinH(el.Dp(minContentH)).Gap(12).Child(
+			el.Div().Name("Dismiss search").Absolute().Top(0).Bottom(0).Left(0).Right(0).OnClick(func() { l.dismissSearch(cx) }),
+		)
+		body.Child(wrap)
+		bodyContent = wrap
 	}
 	if s := l.a.status; s != "" {
-		body.Child(l.statusBanner(cx, s))
+		bodyContent.Child(l.statusBanner(cx, s))
 	}
-	l.populateDevices(cx, body, conns, shown, activeIDs, false)
+	l.populateDevices(cx, bodyContent, conns, shown, activeIDs, false)
 	if l.a.desktop {
 		if pill := l.floatingActiveSessionPill(cx, false); pill != nil {
 			page.Child(pill)

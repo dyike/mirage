@@ -119,3 +119,27 @@ func TestServerScaleSwitchTogglesAcrossFrames(t *testing.T) {
 		h.frame()
 	}
 }
+
+func TestMacDesktopHandshakeMatchesFirstCanvas(t *testing.T) {
+	for _, scale := range []float32{1, 1.25, 1.5, 2} {
+		s, h := toolbarHarness(t, 1)
+		a := s.a
+		a.desktop = true
+		a.sess = nil
+		h.root = a.WindowContent()
+		if !a.unifiedNavigation() {
+			t.Skip("requires unified titlebar")
+		}
+		h.size = image.Pt(1280, 840)
+		h.metric = unit.Metric{PxPerDp: scale, PxPerSp: scale}
+		h.frame()
+		initial := a.viewPx
+		a.sess = s
+		s.hideBar, s.sidebarCollapsed = true, true
+		s.screen.uiW, s.screen.uiH = initial.X, initial.Y
+		h.frame()
+		if actual := s.screen.viewSize; actual != initial {
+			t.Errorf("scale %v: handshake %v, first canvas %v", scale, initial, actual)
+		}
+	}
+}

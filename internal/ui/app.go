@@ -188,6 +188,14 @@ func (a *App) Start() {
 		}
 	}
 
+	// Direct adaptive Mac launches need the first measured desktop viewport.
+	if a.desktop && a.autoConnect != nil && a.autoConnect.Proto == connection.ProtocolMac && a.autoConnect.AdaptiveDisplay {
+		return
+	}
+	a.startAutoConnect()
+}
+
+func (a *App) startAutoConnect() {
 	if c := a.autoConnect; c != nil {
 		a.autoConnect = nil
 		core.Update(func() { a.dial(*c, a.autoPassword) })
@@ -637,11 +645,16 @@ func (a *App) dial(c connection.Profile, password string) {
 			}
 			scr.attach(cl)
 			if cl.AppleVirtualDisplay {
+				// The handshake already configured this canvas. Only a real
+				// resize during or after the dial should arm the resize timer.
 				scr.onCanvas = s.remoteCanvas
+				if scr.canvas == (image.Point{}) {
+					scr.canvas = displaySize
+				}
 			}
 			a.store.Touch(c.ID)
 			s.client, s.name, s.connecting = cl, cl.Name, false
-			if scr.onCanvas != nil && scr.canvas.X > 0 && scr.canvas.Y > 0 {
+			if scr.onCanvas != nil && scr.canvas.X > 0 && scr.canvas.Y > 0 && (!cl.AppleVirtualDisplay || scr.canvas != displaySize) {
 				s.remoteCanvas(scr.canvas)
 			}
 			s.serverScale = cl.ServerScale > 0 && cl.ServerScale < 1

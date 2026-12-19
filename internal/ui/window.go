@@ -378,6 +378,13 @@ func (a *App) useLibraryShell() bool {
 
 const macTitleBarHeight = kit.AppShellTitleBarHeight
 
+func desktopTitleBarHeight() float32 {
+	if runtime.GOOS == "darwin" {
+		return macTitleBarHeight
+	}
+	return 39
+}
+
 func (f *desktopWindowFrame) Render(cx *el.Context) el.Element {
 	var app *App
 	if content, ok := f.content.(*appWindow); ok {
@@ -387,10 +394,9 @@ func (f *desktopWindowFrame) Render(cx *el.Context) el.Element {
 	if app.useLibraryShell() || (app != nil && app.welcome && app.externalTitlebar) {
 		return el.Div().Grow().Child(el.Widget(f.content).Grow())
 	}
-	barHeight := float32(39)
+	barHeight := desktopTitleBarHeight()
 	var header *el.DivEl
 	if app != nil && runtime.GOOS == "darwin" {
-		barHeight = macTitleBarHeight
 		header = f.macTitlebar(cx, app)
 	} else if app != nil && app.unifiedNavigation() && app.sess != nil {
 		colors := app.navigationColors()
@@ -531,6 +537,14 @@ func (w *appWindow) Layout(gtx core.C) core.D {
 	// Routing can change while processing input inside el.Root. Record its
 	// drawing first so the backdrop uses the destination page in this frame.
 	w.app.viewPx, w.app.pxPerDp = gtx.Constraints.Max, gtx.Metric.PxPerDp
+	// The library owns the whole window, but the session is laid out below
+	// the titlebar. Size the handshake before input can switch those roots.
+	if w.app.useLibraryShell() {
+		w.app.viewPx.Y = max(0, w.app.viewPx.Y-gtx.Dp(unit.Dp(desktopTitleBarHeight())))
+	}
+	if w.app.desktop && w.app.autoConnect != nil && w.app.viewPx.X > 0 && w.app.viewPx.Y > 0 {
+		w.app.startAutoConnect()
+	}
 	focused := true
 	if win := core.CurrentWindow(); win != nil {
 		focused = win.Focused()

@@ -291,7 +291,7 @@ func (s *sessionView) zoomPanel(cx *el.Context) el.Element {
 	zoomCard := el.Div().Rounded(14).Bg(s.controlColors().tile).P(10).Gap(8).Child(
 		el.Div().Row().Items(el.Center).Child(
 			el.Text("Magnification").TextSize(11.5).Medium().TextColor(s.controlColors().muted).Grow(),
-			el.Text(fmt.Sprintf("%.0f%%", percentage)).TextSize(13).Mono().Bold().TextColor(s.controlColors().ink),
+			connectionValue(fmt.Sprintf("%.0f%%", percentage)).TextSize(13).Bold().TextColor(s.controlColors().ink),
 		),
 		el.Div().Rounded(10).Bg(s.controlColors().track).P(2).Row().Items(el.Center).Gap(2).Child(
 			stepBtn("zoom-out", "Zoom out", "−", 17, zoom <= 0.5, true, false, func() { s.screen.setZoom(zoom - 0.25) }),
@@ -347,7 +347,7 @@ func (s *sessionView) pinnedInfoHUD(cx *el.Context) el.Element {
 	metric := func(label, value string) el.Element {
 		return el.Div().Gap(1).Child(
 			el.Text(label).TextSize(9.5).TextColor(colChromeDim),
-			el.Text(value).TextSize(11.5).Mono().Bold().TextColor(colOnChrome).MaxLines(1),
+			connectionValue(value).TextSize(11.5).Bold().TextColor(colOnChrome).MaxLines(1),
 		)
 	}
 	metricsRow := el.Div().Row().Gap(12).Child(
@@ -372,19 +372,37 @@ func (s *sessionView) pinnedInfoHUD(cx *el.Context) el.Element {
 			closeBtn,
 		),
 		metricsRow,
-		el.Text(sub).TextSize(10).Mono().TextColor(colChromeDim).MaxLines(1),
+		connectionValue(sub).TextSize(10).TextColor(colChromeDim).MaxLines(1),
 	)
 	if nativeGlassActive() {
 		surfaceGlass(card, color.NRGBA{R: 22, G: 24, B: 30, A: 145})
 	} else {
 		card.Bg(color.NRGBA{R: 22, G: 24, B: 30, A: 210}).Border(0.5, color.NRGBA{R: 255, G: 255, B: 255, A: 30})
 	}
-	top := s.a.safeTop + 62
-	left := s.a.safeLeft + 12
-	if s.a.desktop {
-		top, left = 12, 12
+	// The card sizes itself to live metrics. Keep its last measurement while
+	// Control Center hides it so reopening doesn't flash an offscreen position.
+	if w, h := cx.LastSize("pinned-info-hud"); w > 0 && h > 0 {
+		s.infoHUDSize = f32.Pt(w, h)
 	}
-	return el.Div().Absolute().Top(top).Left(left).Focusable(false).OnClick(func() {}).Child(card)
+	width, height := s.fabViewport(cx, true)
+	lo := f32.Pt(12, s.floatingChromeInset())
+	at := lo
+	if !s.a.desktop {
+		lo.X += s.a.safeLeft
+		width -= s.a.safeRight
+		at = f32.Pt(lo.X, s.a.safeTop+62)
+		if !s.keyBarVisible() || len(s.a.allSessions()) > 1 {
+			height -= sessionPagerInset + sessionPagerHeight
+		}
+	}
+	if s.infoHUD.placed {
+		at = s.infoHUD.pos
+	}
+	hi := f32.Pt(max(lo.X, width-12-s.infoHUDSize.X), max(lo.Y, height-12-s.infoHUDSize.Y))
+	at = clampFab(at, lo, hi)
+	return el.Div().Absolute().Top(at.Y).Left(at.X).MaxW(el.Dp(max(0, width-12-lo.X))).
+		Focusable(false).OnClick(func() {}).DragAccept(acceptToolbarDrag).
+		OnDrag(s.dragFloating(&s.infoHUD, at, lo, hi, false)).Child(card)
 }
 
 // Popovers share the same usable space as the toolbar and information card.

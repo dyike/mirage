@@ -153,7 +153,7 @@ func (s *sessionView) controlCenterCard(cx *el.Context, panelW, maxH float32) el
 			rows.Child(el.Div().Name(field.name).Row().Items(el.Center).Px(10).Py(3.5).Gap(8).Child(
 				el.Text(field.label).TextSize(11).TextColor(colors.muted).NoShrink(),
 				el.Div().Grow().Row().Justify(el.End).Child(
-					el.Text(field.value).TextSize(11).Mono().Medium().TextColor(colors.ink).MaxLines(1),
+					connectionValue(field.value).TextSize(11).Medium().TextColor(colors.ink).MaxLines(1),
 				),
 			))
 		}
@@ -345,7 +345,7 @@ func (s *sessionView) mobileZoomRow(cx *el.Context) el.Element {
 	}
 	return el.Div().Row().Rounded(12).Bg(colors.tile).Items(el.Center).Child(
 		control().ID("tb-zoom").Name("Zoom").Grow().H(el.Dp(44)).Pl(10).Row().Items(el.Center).Gap(7).CursorPointer().
-			OnClick(func() { s.toggle("zoom") }).Child(icon(cx, "zoom", 16, colors.muted), el.Text(fmt.Sprintf("%.0f%%", percentage)).TextSize(13.5).Mono().Medium(), icon(cx, "hide-toolbar-right", 12, colors.muted)),
+			OnClick(func() { s.toggle("zoom") }).Child(icon(cx, "zoom", 16, colors.muted), connectionValue(fmt.Sprintf("%.0f%%", percentage)).TextSize(13.5).Medium(), icon(cx, "hide-toolbar-right", 12, colors.muted)),
 		el.Div().Row().Child(
 			step("cc-zoom-out", "Zoom out", el.Text("−").TextSize(17), zoom-0.25, zoom <= 0.5),
 			step("cc-zoom-in", "Zoom in", el.Text("+").TextSize(17), zoom+0.25, zoom >= 4)),

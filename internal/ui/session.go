@@ -69,6 +69,8 @@ type sessionView struct {
 	inputSwitchEdit inputSwitchEditor
 	showInfo        bool
 	infoPinned      bool
+	infoHUD         floatingFabState
+	infoHUDSize     f32.Point
 	media           rfb.MediaDiagnostics
 	serverScale     bool
 	// scaleSwitch lives as long as the session: a switch's identity is

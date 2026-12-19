@@ -168,7 +168,7 @@ func clampFab(at, lo, hi f32.Point) f32.Point {
 	return f32.Pt(max(lo.X, min(hi.X, at.X)), max(lo.Y, min(hi.Y, at.Y)))
 }
 
-func (s *sessionView) dragFab(f *floatingFabState, at, lo, hi f32.Point) func(el.DragEvent) {
+func (s *sessionView) dragFloating(f *floatingFabState, at, lo, hi f32.Point, tuck bool) func(el.DragEvent) {
 	return func(ev el.DragEvent) {
 		p := f32.Pt(ev.X, ev.Y)
 		switch ev.Kind {
@@ -185,7 +185,7 @@ func (s *sessionView) dragFab(f *floatingFabState, at, lo, hi f32.Point) func(el
 				f.pos = clampFab(at.Add(delta), lo, hi)
 			}
 			if ev.Kind == el.DragEnd {
-				if f.drag.moved && !ev.Canceled {
+				if tuck && f.drag.moved && !ev.Canceled {
 					if f.pos.X <= lo.X+fabTuckMargin {
 						f.tucked = -1
 					} else if f.pos.X >= hi.X-fabTuckMargin {
@@ -215,7 +215,7 @@ func (s *sessionView) fabElement(cx *el.Context, f *floatingFabState, id, name, 
 		face.Name(faceName)
 	}
 	btn := control().ID(id).Name(name).Size(el.Dp(fabSize)).Center().Selected(active).CursorPointer().
-		DragAccept(acceptToolbarDrag).OnDrag(s.dragFab(f, at, lo, hi)).OnClick(func() {
+		DragAccept(acceptToolbarDrag).OnDrag(s.dragFloating(f, at, lo, hi, true)).OnClick(func() {
 		if !(f.drag.active && f.drag.moved) && !disabled && onClick != nil {
 			onClick()
 		}

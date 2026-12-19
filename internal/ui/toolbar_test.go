@@ -196,3 +196,46 @@ func TestToolbarMoveHideAndShowPreserveKeyboardInput(t *testing.T) {
 		t.Fatalf("toolbar interaction lost text input: %+v", q)
 	}
 }
+
+func TestPinnedHUDDrag(t *testing.T) {
+	for _, source := range []pointer.Source{pointer.Touch, pointer.Mouse} {
+		t.Run(source.String(), func(t *testing.T) {
+			s, h := toolbarHarness(t, 2)
+			s.hideBar, s.infoPinned = true, true
+			h.frame()
+			h.frame()
+			bounds := func() image.Rectangle { return h.control(t, "Pinned connection info", semantic.Unknown) }
+			before := bounds()
+			start := before.Min.Add(image.Pt(44, 48))
+			send := func(kind pointer.Kind, delta image.Point) {
+				p := start.Add(delta)
+				var buttons pointer.Buttons
+				if kind != pointer.Release {
+					buttons = pointer.ButtonPrimary
+				}
+				h.router.Queue(pointer.Event{Kind: kind, Source: source, PointerID: 1, Position: f32.Pt(float32(p.X), float32(p.Y)), Buttons: buttons})
+				h.frame()
+			}
+			send(pointer.Press, image.Point{})
+			send(pointer.Move, image.Pt(120, 140))
+			send(pointer.Move, image.Pt(300, 380))
+			send(pointer.Release, image.Pt(300, 380))
+			if got := bounds(); got.Min != before.Min.Add(image.Pt(300, 380)) {
+				t.Fatalf("drag drifted: %v -> %v", before, got)
+			}
+			if q := s.screen.input.(*recordedInput).q; len(q) > 0 {
+				t.Fatalf("remote input: %+v", q)
+			}
+			h.size = image.Pt(600, 480)
+			h.frame()
+			h.frame()
+			if got := bounds(); !got.In(image.Rectangle{Max: h.size}) {
+				t.Fatalf("HUD escaped after resize: %v", got)
+			}
+			h.click(t, "Unpin connection info", semantic.Button)
+			if s.infoPinned {
+				t.Fatal("close button did not unpin HUD")
+			}
+		})
+	}
+}

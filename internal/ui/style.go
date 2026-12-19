@@ -477,3 +477,13 @@ func iconWithStroke(cx *el.Context, name string, size float32, c color.NRGBA, st
 	}
 	return v.Size(size).Render(cx)
 }
+
+// connectionValue keeps addresses and live statistics in Android's system UI
+// font. Terminal cells have their own fixed-width font and layout.
+func connectionValue(value string) *el.TextEl {
+	label := el.Text(value)
+	if runtime.GOOS != "android" {
+		label.Mono()
+	}
+	return label
+}

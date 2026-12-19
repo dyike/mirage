@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/dyike/keel/gio/font"
+	"github.com/dyike/keel/gio/text"
 	"github.com/dyike/keel/ui/theme"
 )
 
@@ -16,16 +17,32 @@ func init() {
 	// rely on a usable user cache directory in an Android application.
 	var config struct {
 		Families []struct {
-			Name  string   `xml:"name,attr"`
-			Fonts []string `xml:"font"`
+			Name  string `xml:"name,attr"`
+			Fonts []struct {
+				Name   string `xml:",chardata"`
+				Weight int    `xml:"weight,attr"`
+				Index  int    `xml:"index,attr"`
+				Style  string `xml:"style,attr"`
+			} `xml:"font"`
 		} `xml:"family"`
 	}
 	var paths []string
+	legacy := make(map[font.Weight]androidFontMatch)
 	if data, err := os.ReadFile("/system/etc/fonts.xml"); err == nil && xml.Unmarshal(data, &config) == nil {
 		for _, family := range config.Families {
-			if family.Name == "monospace" {
-				for _, name := range family.Fonts {
-					paths = append(paths, filepath.Join("/system/fonts", filepath.Base(strings.TrimSpace(name))))
+			for _, entry := range family.Fonts {
+				path := filepath.Join("/system/fonts", filepath.Base(strings.TrimSpace(entry.Name)))
+				switch family.Name {
+				case "monospace":
+					paths = append(paths, path)
+				case "sans-serif":
+					if entry.Style != "italic" {
+						w := font.Weight(entry.Weight - 400)
+						if entry.Weight == 0 {
+							w = font.Normal
+						}
+						legacy[w] = androidFontMatch{path: path, index: entry.Index}
+					}
 				}
 			}
 		}
@@ -58,5 +75,14 @@ func init() {
 	faces = append(mobileMonoFaces(), faces...)
 	faces = append(faces, androidTerminalFallbackFaces("/system/fonts")...)
 	faces = append(faces, theme.DefaultFontFaces()...)
-	theme.Material.Shaper = tabAwareShaper(faces)
+	match := func(ch rune, w font.Weight) androidFontMatch {
+		m := matchAndroidFont(ch, w)
+		if m.path == "" && ch == 'M' {
+			return legacy[w]
+		}
+		return m
+	}
+	ui, family := androidUIFaces(match, loadSystemFont)
+	theme.Material.Face = family
+	theme.Material.Shaper = text.NewShaper(text.WithCollection(append(ui, theme.TabAwareFaces(faces)...)))
 }

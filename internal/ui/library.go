@@ -542,7 +542,7 @@ func deviceSummary(cx *el.Context, proto, title, endpoint string, status el.Elem
 				el.Text(title).TextSize(17).Bold().TextColor(colInk).MaxLines(1).Grow(),
 				el.Div().NoShrink().Px(7).Py(3).Rounded(7).Bg(tint).Child(el.Text(shortProtoLabel(proto)).TextSize(11).Medium().TextColor(ink)),
 			),
-			el.Text(endpoint).TextSize(13).Mono().TextColor(colMuted).MaxLines(1),
+			connectionValue(endpoint).TextSize(13).TextColor(colMuted).MaxLines(1),
 			status,
 		),
 	)

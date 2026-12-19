@@ -132,3 +132,9 @@ func TestMobileMonoFontOutlines(t *testing.T) {
 		}
 	}
 }
+
+func TestSystemUIRequiresNativeShaping(t *testing.T) {
+	if hasSystemUIFonts(mobileShaper(nil)) {
+		t.Fatal("a bundled Go face must not be mistaken for a system font")
+	}
+}

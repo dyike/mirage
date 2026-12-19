@@ -1100,7 +1100,7 @@ func (l *library) machineDashboard(cx *el.Context, c connection.Profile, active 
 	identity := el.Div().Grow().W(el.Dp(0)).Gap(4).Child(
 		el.Text(eyebrow).TextSize(12).Medium().TextColor(colMuted),
 		el.Text(c.Title()).Name("Connection section title").TextSize(28).Bold().MaxLines(1),
-		el.Text(endpoint).TextSize(14).Mono().TextColor(colMuted).MaxLines(1),
+		connectionValue(endpoint).TextSize(14).TextColor(colMuted).MaxLines(1),
 	)
 	heading := el.Div().Row().Items(el.Center).Gap(16).Child(
 		el.Div().Size(el.Dp(60)).NoShrink().Rounded(17).Bg(theme.RGB(badge[1])).Center().Child(icon(cx, protoIcon(c.Proto), 30, theme.RGB(badge[0]))),

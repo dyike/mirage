@@ -1,3 +1,3 @@
-Customize the on-screen keyboard separately for remote desktops and SSH. SSH tabs now remember the same keyboard layout and open or closed state.
-Fixed modifier keys, key repeat, and terminal titles appearing in the prompt. The SSH session picker now shows activity.
-Improved audio and video on high-latency connections, WireGuard reconnection, and session handling when switching apps.
+Drag the pinned connection stats out of the way while using your remote desktop. The panel stays where you release it.
+The home screen and connection details now use your Android system font. SSH terminals keep their monospaced font.
+The search field stays visible when the keyboard opens. Tap outside the field to dismiss the keyboard.

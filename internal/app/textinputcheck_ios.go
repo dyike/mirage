@@ -101,13 +101,27 @@ func init() {
 	check(received.String() == "你abc123🙂", "direct typing was committed twice")
 	editor.Send(iosInputSel("deleteBackward"))
 	check(len(events.events) == 2 && events.events[0] == (key.Event{Name: key.NameDeleteBackward, State: key.Press}) && events.events[1] == (key.Event{Name: key.NameDeleteBackward, State: key.Release}), "software backspace did not send a complete tap")
+	// iPadOS requested a seven-unit replacement range when repeat accelerated.
+	// Reaching the document start here suppresses subsequent delete callbacks.
+	caret := editor.Send(iosInputSel("selectedTextRange")).Send(iosInputSel("end"))
+	before := editor.Send(iosInputSel("offsetFromPosition:toPosition:"), editor.Send(iosInputSel("beginningOfDocument")), caret)
+	check(int(before) > 7, "accelerated backspace would reach the beginning of the hidden editor")
+	const repeats = 40
+	for range repeats {
+		editor.Send(iosInputSel("deleteBackward"))
+	}
+	check(len(events.events) == 2*(1+repeats), "sustained backspace lost key events")
+	check(objc.Send[string](editor.Send(iosInputSel("text")), iosInputSel("UTF8String")) == iosInputSentinel, "backspace consumed the native prefix")
+	v.commit()
+	check(received.String() == "你abc123🙂", "native prefix leaked after repeated deletion")
+	events.events = nil
 	editor.Send(iosInputSel("insertText:"), iosInputString("x"))
 	check(received.String() == "你abc123🙂x", "typing stopped after backspace")
 	editor.Send(marked, iosInputString("hao"), nsRange{Location: 3})
 	v.commit()
 	check(composing && compText == "hao" && compCaret == 3, "updated Pinyin preedit was not reported")
 	editor.Send(iosInputSel("deleteBackward"))
-	check(deletes == 0 && len(events.events) == 2, "composition backspace deleted committed text")
+	check(deletes == 0 && len(events.events) == 0, "composition backspace deleted committed text")
 	editor.Send(marked, iosInputString("ha"), nsRange{Location: 2})
 	v.commit()
 	check(composing && compText == "ha" && compCaret == 2, "shortened Pinyin preedit was not reported")

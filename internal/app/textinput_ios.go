@@ -62,9 +62,12 @@ func iosInputGoString(text objc.ID) string {
 	return objc.Send[string](text, iosInputSel("UTF8String"))
 }
 
-// The sentinel lets a backspace at the start of the native buffer delete from
-// Gio's actual field. It is never forwarded to the application.
-const iosInputSentinel = "\u2060"
+// UIKit switches from single characters to larger ranges during a sustained
+// Backspace. If that range reaches the start of the hidden editor, it stops
+// repeating, even though the remote cursor can still move left. Leave spare
+// boundaries before the seven UTF-16 units requested by iPadOS. The editor
+// keeps this prefix intact while deleteBackward forwards each tap to Gio.
+const iosInputSentinel = "\u2060 \u2060 \u2060 \u2060 \u2060 \u2060 \u2060 \u2060"
 
 func (v *iosInputView) setComposition(text string, caret int, active bool) {
 	if !active || text == "" {
@@ -125,8 +128,9 @@ func (v *iosInputView) commit() {
 	}
 	v.clearComposition()
 	text := v.editor.Send(iosInputSel("text"))
-	if byte(text.Send(iosInputSel("hasPrefix:"), iosInputString(iosInputSentinel))) != 0 {
-		text = text.Send(iosInputSel("substringFromIndex:"), uintptr(1))
+	prefix := iosInputString(iosInputSentinel)
+	if byte(text.Send(iosInputSel("hasPrefix:"), prefix)) != 0 {
+		text = text.Send(iosInputSel("substringFromIndex:"), prefix.Send(iosInputSel("length")))
 	}
 	if text.Send(iosInputSel("length")) == 0 {
 		return

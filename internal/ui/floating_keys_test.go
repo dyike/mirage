@@ -180,16 +180,13 @@ func TestFloatingFunctionKeysStayFixedAndKeepGesturesLocal(t *testing.T) {
 	}
 }
 
-func TestTabletAndLandscapeKeyBarMatchKeyboardWidth(t *testing.T) {
+func TestKeyBarInsetsAcrossWindowSizes(t *testing.T) {
 	s, h := retentionHarness(t, 2)
 	for _, size := range []image.Point{{844, 390}, {844, 145}, {1194, 834}, {1194, 430}, {834, 1194}, {834, 780}, {1024, 1366}, {1024, 910}, {390, 844}, {390, 330}} {
 		h.size = size.Mul(2)
 		h.frame()
 		dock := h.control(t, "Keyboard extensions", semantic.Unknown)
-		inset := 0
-		if size.X == 390 {
-			inset = 16
-		}
+		inset := 2 * 2 // 2dp at 2x
 		if dock.Min.X != inset || dock.Max.X != h.size.X-inset {
 			t.Fatalf("viewport %v: bar %v", size, dock)
 		}
@@ -203,19 +200,31 @@ func TestTabletAndLandscapeKeyBarMatchKeyboardWidth(t *testing.T) {
 	}
 }
 
-func TestPortraitTabletKeyBarFollowsKeyboardVisibility(t *testing.T) {
+func TestPortraitTabletKeyBarKeepsWidthAndKeys(t *testing.T) {
 	s, h := retentionHarness(t, 2)
 	h.size = image.Pt(834, 1194).Mul(2)
 	h.frame()
+	check := func() {
+		t.Helper()
+		h.frame()
+		dock := h.control(t, "Keyboard extensions", semantic.Unknown)
+		if dock.Min.X != 4 || dock.Max.X != h.size.X-4 {
+			t.Fatalf("unexpected tablet width: %v", dock)
+		}
+		for _, name := range []string{"Home", "End", "Collapse key bar", "Keyboard extensions toggle"} {
+			if key := h.control(t, name, semantic.Button); !key.In(dock) {
+				t.Fatalf("%s outside bar: %v in %v", name, key, dock)
+			}
+		}
+	}
+	h.size.Y = 780 * 2
+	check()
 	tapDockAcrossFrames(t, h, "Hide keyboard")
-	if dock := h.control(t, "Keyboard extensions", semantic.Unknown); dock.Dx() != 720*2 {
-		t.Fatalf("undocked bar lost its compact width: %v", dock)
-	}
+	check()
+	h.size.Y = 1194 * 2
+	check()
 	s.openSessionKeyboard()
-	h.frame()
-	if dock := h.control(t, "Keyboard extensions", semantic.Unknown); dock.Dx() != h.size.X {
-		t.Fatalf("reopening keyboard left a narrow bar: %v", dock)
-	}
+	check()
 }
 
 func TestKeyBarDragPersistsAndDoesNotResizeRemote(t *testing.T) {

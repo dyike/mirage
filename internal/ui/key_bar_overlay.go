@@ -10,27 +10,13 @@ import (
 	"github.com/dyike/mirage/internal/store"
 )
 
-const keyGripWidth = 32
+const (
+	keyGripWidth = 32
+	keyBarInset  = 2
+)
 
 func (s *sessionView) overlayKeys() bool {
 	return !s.a.desktop && s.a.store != nil && s.a.store.PreferencesSnapshot().KeyBarMode != "fixed"
-}
-
-// Use the full window height so a docked IME doesn't turn a portrait
-// tablet into a landscape one. On iOS the native size survives rotation.
-func (s *sessionView) landscapeKeyBar(cx *el.Context) bool {
-	w, h := cx.ViewportSize()
-	if w == s.dockViewport.X {
-		h = max(h, s.dockViewport.Y)
-	}
-	if s.a.unobscuredCanvas != nil {
-		native := s.a.unobscuredCanvas()
-		scale := cx.PixelScale()
-		if native.X == int((w-s.a.safeLeft-s.a.safeRight)*scale+0.5) {
-			h = max(h, float32(native.Y)/scale)
-		}
-	}
-	return w > h
 }
 
 // Constrain only the overlay. Changing its height never resizes the framebuffer
@@ -38,29 +24,24 @@ func (s *sessionView) landscapeKeyBar(cx *el.Context) bool {
 func (s *sessionView) keyBarBounds(cx *el.Context) (at, lo, hi f32.Point, width float32) {
 	prefs := s.a.store.PreferencesSnapshot()
 	w, h := s.fabViewport(cx, false)
-	width = min(float32(720), max(1, w-s.a.safeLeft-s.a.safeRight-16))
-	height := s.keyboardDockHeight(cx)
-	lo = f32.Pt(s.a.safeLeft+8, s.floatingChromeInset())
-	hi = f32.Pt(max(lo.X, w-s.a.safeRight-width-8), max(0, h-height-8))
-	// Use the full keyboard width on portrait tablets too. When the IME
-	// is hidden, keep the narrower tablet bar free to move horizontally.
-	if (w >= 600 && !s.functionKeysFloat()) || s.landscapeKeyBar(cx) {
-		// Android's docked IME excludes the cutout. UIKit extends its
-		// background across it and insets just the controls.
-		lo.X = s.a.safeLeft
-		width = max(1, w-s.a.safeLeft-s.a.safeRight)
-		if runtime.GOOS == "ios" {
-			lo.X, width = 0, w
-		}
-		hi.X = lo.X
+	// The IME changes height only. Keep the same row capacity when it
+	// closes, using the window width and the platform's cutout insets.
+	left, right := s.a.safeLeft, s.a.safeRight
+	if runtime.GOOS == "ios" {
+		// UIKit extends the background under the cutout. Inset controls below.
+		left, right = 0, 0
 	}
+	width = max(1, w-left-right-2*keyBarInset)
+	height := s.keyboardDockHeight(cx)
+	lo = f32.Pt(left+keyBarInset, s.floatingChromeInset())
+	hi = f32.Pt(lo.X, max(0, h-height-8))
 	if compactDockPages(w, h) {
 		lo.Y = s.a.safeTop + 4
 	}
 	lo.Y = min(lo.Y, hi.Y)
-	at = f32.Pt((lo.X+hi.X)/2, hi.Y)
+	at = hi
 	if p := prefs.KeyBarPosition; p.Placed {
-		at = clampFab(f32.Pt(lo.X+p.X*(hi.X-lo.X), hi.Y-(1-p.Y)*s.keyBarTravel(cx)), lo, hi)
+		at.Y = max(lo.Y, min(hi.Y, hi.Y-(1-p.Y)*s.keyBarTravel(cx)))
 	}
 	moving := &s.dockMove
 	if moving.drag.active {
@@ -95,13 +76,12 @@ func (s *sessionView) placeKeyBar(cx *el.Context, bar *el.DivEl, prefs store.Pre
 	}
 	line := palette.ink
 	line.A = 42
-	bar.Absolute().Top(at.Y).Left(at.X).W(el.Dp(width)).H(el.Dp(height)).Rounded(17).Bg(bg).Border(0.5, line)
-	// Match the keyboard background edge to edge, keeping controls away
-	// from cutouts and rounded screen edges.
+	bar.Absolute().Top(at.Y).Left(at.X).W(el.Dp(width)).H(el.Dp(height)).Rounded(8).Bg(bg).Border(0.5, line)
 	viewportWidth, _ := cx.ViewportSize()
-	if width == viewportWidth {
-		bar.Pl(s.a.safeLeft).Pr(s.a.safeRight)
-		width = max(1, width-s.a.safeLeft-s.a.safeRight)
+	if runtime.GOOS == "ios" {
+		left, right := max(0, s.a.safeLeft-keyBarInset), max(0, s.a.safeRight-keyBarInset)
+		bar.Pl(left).Pr(right)
+		width = max(1, width-left-right)
 	}
 	if s.specialKeys {
 		return width, nil
@@ -123,9 +103,6 @@ func (s *sessionView) placeKeyBar(cx *el.Context, bar *el.DivEl, prefs store.Pre
 		p := store.KeyBarPosition{X: 0.5, Y: 1, Placed: true}
 		if prefs.KeyBarPosition.Placed {
 			p = prefs.KeyBarPosition
-		}
-		if hi.X > lo.X {
-			p.X = keyBarFraction(moving.pos.X, lo.X, hi.X)
 		}
 		if hi.Y > lo.Y {
 			p.Y = keyBarFraction(moving.pos.Y, hi.Y-travel, hi.Y)

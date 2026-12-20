@@ -30,7 +30,7 @@ func (s *sessionView) desktopSession(cx *el.Context) el.Element {
 			titleRow.Child(control().ID("desktop-hud").Name("Connection metrics").Px(7).Py(2).Rounded(6).Bg(colChromeKey).
 				TextColor(colChromeDim).CursorPointer().OnClick(func() {
 				s.showInfo, s.showHelp, s.panel = !s.showInfo, false, ""
-			}).Child(el.Text(hud).TextSize(11).Mono()))
+			}).Child(connectionValue(hud).TextSize(11)))
 		}
 		header.Child(titleRow)
 	}

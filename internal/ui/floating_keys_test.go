@@ -180,9 +180,9 @@ func TestFloatingFunctionKeysStayFixedAndKeepGesturesLocal(t *testing.T) {
 	}
 }
 
-func TestLandscapeKeyBarMatchesKeyboardWidth(t *testing.T) {
+func TestTabletAndLandscapeKeyBarMatchKeyboardWidth(t *testing.T) {
 	s, h := retentionHarness(t, 2)
-	for _, size := range []image.Point{{844, 390}, {844, 145}, {1194, 834}, {1194, 430}, {390, 844}, {390, 330}} {
+	for _, size := range []image.Point{{844, 390}, {844, 145}, {1194, 834}, {1194, 430}, {834, 1194}, {834, 780}, {1024, 1366}, {1024, 910}, {390, 844}, {390, 330}} {
 		h.size = size.Mul(2)
 		h.frame()
 		dock := h.control(t, "Keyboard extensions", semantic.Unknown)
@@ -203,9 +203,24 @@ func TestLandscapeKeyBarMatchesKeyboardWidth(t *testing.T) {
 	}
 }
 
+func TestPortraitTabletKeyBarFollowsKeyboardVisibility(t *testing.T) {
+	s, h := retentionHarness(t, 2)
+	h.size = image.Pt(834, 1194).Mul(2)
+	h.frame()
+	tapDockAcrossFrames(t, h, "Hide keyboard")
+	if dock := h.control(t, "Keyboard extensions", semantic.Unknown); dock.Dx() != 720*2 {
+		t.Fatalf("undocked bar lost its compact width: %v", dock)
+	}
+	s.openSessionKeyboard()
+	h.frame()
+	if dock := h.control(t, "Keyboard extensions", semantic.Unknown); dock.Dx() != h.size.X {
+		t.Fatalf("reopening keyboard left a narrow bar: %v", dock)
+	}
+}
+
 func TestKeyBarDragPersistsAndDoesNotResizeRemote(t *testing.T) {
 	s, h := retentionHarness(t, 2)
-	// A portrait tablet leaves room to drag along both axes.
+	// A full-width tablet bar can only move vertically, even on a diagonal drag.
 	h.size = image.Pt(1024, 1366).Mul(2)
 	h.frame()
 	h.size.Y = 760 * 2
@@ -223,7 +238,7 @@ func TestKeyBarDragPersistsAndDoesNotResizeRemote(t *testing.T) {
 	send(pointer.Move, 200, -200)
 	send(pointer.Release, 200, -200)
 	moved := h.control(t, "Keyboard extensions", semantic.Unknown)
-	if moved.Min != initial.Min.Add(image.Pt(200, -200)) {
+	if moved.Min != initial.Min.Add(image.Pt(0, -200)) {
 		t.Fatalf("drag drift: %v -> %v", initial, moved)
 	}
 	if q := s.screen.input.(*recordedInput).q; len(q) > 0 {

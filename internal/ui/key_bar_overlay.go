@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"image/color"
 	"runtime"
 	"time"
 
@@ -10,7 +11,21 @@ import (
 	"github.com/dyike/mirage/internal/store"
 )
 
-const keyGripWidth = 32
+const (
+	keyGripWidth        = 32
+	overlayPressedAlpha = 232
+)
+
+// Keep contrast local to the labels so the space between keys stays clear.
+// Even the idle state must be legible over an all-white remote desktop.
+func (s *sessionView) keyCapFill(palette uiPalette) color.NRGBA {
+	bg := palette.surface
+	bg.A = 218
+	if s.dockIdle {
+		bg.A = 206
+	}
+	return bg
+}
 
 func (s *sessionView) overlayKeys() bool {
 	return !s.a.desktop && s.a.store != nil && s.a.store.PreferencesSnapshot().KeyBarMode != "fixed"
@@ -42,7 +57,9 @@ func (s *sessionView) keyBarBounds(cx *el.Context) (at, lo, hi f32.Point, width 
 	height := s.keyboardDockHeight(cx)
 	lo = f32.Pt(s.a.safeLeft+8, s.floatingChromeInset())
 	hi = f32.Pt(max(lo.X, w-s.a.safeRight-width-8), max(0, h-height-8))
-	if s.landscapeKeyBar(cx) {
+	// Use the full keyboard width on portrait tablets too. When the IME
+	// is hidden, keep the narrower tablet bar free to move horizontally.
+	if (w >= 600 && !s.functionKeysFloat()) || s.landscapeKeyBar(cx) {
 		// Android's docked IME excludes the cutout. UIKit extends its
 		// background across it and insets just the controls.
 		lo.X = s.a.safeLeft
@@ -85,9 +102,9 @@ func (s *sessionView) placeKeyBar(cx *el.Context, bar *el.DivEl, prefs store.Pre
 		})
 	}
 	bg := palette.surface
-	bg.A = 58
+	bg.A = 76
 	if s.dockIdle {
-		bg.A = 28
+		bg.A = 54
 	}
 	line := palette.ink
 	line.A = 42
@@ -130,7 +147,7 @@ func (s *sessionView) placeKeyBar(cx *el.Context, bar *el.DivEl, prefs store.Pre
 		if err := s.a.store.SetPreferences(prefs); err != nil {
 			s.report("Couldn't save key bar position: " + err.Error())
 		}
-	}).Child(el.Div().Disabled(true).Center().Pl(4).Child(icon(cx, "toolbar", 20, palette.ink)))
+	}).Child(el.Div().Disabled(true).Center().Size(el.Dp(24)).Rounded(8).Bg(s.keyCapFill(palette)).Child(icon(cx, "toolbar", 20, palette.ink)))
 	return width, grip
 }
 

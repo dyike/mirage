@@ -312,7 +312,7 @@ func (s *sessionView) keyboardRowInteractive(cx *el.Context, prefs store.Prefere
 	overlay := !preview && s.overlayKeys()
 	if overlay {
 		palette.editor.A = 48
-		palette.field.A = 108
+		palette.field.A = overlayPressedAlpha
 		palette.muted = palette.ink
 		metricWidth, _ = cx.ViewportSize()
 	}
@@ -344,13 +344,8 @@ func (s *sessionView) keyboardRowInteractive(cx *el.Context, prefs store.Prefere
 		if kind == "page" {
 			h -= 6
 		}
-		// Give each legend local contrast without darkening the gaps between keys.
 		if overlay && !on {
-			bg = palette.surface
-			bg.A = 42
-			if s.dockIdle {
-				bg.A = 26
-			}
+			bg = s.keyCapFill(palette)
 		}
 		if pressed && !on {
 			bg = palette.field
@@ -753,7 +748,7 @@ func (s *sessionView) keyboardDock(cx *el.Context) *el.DivEl {
 	var grip el.Element
 	if s.overlayKeys() {
 		width, grip = s.placeKeyBar(cx, column, prefs, palette)
-		palette.field.A = 108
+		palette.field.A = overlayPressedAlpha
 	} else {
 		column.Bg(palette.surface)
 		column.Child(el.Div().Absolute().Top(0).Left(0).Right(0).H(el.Dp(1)).NoShrink().Bg(palette.divider))

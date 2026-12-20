@@ -9,7 +9,7 @@ import (
 )
 
 func (t *terminalView) selectAll() {
-	t.menuAtCursor = false
+	t.pasteOnly, t.menuAtCursor = false, false
 	t.anchor, t.caret = 0, len(t.frame.Cells)-1
 	t.selected, t.menuAtEnd = len(t.frame.Cells) > 0, false
 }
@@ -74,7 +74,7 @@ func (t *terminalView) handleTerminalPointer(gtx core.C, e pointer.Event, cw, ch
 	switch e.Kind {
 	case pointer.Press:
 		if e.Source == pointer.Mouse && e.Buttons.Contain(pointer.ButtonPrimary) {
-			t.menuAtCursor = false
+			t.pasteOnly, t.menuAtCursor = false, false
 			t.anchor, t.caret = idx, idx
 			t.selecting = true
 			t.selected = false

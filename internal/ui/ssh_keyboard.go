@@ -91,19 +91,38 @@ func (s *sessionView) sshSelectionBar(cx *el.Context) el.Element {
 	divider := func() el.Element { return el.Div().W(el.Dp(1)).H(el.Dp(20)).Bg(colChromeHi) }
 	bar := el.Div().Name("Terminal selection actions").NoShrink().
 		Row().Items(el.Center).H(el.Dp(selectionBarHeight)).Rounded(20).TextColor(colOnChrome)
-	if !t.menuAtCursor {
-		bar.Child(button("ssh-copy-selection", "Copy", "Copy", func() { t.copySelected = true }), divider())
-	}
-	bar.Child(button("ssh-paste-selection", "Paste", "Paste", func() {
+	// Keep Paste on the cursor side even when the menu opens to the left.
+	right := t.menuAtCursor && t.frame.Cursor.X >= t.frame.Columns/2
+	paste := button("ssh-paste-selection", "Paste", "Paste", func() {
 		t.paste = true
 		t.selected = false
 		t.selecting = false
 		t.touchPending = false
 		t.touchHandle = 0
-	}), divider(),
-		button("ssh-select-all", "Select all", "Select all", t.selectAll), divider(),
-		button("ssh-cancel-selection", "Cancel selection", "×", func() { t.selected = false; t.selecting = false; t.touchPending = false; t.touchHandle = 0 }),
-	)
+	})
+	cancel := button("ssh-cancel-selection", "Cancel selection", "×", func() {
+		t.selected = false
+		t.selecting = false
+		t.touchPending = false
+		t.touchHandle = 0
+	})
+	if right {
+		bar.Child(cancel, divider())
+	} else if t.menuAtCursor {
+		bar.Child(paste, divider())
+	}
+	if !t.pasteOnly {
+		bar.Child(button("ssh-copy-selection", "Copy", "Copy", func() { t.copySelected = true }), divider())
+	}
+	if !t.menuAtCursor {
+		bar.Child(paste, divider())
+	}
+	bar.Child(button("ssh-select-all", "Select all", "Select all", t.selectAll), divider())
+	if right {
+		bar.Child(paste)
+	} else {
+		bar.Child(cancel)
+	}
 	if nativeGlassActive() {
 		darkGlass(bar)
 	} else {
@@ -148,8 +167,13 @@ func (s *sessionView) sshSelectionBar(cx *el.Context) el.Element {
 		}
 		offset = pasteWidth / 2
 	}
-	x := max(0, float32(handle.X)/scale-offset)
-	return el.Div().Absolute().Left(0).Right(0).Top(y).Row().Child(el.Div().W(el.Dp(x)), bar)
+	row := el.Div().Absolute().Left(0).Right(0).Top(y).Row()
+	x := float32(handle.X) / scale
+	if right {
+		width := float32(t.frame.Columns*t.cellW) / scale
+		return row.Justify(el.End).Child(bar, el.Div().W(el.Dp(max(0, width-x-offset))))
+	}
+	return row.Child(el.Div().W(el.Dp(max(0, x-offset))), bar)
 }
 
 // Apply latched modifiers to both software text and auxiliary keys.

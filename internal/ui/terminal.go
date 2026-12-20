@@ -72,7 +72,8 @@ type terminalView struct {
 	focused                           bool
 	touchScrollY                      float32
 	touchOrigin                       f32.Point
-	menuAtCursor                      bool // long press on blank space for pasting
+	menuAtCursor                      bool
+	pasteOnly                         bool // long press on blank space for pasting
 	menuAtEnd                         bool // the trailing selection handle was dragged
 	touchDeadline                     time.Time
 	touchPending                      bool
@@ -227,6 +228,13 @@ func (t *terminalView) Layout(gtx core.C) core.D {
 			}
 			t.scroll = 0
 			t.selected = false
+			// iPad's system keyboard can insert a whole clipboard as one edit.
+			// Leave individual Return events and composition ranges alone.
+			if t.session.a != nil && !t.session.a.desktop && !t.ime.composing && len(t.ime.text) == 0 &&
+				len(ev.Text) > 1 && strings.ContainsAny(ev.Text, pasteLineBreaks) {
+				t.acceptPaste([]byte(ev.Text))
+				continue
+			}
 			t.ime.edit(ev)
 		case key.CompositionEvent:
 			t.ime.composing = ev.Start >= 0 && ev.End > ev.Start
@@ -306,12 +314,12 @@ func (t *terminalView) Layout(gtx core.C) core.D {
 	oldColumns, oldRows, oldScroll, oldAlt := t.frame.Columns, t.frame.Rows, t.frame.Scroll, t.frame.Alt
 	// Freeze the displayed snapshot while a selection is active so live server
 	// output (spinners, logs, streaming agents) never wipes out long-press copy.
-	freezeSelection := t.selected && !t.menuAtCursor && len(t.frame.Cells) > 0 && oldColumns == cols && oldRows == rows && oldScroll == t.scroll
+	freezeSelection := t.selected && !t.pasteOnly && len(t.frame.Cells) > 0 && oldColumns == cols && oldRows == rows && oldScroll == t.scroll
 	changed := false
 	if !freezeSelection {
 		oldCursor, visible := t.frame.Cursor, t.frame.CursorVisible
 		changed = t.terminal.SyncScreen(t.scroll, cols, rows, &t.frame)
-		if t.selected && t.menuAtCursor && oldCursor != t.frame.Cursor {
+		if t.selected && t.pasteOnly && oldCursor != t.frame.Cursor {
 			gtx.Execute(op.InvalidateCmd{})
 		}
 		// The floating row is laid out before the terminal syncs its frame.
@@ -334,7 +342,7 @@ func (t *terminalView) Layout(gtx core.C) core.D {
 	}
 	t.layoutIME(gtx, cw, ch)
 	if t.copyScreen || t.copySelected {
-		if t.copyScreen || (t.selected && !t.menuAtCursor) {
+		if t.copyScreen || (t.selected && !t.pasteOnly) {
 			lo, hi := 0, len(t.frame.Cells)-1
 			if !t.copyScreen {
 				lo, hi = min(t.anchor, t.caret), max(t.anchor, t.caret)

@@ -287,3 +287,29 @@ func TestWideDockOnlyShowsEachActionOnce(t *testing.T) {
 		t.Fatal("resizing changed preferences")
 	}
 }
+
+func TestMobileDockCustomModifierAlias(t *testing.T) {
+	s, h := retentionHarness(t, 2)
+	p := s.a.store.PreferencesSnapshot()
+	p.KeyboardCustom, p.KeyboardLayoutVersion = true, 2
+	p.KeyboardKeys = []string{"primary-modifier", "command", "fn", "enter", "extensions", "keyboard"}
+	if err := s.a.store.SetPreferences(p); err != nil {
+		t.Fatal(err)
+	}
+	s.showExtra, s.showFn = true, true
+	for _, size := range []image.Point{{1133, 744}, {1133, 405}, {540, 750}} {
+		h.size = size.Mul(2)
+		h.frame()
+		count := map[string]int{}
+		for _, n := range h.router.AppendSemantics(nil) {
+			if n.Desc.Class == semantic.Button {
+				count[n.Desc.Label]++
+			}
+		}
+		for _, name := range []string{"⌘", "Enter", "Function keys", "F1"} {
+			if count[name] != 1 {
+				t.Errorf("%v: got %d copies of %s", size, count[name], name)
+			}
+		}
+	}
+}

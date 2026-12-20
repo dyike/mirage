@@ -298,4 +298,37 @@ func TestLongPressBlankSpacePlacesPasteAtLiveCursor(t *testing.T) {
 	m.engine.Write([]byte("more"))
 	h.frame()
 	assertAtCursor()
+
+	term.selected = false
+	m.engine.Write([]byte("\033[1;1Hhello\033[999;999H"))
+	h.frame()
+	term.touchOrigin = f32.Pt(1, 1)
+	term.touchPending = true
+	term.updateTouchSelection(g, term.cellW, term.cellH)
+	h.frame()
+	h.control(t, "Copy", semantic.Button)
+	assertAtCursor()
+	if term.pasteOnly || term.anchor != 0 || term.caret != 4 {
+		t.Fatal("pressing text lost the selected word")
+	}
+}
+
+func TestMobileSSHPaste(t *testing.T) {
+	m := newTerminalModel(t)
+	v := &terminalView{session: &sessionView{a: &App{}}, terminal: m}
+	for _, tc := range []struct{ in, want string }{
+		{"echo  a  \r\n  b\r\n", "echo  a b"},
+		{"\nfoo\rbar\n\n baz\u2028尾", "foo bar baz 尾"},
+		{" a  b ", " a  b "},
+	} {
+		v.acceptPaste([]byte(tc.in))
+		if len(m.text) != 1 || m.text[0] != tc.want {
+			t.Fatalf("paste %q: %q", tc.in, m.text)
+		}
+		m.text = nil
+	}
+	v.acceptPaste([]byte("\r\n"))
+	if len(m.text) != 0 {
+		t.Fatal("newline-only paste submitted a command")
+	}
 }

@@ -334,6 +334,10 @@ func (s *sessionView) dockMainLayout(p store.Preferences, width, height float32)
 		capacity := int((width - 2*8 + 2) / (keyWidth + 2))
 		layout = keyboardWideLayout(layout, capacity, s.conn.Proto)
 	}
+	// A saved primary modifier can alias an explicit Alt or Command.
+	if custom && !s.a.desktop {
+		layout = uniqueDockKeys(layout, s.conn.Proto, make(map[string]bool))
+	}
 	// Keep collapse reachable even when a custom layout omits or moves it.
 	layout = slices.DeleteFunc(layout, func(id string) bool { return id == "collapse" })
 	at := len(layout)
@@ -357,20 +361,23 @@ func dockKeyID(id, proto string) string {
 // must retain its keys, so filter only rows that are shown together.
 func distinctDockKeys(main, extra, page []string, proto string) ([]string, []string) {
 	seen := make(map[string]bool, len(main)+len(extra))
-	duplicate := func(id string) bool {
+	for _, id := range main {
+		seen[dockKeyID(id, proto)] = true
+	}
+	extra = uniqueDockKeys(extra, proto, seen)
+	page = uniqueDockKeys(page, proto, seen)
+	return extra, page
+}
+
+func uniqueDockKeys(keys []string, proto string, seen map[string]bool) []string {
+	return slices.DeleteFunc(keys, func(id string) bool {
 		id = dockKeyID(id, proto)
 		if seen[id] {
 			return true
 		}
 		seen[id] = true
 		return false
-	}
-	for _, id := range main {
-		duplicate(id)
-	}
-	extra = slices.DeleteFunc(extra, duplicate)
-	page = slices.DeleteFunc(page, duplicate)
-	return extra, page
+	})
 }
 
 // Fill spare slots in the default wide row with immediately useful keys.

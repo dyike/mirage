@@ -767,7 +767,7 @@ func (s *sessionView) keyboardDock(cx *el.Context) *el.DivEl {
 	if active != "" && active != "shortcuts" {
 		page = keyboardLayer(prefs, active)
 	}
-	if !s.a.desktop && (twoRows || width >= 600) && !s.singleKeyRow(cx) && (s.showExtra || active != "") {
+	if !s.a.desktop && !s.singleKeyRow(cx) && (s.showExtra || active != "") {
 		if compactPages && active != "" {
 			// The picker replaces the active page in this mode.
 			extraKeys = nil

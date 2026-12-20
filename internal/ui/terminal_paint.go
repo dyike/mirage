@@ -46,7 +46,7 @@ func (t *terminalView) paintTerminalRows(gtx core.C, fontSize int, palette termi
 	}
 	for y := 0; y < f.Rows; y++ {
 		lo, hi := -1, -1
-		if t.selected && !t.menuAtCursor {
+		if t.selected && !t.pasteOnly {
 			a, b := min(t.anchor, t.caret), max(t.anchor, t.caret)
 			start := y * f.Columns
 			if b >= start && a < start+f.Columns {

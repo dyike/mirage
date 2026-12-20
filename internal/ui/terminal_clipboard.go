@@ -136,5 +136,34 @@ func (t *terminalView) acceptPaste(data []byte) {
 		t.session.notice = "Clipboard text exceeds 1 MiB. Paste a smaller selection."
 		return
 	}
-	t.send(t.terminal.Text(string(data), true))
+	text := string(data)
+	if t.session.a != nil && !t.session.a.desktop {
+		text = singleLinePaste(text)
+	}
+	if text != "" {
+		t.send(t.terminal.Text(text, true))
+	}
+}
+
+const pasteLineBreaks = "\r\n\u0085\u2028\u2029"
+
+// Keep command spacing intact except for indentation around line breaks.
+// In particular, a trailing clipboard newline must not submit a command.
+func singleLinePaste(text string) string {
+	if !strings.ContainsAny(text, pasteLineBreaks) {
+		return text
+	}
+	var out strings.Builder
+	for {
+		i := strings.IndexAny(text, pasteLineBreaks)
+		if i < 0 {
+			out.WriteString(text)
+			return out.String()
+		}
+		out.WriteString(strings.TrimRight(text[:i], " \t"))
+		text = strings.TrimLeft(text[i:], pasteLineBreaks+" \t")
+		if out.Len() > 0 && text != "" {
+			out.WriteByte(' ')
+		}
+	}
 }

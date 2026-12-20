@@ -76,6 +76,9 @@ func TestFunctionKeysReserveCanvasSpaceAcrossRotation(t *testing.T) {
 						layers := 1
 						if expanded {
 							layers = 3
+							if size.X > size.Y {
+								layers = 2
+							}
 						}
 						_, row := keyboardDockMetrics(float32(dock.Dx()) / float32(density))
 						if dock.Dy() != layers*int(row)*density {
@@ -352,5 +355,25 @@ func TestThirdKeyRowTracksDiagonalSwipe(t *testing.T) {
 			}
 			assertRemoteKeyboardOpen(t, s, h)
 		})
+	}
+}
+
+func TestExpandedTabletDockUsesWindowOrientation(t *testing.T) {
+	s, h := retentionHarness(t, 2)
+	s.showExtra, s.showNumbers = true, true
+	for _, size := range []image.Point{{834, 1194}, {834, 780}, {1194, 834}, {1194, 430}, {834, 1194}} {
+		h.size = size.Mul(2)
+		h.frame()
+		dock := h.control(t, "Keyboard extensions", semantic.Unknown)
+		picker := h.control(t, "Keyboard layer extra", semantic.Unknown)
+		digits := h.control(t, "Keyboard layer numbers", semantic.Unknown)
+		main := h.control(t, "Common keys", semantic.Unknown)
+		if size.X == 1194 {
+			if dock.Dy() != 2*main.Dy() || picker.Min.Y != digits.Min.Y || picker.Max.X > digits.Min.X || digits.Max.Y > main.Min.Y {
+				t.Fatalf("landscape %v: picker %v digits %v main %v dock %v", size, picker, digits, main, dock)
+			}
+		} else if dock.Dy() != 3*main.Dy() || digits.Max.Y > picker.Min.Y || picker.Max.Y > main.Min.Y {
+			t.Fatalf("portrait %v lost stacked rows: %v %v %v", size, digits, picker, main)
+		}
 	}
 }

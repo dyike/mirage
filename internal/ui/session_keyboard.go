@@ -98,13 +98,36 @@ func (s *sessionView) keyboardDockHeight(cx *el.Context) float32 {
 		return min(3*rowHeight, max(rowHeight, height*0.5))
 	}
 	wanted := s.keyBarHeight() / keyRowHeight * rowHeight
-	if !s.a.desktop && compactDockPages(width, height) {
+	if s.twoRowDock(cx) {
 		if s.singleKeyRow(cx) {
 			return rowHeight
 		}
 		wanted = min(wanted, 2*rowHeight)
 	}
 	return min(wanted, float32(rows)*rowHeight)
+}
+
+// Use the window before the IME reduced its height. In particular, typing
+// on a portrait iPad can leave an area wider than it is tall.
+func (s *sessionView) twoRowDock(cx *el.Context) bool {
+	if s.a.desktop {
+		return false
+	}
+	w, h := cx.ViewportSize()
+	if compactDockPages(w, h) {
+		return true
+	}
+	if s.dockViewport.X == w {
+		h = max(h, s.dockViewport.Y)
+	}
+	if s.a.unobscuredCanvas != nil {
+		native := s.a.unobscuredCanvas()
+		scale := cx.PixelScale()
+		if native.X == int((w-s.a.safeLeft-s.a.safeRight)*scale+0.5) {
+			h = max(h, float32(native.Y)/scale)
+		}
+	}
+	return w > h
 }
 
 // Switch pages instead of stacking rows when the IME would leave less

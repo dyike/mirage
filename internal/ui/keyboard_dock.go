@@ -314,11 +314,13 @@ func (s *sessionView) keyboardRowInteractive(cx *el.Context, prefs store.Prefere
 		palette.editor.A = 0
 		palette.field.A = 232
 		palette.muted = palette.ink
+	}
+	if !preview && !s.a.desktop {
 		metricWidth, _ = cx.ViewportSize()
 	}
 	buttonSize, rowHeight := s.dockMetrics(metricWidth)
 	keyWidth, chromeWidth, keyGap, sideInset := float32(dockKeyWidth), float32(38), float32(2), float32(8)
-	if width < 600 {
+	if metricWidth < 600 {
 		// Termius / Prompt 3 ergonomics: 38dp main keys + compact 34dp trailing
 		// utility buttons so Esc, Tab, Ctrl and arrow keys are immediately reachable.
 		keyWidth, chromeWidth, keyGap, sideInset = 38, 34, 2, 6
@@ -423,6 +425,9 @@ func (s *sessionView) keyboardRowInteractive(cx *el.Context, prefs store.Prefere
 		}
 		if w > 0 {
 			btn.W(el.Dp(w))
+		} else if kind == "page" && width < 260 && !preview {
+			// Keep the group picker usable in a narrow landscape strip.
+			btn.MinW(el.Dp(34)).Px(3)
 		} else {
 			btn.MinW(el.Dp(keyWidth)).Px(10)
 		}
@@ -718,7 +723,8 @@ func (s *sessionView) keyboardRowInteractive(cx *el.Context, prefs store.Prefere
 func (s *sessionView) keyboardDock(cx *el.Context) *el.DivEl {
 	width, height := cx.ViewportSize()
 	_, rowHeight := s.dockMetrics(width)
-	compactPages := !s.a.desktop && compactDockPages(width, height)
+	twoRows := s.twoRowDock(cx)
+	compactPages := twoRows && compactDockPages(width, height)
 	floating := s.functionKeysFloat()
 	if !s.a.desktop {
 		// A tablet stays a tablet while the keyboard covers part of its window.
@@ -794,7 +800,26 @@ func (s *sessionView) keyboardDock(cx *el.Context) *el.DivEl {
 	}
 	if extraHeight := s.keyboardDockHeight(cx) - rowHeight; extraHeight > 0 {
 		extra := el.Div().ID("dock-extra-stack")
-		if compactPages && active != "" && s.showExtra {
+		if twoRows && !compactPages && active != "" && s.showExtra {
+			// Keep both strips independently scrollable. The selected group
+			// changes only the right strip, leaving the common row in place.
+			available := width
+			if !s.overlayKeys() {
+				available -= s.a.safeLeft + s.a.safeRight
+			}
+			// Allow all ten digits to fit without narrowing tablet keys.
+			digits := float32(2*8 + 10*dockKeyWidth + 9*2)
+			if height < 420 {
+				digits = 2*8 + 10*38 + 9*2
+			}
+			groups := min(500, available*0.45, max(available*0.30, available-digits-1))
+			keys := max(1, available-groups-1)
+			extra.Child(el.Div().Row().Items(el.Center).Child(
+				el.Div().W(el.Dp(groups)).NoShrink().Child(s.keyboardRow(cx, prefs, "extra", groups, height, false)),
+				el.Div().W(el.Dp(1)).H(el.Dp(22)).NoShrink().Bg(palette.line),
+				el.Div().W(el.Dp(0)).Grow().Child(s.keyboardRow(cx, prefs, active, keys, height, false)),
+			))
+		} else if compactPages && active != "" && s.showExtra {
 			label := map[string]string{"shortcuts": "Keys", "numbers": "123", "symbols": "#+=", "fn": "Fn", "more": "Nav"}[active]
 			back := control().Name("Choose key group").W(el.Dp(62)).H(el.Dp(40)).NoShrink().Row().Gap(3).Items(el.Center).Justify(el.Center).
 				Rounded(8).TextColor(palette.ink).Bg(palette.field).CursorPointer().OnClick(func() {
@@ -814,7 +839,7 @@ func (s *sessionView) keyboardDock(cx *el.Context) *el.DivEl {
 		// A vertical scroller can grab a slightly diagonal swipe even with
 		// no overflow. Only register it if another row really is hidden.
 		stack := el.Div().ID("dock-extra-scroll").Name("Additional keyboard rows").H(el.Dp(extraHeight)).NoShrink()
-		if !compactPages && active != "" && s.showExtra && extraHeight < 2*rowHeight {
+		if !twoRows && active != "" && s.showExtra && extraHeight < 2*rowHeight {
 			stack.ScrollY().Scrollbars(el.ScrollbarHidden)
 		}
 		column.Child(stack.Child(extra))

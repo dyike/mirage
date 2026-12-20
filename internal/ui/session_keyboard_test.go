@@ -91,7 +91,7 @@ func TestKeyboardRowsStayReachableInShortViewport(t *testing.T) {
 		assertRemoteKeyboardOpen(t, s, h)
 		h.size = image.Pt(640, 430).Mul(density)
 		h.frame()
-		if dock := h.control(t, "Keyboard extensions", semantic.Unknown); dock.Dy() != 3*keyRowHeight*density || s.showNumbers || !s.showFn {
+		if dock := h.control(t, "Keyboard extensions", semantic.Unknown); dock.Dy() != 2*keyRowHeight*density || s.showNumbers || !s.showFn {
 			t.Fatalf("growing the viewport lost expanded rows: %v", dock)
 		}
 		tapToolbarControl(t, h, "Hide keyboard")
@@ -208,17 +208,17 @@ func TestKeyboardExtensionRowsShareGeometryAndKeepDigitsReachable(t *testing.T) 
 				}
 				check(1)
 				tapToolbarControl(t, h, "Numbers")
-				check(3)
+				check(2)
 				tapToolbarControl(t, h, "Symbols")
 				if !s.showSymbols || s.showFn {
 					t.Fatal("symbol panel did not open exclusively")
 				}
-				check(3)
+				check(2)
 				tapToolbarControl(t, h, "Function keys")
 				if s.showSymbols || !s.showFn {
 					t.Fatal("Fn did not replace symbol panel")
 				}
-				check(3)
+				check(2)
 				tapToolbarControl(t, h, "Function keys")
 				check(2)
 				tapToolbarControl(t, h, "Numbers")
@@ -242,7 +242,7 @@ func TestKeyboardExtensionRowsShareGeometryAndKeepDigitsReachable(t *testing.T) 
 					t.Fatal("reopening keyboard forgot the expanded rows")
 				}
 				scale = s.screen.scale // the keys-only dock resized the available canvas
-				check(3)
+				check(2)
 			})
 		}
 	}

@@ -85,7 +85,11 @@ func TestNumericDockFitsOneRowAndSendsDigits(t *testing.T) {
 					rowHeight, keyHeight, minWidth = 50, 42, 26
 				}
 				dock := h.control(t, "Keyboard extensions", semantic.Unknown)
-				if dock.Dy() != 3*rowHeight*density || row.Dy() != rowHeight*density {
+				rows := 3
+				if size.X > size.Y {
+					rows = 2
+				}
+				if dock.Dy() != rows*rowHeight*density || row.Dy() != rowHeight*density {
 					t.Fatalf("digits added unnecessary rows: dock=%v numbers=%v", dock, row)
 				}
 				if !row.In(image.Rectangle{Max: h.size}) {
@@ -247,8 +251,8 @@ func TestPhoneLandscapeDockUsesCompactKeys(t *testing.T) {
 			if size.Y >= 200 {
 				tapToolbarControl(t, h, "Numbers")
 				one := h.control(t, "1", semantic.Button)
-				if one.Min.X != esc.Min.X || one.Dx() != esc.Dx() {
-					t.Fatalf("layer 3 misaligned with layer 1 at %v: esc=%v one=%v", size, esc, one)
+				if one.Min.X < extra.Max.X || one.Dx() != esc.Dx() || one.Max.Y > esc.Min.Y {
+					t.Fatalf("digits must follow the group selector above the common keys at %v: esc=%v one=%v", size, esc, one)
 				}
 			}
 		})

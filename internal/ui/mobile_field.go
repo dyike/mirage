@@ -18,6 +18,11 @@ func (a *App) localField(cx *el.Context, id string, value *string, in *el.InputE
 		s.Background = colSurface
 	}
 	if !s.Disabled && (runtime.GOOS == "android" || runtime.GOOS == "ios") {
+		// Once UIKit takes over, release the underlying Gio editor. Otherwise
+		// it can reopen the keyboard when the native field resigns on Done.
+		if runtime.GOOS == "ios" && s.ScrollableForm && nativefield.Focused(id) && cx.Focused(id) {
+			cx.Focus("")
+		}
 		if s.Transparent && (nativefield.Focused(id) || (runtime.GOOS == "ios" && value != nil && *value != "")) {
 			in.TextColor(color.NRGBA{})
 			if runtime.GOOS == "android" || (value != nil && *value != "") {

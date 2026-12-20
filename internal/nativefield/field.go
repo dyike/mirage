@@ -3,7 +3,6 @@
 package nativefield
 
 import (
-	"encoding/json"
 	"image"
 	"image/color"
 	"reflect"
@@ -22,6 +21,7 @@ type Style struct {
 	Label, Hint                     string
 	Password, Multiline, Mono, Dark bool
 	Disabled, Transparent           bool
+	ScrollableForm                  bool // Let the form distinguish a swipe from a tap before editing.
 	Size, Padding                   int
 	Background                      color.NRGBA
 }
@@ -125,10 +125,8 @@ func frame(nodes []input.SemanticNode, size image.Point) {
 		clear(fields.bindings)
 		visible = []field{}
 	}
-	data, err := json.Marshal(visible)
-	if err == nil {
-		present(data)
-	}
+	// Each frame owns a fresh slice. The platform can retain it until layout.
+	presentFields(visible)
 }
 
 // Native controls notify on every edit and on the keyboard's submit action.

@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"image"
+	"runtime"
 	"strings"
 	"time"
 
@@ -321,8 +322,16 @@ func (e *editor) field(cx *el.Context, label, hint string, v *string, password b
 	if password {
 		in.Password()
 	}
-	return el.Div().Row().Items(el.Center).MinH(el.Dp(50)).Px(16).Gap(8).ID("ed-row-"+label).FocusOnPress("ed-"+label).Child(
-		el.Text(label).TextSize(15).TextColor(colInk).W(el.Dp(96)).NoShrink(), e.a.localField(cx, "ed-"+label, v, in, nativefield.Style{Label: label, Hint: hint, Password: password, Size: 15, Padding: 10}, nil))
+	id := "ed-" + label
+	row := el.Div().Row().Items(el.Center).MinH(el.Dp(50)).Px(16).Gap(8).ID("ed-row-" + label)
+	// A touch on the label can still turn into a scroll.
+	if e.a.desktop || runtime.GOOS == "android" {
+		row.FocusOnPress(id)
+	} else {
+		row.OnClick(func() { cx.Focus(id) })
+	}
+	return row.Child(
+		el.Text(label).TextSize(15).TextColor(colInk).W(el.Dp(96)).NoShrink(), e.a.localField(cx, id, v, in, nativefield.Style{Label: label, Hint: hint, Password: password, ScrollableForm: true, Size: 15, Padding: 10}, nil))
 }
 
 func (e *editor) quality() el.Element {

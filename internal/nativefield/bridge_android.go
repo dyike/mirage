@@ -51,9 +51,16 @@ static void update(uintptr_t vmPtr,uintptr_t ctx,void *bytes,int size){
 */
 import "C"
 import (
+	"encoding/json"
 	"github.com/dyike/keel/gio/app"
 	"unsafe"
 )
+
+func presentFields(snapshot []field) {
+	if data, err := json.Marshal(snapshot); err == nil {
+		present(data)
+	}
+}
 
 func present(data []byte) {
 	C.update(C.uintptr_t(app.JavaVM()), C.uintptr_t(app.AppContext()), unsafe.Pointer(&data[0]), C.int(len(data)))

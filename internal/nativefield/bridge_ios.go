@@ -3,7 +3,6 @@
 package nativefield
 
 import (
-	"encoding/json"
 	"log"
 	"sync"
 	"unsafe"
@@ -70,7 +69,7 @@ var loadIOSFields = sync.OnceValues(func() (*iosDispatcher, error) {
 		{Cmd: sel("textViewDidChange:"), Fn: func(_ objc.ID, _ objc.SEL, v objc.ID) { iosEdited(v, false) }},
 		{Cmd: sel("textFieldShouldReturn:"), Fn: func(_ objc.ID, _ objc.SEL, v objc.ID) bool {
 			iosEdited(v, true)
-			v.Send(sel("resignFirstResponder"))
+			iosResignField(v)
 			return false
 		}},
 	}
@@ -79,6 +78,9 @@ var loadIOSFields = sync.OnceValues(func() (*iosDispatcher, error) {
 		methods = append(methods, objc.MethodDef{Cmd: sel(name), Fn: func(_ objc.ID, _ objc.SEL, v objc.ID) {
 			for token, c := range iosControls {
 				if c.view == v {
+					if c.spec.ScrollableForm {
+						v.Send(sel("setUserInteractionEnabled:"), active)
+					}
 					c.style(active)
 					focusChanged(token, active)
 					break
@@ -129,10 +131,20 @@ func iosHasFirstResponder(view objc.ID) bool {
 	return false
 }
 
+func iosResignField(view objc.ID) {
+	host := view.Send(sel("superview"))
+	view.Send(sel("resignFirstResponder"))
+	// UIKit can transfer focus back to GioView's hidden input on resignation.
+	// Cancel its keyboard recovery too, but only for an explicit dismissal.
+	if host != 0 {
+		host.Send(sel("resignFirstResponder"))
+	}
+}
+
 func iosDismissControls() {
 	for _, c := range iosControls {
 		if iosHasFirstResponder(c.view) {
-			c.view.Send(sel("resignFirstResponder"))
+			iosResignField(c.view)
 			c.view.Send(sel("endEditing:"), true)
 		}
 	}
@@ -154,11 +166,7 @@ func dismissPlatform() {
 	bridge.dispatch(bridge.queue, iosDismissBlock)
 }
 
-func present(data []byte) {
-	var snapshot []field
-	if json.Unmarshal(data, &snapshot) != nil {
-		return
-	}
+func presentFields(snapshot []field) {
 	bridge, err := loadIOSFields()
 	if err != nil {
 		log.Printf("native fields: %v", err)
@@ -289,20 +297,33 @@ func iosApply(snapshot []field) {
 			}
 			v.Send(sel("setAccessibilityLabel:"), ns(s.Label))
 			v.Send(sel("setAccessibilityHint:"), ns(s.Hint))
+			if s.ScrollableForm {
+				v.Send(sel("setUserInteractionEnabled:"), false)
+			}
 			c.style(false)
 		}
+		previous := c.spec
 		c.spec = s
 		c.view.Send(sel("setFrame:"), iosRect{float64(s.X) / scale, float64(s.Y) / scale, float64(s.W) / scale, float64(s.H) / scale})
 		if c.view.Send(sel("superview")) != host {
 			host.Send(sel("addSubview:"), c.view)
 		}
-		focused := objc.Send[bool](c.view, sel("isFirstResponder"))
-		if !focused {
-			c.view.Send(sel("setText:"), ns(s.Text))
+		// During a scroll only the frame changes. Resetting the text and
+		// colors forces UIKit to lay out every visible field again.
+		if previous.Text != s.Text || previous.Style != s.Style {
+			focused := objc.Send[bool](c.view, sel("isFirstResponder"))
+			if !focused && previous.Text != s.Text {
+				c.view.Send(sel("setText:"), ns(s.Text))
+			}
+			c.style(focused)
 		}
-		c.style(focused)
-		if s.Focus && !c.requestedFocus && !focused {
-			c.view.Send(sel("becomeFirstResponder"))
+		if s.Focus && !c.requestedFocus && !objc.Send[bool](c.view, sel("isFirstResponder")) {
+			if s.ScrollableForm {
+				c.view.Send(sel("setUserInteractionEnabled:"), true)
+			}
+			if !objc.Send[bool](c.view, sel("becomeFirstResponder")) && s.ScrollableForm {
+				c.view.Send(sel("setUserInteractionEnabled:"), false)
+			}
 		}
 		c.requestedFocus = s.Focus
 	}

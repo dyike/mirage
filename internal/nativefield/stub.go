@@ -2,5 +2,5 @@
 
 package nativefield
 
-func present([]byte) {}
-func dismissPlatform() {}
+func presentFields([]field) {}
+func dismissPlatform()      {}

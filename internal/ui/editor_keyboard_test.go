@@ -89,3 +89,37 @@ func TestEditorPasswordFirstFocusSurvivesKeyboardResize(t *testing.T) {
 		}
 	}
 }
+
+func TestEditorSwipeDoesNotOpenKeyboard(t *testing.T) {
+	for _, class := range []semantic.ClassOp{semantic.Editor, semantic.Unknown} {
+		t.Run(class.String(), func(t *testing.T) {
+			a := testApp(t)
+			a.openEditor(connection.Profile{Proto: connection.ProtocolMac})
+			h := &appHarness{root: el.Root(a), size: image.Pt(1194, 834)}
+			h.frame()
+			field := h.control(t, "Password", class)
+			sheet := h.control(t, "Connection editor", semantic.Unknown)
+			start := field.Min.Add(field.Size().Div(2))
+			h.router.TextInputState()
+			for i := 0; i <= 10; i++ {
+				kind := pointer.Move
+				if i == 0 {
+					kind = pointer.Press
+				} else if i == 10 {
+					kind = pointer.Release
+				}
+				h.router.Queue(pointer.Event{Kind: kind, Source: pointer.Touch, PointerID: 1, Position: f32.Pt(float32(start.X), float32(start.Y-i*12)), Time: time.Second + time.Duration(i)*16*time.Millisecond})
+				h.frame()
+				if h.router.TextInputState() == input.TextInputOpen {
+					t.Fatalf("swipe opened keyboard at step %d", i)
+				}
+				if got := h.control(t, "Connection editor", semantic.Unknown); got != sheet {
+					t.Fatalf("swipe moved sheet from %v to %v", sheet, got)
+				}
+			}
+			if dy := field.Min.Y - h.control(t, "Password", class).Min.Y; dy < 80 {
+				t.Fatalf("108-point drag moved form only %d points", dy)
+			}
+		})
+	}
+}

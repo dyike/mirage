@@ -6,8 +6,8 @@ import (
 
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/dyike/mirage/internal/connection"
-	"github.com/dyike/mirage/pkg/protocol/rfb"
 	"github.com/dyike/mirage/internal/store"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
 )
 
 type keyboardItem struct {
@@ -318,10 +318,65 @@ func keyboardLayer(p store.Preferences, id string) []string {
 	return keyboardLayerFor(p, "desktop", id)
 }
 
+// Resolve the actual main row before allocating any secondary keys.
+func (s *sessionView) dockMainLayout(p store.Preferences, width, height float32) []string {
+	ssh := isSSHSession(s)
+	layout := keyboardLayoutFor(p, s.conn.Proto, ssh)
+	custom := p.KeyboardCustom
+	if ssh {
+		custom = p.SSHKeyboardCustom || (p.KeyboardCustom && p.KeyboardLayoutVersion < 2)
+	}
+	if !s.a.desktop && !custom && width >= 600 {
+		keyWidth := float32(dockKeyWidth)
+		if height > 0 && height < 420 {
+			keyWidth = 38
+		}
+		capacity := int((width - 2*8 + 2) / (keyWidth + 2))
+		layout = keyboardWideLayout(layout, capacity, s.conn.Proto)
+	}
+	// Keep collapse reachable even when a custom layout omits or moves it.
+	layout = slices.DeleteFunc(layout, func(id string) bool { return id == "collapse" })
+	at := len(layout)
+	if at > 0 && layout[at-1] == "keyboard" {
+		at--
+	}
+	return slices.Insert(layout, at, "collapse")
+}
+
+func dockKeyID(id, proto string) string {
+	if id != "primary-modifier" {
+		return id
+	}
+	if proto == connection.ProtocolMac {
+		return "command"
+	}
+	return "alt"
+}
+
+// These lists are fresh projections, never the stored layout. A lone row
+// must retain its keys, so filter only rows that are shown together.
+func distinctDockKeys(main, extra, page []string, proto string) ([]string, []string) {
+	seen := make(map[string]bool, len(main)+len(extra))
+	duplicate := func(id string) bool {
+		id = dockKeyID(id, proto)
+		if seen[id] {
+			return true
+		}
+		seen[id] = true
+		return false
+	}
+	for _, id := range main {
+		duplicate(id)
+	}
+	extra = slices.DeleteFunc(extra, duplicate)
+	page = slices.DeleteFunc(page, duplicate)
+	return extra, page
+}
+
 // Fill spare slots in the default wide row with immediately useful keys.
 // Keep the three dock controls together at the end, and never save this
 // viewport-dependent projection back into the user's preferences.
-func keyboardWideLayout(layout []string, capacity int) []string {
+func keyboardWideLayout(layout []string, capacity int, proto string) []string {
 	at := len(layout)
 	for at > 0 && (layout[at-1] == "extensions" || layout[at-1] == "collapse" || layout[at-1] == "keyboard") {
 		at--
@@ -331,7 +386,7 @@ func keyboardWideLayout(layout []string, capacity int) []string {
 		if len(result) >= capacity {
 			break
 		}
-		if slices.Contains(result, id) {
+		if slices.Contains(result, id) || (id == dockKeyID("primary-modifier", proto) && slices.Contains(result, "primary-modifier")) {
 			continue
 		}
 		result = slices.Insert(result, at, id)

@@ -110,7 +110,9 @@ func TestSSHSoftwareKeyboardExtensions(t *testing.T) {
 	if s.showFn || !s.showSymbols || s.showNumbers {
 		t.Fatal("extension row toggles incorrect")
 	}
-	revealDockKey(t, h, "/")
+	if !h.control(t, "/", semantic.Button).In(h.control(t, "Common keys", semantic.Unknown)) {
+		t.Fatal("slash should remain in the SSH main row")
+	}
 	h.click(t, "/", semantic.Button)
 	if got := model.keys[len(model.keys)-1]; got.Code != '/' || got.Text != "/" {
 		t.Fatalf("slash key: %+v", got)

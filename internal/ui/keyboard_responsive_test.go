@@ -258,3 +258,32 @@ func TestPhoneLandscapeDockUsesCompactKeys(t *testing.T) {
 		})
 	}
 }
+
+func TestWideDockOnlyShowsEachActionOnce(t *testing.T) {
+	s, h := retentionHarness(t, 1)
+	before := s.a.store.PreferencesSnapshot()
+	s.showExtra, s.showMore = true, true
+	for _, size := range []image.Point{{1194, 834}, {844, 390}, {1194, 834}} {
+		h.size = size
+		h.frame()
+		counts := map[string]int{}
+		for _, n := range h.router.AppendSemantics(nil) {
+			if n.Desc.Class == semantic.Button {
+				counts[n.Desc.Label]++
+			}
+		}
+		for _, name := range []string{"Function keys", "Numbers", "Symbols", "Enter", "Backspace", "Home", "End", "Delete", "Page up", "Page down", "Option", "⌘", "Insert"} {
+			if counts[name] != 1 {
+				t.Errorf("%v: got %d copies of %s", size, counts[name], name)
+			}
+		}
+		fn := h.control(t, "Function keys", semantic.Button)
+		main := h.control(t, "Common keys", semantic.Unknown)
+		if fn.In(main) != (size.X == 1194) {
+			t.Errorf("%v: misplaced Fn %v, main %v", size, fn, main)
+		}
+	}
+	if !reflect.DeepEqual(before, s.a.store.PreferencesSnapshot()) {
+		t.Fatal("resizing changed preferences")
+	}
+}

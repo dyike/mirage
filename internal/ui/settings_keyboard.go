@@ -343,7 +343,7 @@ func (s *settings) keyboardPage(cx *el.Context) el.Element {
 
 	palette := dockPalette(profile == "ssh", s.prefs)
 	previewStrip := el.Div().Name("Keyboard layout preview").NoShrink().RoundedCorners(0, 0, 22, 22).Bg(palette.surface).
-		Child(s.previewDock.keyboardRowInteractive(cx, s.prefs, layer, contentW, height, true, func(id string) {
+		Child(s.previewDock.keyboardRowInteractive(cx, s.prefs, layer, contentW, height, true, nil, func(id string) {
 			if slices.Contains(editableKeys, id) {
 				s.keyboardEditing = true
 				s.keyboardSelected = id

@@ -205,7 +205,9 @@ func TestMacModifierIconsKeepKeyMappingAndFocus(t *testing.T) {
 			screen.textEvents = true
 			if test.label == "Option" {
 				openDockMore(t, h)
-				revealDockKey(t, h, test.label)
+				if !h.control(t, test.label, semantic.Button).In(h.control(t, "Common keys", semantic.Unknown)) {
+					t.Fatal("Option should remain in the wide main row")
+				}
 			}
 			bounds := h.control(t, test.label, semantic.Button)
 			if bounds.Dx() < dockTouchSize || bounds.Dy() != dockTouchSize {

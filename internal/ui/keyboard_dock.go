@@ -302,11 +302,7 @@ func dockPalette(ssh bool, prefs store.Preferences) uiPalette {
 	return darkPalette
 }
 
-func (s *sessionView) keyboardRow(cx *el.Context, prefs store.Preferences, layer string, width, height float32, preview bool) el.Element {
-	return s.keyboardRowInteractive(cx, prefs, layer, width, height, preview, nil)
-}
-
-func (s *sessionView) keyboardRowInteractive(cx *el.Context, prefs store.Preferences, layer string, width, height float32, preview bool, onSelectItem func(string)) el.Element {
+func (s *sessionView) keyboardRowInteractive(cx *el.Context, prefs store.Preferences, layer string, width, height float32, preview bool, layout []string, onSelectItem func(string)) el.Element {
 	palette := dockPalette(isSSHSession(s), prefs)
 	metricWidth := width
 	overlay := !preview && s.overlayKeys()
@@ -544,27 +540,12 @@ func (s *sessionView) keyboardRowInteractive(cx *el.Context, prefs store.Prefere
 		if layer == "shortcuts" {
 			return renderShortcutsRow()
 		}
-		var layout []string
-		if layer == "main" {
-			isSSH := s.terminalView != nil || s.conn.Proto == connection.ProtocolSSH
-			layout = keyboardLayoutFor(prefs, s.conn.Proto, isSSH)
-			custom := prefs.KeyboardCustom
-			if isSSH {
-				custom = prefs.SSHKeyboardCustom || (prefs.KeyboardCustom && prefs.KeyboardLayoutVersion < 2)
+		if preview {
+			if layer == "main" {
+				layout = s.dockMainLayout(prefs, width, height)
+			} else {
+				layout = keyboardLayer(prefs, layer)
 			}
-			if !s.a.desktop && !custom && width >= 600 {
-				capacity := int((width - 2*sideInset + keyGap) / (keyWidth + keyGap))
-				layout = keyboardWideLayout(layout, capacity)
-			}
-			// Keep collapse reachable even when a custom layout omits or moves it.
-			layout = slices.DeleteFunc(layout, func(id string) bool { return id == "collapse" })
-			at := len(layout)
-			if at > 0 && layout[at-1] == "keyboard" {
-				at--
-			}
-			layout = slices.Insert(layout, at, "collapse")
-		} else {
-			layout = keyboardLayer(prefs, layer)
 		}
 		keyButton := func(k dockKey) el.Element {
 			glyph := ""
@@ -760,12 +741,6 @@ func (s *sessionView) keyboardDock(cx *el.Context) *el.DivEl {
 	if s.specialKeys {
 		return column.Child(s.specialKeyPanel(cx, width, palette))
 	}
-	renderRow := func(layer string) el.Element {
-		if grip != nil && width >= 600 && !compactPages {
-			return el.Div().Pl(keyGripWidth).Child(s.keyboardRow(cx, prefs, layer, width-keyGripWidth, height, false))
-		}
-		return s.keyboardRow(cx, prefs, layer, width, height, false)
-	}
 	active := ""
 	switch {
 	case s.showShortcuts:
@@ -778,6 +753,42 @@ func (s *sessionView) keyboardDock(cx *el.Context) *el.DivEl {
 		active = "fn"
 	case s.showMore:
 		active = "more"
+	}
+	mainWidth := width
+	if grip != nil {
+		mainWidth -= keyGripWidth
+	}
+	main := s.dockMainLayout(prefs, mainWidth, height)
+	var extraKeys []string
+	if s.showExtra {
+		extraKeys = keyboardLayer(prefs, "extra")
+	}
+	var page []string
+	if active != "" && active != "shortcuts" {
+		page = keyboardLayer(prefs, active)
+	}
+	if !s.a.desktop && (twoRows || width >= 600) && !s.singleKeyRow(cx) && (s.showExtra || active != "") {
+		if compactPages && active != "" {
+			// The picker replaces the active page in this mode.
+			extraKeys = nil
+		}
+		extraKeys, page = distinctDockKeys(main, extraKeys, page, s.conn.Proto)
+	}
+	row := func(layer string, w float32) el.Element {
+		layout := page
+		switch layer {
+		case "main":
+			layout = main
+		case "extra":
+			layout = extraKeys
+		}
+		return s.keyboardRowInteractive(cx, prefs, layer, w, height, false, layout, nil)
+	}
+	renderRow := func(layer string) el.Element {
+		if grip != nil && width >= 600 && !compactPages {
+			return el.Div().Pl(keyGripWidth).Child(row(layer, width-keyGripWidth))
+		}
+		return row(layer, width)
 	}
 	// A landscape phone can have only a few terminal lines above the IME.
 	// Navigate layers in the same row rather than covering the prompt.
@@ -796,11 +807,13 @@ func (s *sessionView) keyboardDock(cx *el.Context) *el.DivEl {
 			}
 		}).Child(icon(cx, "hide-toolbar-left", 17, palette.ink))
 		return column.Child(el.Div().Row().Items(el.Center).H(el.Dp(rowHeight)).Child(grip, back,
-			el.Div().W(el.Dp(0)).Grow().Child(s.keyboardRow(cx, prefs, layer, width-keyGripWidth-36, height, false))))
+			el.Div().W(el.Dp(0)).Grow().Child(row(layer, width-keyGripWidth-36))))
 	}
 	if extraHeight := s.keyboardDockHeight(cx) - rowHeight; extraHeight > 0 {
 		extra := el.Div().ID("dock-extra-stack")
-		if twoRows && !compactPages && active != "" && s.showExtra {
+		if twoRows && !compactPages && active != "" && active != "shortcuts" && len(page) == 0 {
+			extra.Child(renderRow("extra"))
+		} else if twoRows && !compactPages && active != "" && s.showExtra && len(extraKeys) > 0 {
 			// Keep both strips independently scrollable. The selected group
 			// changes only the right strip, leaving the common row in place.
 			available := width
@@ -812,27 +825,30 @@ func (s *sessionView) keyboardDock(cx *el.Context) *el.DivEl {
 			if height < 420 {
 				digits = 2*8 + 10*38 + 9*2
 			}
-			groups := min(500, available*0.45, max(available*0.30, available-digits-1))
+			groups := min(500, float32(24+54*len(extraKeys)), available*0.45, max(available*0.30, available-digits-1))
 			keys := max(1, available-groups-1)
 			extra.Child(el.Div().Row().Items(el.Center).Child(
-				el.Div().W(el.Dp(groups)).NoShrink().Child(s.keyboardRow(cx, prefs, "extra", groups, height, false)),
+				el.Div().W(el.Dp(groups)).NoShrink().Child(row("extra", groups)),
 				el.Div().W(el.Dp(1)).H(el.Dp(22)).NoShrink().Bg(palette.line),
-				el.Div().W(el.Dp(0)).Grow().Child(s.keyboardRow(cx, prefs, active, keys, height, false)),
+				el.Div().W(el.Dp(0)).Grow().Child(row(active, keys)),
 			))
 		} else if compactPages && active != "" && s.showExtra {
 			label := map[string]string{"shortcuts": "Keys", "numbers": "123", "symbols": "#+=", "fn": "Fn", "more": "Nav"}[active]
+			if slices.Contains(main, active) {
+				label = ""
+			}
 			back := control().Name("Choose key group").W(el.Dp(62)).H(el.Dp(40)).NoShrink().Row().Gap(3).Items(el.Center).Justify(el.Center).
 				Rounded(8).TextColor(palette.ink).Bg(palette.field).CursorPointer().OnClick(func() {
 				s.showShortcuts, s.showNumbers, s.showSymbols, s.showFn, s.showMore = false, false, false, false, false
 				s.syncSSHKeyboard()
 			}).Child(icon(cx, "hide-toolbar-left", 14, palette.muted), el.Text(label).TextSize(13).Medium())
 			extra.Child(el.Div().Row().Items(el.Center).Pl(8).Child(back, el.Div().W(el.Dp(0)).Grow().
-				Child(s.keyboardRow(cx, prefs, active, width-70, height, false))))
+				Child(row(active, width-70))))
 		} else {
 			if active != "" {
 				extra.Child(renderRow(active))
 			}
-			if s.showExtra {
+			if s.showExtra && len(extraKeys) > 0 {
 				extra.Child(renderRow("extra"))
 			}
 		}
@@ -846,7 +862,7 @@ func (s *sessionView) keyboardDock(cx *el.Context) *el.DivEl {
 		column.Child(el.Div().Absolute().Bottom(rowHeight).Left(8).Right(8).H(el.Dp(0.5)).NoShrink().Bg(palette.divider))
 	}
 	if grip != nil {
-		return column.Child(el.Div().ID("floating-key-row").Row().Items(el.Center).H(el.Dp(rowHeight)).NoShrink().Child(grip, el.Div().W(el.Dp(0)).Grow().Child(s.keyboardRow(cx, prefs, "main", width-keyGripWidth, height, false))))
+		return column.Child(el.Div().ID("floating-key-row").Row().Items(el.Center).H(el.Dp(rowHeight)).NoShrink().Child(grip, el.Div().W(el.Dp(0)).Grow().Child(row("main", width-keyGripWidth))))
 	}
 	return column.Child(renderRow("main"))
 }

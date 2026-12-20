@@ -49,6 +49,7 @@ public final class SessionService extends Service {
         @Override public void run() {
             if (!active || !background) return;
             expired = true;
+            publishState();
             releaseWake();
             if (running != null) running.stopSelf();
         }
@@ -67,6 +68,7 @@ public final class SessionService extends Service {
                     refreshPipState();
                     MAIN.removeCallbacks(EXPIRY);
                     releaseWake();
+                    publishState();
                 }
                 @Override public void onActivityStopped(Activity a) {
                     startedActivities.remove(a);
@@ -76,6 +78,7 @@ public final class SessionService extends Service {
                     background = true;
                     backgroundAt = SystemClock.elapsedRealtime();
                     scheduleExpiry();
+                    publishState();
                 }
                 @Override public void onActivityResumed(Activity a) {
                     resumed.add(a);
@@ -84,6 +87,7 @@ public final class SessionService extends Service {
                     background = false;
                     MAIN.removeCallbacks(EXPIRY);
                     releaseWake();
+                    publishState();
                 }
                 @Override public void onActivityCreated(Activity a, Bundle b) {}
                 @Override public void onActivityPaused(Activity a) {
@@ -119,10 +123,13 @@ public final class SessionService extends Service {
         for (Activity activity : resumed) updateScreen(activity, value);
         if (value) {
             expired = false;
+            publishState();
             Intent service = new Intent(application, SessionService.class);
             if (Build.VERSION.SDK_INT >= 26) application.startForegroundService(service);
             else application.startService(service);
         } else {
+            expired = false;
+            publishState();
             MAIN.removeCallbacks(EXPIRY);
             releaseWake();
             application.stopService(new Intent(application, SessionService.class));
@@ -244,6 +251,19 @@ public final class SessionService extends Service {
                 } catch (Throwable ignored) {}
             }
         });
+    }
+
+    // A stopped Activity has no frame loop to observe the lease. Deliver
+    // changes to the Go worker even when the display is off.
+    private static int publishedState;
+    private static synchronized void publishState() {
+        publishedState = state();
+        SessionService.class.notifyAll();
+    }
+
+    public static synchronized int awaitState(int previous) throws InterruptedException {
+        while (previous == publishedState) SessionService.class.wait();
+        return publishedState;
     }
 
     public static int state() {

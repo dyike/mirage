@@ -44,6 +44,10 @@ type mediaState struct {
 	opened                   atomic.Bool
 	audioPackets, audioBytes atomic.Int64
 	player                   atomic.Pointer[audio.Player]
+	lastAudio                time.Time
+	retryAudioAt             time.Time
+	openAudioErr             error
+	playerMu                 sync.Mutex // serialize Push and Close, including lifecycle transitions
 	once                     sync.Once
 	// closeDecoder ends the decoder; call after the leg stopped.
 	closeDecoder func()
@@ -182,7 +186,18 @@ func (c *Client) openVideo(m *mediaState) error {
 			leg.requestKeyframe()
 		}
 	}
+	skipped := false
 	onVideo := func(h *rtp.Header, payload []byte) {
+		// Keep the transport alive, but never decode hidden video. Discard any
+		// partial access unit and wait for a keyframe when playback resumes.
+		if c.paused.Load() {
+			if asm != nil && !skipped {
+				*asm = auAssembler{codec: asm.codec}
+			}
+			skipped = true
+			return
+		}
+		skipped = false
 		if asm == nil {
 			codec := video.HEVC
 			switch h.PayloadType {
@@ -297,10 +312,18 @@ func (c *Client) openVideo(m *mediaState) error {
 			case <-m.done:
 				return
 			case <-t.C:
+				if c.paused.Load() {
+					continue
+				}
 				ticks++
 				var playback audio.PlaybackStatus
 				if player := m.player.Load(); player != nil {
 					playback = player.Status()
+					m.playerMu.Lock()
+					if time.Since(m.lastAudio) >= 3*time.Second {
+						m.closePlayerLocked()
+					}
+					m.playerMu.Unlock()
 				}
 				var output audio.OutputStatus
 				if c.cfg.Diagnostics {
@@ -332,6 +355,43 @@ func (c *Client) openVideo(m *mediaState) error {
 	return nil
 }
 
+// Open on first audio, not on negotiation. A silent server should not
+// activate a device, and a resumed session must not replay stale buffers.
+func (c *Client) playAudio(m *mediaState, packet []byte) error {
+	m.playerMu.Lock()
+	defer m.playerMu.Unlock()
+	if c.paused.Load() {
+		return nil
+	}
+	player := m.player.Load()
+	if player == nil {
+		if time.Now().Before(m.retryAudioAt) {
+			return m.openAudioErr
+		}
+		var err error
+		player, err = audio.NewAACELD(audio.Format{SampleRate: 48000, Channels: 2, FramesPerPacket: 480, Cookie: audio.AACELDCookie(audio.RemoteDesktopELD)})
+		if err != nil {
+			m.retryAudioAt, m.openAudioErr = time.Now().Add(5*time.Second), err
+			return err
+		}
+		m.player.Store(player)
+	}
+	m.lastAudio = time.Now()
+	return player.Push(packet)
+}
+
+func (m *mediaState) closePlayer() {
+	m.playerMu.Lock()
+	defer m.playerMu.Unlock()
+	m.closePlayerLocked()
+}
+
+func (m *mediaState) closePlayerLocked() {
+	if player := m.player.Swap(nil); player != nil {
+		player.Close()
+	}
+}
+
 // openAudio starts the audio leg: AAC-ELD, 48 kHz stereo, 480-sample
 // packets, played by AudioQueue. It returns a channel closed when the leg's
 // reader and the player are done.
@@ -341,17 +401,8 @@ func (c *Client) openAudio(m *mediaState, local, remote netip.Addr) (chan struct
 		return nil, err
 	}
 	leg.received = &c.mediaReceived
-	var player *audio.Player
-	if !c.cfg.MuteAudio {
-		player, err = audio.NewAACELD(audio.Format{SampleRate: 48000, Channels: 2, FramesPerPacket: 480,
-			Cookie: audio.AACELDCookie(audio.RemoteDesktopELD)})
-		if err != nil {
-			leg.close()
-			return nil, err
-		}
-	}
 	m.audio = leg
-	m.player.Store(player)
+
 	c.updateMediaDiagnostics(func(d *MediaDiagnostics) { d.AudioState = "Waiting for packets" })
 	var seen int
 	var audioFailed bool
@@ -371,8 +422,8 @@ func (c *Client) openAudio(m *mediaState, local, remote netip.Addr) (chan struct
 		if len(p) > 4 && be.Uint16(p) == 16 && int(be.Uint16(p[2:])>>3) == len(p)-4 {
 			p = p[4:]
 		}
-		if player != nil {
-			if err := player.Push(p); err != nil {
+		if !c.cfg.MuteAudio && !c.paused.Load() {
+			if err := c.playAudio(m, p); err != nil {
 				audioFailed = true
 				c.updateMediaDiagnostics(func(d *MediaDiagnostics) { d.AudioError = err.Error() })
 			} else if audioFailed {
@@ -398,9 +449,7 @@ func (c *Client) openAudio(m *mediaState, local, remote netip.Addr) (chan struct
 	exited := make(chan struct{})
 	go func() {
 		leg.run(m.done)
-		if player != nil {
-			player.Close()
-		}
+		m.closePlayer()
 		close(exited)
 	}()
 	return exited, nil

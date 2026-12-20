@@ -6,11 +6,13 @@ import (
 	"image"
 	"net"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
+	"time"
 
-	"github.com/dyike/mirage/pkg/media/audio"
 	"github.com/dyike/mirage/internal/connection"
+	"github.com/dyike/mirage/pkg/media/audio"
 	"github.com/dyike/mirage/pkg/protocol/rdp"
 	"github.com/dyike/mirage/pkg/protocol/rfb"
 )
@@ -77,6 +79,9 @@ func dialRDP(ctx context.Context, p connection.Profile, password string, cb Call
 		return nil, err
 	}
 	out := &pcmOutput{enabled: cfg.Audio, onError: cb.OnAudioError}
+	if runtime.GOOS == "android" || runtime.GOOS == "ios" {
+		out.idleAfter = 3 * time.Second
+	}
 	if cfg.Audio {
 		cfg.OnAudio = out.push
 	}
@@ -133,12 +138,15 @@ type pcmPlayback interface {
 // The output lock serializes format changes and shutdown with incoming PCM.
 // Error callbacks run outside it so UI readers cannot deadlock the receiver.
 type pcmOutput struct {
-	mu              sync.Mutex
-	player          pcmPlayback
-	newPlayer       func(int, int) (pcmPlayback, error)
-	onError         func(error)
-	rate, chs       int
-	received        int64
+	idleAfter               time.Duration
+	idleTimer               *time.Timer
+	lastPush                time.Time
+	mu                      sync.Mutex
+	player                  pcmPlayback
+	newPlayer               func(int, int) (pcmPlayback, error)
+	onError                 func(error)
+	rate, chs               int
+	received                int64
 	enabled, closed, paused bool
 	err                     error
 }
@@ -165,6 +173,12 @@ func (o *pcmOutput) push(rate, channels int, pcm []byte) {
 	}
 	o.received += int64(len(pcm))
 	err := o.pushLocked(rate, channels, pcm)
+	if err == nil && o.idleAfter > 0 {
+		o.lastPush = time.Now()
+		if o.idleTimer == nil {
+			o.idleTimer = time.AfterFunc(o.idleAfter, o.closeIdle)
+		}
+	}
 	report := err != nil && (o.err == nil || o.err.Error() != err.Error())
 	o.err = err
 	callback := o.onError
@@ -216,6 +230,28 @@ func (o *pcmOutput) close() {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.closed = true
+	if o.idleTimer != nil {
+		o.idleTimer.Stop()
+	}
+	if o.player != nil {
+		o.player.Close()
+		o.player = nil
+	}
+}
+
+// A server may simply stop sending audio after a notification sound.
+// Check once per idle interval instead of resetting a timer for each packet.
+func (o *pcmOutput) closeIdle() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.closed {
+		return
+	}
+	if remaining := o.idleAfter - time.Since(o.lastPush); remaining > 0 && o.player != nil {
+		o.idleTimer.Reset(remaining)
+		return
+	}
+	o.idleTimer = nil
 	if o.player != nil {
 		o.player.Close()
 		o.player = nil

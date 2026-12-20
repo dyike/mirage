@@ -29,6 +29,11 @@ func (r *pcmResampler) convert(pcm []byte) ([]byte, error) {
 	if len(pcm)%frameBytes != 0 {
 		return nil, fmt.Errorf("audio: incomplete %d-channel PCM frame", r.channels)
 	}
+	// The stream copies into its own queue. Native stereo needs no
+	// interpolation or intermediate allocation.
+	if r.rate == pcmOutputRate && r.channels == 2 {
+		return pcm, nil
+	}
 	out := make([]byte, 0, (len(pcm)/frameBytes*pcmOutputRate/r.rate+1)*pcmFrameBytes)
 	appendFrame := func(v [2]int32) {
 		for _, sample := range v {
@@ -86,9 +91,9 @@ func (s *pcmStream) configureNetworkBuffer() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.declick = true
-	s.primeBytes = 3 * pcmBlockBytes  // 60 ms initial jitter cushion
-	s.primeStep = 2 * pcmBlockBytes   // +40 ms after each underrun
-	s.primeLimit = 8 * pcmBlockBytes  // 160 ms ceiling (below 200 ms queue)
+	s.primeBytes = 3 * pcmBlockBytes // 60 ms initial jitter cushion
+	s.primeStep = 2 * pcmBlockBytes  // +40 ms after each underrun
+	s.primeLimit = 8 * pcmBlockBytes // 160 ms ceiling (below 200 ms queue)
 	s.primed = false
 	s.needFadeIn = true
 	s.fadeInFrame = 0

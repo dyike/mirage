@@ -3,6 +3,7 @@ package session
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/dyike/mirage/pkg/media/audio"
 )
@@ -78,5 +79,27 @@ func TestRDPAudioFailureReportedOnceAndRecovers(t *testing.T) {
 	o.push(48000, 2, []byte{1, 2, 3, 4})
 	if len(reports) != 2 || !player.closed || o.player != nil || o.status().Playback.Error != player.err.Error() {
 		t.Fatal("push failure swallowed or leaked player")
+	}
+}
+
+func TestIdlePCMOutputReopensOnNextSound(t *testing.T) {
+	players := 0
+	o := &pcmOutput{idleAfter: 20 * time.Millisecond, newPlayer: func(int, int) (pcmPlayback, error) {
+		players++
+		return &recordingPCMPlayback{}, nil
+	}}
+	defer o.close()
+	pcm := []byte{1, 2, 3, 4}
+	o.push(48000, 2, pcm)
+	deadline := time.Now().Add(time.Second)
+	for o.status().Playback.Running {
+		if time.Now().After(deadline) {
+			t.Fatal("silent output still running")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	o.push(48000, 2, pcm)
+	if players != 2 || o.status().ReceivedBytes != 8 {
+		t.Fatal("audio did not restart")
 	}
 }

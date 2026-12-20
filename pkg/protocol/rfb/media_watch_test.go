@@ -709,3 +709,30 @@ func TestMediaRenegotiatesWhenPortsComeAgain(t *testing.T) {
 		t.Fatal("second restart ignored")
 	}
 }
+
+func TestPausedMediaSkipsPlaybackAndStartupTimeout(t *testing.T) {
+	shortMediaTimes(t)
+	c := &Client{}
+	m := &mediaState{done: make(chan struct{}), firstPictureBy: time.Now().Add(-time.Second)}
+	c.SetPaused(true)
+	c.media.Store(m)
+	if err := c.playAudio(m, []byte{1}); err != nil || m.player.Load() != nil {
+		t.Fatal("opened hidden audio", err)
+	}
+	// Leave the video leg unbound. No transport should be touched while paused.
+	exited := make(chan struct{})
+	go func() { defer close(exited); c.watchMedia(m, &mediaLeg{}) }()
+	select {
+	case <-exited:
+		t.Fatal("paused stream fell back")
+	case <-time.After(3 * mediaTimings().tick):
+	}
+	c.paused.Store(false)
+	select {
+	case <-exited:
+		t.Fatal("resume did not allow time for a new keyframe")
+	case <-time.After(3 * mediaTimings().tick):
+	}
+	close(m.done)
+	<-exited
+}

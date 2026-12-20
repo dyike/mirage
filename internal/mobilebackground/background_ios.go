@@ -183,7 +183,10 @@ func loadIOSKeeper() {
 				registered = true
 			}
 			state := objc.Send[uintptr](iosApplication(), iosSel("applicationState"))
-			setIOSBackground(state == 2)
+			if iosBackground.Load() != (state == 2) {
+				setIOSBackground(state == 2)
+				notifyIOSState()
+			}
 			iosKeepScreenOn(state == 0) // UIApplicationStateActive
 			if iosActive.Load() && iosBackground.Load() {
 				iosBeginLease()

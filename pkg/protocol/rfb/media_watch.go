@@ -242,6 +242,8 @@ func mediaFailure(units int64, l legCounts) string {
 // falling back to RFB pictures when the stream shows nothing.
 func (c *Client) watchMedia(m *mediaState, leg *mediaLeg) {
 	w := newMediaWatch(time.Now())
+	firstPictureBy := m.firstPictureBy
+	suspended := false
 	if !m.hadPicture && !m.firstPictureBy.IsZero() {
 		w.wait = m.firstPictureBy.Sub(w.start)
 	}
@@ -255,10 +257,21 @@ func (c *Client) watchMedia(m *mediaState, leg *mediaLeg) {
 			if c.media.Load() != m {
 				return
 			}
+			if c.paused.Load() {
+				suspended = true
+				continue
+			}
+			if suspended {
+				// Hidden time and intentionally skipped packets are not evidence of
+				// congestion or decoder failure. Allow a fresh keyframe on resume.
+				w = newMediaWatch(now)
+				firstPictureBy = now.Add(w.wait)
+				suspended = false
+			}
 			units := m.units.Load()
 			// An undecodable stream is not necessarily a slow network. Bound
 			// the blank startup across all offers, including congestion retries.
-			if units == 0 && !m.hadPicture && !now.Before(m.firstPictureBy) {
+			if units == 0 && !m.hadPicture && !now.Before(firstPictureBy) {
 				go c.stopMedia(mediaFailure(0, leg.counts()), true)
 				return
 			}

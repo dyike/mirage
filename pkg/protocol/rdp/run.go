@@ -78,6 +78,7 @@ func newClient(tr *transport, cfg Config, channels mcsChannels, a *activation) *
 	c.shareID.Store(a.demand.shareID)
 	c.inputFlags.Store(uint32(a.demand.inputFlags))
 	c.refreshRect.Store(a.demand.refreshRect)
+	c.suppressOutput.Store(a.demand.suppressOutput)
 	c.desktop.Store(uint64(uint32(a.demand.size.X))<<32 | uint64(uint32(a.demand.size.Y)))
 	scale := cfg.DesktopScale
 	if scale == 0 {
@@ -331,6 +332,7 @@ func (c *Client) share(data []byte) error {
 			c.shareID.Store(d.shareID)
 			c.inputFlags.Store(uint32(d.inputFlags))
 			c.refreshRect.Store(d.refreshRect)
+			c.suppressOutput.Store(d.suppressOutput)
 			if err = c.classic.resize(d.size.X, d.size.Y); err != nil {
 				return err
 			}
@@ -357,7 +359,13 @@ func (c *Client) share(data []byte) error {
 					return errShare
 				}
 				c.reactivating = false
+				c.outputMu.Lock()
+				c.suppressed = false
 				c.active.Store(true)
+				c.outputMu.Unlock()
+				if c.paused.Load() {
+					go c.syncOutput()
+				}
 			case 0x1f:
 				if len(body) != 4 || binary.LittleEndian.Uint16(body) != 1 {
 					return errShare
@@ -551,4 +559,39 @@ func (c *Client) Refresh() error {
 	var scratch [32]byte
 	data := appendShareData(scratch[:0], c.shareID.Load(), c.channels.user, 0x21, body[:])
 	return c.transport.writeData(c.channels, c.channels.io, data)
+}
+
+// SetPaused asks capable servers to stop sending screen updates. Never block
+// the frame thread on a socket write. Rapid switches converge on the latest
+// desired state even if the goroutines start out of order.
+func (c *Client) SetPaused(paused bool) {
+	if c.paused.Swap(paused) != paused && c.suppressOutput.Load() {
+		go c.syncOutput()
+	}
+}
+
+func (c *Client) syncOutput() {
+	c.outputMu.Lock()
+	defer c.outputMu.Unlock()
+	pause := c.paused.Load()
+	if !c.active.Load() || !c.suppressOutput.Load() || pause == c.suppressed {
+		return
+	}
+	// MS-RDPBCGR 2.2.11.3.1: only ALLOW_DISPLAY_UPDATES carries a rectangle.
+	var buf [12]byte
+	body := buf[:4]
+	if !pause {
+		size := c.desktop.Load()
+		body = buf[:]
+		body[0] = 1
+		binary.LittleEndian.PutUint16(body[8:], uint16(uint32(size>>32)-1))
+		binary.LittleEndian.PutUint16(body[10:], uint16(uint32(size)-1))
+	}
+	var scratch [32]byte
+	data := appendShareData(scratch[:0], c.shareID.Load(), c.channels.user, 0x23, body)
+	if err := c.transport.writeData(c.channels, c.channels.io, data); err != nil {
+		c.fail(err)
+		return
+	}
+	c.suppressed = pause
 }

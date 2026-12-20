@@ -19,11 +19,11 @@ import (
 	"github.com/dyike/keel/ui/locale"
 	"github.com/dyike/keel/ui/window"
 
-	"github.com/dyike/mirage/pkg/credentials"
 	"github.com/dyike/mirage/internal/mobilebackground"
 	"github.com/dyike/mirage/internal/probe"
 	"github.com/dyike/mirage/internal/store"
 	"github.com/dyike/mirage/internal/ui"
+	"github.com/dyike/mirage/pkg/credentials"
 )
 
 var hardwareKeyboardConnected func() bool
@@ -145,6 +145,12 @@ func Run() {
 		Content:             a.WindowContent(),
 		OnClose:             a.Close,
 	}
+	// Drain lifecycle events under Keel's frame lock even when the OS
+	// stops drawing. Preserve normal exit when the mobile window closes.
+	mobile := runtime.GOOS == "ios" || runtime.GOOS == "android"
+	if mobile {
+		winOpts.OnClose = func() { a.Close(); window.Quit() }
+	}
 	window.Open(winOpts)
 	if *rdpCheckUI {
 		core.Update(func() {
@@ -155,5 +161,5 @@ func Run() {
 			}()
 		})
 	}
-	window.Main()
+	window.MainWithOptions(window.MainOptions{KeepAlive: mobile})
 }

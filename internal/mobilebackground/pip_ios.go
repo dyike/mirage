@@ -38,13 +38,13 @@ var (
 	cmDisplayNowKey    uintptr
 	cfBooleanTrue      uintptr
 
-	cvCreatePixelBuf   func(uintptr, uintptr, uintptr, uint32, uintptr, *uintptr) int32
-	cvLockBaseAddr     func(uintptr, uint64) int32
-	cvGetBaseAddr      func(uintptr) uintptr
-	cvGetBytesPerRow   func(uintptr) uintptr
-	cvUnlockBaseAddr   func(uintptr, uint64) int32
-	cvReleasePixelBuf  func(uintptr)
-	cvIOSurfaceAttrs   objc.ID
+	cvCreatePixelBuf  func(uintptr, uintptr, uintptr, uint32, uintptr, *uintptr) int32
+	cvLockBaseAddr    func(uintptr, uint64) int32
+	cvGetBaseAddr     func(uintptr) uintptr
+	cvGetBytesPerRow  func(uintptr) uintptr
+	cvUnlockBaseAddr  func(uintptr, uint64) int32
+	cvReleasePixelBuf func(uintptr)
+	cvIOSurfaceAttrs  objc.ID
 )
 
 type cmTime struct {
@@ -125,10 +125,12 @@ func initIOSPiP() {
 		{Cmd: iosSel("pictureInPictureControllerDidStartPictureInPicture:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) {
 			log.Printf("mirage pip: didStart")
 			iosInPiP.Store(true)
+			notifyIOSState()
 		}},
 		{Cmd: iosSel("pictureInPictureControllerDidStopPictureInPicture:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) {
 			log.Printf("mirage pip: didStop")
 			iosInPiP.Store(false)
+			notifyIOSState()
 		}},
 		{Cmd: iosSel("pictureInPictureController:failedToStartPictureInPictureWithError:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID, errObj objc.ID) {
 			desc := ""
@@ -139,6 +141,7 @@ func initIOSPiP() {
 			}
 			log.Printf("mirage pip: failedToStart err=%s", desc)
 			iosInPiP.Store(false)
+			notifyIOSState()
 		}},
 		{Cmd: iosSel("pictureInPictureController:setPlaying:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID, _ bool) {}},
 		{Cmd: iosSel("pictureInPictureControllerTimeRangeForPlayback:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) cmTimeRange {
@@ -362,6 +365,10 @@ func StopPictureInPicture() {
 func PushPictureInPictureBuffer(pixelBuffer uintptr) {
 	layerPtr := iosPiPLayer.Load()
 	if pixelBuffer == 0 || !iosPiPReady || !iosPiPPrepared.Load() || layerPtr == 0 {
+		return
+	}
+	// As with CPU frames, seed the hidden layer only once.
+	if iosPiPHasFrame.Load() && !iosInPiP.Load() && !iosPiPStart.Load() {
 		return
 	}
 	layer := objc.ID(layerPtr)

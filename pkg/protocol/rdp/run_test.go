@@ -203,3 +203,35 @@ func TestRunInformationalPDUsAndMonitorLayout(t *testing.T) {
 		}
 	}
 }
+
+func TestPauseSuppressesOutputAndResumesAtCurrentSize(t *testing.T) {
+	channels := mcsChannels{user: 1007, io: 1003}
+	received := make(chan struct{}, 2)
+	tr := scriptedTransport(t, func(conn *tls.Conn) error {
+		r := &packetReader{r: conn}
+		for _, body := range [][]byte{make([]byte, 4), unhex("0100000000000000ff03ff02")} {
+			packet, err := peerReadData(r)
+			if err != nil {
+				return err
+			}
+			want := appendShareData(nil, 42, channels.user, 0x23, body)
+			if packet.channel != channels.io || !bytes.Equal(packet.payload, want) {
+				return fmt.Errorf("output packet %x, want %x", packet.payload, want)
+			}
+			received <- struct{}{}
+		}
+		return nil
+	})
+	c := newClient(tr, Config{}, channels, &activation{demand: demandActive{shareID: 42, size: image.Pt(640, 480), suppressOutput: true}})
+	defer c.Close()
+	for _, pause := range []bool{true, false} {
+		c.SetPaused(pause)
+		c.SetPaused(pause)
+		select {
+		case <-received:
+		case <-time.After(2 * time.Second):
+			t.Fatal("missing output change", pause)
+		}
+		c.cfg.OnResize(1024, 768)
+	}
+}

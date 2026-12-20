@@ -5,6 +5,7 @@ package audio
 import (
 	"fmt"
 	"io"
+	"runtime"
 	"sync"
 	"time"
 
@@ -14,11 +15,13 @@ import (
 // Oto owns one process-wide output context. Session players are stopped and
 // discarded independently; reconnects and format switches reuse the device.
 var pcmContext struct {
-	mu      sync.Mutex
-	once    sync.Once
-	context *oto.Context
-	ready   chan struct{}
-	err     error
+	mu        sync.Mutex
+	once      sync.Once
+	users     int
+	suspended bool
+	context   *oto.Context
+	ready     chan struct{}
+	err       error
 }
 
 type Player = pcmPlayer
@@ -38,6 +41,17 @@ func NewPCM(rate, channels int) (*Player, error) {
 		}
 		if err := pcmContext.context.Err(); err != nil {
 			return nil, fmt.Errorf("audio: output device: %w", err)
+		}
+		if runtime.GOOS == "android" {
+			pcmContext.mu.Lock()
+			defer pcmContext.mu.Unlock()
+			if pcmContext.suspended {
+				if err := pcmContext.context.Resume(); err != nil {
+					return nil, err
+				}
+				pcmContext.suspended = false
+			}
+			pcmContext.users++
 		}
 		player := pcmContext.context.NewPlayer(source)
 		player.SetBufferSize(2 * pcmBlockBytes)
@@ -65,4 +79,19 @@ func (d *otoPCMDevice) Err() error {
 		return fmt.Errorf("audio: output device: %w", err)
 	}
 	return d.Player.Err()
+}
+
+// Stopping an Oto player alone leaves Android mixing silence indefinitely.
+// Keep the shared device running until the final session releases it.
+func (d *otoPCMDevice) PauseAndStopReading() {
+	d.Player.PauseAndStopReading()
+	if runtime.GOOS != "android" {
+		return
+	}
+	pcmContext.mu.Lock()
+	defer pcmContext.mu.Unlock()
+	pcmContext.users--
+	if pcmContext.users == 0 {
+		pcmContext.suspended = d.context.Suspend() == nil
+	}
 }

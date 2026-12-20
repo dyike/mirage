@@ -73,6 +73,8 @@ struct MirageCodec {
     int started, hardware;
     pthread_mutex_t output_mu;
     ssize_t pending; // newest decoded buffer, owned until rendered or replaced
+    int64_t pending_pts; // guarded by output_mu
+    int64_t released_pts; // image worker only
     MirageYUVMatrix matrix; // output format; guarded by output_mu
     char name[256];
     // Only written during configuration/input. Output errors are returned as
@@ -218,14 +220,18 @@ static int picture(MirageCodec *d, AImage *image, MiragePicture *out) {
 // while a slow renderer works, and preserves the final frame of a still screen.
 int mirage_codec_drain(MirageCodec *d) {
     AMediaCodecBufferInfo info;
-    ssize_t idx = AMediaCodec_dequeueOutputBuffer(d->codec, &info, 10000);
+    ssize_t idx = AMediaCodec_dequeueOutputBuffer(d->codec, &info, 100000);
     if (idx >= 0) {
         pthread_mutex_lock(&d->output_mu);
         ssize_t previous = d->pending;
         d->pending = idx;
+        d->pending_pts = info.presentationTimeUs;
         pthread_mutex_unlock(&d->output_mu);
-        if (previous >= 0)
-            return AMediaCodec_releaseOutputBuffer(d->codec, (size_t)previous, false);
+        if (previous >= 0) {
+            int status = AMediaCodec_releaseOutputBuffer(d->codec, (size_t)previous, false);
+            if (status != AMEDIA_OK) return status;
+        }
+        return 1; // wake the image worker only for actual decoded output
     } else if (idx == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED) {
         // Query metadata only when it changes, rather than allocating and
         // crossing into the codec for every converted picture.
@@ -248,6 +254,7 @@ int mirage_codec_drain(MirageCodec *d) {
 int mirage_codec_output(MirageCodec *d, MiragePicture *out) {
     pthread_mutex_lock(&d->output_mu);
     ssize_t idx = d->pending;
+    if (idx >= 0) d->released_pts = d->pending_pts;
     d->pending = -1;
     pthread_mutex_unlock(&d->output_mu);
     if (idx >= 0) {
@@ -262,6 +269,10 @@ int mirage_codec_output(MirageCodec *d, MiragePicture *out) {
     out->timestamp_ns = 0;
     if (api.image_timestamp) api.image_timestamp(image, &out->timestamp_ns);
     api.image_delete(image);
+    // acquireLatestImage may still yield an earlier frame. Only sleep until
+    // the next decoder notification once the last release has arrived.
+    if (result > 0 && out->timestamp_ns > 0 && out->timestamp_ns / 1000 == d->released_pts)
+        return 2;
     return result;
 }
 

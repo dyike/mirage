@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/dyike/keel/ui/core"
-	"github.com/dyike/keel/ui/el"
 )
 
 func (a *App) setKeepAlive(active bool) {
@@ -34,16 +33,6 @@ func (a *App) updateKeepAlive() {
 		}
 	}
 	a.setKeepAlive(active)
-}
-
-func (a *App) pollBackground(cx *el.Context) {
-	if a.backgroundState == nil || (a.sess == nil && a.parked == nil && a.pending == nil) {
-		return
-	}
-	cx.Poll(&a.inBackground, 250*time.Millisecond, func() bool {
-		background, expired := a.backgroundState()
-		return a.backgroundChanged(background, expired)
-	})
 }
 
 // BackgroundStateChanged is pushed from native lifecycle notifications so

@@ -17,8 +17,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/dyike/mirage/pkg/media/audio"
 	"github.com/dyike/mirage/pkg/clip"
+	"github.com/dyike/mirage/pkg/media/audio"
 	"github.com/dyike/mirage/pkg/media/frame"
 	"github.com/dyike/mirage/pkg/media/video"
 	"github.com/dyike/mirage/pkg/protocol/rfb/internal/vncfeedback"
@@ -1139,6 +1139,18 @@ func (c *Client) setEncodings(encs []int32) error {
 // full frame + video keyframe when resumed.
 func (c *Client) SetPaused(paused bool) {
 	wasPaused := c.paused.Swap(paused)
+	if !wasPaused && paused {
+		if m := c.media.Load(); m != nil {
+			go func() {
+				m.playerMu.Lock()
+				defer m.playerMu.Unlock()
+				// A quick return may have overtaken the asynchronous close.
+				if c.paused.Load() {
+					m.closePlayerLocked()
+				}
+			}()
+		}
+	}
 	if wasPaused && !paused {
 		go func() { _ = c.Refresh() }()
 	}
@@ -1147,6 +1159,9 @@ func (c *Client) SetPaused(paused bool) {
 // Refresh asks the server to resend the whole screen. Safe from any
 // goroutine.
 func (c *Client) Refresh() error {
+	if c.paused.Load() {
+		return nil
+	}
 	if err := c.requestUpdate(false); err != nil {
 		return err
 	}

@@ -121,7 +121,7 @@ func (a *App) updateSessionRendering() {
 			if !a.desktop && !visible {
 				s.client.StopMicrophone()
 			}
-			s.client.SetPaused(!visible)
+			s.client.SetPaused(!visible && !(s == a.sess && a.inPiP()))
 		}
 		if s.screen != nil {
 			s.screen.setRendering(visible)

@@ -4,6 +4,7 @@ package video
 
 import (
 	_ "embed"
+	"syscall"
 	"testing"
 	"time"
 
@@ -185,4 +186,49 @@ func TestMediaCodecDevice(t *testing.T) {
 			d.Close()
 		})
 	}
+}
+
+// BenchmarkMediaCodecIdle measures the whole test process while the last
+// picture is still. Run alone on a device with -test.benchtime=5x.
+func BenchmarkMediaCodecIdle(b *testing.B) {
+	if !devicetest.StartBinderPool() {
+		b.Fatal("standalone test requires Binder thread pool initialization")
+	}
+	frames := make(chan struct{}, 1)
+	d, err := NewDecoder(HEVC, func(Frame) { frames <- struct{}{} })
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer d.Close()
+	unit := accessUnits(HEVC, SplitAnnexB(androidRedHEVC))[0]
+	decode := func() {
+		if err := d.Decode(unit); err != nil {
+			b.Fatal(err)
+		}
+		select {
+		case <-frames:
+		case <-time.After(4 * time.Second):
+			b.Fatal("missing picture", d.Status())
+		}
+	}
+	decode()
+	time.Sleep(time.Second)
+	usage := func() syscall.Rusage {
+		var u syscall.Rusage
+		if err := syscall.Getrusage(syscall.RUSAGE_SELF, &u); err != nil {
+			b.Fatal(err)
+		}
+		return u
+	}
+	before := usage()
+	b.ResetTimer()
+	for range b.N {
+		time.Sleep(time.Second)
+	}
+	b.StopTimer()
+	after := usage()
+	cpu := after.Utime.Nano() + after.Stime.Nano() - before.Utime.Nano() - before.Stime.Nano()
+	b.ReportMetric(float64(cpu)/1e6/b.Elapsed().Seconds(), "cpu-ms/s")
+	b.ReportMetric(float64(after.Nvcsw-before.Nvcsw)/b.Elapsed().Seconds(), "voluntary-switches/s")
+	decode()
 }

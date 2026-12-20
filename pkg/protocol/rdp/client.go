@@ -41,6 +41,10 @@ type Client struct {
 	inputFlags      atomic.Uint32
 	desktop         atomic.Uint64
 	refreshRect     atomic.Bool
+	suppressOutput  atomic.Bool
+	paused          atomic.Bool
+	outputMu        sync.Mutex
+	suppressed      bool // guarded by outputMu
 	inputMu         sync.Mutex
 	buttons         uint8
 	shift           uint8         // left/right Shift held; guarded by inputMu

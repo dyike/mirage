@@ -14,15 +14,15 @@ import (
 	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/el"
 
-	"github.com/dyike/mirage/pkg/clip"
 	"github.com/dyike/mirage/internal/connection"
+	"github.com/dyike/mirage/internal/mobilebackground"
+	"github.com/dyike/mirage/internal/session"
+	"github.com/dyike/mirage/internal/store"
+	"github.com/dyike/mirage/pkg/clip"
 	"github.com/dyike/mirage/pkg/credentials"
 	"github.com/dyike/mirage/pkg/discovery"
 	"github.com/dyike/mirage/pkg/media/frame"
-	"github.com/dyike/mirage/internal/mobilebackground"
 	"github.com/dyike/mirage/pkg/protocol/rfb"
-	"github.com/dyike/mirage/internal/session"
-	"github.com/dyike/mirage/internal/store"
 	"github.com/dyike/mirage/pkg/protocol/tunnel"
 )
 
@@ -357,7 +357,6 @@ func (a *App) syncPiP() {
 
 func (a *App) Render(cx *el.Context) el.Element {
 	applyTheme(a.isDarkTheme())
-	a.pollBackground(cx)
 	a.syncPiP()
 	if a.welcome {
 		return a.welcomePage(cx)
@@ -654,6 +653,7 @@ func (a *App) dial(c connection.Profile, password string) {
 			}
 			a.store.Touch(c.ID)
 			s.client, s.name, s.connecting = cl, cl.Name, false
+			a.updateSessionRendering()
 			if scr.onCanvas != nil && scr.canvas.X > 0 && scr.canvas.Y > 0 && (!cl.AppleVirtualDisplay || scr.canvas != displaySize) {
 				s.remoteCanvas(scr.canvas)
 			}

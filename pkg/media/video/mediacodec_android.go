@@ -161,9 +161,10 @@ func (d *Decoder) configure() error {
 	d.stop, d.exited = make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(d.exited)
+		ready := make(chan struct{}, 1)
 		drained := make(chan struct{})
-		go func() { defer close(drained); d.drain() }()
-		d.output()
+		go func() { defer close(drained); d.drain(ready) }()
+		d.output(ready)
 		<-drained
 	}()
 	return nil
@@ -177,7 +178,7 @@ func (d *Decoder) outputError(result int) {
 	log.Print(err)
 }
 
-func (d *Decoder) drain() {
+func (d *Decoder) drain(ready chan<- struct{}) {
 	for {
 		select {
 		case <-d.stop:
@@ -187,16 +188,30 @@ func (d *Decoder) drain() {
 		if result := int(C.mirage_codec_drain(d.native)); result < 0 {
 			d.outputError(result)
 			return
+		} else if result > 0 {
+			select {
+			case ready <- struct{}{}:
+			default:
+			}
 		}
 	}
 }
 
-func (d *Decoder) output() {
+func (d *Decoder) output(ready <-chan struct{}) {
+	// Surface delivery can lag behind releaseOutputBuffer. Retry promptly
+	// during delivery, then back off while preserving a delayed final image.
+	timer := time.NewTimer(time.Hour)
+	defer timer.Stop()
+	var retry <-chan time.Time
+	var delay time.Duration
 	for {
 		select {
 		case <-d.stop:
 			return
-		default:
+		case <-ready:
+			delay = time.Millisecond
+		case <-retry:
+			delay = min(delay*2, 100*time.Millisecond)
 		}
 		var picture C.MiragePicture
 		started := time.Now()
@@ -212,15 +227,15 @@ func (d *Decoder) output() {
 			d.mu.Unlock()
 			w, h := int(picture.width), int(picture.height)
 			d.onFrame(Frame{W: w, H: h, Stride: w * 4, Pix: unsafe.Slice((*byte)(unsafe.Pointer(picture.pixels)), w*h*4), Timing: d.timing.take(uint64(picture.timestamp_ns) / 1000)})
-		} else {
-			// Surface delivery is asynchronous. Poll for the final image even
-			// when no subsequent input arrives, without spinning on an idle screen.
-			select {
-			case <-d.stop:
-				return
-			case <-time.After(5 * time.Millisecond):
+			if result == 2 {
+				retry = nil
+				timer.Stop()
+				continue
 			}
+			delay = time.Millisecond
 		}
+		timer.Reset(delay)
+		retry = timer.C
 	}
 }
 

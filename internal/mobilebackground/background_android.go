@@ -4,7 +4,9 @@ package mobilebackground
 
 import (
 	"errors"
+	"log"
 	"runtime"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unsafe"
@@ -115,7 +117,7 @@ func staticMethod(env, class uintptr, name, signature string) uintptr {
 
 func SetActive(active bool) error {
 	cachedStateAt.Store(0)
-	return withService(func(env, class, context uintptr) error {
+	err := withService(func(env, class, context uintptr) error {
 		method := staticMethod(env, class, "setActive", "(Landroid/content/Context;Z)V")
 		if method == 0 {
 			return errors.New("Android session service entry point unavailable")
@@ -130,6 +132,10 @@ func SetActive(active bool) error {
 		call(env, class, method, &args[0])
 		return nil
 	})
+	if err == nil && active {
+		startObserver()
+	}
+	return err
 }
 
 func State() (background, expired bool) {
@@ -137,7 +143,65 @@ func State() (background, expired bool) {
 	return s&1 != 0, s&2 != 0
 }
 
-func SetOnChange(func(background, expired bool)) {}
+// Start after the first successful SetActive, when Gio has installed its
+// application context. One attached thread sleeps in Java between transitions.
+var androidObserver struct {
+	sync.Mutex
+	running bool
+	handler func(bool, bool)
+}
+
+func SetOnChange(fn func(background, expired bool)) {
+	androidObserver.Lock()
+	androidObserver.handler = fn
+	androidObserver.Unlock()
+}
+
+func startObserver() {
+	androidObserver.Lock()
+	defer androidObserver.Unlock()
+	if androidObserver.running || androidObserver.handler == nil {
+		return
+	}
+	androidObserver.running = true
+	go func() {
+		err := withService(observeState)
+		androidObserver.Lock()
+		androidObserver.running = false
+		androidObserver.Unlock()
+		if err != nil {
+			log.Printf("Android lifecycle observer: %v", err)
+		}
+	}()
+}
+
+func observeState(env, class, _ uintptr) error {
+	method := staticMethod(env, class, "awaitState", "(I)I")
+	if method == 0 {
+		return errors.New("Android lifecycle observer unavailable")
+	}
+	var await func(uintptr, uintptr, uintptr, *uint64) int32
+	var exception func(uintptr) uint8
+	table := *(*uintptr)(unsafe.Pointer(env))
+	purego.RegisterFunc(&await, *(*uintptr)(unsafe.Add(unsafe.Pointer(table), 131*unsafe.Sizeof(uintptr(0)))))
+	purego.RegisterFunc(&exception, *(*uintptr)(unsafe.Add(unsafe.Pointer(table), 228*unsafe.Sizeof(uintptr(0)))))
+	previous := uint64(0xffffffff) // jint -1 requests the initial state
+	for {
+		state := await(env, class, method, &previous)
+		if exception(env) != 0 {
+			return errors.New("Android lifecycle observer interrupted")
+		}
+		previous = uint64(state)
+		cachedStateAt.Store(0)
+		androidObserver.Lock()
+		fn := androidObserver.handler
+		androidObserver.Unlock()
+		if fn == nil {
+			return nil
+		}
+		fn(state&1 != 0, state&2 != 0)
+	}
+}
 
 func InPictureInPicture() bool {
 	return rawState()&4 != 0

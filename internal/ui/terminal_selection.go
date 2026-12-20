@@ -9,12 +9,16 @@ import (
 )
 
 func (t *terminalView) selectAll() {
+	t.menuAtCursor = false
 	t.anchor, t.caret = 0, len(t.frame.Cells)-1
 	t.selected, t.menuAtEnd = len(t.frame.Cells) > 0, false
 }
 
 // Include a wide character when either of its columns is selected.
 func terminalSelectionText(cells []uv.Cell, cols, lo, hi int) string {
+	return terminalSelectionLines(cells, cols, lo, hi, nil)
+}
+func terminalSelectionLines(cells []uv.Cell, cols, lo, hi int, continued []bool) string {
 	if cols <= 0 || len(cells) == 0 {
 		return ""
 	}
@@ -35,10 +39,14 @@ func terminalSelectionText(cells []uv.Cell, cols, lo, hi int) string {
 				row.WriteString(c.Content)
 			}
 		}
-		if y > lo/cols {
+		if y > lo/cols && !(y < len(continued) && continued[y]) {
 			out.WriteByte('\n')
 		}
-		out.WriteString(strings.TrimRight(row.String(), " "))
+		if y < hi/cols && y+1 < len(continued) && continued[y+1] {
+			out.WriteString(row.String())
+		} else {
+			out.WriteString(strings.TrimRight(row.String(), " "))
+		}
 	}
 	return out.String()
 }
@@ -66,6 +74,7 @@ func (t *terminalView) handleTerminalPointer(gtx core.C, e pointer.Event, cw, ch
 	switch e.Kind {
 	case pointer.Press:
 		if e.Source == pointer.Mouse && e.Buttons.Contain(pointer.ButtonPrimary) {
+			t.menuAtCursor = false
 			t.anchor, t.caret = idx, idx
 			t.selecting = true
 			t.selected = false

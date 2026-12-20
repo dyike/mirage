@@ -38,7 +38,7 @@ func (t *terminalView) selectionHandlePositions(cw, ch int) (image.Point, image.
 	return image.Pt((lo%cols)*cw, (lo/cols+1)*ch), image.Pt(min(cols, hi%cols+width)*cw, (hi/cols+1)*ch)
 }
 func (t *terminalView) hitSelectionHandle(g core.C, p f32.Point, cw, ch int) int {
-	if !t.selected {
+	if !t.selected || t.menuAtCursor {
 		return 0
 	}
 	a, b := t.selectionHandlePositions(cw, ch)
@@ -81,10 +81,20 @@ func (t *terminalView) handleTerminalTouch(g core.C, e pointer.Event, cw, ch int
 		}
 		t.updateTouchSelection(g, cw, ch)
 		if t.touchHandle != 0 {
+			// A stationary long press can still deliver move events. Only turn
+			// a paste gesture into a selection after a deliberate drag.
+			if t.menuAtCursor {
+				delta := e.Position.Sub(t.touchOrigin)
+				slop := float32(g.Dp(unit.Dp(8)))
+				if delta.X*delta.X+delta.Y*delta.Y <= slop*slop {
+					return
+				}
+			}
 			p := e.Position
 			// Handles sit below the selected row; keep the dragged endpoint on that row.
 			p.Y -= float32(ch) / 2
 			at := t.touchCell(p, cw, ch)
+			t.menuAtCursor = false
 			t.menuAtEnd = t.touchHandle == 2
 			if t.touchHandle == 1 {
 				t.anchor = min(at, t.caret)
@@ -158,6 +168,7 @@ func (t *terminalView) updateTouchSelection(g core.C, cw, ch int) {
 		at--
 	}
 	lo, hi := at, at
+	t.menuAtCursor = false
 	word := func(i int) bool {
 		s := t.frame.Cells[i].Content
 		r, _ := utf8.DecodeRuneInString(s)
@@ -172,8 +183,9 @@ func (t *terminalView) updateTouchSelection(g core.C, cw, ch int) {
 			hi++
 		}
 	} else if strings.TrimSpace(t.frame.Cells[at].Content) == "" {
-		// Spaces are still selectable; do not silently select an unrelated word.
-		lo, hi = at, at
+		// A paste goes to the live PTY cursor, not the blank cell touched.
+		// Keep the selection itself where the user pressed for handle drags.
+		t.menuAtCursor = t.scroll == 0 && t.frame.CursorVisible && t.frame.Cursor.In(image.Rect(0, 0, t.frame.Columns, t.frame.Rows))
 	}
 	t.menuAtEnd = false
 	t.anchor, t.caret = lo, hi
@@ -184,7 +196,7 @@ func (t *terminalView) updateTouchSelection(g core.C, cw, ch int) {
 	g.Execute(op.InvalidateCmd{})
 }
 func (t *terminalView) paintSelectionHandles(g core.C, cw, ch int) {
-	if !t.selected || t.frame.Columns <= 0 {
+	if !t.selected || t.menuAtCursor || t.frame.Columns <= 0 {
 		return
 	}
 	a, b := t.selectionHandlePositions(cw, ch)

@@ -31,6 +31,7 @@ type Terminal struct {
 	readerDone       chan struct{}
 	changed          func()
 	mouseModes       map[ansi.Mode]bool
+	wraps            terminalWraps
 }
 
 type TerminalOptions struct {
@@ -48,16 +49,7 @@ func DialTerminal(ctx context.Context, p connection.Profile, password string, op
 		}
 	}
 	t := &Terminal{Emulator: vt.NewEmulator(80, 24), commands: make(chan func(), 128), done: make(chan struct{}), changed: opts.Changed}
-	t.mouseModes = make(map[ansi.Mode]bool)
-	t.Emulator.SetCallbacks(vt.Callbacks{
-		Title: func(v string) { t.title = v }, WorkingDirectory: func(v string) { t.directory = v },
-		EnableMode: func(mode ansi.Mode) {
-			if terminalMouseMode(mode) {
-				t.mouseModes[mode] = true
-			}
-		},
-		DisableMode: func(mode ansi.Mode) { delete(t.mouseModes, mode) },
-	})
+	t.initCallbacks()
 	t.Emulator.SetScrollbackSize(5000)
 	// Readable ANSI colors against the terminal's dark canvas.
 	for i, rgb := range []uint32{0x1D2028, 0xE87979, 0x8BCF91, 0xE8CE82, 0x82AAE8, 0xC59AE8, 0x7BC7D1, 0xD8DEE9, 0x667085, 0xF39B9B, 0xAFE1AC, 0xF2DEA0, 0xA9C8FF, 0xDFB6FF, 0xA4E5ED, 0xFFFFFF} {
@@ -147,8 +139,24 @@ func DialTerminal(ctx context.Context, p connection.Profile, password string, op
 	}()
 	return t, nil
 }
+func (t *Terminal) initCallbacks() {
+	t.mouseModes = make(map[ansi.Mode]bool)
+	t.Emulator.SetCallbacks(vt.Callbacks{
+		CursorPosition: t.trackWrap,
+		Title:          func(v string) { t.title = v }, WorkingDirectory: func(v string) { t.directory = v },
+		EnableMode: func(mode ansi.Mode) {
+			if terminalMouseMode(mode) {
+				t.mouseModes[mode] = true
+			}
+		},
+		DisableMode: func(mode ansi.Mode) { delete(t.mouseModes, mode) },
+	})
+}
 func (t *Terminal) Write(data []byte) (int, error) {
 	t.Mu.Lock()
+	if t.mouseModes == nil {
+		t.initCallbacks()
+	}
 	n, err := t.Emulator.Write(data)
 	t.Mu.Unlock()
 	if t.changed != nil {
@@ -245,6 +253,7 @@ func (t *Terminal) Details() (string, string) {
 func (t *Terminal) applySnapshot(m sessionwire.Message) error {
 	t.Mu.Lock()
 	t.mouseModes = make(map[ansi.Mode]bool)
+	t.wraps = terminalWraps{}
 	t.Emulator.Resize(m.Columns, m.Rows)
 	_, err := t.Emulator.Write(m.Data)
 	t.title, t.directory = m.Title, m.Directory

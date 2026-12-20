@@ -90,15 +90,17 @@ func (s *sessionView) sshSelectionBar(cx *el.Context) el.Element {
 	}
 	divider := func() el.Element { return el.Div().W(el.Dp(1)).H(el.Dp(20)).Bg(colChromeHi) }
 	bar := el.Div().Name("Terminal selection actions").NoShrink().
-		Row().Items(el.Center).H(el.Dp(selectionBarHeight)).Rounded(20).TextColor(colOnChrome).Child(
-		button("ssh-copy-selection", "Copy", "Copy", func() { t.copySelected = true }), divider(),
-		button("ssh-paste-selection", "Paste", "Paste", func() {
-			t.paste = true
-			t.selected = false
-			t.selecting = false
-			t.touchPending = false
-			t.touchHandle = 0
-		}), divider(),
+		Row().Items(el.Center).H(el.Dp(selectionBarHeight)).Rounded(20).TextColor(colOnChrome)
+	if !t.menuAtCursor {
+		bar.Child(button("ssh-copy-selection", "Copy", "Copy", func() { t.copySelected = true }), divider())
+	}
+	bar.Child(button("ssh-paste-selection", "Paste", "Paste", func() {
+		t.paste = true
+		t.selected = false
+		t.selecting = false
+		t.touchPending = false
+		t.touchHandle = 0
+	}), divider(),
 		button("ssh-select-all", "Select all", "Select all", t.selectAll), divider(),
 		button("ssh-cancel-selection", "Cancel selection", "×", func() { t.selected = false; t.selecting = false; t.touchPending = false; t.touchHandle = 0 }),
 	)
@@ -110,30 +112,43 @@ func (s *sessionView) sshSelectionBar(cx *el.Context) el.Element {
 	// Both the menu and the cells are relative to the padded terminal grid.
 	start, end := t.selectionHandlePositions(t.cellW, t.cellH)
 	handle := start
-	if t.menuAtEnd {
+	if t.menuAtCursor {
+		handle.X = t.frame.Cursor.X*t.cellW + t.cellW/2
+		handle.Y = (t.frame.Cursor.Y + 1) * t.cellH
+	} else if t.menuAtEnd {
 		handle = end
+	} else if start.Y == end.Y && t.anchor != t.caret {
+		handle.X = (start.X + end.X) / 2
 	}
 	scale := cx.PixelScale()
 	bottom := float32(handle.Y) / scale
 	top := bottom - float32(t.cellH)/scale
 	const gap = 8
 	y := top - selectionBarHeight - gap
-	if y < 0 {
+	shift := s.terminalKeyBarShift(cx)
+	if y < shift {
 		y = bottom + gap
 	}
 	visibleHeight := float32(min(t.rows, t.frame.Rows)*t.cellH) / scale
-	y = max(0, min(y, visibleHeight-selectionBarHeight))
+	y = max(shift, min(y, visibleHeight-selectionBarHeight))
 	if s.keyBarVisible() && s.overlayKeys() {
 		at, _, _, _ := s.keyBarBounds(cx)
-		shift := s.terminalKeyBarShift(cx)
-		y = max(shift, y)
 		dockTop := at.Y - s.a.safeTop - 10 + shift
 		if y+selectionBarHeight > dockTop && y < dockTop+s.keyboardDockHeight(cx) {
 			y = max(shift, dockTop-gap-selectionBarHeight)
 		}
 	}
 	// Let the spacer shrink at the right edge using the bar's measured width.
-	x := max(0, float32(handle.X)/scale-24)
+	offset := float32(24)
+	if t.menuAtCursor {
+		// Align the Paste button itself with the cursor, clamping at the edges.
+		pasteWidth, _ := cx.LastSize("ssh-paste-selection")
+		if pasteWidth == 0 {
+			pasteWidth = 58
+		}
+		offset = pasteWidth / 2
+	}
+	x := max(0, float32(handle.X)/scale-offset)
 	return el.Div().Absolute().Left(0).Right(0).Top(y).Row().Child(el.Div().W(el.Dp(x)), bar)
 }
 

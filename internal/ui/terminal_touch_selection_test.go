@@ -231,3 +231,71 @@ func TestTerminalTouchReportsClicksToTUI(t *testing.T) {
 		})
 	}
 }
+
+func TestTerminalClipboardJoinsSoftWrapsOnly(t *testing.T) {
+	for _, tc := range []struct {
+		data, want   string
+		rows, scroll int
+	}{
+		{"12345678more\r\nnext", "12345678more\nnext", 3, 0},
+		{"12345678\r\nnext", "12345678\nnext", 2, 0},
+		{"a space here", "a space here", 2, 0},
+		{"12345678中文", "12345678中文", 2, 0},
+		{"12345678more\r\nnext", "12345678more", 2, 1},
+		{"old\r\n123456789", "123456789", 2, 0},
+		{"head\r\n\r\ntail", "head\n\ntail", 3, 0},
+	} {
+		m := newTerminalModel(t)
+		m.Resize(8, tc.rows)
+		for _, r := range tc.data {
+			m.engine.Write([]byte(string(r)))
+		}
+		v := &terminalView{session: &sessionView{}, terminal: m}
+		m.SyncScreen(tc.scroll, 8, tc.rows, &v.frame)
+		got := terminalSelectionLines(v.frame.Cells, 8, 0, len(v.frame.Cells)-1, v.frame.Continued)
+		if got != tc.want {
+			t.Errorf("%q: got %q want %q (continued %v)", tc.data, got, tc.want, v.frame.Continued)
+			continue
+		}
+		v.acceptPaste([]byte(got))
+		if len(m.text) != 1 || m.text[0] != tc.want {
+			t.Fatalf("paste: %q", m.text)
+		}
+	}
+}
+
+func TestLongPressBlankSpacePlacesPasteAtLiveCursor(t *testing.T) {
+	a := testApp(t)
+	s, m, _ := sshTabModel(t, a, "Shell", "host")
+	h := &appHarness{root: a.WindowContent(), size: image.Pt(834, 640)}
+	h.frame()
+	m.engine.Write([]byte("\033[999;21H"))
+	h.frame()
+	term := s.terminalView
+	grid := h.control(t, "Terminal grid", semantic.Unknown)
+	now := time.Now()
+	term.touchOrigin = f32.Pt(1, float32(term.cellH*2))
+	term.touchPending = true
+	term.touchDeadline = now
+	var ops op.Ops
+	g := core.C{Ops: &ops, Now: now, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}}
+	term.updateTouchSelection(g, term.cellW, term.cellH)
+	term.handleTerminalTouch(g, pointer.Event{Kind: pointer.Drag, Source: pointer.Touch, Position: term.touchOrigin.Add(f32.Pt(1, 2))}, term.cellW, term.cellH)
+	if !term.menuAtCursor {
+		t.Fatal("tiny touch movement turned paste into selection")
+	}
+	h.frame()
+	assertAtCursor := func() {
+		t.Helper()
+		paste := h.control(t, "Paste", semantic.Button)
+		x := grid.Min.X + term.frame.Cursor.X*term.cellW + term.cellW/2
+		y := grid.Min.Y + term.frame.Cursor.Y*term.cellH
+		if paste.Min.X > x || paste.Max.X <= x || paste.Max.Y != y-8 {
+			t.Fatalf("Paste %v, cursor at %d,%d grid %v", paste, x, y, grid)
+		}
+	}
+	assertAtCursor()
+	m.engine.Write([]byte("more"))
+	h.frame()
+	assertAtCursor()
+}

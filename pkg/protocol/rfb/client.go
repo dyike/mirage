@@ -945,10 +945,11 @@ func (c *Client) framebufferUpdate() error {
 		}
 	}
 	if resized {
+		// Input may resume as soon as the new size is published.
+		c.updatePointerScale()
 		if c.cfg.OnResize != nil {
 			c.cfg.OnResize(c.fb.W, c.fb.H)
 		}
-		c.updatePointerScale()
 		// A new size invalidates everything the viewer holds.
 		c.dirty = append(c.dirty[:0], c.fb.Bounds())
 	}

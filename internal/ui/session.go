@@ -16,8 +16,8 @@ import (
 
 	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/internal/mobilebackground"
-	"github.com/dyike/mirage/pkg/protocol/rfb"
 	"github.com/dyike/mirage/internal/session"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
 )
 
 // session is one open connection: the remote screen, full bleed, with a
@@ -100,6 +100,8 @@ type sessionView struct {
 	showShortcuts         bool
 	keyboardCollapsed     bool
 	specialKeys           bool
+	dockMove              floatingFabState
+	dockIdle              bool
 	dockViewport          f32.Point // viewport before the IME reduces the available height
 	showExtra             bool
 	dockPressedID         string
@@ -159,6 +161,7 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 		s.updateChromeLayout(cx)
 	}
 	s.screen.dockReserve = 0
+	s.screen.keyboardBar = image.Rectangle{}
 	s.screen.keyboardFocusPadding = 0
 	s.screen.keyboardTopInset = 0
 	bar := s.toolbarGeometry(cx, s.hideBar || s.autoHideBar)
@@ -224,7 +227,11 @@ func (s *sessionView) Render(cx *el.Context) el.Element {
 	canvas := el.Div().Name("Remote desktop canvas").Grow().
 		Pt(s.a.safeTop).Pb(s.a.safeBottom).Pl(s.a.safeLeft).Pr(s.a.safeRight).
 		Child(el.Widget(s.screen).Grow())
-	if s.keyBarVisible() {
+	if s.keyBarVisible() && s.overlayKeys() && s.screen.keyboard && !s.dockMove.drag.active {
+		at, _, _, width := s.keyBarBounds(cx)
+		at = at.Sub(f32.Pt(s.a.safeLeft, s.a.safeTop))
+		s.screen.keyboardBar = image.Rectangle{Min: at.Mul(cx.PixelScale()).Round(), Max: at.Add(f32.Pt(width, s.keyboardDockHeight(cx))).Mul(cx.PixelScale()).Round()}
+	} else if s.keyBarVisible() && !s.overlayKeys() {
 		canvas.Pb(0)
 		// The native safe area moves from the canvas to the bottom of the bar.
 		reserved := s.keyboardDockHeight(cx) + s.dockBottomPadding() - s.a.safeBottom

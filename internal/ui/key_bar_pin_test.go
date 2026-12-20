@@ -26,7 +26,7 @@ func TestPinnedKeyBarWorksWithoutOpeningSystemKeyboard(t *testing.T) {
 		h.size = size
 		h.frame()
 		dock := h.control(t, "Keyboard extensions", semantic.Unknown)
-		buttonSize, _ := keyboardDockMetrics(float32(dock.Dx()))
+		buttonSize, _ := keyboardDockMetrics(float32(size.X))
 		for _, label := range []string{"Keyboard", "Keyboard extensions toggle"} {
 			if button := h.control(t, label, semantic.Button); !button.In(dock) || button.Dx() < 24 || button.Dy() != int(buttonSize) {
 				t.Fatalf("%s is unreachable in %v: %v in %v", label, size, button, dock)

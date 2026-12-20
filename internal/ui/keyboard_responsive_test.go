@@ -166,6 +166,7 @@ func TestDockControlsStayPinnedAtKeyHeight(t *testing.T) {
 
 func TestWideDockExposesUsefulKeysWithoutChangingCustomLayouts(t *testing.T) {
 	s, h := retentionHarness(t, 2)
+	useFixedKeyBar(t, s.a)
 	before := s.a.store.PreferencesSnapshot()
 	for _, width := range []int{834, 1194, 1366} {
 		h.size = image.Pt(width, 600).Mul(2)

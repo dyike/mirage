@@ -255,7 +255,7 @@ func TestIPadKeyboardLayoutScrollsInsteadOfRescaling(t *testing.T) {
 	h.click(t, "Keyboard", semantic.Button)
 	h.size.Y = 400
 	h.frame()
-	if screen.scale != before || screen.origin.Y != float32(400-keyRowHeight-12-24-600) {
+	if screen.scale != before || screen.origin.Y != float32(screen.keyboardBar.Min.Y-12-24-600) {
 		t.Fatalf("layout shrank the remote image: scale=%v before=%v origin=%v", screen.scale, before, screen.origin)
 	}
 	h.click(t, "Hide keyboard", semantic.Button)

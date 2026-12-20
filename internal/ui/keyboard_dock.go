@@ -19,8 +19,8 @@ import (
 	"github.com/dyike/keel/ui/el"
 
 	"github.com/dyike/mirage/internal/connection"
-	"github.com/dyike/mirage/pkg/protocol/rfb"
 	"github.com/dyike/mirage/internal/store"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
 	"github.com/dyike/mirage/pkg/systemclipboard"
 )
 
@@ -157,6 +157,7 @@ func (s *sessionView) observeDockPress(gtx core.C, id string, repeatable bool, o
 		switch pe.Kind {
 		case pointer.Press:
 			s.cancelDockPress()
+			s.dockIdle = false
 			s.dockPressedID = id
 			s.dockPressPos = pe.Position
 			s.triggerDockHaptic()
@@ -307,7 +308,15 @@ func (s *sessionView) keyboardRow(cx *el.Context, prefs store.Preferences, layer
 
 func (s *sessionView) keyboardRowInteractive(cx *el.Context, prefs store.Preferences, layer string, width, height float32, preview bool, onSelectItem func(string)) el.Element {
 	palette := dockPalette(isSSHSession(s), prefs)
-	buttonSize, rowHeight := s.dockMetrics(width)
+	metricWidth := width
+	overlay := !preview && s.overlayKeys()
+	if overlay {
+		palette.editor.A = 48
+		palette.field.A = 108
+		palette.muted = palette.ink
+		metricWidth, _ = cx.ViewportSize()
+	}
+	buttonSize, rowHeight := s.dockMetrics(metricWidth)
 	keyWidth, chromeWidth, keyGap, sideInset := float32(dockKeyWidth), float32(38), float32(2), float32(8)
 	if width < 600 {
 		// Termius / Prompt 3 ergonomics: 38dp main keys + compact 34dp trailing
@@ -334,6 +343,14 @@ func (s *sessionView) keyboardRowInteractive(cx *el.Context, prefs store.Prefere
 		}
 		if kind == "page" {
 			h -= 6
+		}
+		// Give each legend local contrast without darkening the gaps between keys.
+		if overlay && !on {
+			bg = palette.surface
+			bg.A = 42
+			if s.dockIdle {
+				bg.A = 26
+			}
 		}
 		if pressed && !on {
 			bg = palette.field
@@ -435,6 +452,35 @@ func (s *sessionView) keyboardRowInteractive(cx *el.Context, prefs store.Prefere
 	if preview {
 		idPrefix = "preview-"
 	}
+	keyboardToggle := func(layer string) el.Element {
+		if s.a.desktop {
+			return nil
+		}
+		currentKind = "chrome"
+		open := s.screen.keyboard
+		if s.terminalView != nil {
+			open = s.terminalView.keyboard
+		}
+		name, glyph := "Keyboard", "keyboard"
+		if open {
+			name, glyph = "Hide keyboard", "hidekbd"
+		}
+		return renderKey(layer, name, "", glyph, chromeWidth, open, false, false, func() {
+			if t := s.terminalView; t != nil {
+				if open {
+					t.keyboard = false
+					t.showKeyboard = false
+					t.hideKeyboard = true
+				} else {
+					t.hideKeyboard = false
+					t.showKeyboard = true
+				}
+				s.syncSSHKeyboard()
+			} else {
+				s.screen.setKeyboard(!open)
+			}
+		})
+	}
 	row := func(layerKey, name string, keys el.Element, trailing ...el.Element) el.Element {
 		stripID := idPrefix + "strip-" + layerKey
 		strip := el.Div().ID(stripID).W(el.Dp(0)).H(el.Dp(rowHeight)).Grow().
@@ -442,7 +488,7 @@ func (s *sessionView) keyboardRowInteractive(cx *el.Context, prefs store.Prefere
 		strip.Decorate(func(gtx core.C, draw func()) {
 			draw()
 			sx, vw, cw := cx.ScrollStateX(stripID)
-			if cw <= vw+2 {
+			if overlay || cw <= vw+2 {
 				return
 			}
 			maxSz := gtx.Constraints.Max
@@ -469,6 +515,9 @@ func (s *sessionView) keyboardRowInteractive(cx *el.Context, prefs store.Prefere
 		})
 		rowEl := el.Div().ID(idPrefix + "row-" + layerKey).Name(name).Row().Items(el.Center).NoShrink().H(el.Dp(rowHeight)).
 			Px(sideInset).Gap(keyGap).Child(strip)
+		if !preview && layerKey != "main" && s.singleKeyRow(cx) {
+			trailing = append(trailing, keyboardToggle(layerKey))
+		}
 		if len(trailing) > 0 {
 			rowEl.Child(el.Div().W(el.Dp(1)).H(el.Dp(22)).Mx(4).NoShrink().Bg(palette.line))
 			rowEl.Child(trailing...)
@@ -620,32 +669,7 @@ func (s *sessionView) keyboardRowInteractive(cx *el.Context, prefs store.Prefere
 				currentKind = "chrome"
 				rendered = renderKey(layer, "Collapse key bar", "", "hide-toolbar-bottom", chromeWidth, false, false, false, s.collapseKeyboardDock)
 			case item.action == "keyboard":
-				currentKind = "chrome"
-				if !s.a.desktop {
-					open := s.screen.keyboard
-					if s.terminalView != nil {
-						open = s.terminalView.keyboard
-					}
-					name, glyph := "Keyboard", "keyboard"
-					if open {
-						name, glyph = "Hide keyboard", "hidekbd"
-					}
-					rendered = renderKey(layer, name, "", glyph, chromeWidth, open, false, false, func() {
-						if t := s.terminalView; t != nil {
-							if open {
-								t.keyboard = false
-								t.showKeyboard = false
-								t.hideKeyboard = true
-							} else {
-								t.hideKeyboard = false
-								t.showKeyboard = true
-							}
-							s.syncSSHKeyboard()
-						} else {
-							s.screen.setKeyboard(!open)
-						}
-					})
-				}
+				rendered = keyboardToggle(layer)
 			case item.action != "":
 				currentKind = "page"
 				name := map[string]string{
@@ -701,6 +725,7 @@ func (s *sessionView) keyboardRowInteractive(cx *el.Context, prefs store.Prefere
 
 func (s *sessionView) keyboardDock(cx *el.Context) *el.DivEl {
 	width, height := cx.ViewportSize()
+	_, rowHeight := s.dockMetrics(width)
 	compactPages := !s.a.desktop && compactDockPages(width, height)
 	floating := s.functionKeysFloat()
 	if !s.a.desktop {
@@ -716,7 +741,7 @@ func (s *sessionView) keyboardDock(cx *el.Context) *el.DivEl {
 	}
 	// Keep a pending click in its originating session when the user switches tabs.
 	column := el.Div().ID(fmt.Sprintf("session-key-dock-%p", s)).Name("Keyboard extensions").NoShrink()
-	if !s.a.desktop {
+	if !s.a.desktop && !s.overlayKeys() {
 		if s.a.safeLeft > 0 || s.a.safeRight > 0 {
 			column.Pl(s.a.safeLeft).Pr(s.a.safeRight)
 		}
@@ -724,28 +749,58 @@ func (s *sessionView) keyboardDock(cx *el.Context) *el.DivEl {
 	}
 	prefs := s.a.store.PreferencesSnapshot()
 	palette := dockPalette(isSSHSession(s), prefs)
-	column.Bg(palette.surface).TextColor(palette.ink).Decorate(s.functionKeyBackground)
-	column.Child(el.Div().Absolute().Top(0).Left(0).Right(0).H(el.Dp(1)).NoShrink().Bg(palette.divider))
+	column.TextColor(palette.ink).Decorate(s.functionKeyBackground)
+	var grip el.Element
+	if s.overlayKeys() {
+		width, grip = s.placeKeyBar(cx, column, prefs, palette)
+		palette.field.A = 108
+	} else {
+		column.Bg(palette.surface)
+		column.Child(el.Div().Absolute().Top(0).Left(0).Right(0).H(el.Dp(1)).NoShrink().Bg(palette.divider))
+	}
 	if s.specialKeys {
 		return column.Child(s.specialKeyPanel(cx, width, palette))
 	}
-	renderRow := func(layer string) el.Element { return s.keyboardRow(cx, prefs, layer, width, height, false) }
-	_, rowHeight := s.dockMetrics(width)
+	renderRow := func(layer string) el.Element {
+		if grip != nil && width >= 600 && !compactPages {
+			return el.Div().Pl(keyGripWidth).Child(s.keyboardRow(cx, prefs, layer, width-keyGripWidth, height, false))
+		}
+		return s.keyboardRow(cx, prefs, layer, width, height, false)
+	}
+	active := ""
+	switch {
+	case s.showShortcuts:
+		active = "shortcuts"
+	case s.showNumbers:
+		active = "numbers"
+	case s.showSymbols:
+		active = "symbols"
+	case s.showFn:
+		active = "fn"
+	case s.showMore:
+		active = "more"
+	}
+	// A landscape phone can have only a few terminal lines above the IME.
+	// Navigate layers in the same row rather than covering the prompt.
+	if s.singleKeyRow(cx) && (active != "" || s.showExtra) {
+		layer, name := active, "Choose key group"
+		if layer == "" {
+			layer, name = "extra", "Back to common keys"
+		}
+		back := control().Name(name).Size(el.Dp(36)).NoShrink().Rounded(10).Bg(palette.field).Center().OnClick(func() {
+			if active != "" {
+				s.toggleDockPage(active)
+			} else {
+				s.showExtra = false
+				s.syncSSHKeyboard()
+				s.focusDock()
+			}
+		}).Child(icon(cx, "hide-toolbar-left", 17, palette.ink))
+		return column.Child(el.Div().Row().Items(el.Center).H(el.Dp(rowHeight)).Child(grip, back,
+			el.Div().W(el.Dp(0)).Grow().Child(s.keyboardRow(cx, prefs, layer, width-keyGripWidth-36, height, false))))
+	}
 	if extraHeight := s.keyboardDockHeight(cx) - rowHeight; extraHeight > 0 {
 		extra := el.Div().ID("dock-extra-stack")
-		active := ""
-		switch {
-		case s.showShortcuts:
-			active = "shortcuts"
-		case s.showNumbers:
-			active = "numbers"
-		case s.showSymbols:
-			active = "symbols"
-		case s.showFn:
-			active = "fn"
-		case s.showMore:
-			active = "more"
-		}
 		if compactPages && active != "" && s.showExtra {
 			label := map[string]string{"shortcuts": "Keys", "numbers": "123", "symbols": "#+=", "fn": "Fn", "more": "Nav"}[active]
 			back := control().Name("Choose key group").W(el.Dp(62)).H(el.Dp(40)).NoShrink().Row().Gap(3).Items(el.Center).Justify(el.Center).
@@ -763,8 +818,17 @@ func (s *sessionView) keyboardDock(cx *el.Context) *el.DivEl {
 				extra.Child(renderRow("extra"))
 			}
 		}
-		column.Child(el.Div().ID("dock-extra-scroll").Name("Additional keyboard rows").H(el.Dp(extraHeight)).NoShrink().ScrollY().Scrollbars(el.ScrollbarHidden).Child(extra))
+		// A vertical scroller can grab a slightly diagonal swipe even with
+		// no overflow. Only register it if another row really is hidden.
+		stack := el.Div().ID("dock-extra-scroll").Name("Additional keyboard rows").H(el.Dp(extraHeight)).NoShrink()
+		if !compactPages && active != "" && s.showExtra && extraHeight < 2*rowHeight {
+			stack.ScrollY().Scrollbars(el.ScrollbarHidden)
+		}
+		column.Child(stack.Child(extra))
 		column.Child(el.Div().Absolute().Bottom(rowHeight).Left(8).Right(8).H(el.Dp(0.5)).NoShrink().Bg(palette.divider))
+	}
+	if grip != nil {
+		return column.Child(el.Div().ID("floating-key-row").Row().Items(el.Center).H(el.Dp(rowHeight)).NoShrink().Child(grip, el.Div().W(el.Dp(0)).Grow().Child(s.keyboardRow(cx, prefs, "main", width-keyGripWidth, height, false))))
 	}
 	return column.Child(renderRow("main"))
 }

@@ -123,6 +123,15 @@ func (s *sessionView) sshSelectionBar(cx *el.Context) el.Element {
 	}
 	visibleHeight := float32(min(t.rows, t.frame.Rows)*t.cellH) / scale
 	y = max(0, min(y, visibleHeight-selectionBarHeight))
+	if s.keyBarVisible() && s.overlayKeys() {
+		at, _, _, _ := s.keyBarBounds(cx)
+		shift := s.terminalKeyBarShift(cx)
+		y = max(shift, y)
+		dockTop := at.Y - s.a.safeTop - 10 + shift
+		if y+selectionBarHeight > dockTop && y < dockTop+s.keyboardDockHeight(cx) {
+			y = max(shift, dockTop-gap-selectionBarHeight)
+		}
+	}
 	// Let the spacer shrink at the right edge using the bar's measured width.
 	x := max(0, float32(handle.X)/scale-24)
 	return el.Div().Absolute().Left(0).Right(0).Top(y).Row().Child(el.Div().W(el.Dp(x)), bar)

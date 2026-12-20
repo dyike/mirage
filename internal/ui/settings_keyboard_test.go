@@ -285,6 +285,7 @@ func TestMixedKeyboardLayersInBothProtocols(t *testing.T) {
 
 func TestTerminalGridFitsAboveExpandedKeys(t *testing.T) {
 	a := testApp(t)
+	useFixedKeyBar(t, a)
 	s, _, _ := sshTabModel(t, a, "Shell", "host")
 	h := &appHarness{root: el.Root(a), size: image.Pt(390, 844)}
 	h.frame()
@@ -732,5 +733,19 @@ func TestKeyboardSettingsZeroVerticalShiftAcrossTabsAndPresets(t *testing.T) {
 		checkSteady("preset=Vim/Tmux")
 		h.click(t, "Edit keyboard layer fn", semantic.Button)
 		checkSteady("ssh/layer=fn")
+	}
+}
+
+func TestKeyBarModesPersist(t *testing.T) {
+	a := testApp(t)
+	a.openSettings()
+	a.settings.keyboard = true
+	h := &appHarness{root: el.Root(a), size: image.Pt(390, 844)}
+	h.frame()
+	for _, choice := range []struct{ label, mode string }{{"Fixed", "fixed"}, {"Auto-hide", "auto"}, {"Floating", ""}} {
+		h.click(t, "Key bar "+choice.label, semantic.Button)
+		if got := store.OpenAt(a.store.Directory()).Preferences().KeyBarMode; got != choice.mode {
+			t.Fatalf("selected %s, got %q", choice.label, got)
+		}
 	}
 }

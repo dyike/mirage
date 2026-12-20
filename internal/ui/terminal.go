@@ -25,8 +25,8 @@ import (
 	"github.com/dyike/keel/gio/widget/material"
 	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/theme"
-	mclip "github.com/dyike/mirage/pkg/clip"
 	"github.com/dyike/mirage/internal/session"
+	mclip "github.com/dyike/mirage/pkg/clip"
 )
 
 type terminalSession interface {
@@ -308,7 +308,12 @@ func (t *terminalView) Layout(gtx core.C) core.D {
 	freezeSelection := t.selected && len(t.frame.Cells) > 0 && oldColumns == cols && oldScroll == t.scroll
 	changed := false
 	if !freezeSelection {
+		oldCursor, visible := t.frame.Cursor.Y, t.frame.CursorVisible
 		changed = t.terminal.SyncScreen(t.scroll, cols, rows, &t.frame)
+		// The floating row is laid out before the terminal syncs its frame.
+		if t.session != nil && t.session.a != nil && t.session.keyBarVisible() && t.session.overlayKeys() && (oldCursor != t.frame.Cursor.Y || visible != t.frame.CursorVisible || oldRows != rows || oldScroll != t.frame.Scroll) {
+			gtx.Execute(op.InvalidateCmd{})
+		}
 		t.scroll = t.frame.Scroll
 		// A selection belongs to the displayed cells, never to resized/scrolled output.
 		if oldColumns != cols || oldRows != rows || oldScroll != t.scroll || oldAlt != t.frame.Alt {

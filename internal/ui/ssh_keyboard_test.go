@@ -64,7 +64,7 @@ func TestSSHSoftwareKeyboardExtensions(t *testing.T) {
 	h.click(t, "Numbers", semantic.Button)
 	seven := h.control(t, "7", semantic.Button)
 	escape := h.control(t, "Escape", semantic.Button)
-	if seven.Max.Y > escape.Min.Y || term.rows >= dockRows {
+	if seven.Max.Y > escape.Min.Y || term.rows != dockRows {
 		t.Fatal("numbers did not expand above common keys")
 	}
 	h.click(t, "Numbers", semantic.Button)
@@ -98,8 +98,8 @@ func TestSSHSoftwareKeyboardExtensions(t *testing.T) {
 		t.Fatalf("function keys: %+v", got)
 	}
 	h.click(t, "Symbols", semantic.Button)
-	if term.rows >= dockRows {
-		t.Fatal("symbols did not reserve an upper row")
+	if term.rows != dockRows {
+		t.Fatal("symbols resized the terminal grid")
 	}
 	for _, label := range []string{"=", "{"} {
 		revealDockKey(t, h, label)

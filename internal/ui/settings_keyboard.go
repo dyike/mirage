@@ -476,6 +476,22 @@ func (s *settings) keyboardPage(cx *el.Context) el.Element {
 	}
 	bodyChildren = append(bodyChildren, actions)
 	if !s.keyboardEditing && !s.a.desktop {
+		mode := s.prefs.KeyBarMode
+		modes := segmentedTrack().Name("Key bar placement")
+		for _, opt := range []struct{ id, label string }{{"", "Floating"}, {"fixed", "Fixed"}, {"auto", "Auto-hide"}} {
+			modes.Child(segmentControl(mode == opt.id).W(el.Dp(0)).Grow().H(el.Dp(34)).Name("Key bar " + opt.label).OnClick(func() { s.prefs.KeyBarMode = opt.id; s.persistNow() }).Child(el.Text(opt.label).TextSize(13).Medium().MaxLines(1)))
+		}
+		hint := "Drag the handle to move the bar. It floats above your session."
+		if mode == "fixed" {
+			hint = "Reserve space for the bar below the session."
+		} else if mode == "auto" {
+			hint = "The floating bar collapses after 4 seconds of inactivity with the keyboard closed."
+		}
+		placement := el.Div().NoShrink().Bg(colSurface).Rounded(22).Px(cardPad).Py(12).Gap(8).Child(el.Text("Key Bar Position").TextSize(15).Medium(), modes, el.Text(hint).TextSize(12).TextColor(colMuted).LineHeight(1.35))
+		if activeDarkTheme {
+			placement.Border(1, colDivider)
+		}
+		bodyChildren = append(bodyChildren, placement)
 		offset := s.prefs.KeyboardBottomOffset
 		if offset != "low" && offset != "high" {
 			offset = "standard"

@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/dyike/keel/gio/op/clip"
 	"github.com/dyike/keel/ui/core"
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/mirage/internal/connection"
@@ -112,11 +113,19 @@ func (s *sessionView) sshSession(cx *el.Context) el.Element {
 	if s.imagePreview != nil {
 		cx.Overlay("terminal-image", el.Modal(s.imagePreview.render(cx, s)).OnDismiss(s.closeImagePreview))
 	}
-	grid := el.Div().Grow().Child(el.Widget(s.terminalView).Grow())
-	terminal := el.Div().Name("Terminal canvas").Grow().Px(14).Py(10).Child(grid)
+	grid := el.Div().Name("Terminal grid").Grow().Child(el.Widget(s.terminalView).Grow())
+	terminal := el.Div().Name("Terminal canvas").Grow().Px(14).Py(10)
+	if shift := s.terminalKeyBarShift(cx); shift > 0 {
+		terminal.Child(el.Div().Grow().Decorate(func(gtx core.C, draw func()) {
+			defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
+			draw()
+		}).Child(grid.Translate(0, -shift)))
+	} else {
+		terminal.Child(grid)
+	}
 	if !s.a.desktop {
 		padBottom := 10 + s.a.safeBottom
-		if !s.keyboardCollapsed && s.sshEnded == "" {
+		if !s.keyboardCollapsed && s.sshEnded == "" && !s.overlayKeys() {
 			padBottom = 6
 		}
 		// Overlay the floating top tab bar directly over the terminal without

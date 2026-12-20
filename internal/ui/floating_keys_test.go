@@ -14,13 +14,24 @@ import (
 	"github.com/dyike/keel/gio/io/semantic"
 	"github.com/dyike/keel/gio/unit"
 	"github.com/dyike/mirage/internal/connection"
+	"github.com/dyike/mirage/internal/store"
 )
+
+func useFixedKeyBar(t *testing.T, a *App) {
+	t.Helper()
+	prefs := a.store.Preferences()
+	prefs.KeyBarMode = "fixed"
+	if err := a.store.SetPreferences(prefs); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestFunctionKeysReserveCanvasSpaceAcrossRotation(t *testing.T) {
 	for _, proto := range []string{connection.ProtocolSSH, connection.ProtocolVNC, connection.ProtocolRDP, connection.ProtocolMac} {
 		for _, density := range []int{1, 2} {
 			t.Run(fmt.Sprintf("%s@%d", proto, density), func(t *testing.T) {
 				a := testApp(t)
+				useFixedKeyBar(t, a)
 				var s *sessionView
 				var terminal *terminalModel
 				if proto == connection.ProtocolSSH {
@@ -138,7 +149,7 @@ func TestFloatingFunctionKeysStayFixedAndKeepGesturesLocal(t *testing.T) {
 	s.screen.onCanvas = func(image.Point) { resizes++ }
 	h.frame()
 	before := h.control(t, "Keyboard extensions", semantic.Unknown)
-	gap := before.Min.Add(image.Pt(2, before.Dy()/2))
+	gap := before.Min.Add(image.Pt(keyGripWidth+1, before.Dy()/2))
 	escape := h.control(t, "Escape", semantic.Button)
 	remote := s.screen.input.(*recordedInput)
 	remote.q = nil
@@ -166,5 +177,156 @@ func TestFloatingFunctionKeysStayFixedAndKeepGesturesLocal(t *testing.T) {
 	tapDockAcrossFrames(t, h, "Collapse key bar")
 	if resizes != 0 || s.screen.canvas != h.size {
 		t.Fatalf("interacting with the floating keys resized the desktop: %d changes, %v", resizes, s.screen.canvas)
+	}
+}
+
+func TestLandscapeKeyBarMatchesKeyboardWidth(t *testing.T) {
+	s, h := retentionHarness(t, 2)
+	for _, size := range []image.Point{{844, 390}, {844, 145}, {1194, 834}, {1194, 430}, {390, 844}, {390, 330}} {
+		h.size = size.Mul(2)
+		h.frame()
+		dock := h.control(t, "Keyboard extensions", semantic.Unknown)
+		inset := 0
+		if size.X == 390 {
+			inset = 16
+		}
+		if dock.Min.X != inset || dock.Max.X != h.size.X-inset {
+			t.Fatalf("viewport %v: bar %v", size, dock)
+		}
+	}
+	s.a.safeLeft, s.a.safeRight = 48, 32
+	h.size = image.Pt(844, 390).Mul(2)
+	h.frame()
+	grip := h.control(t, "Move key bar", semantic.Unknown)
+	if grip.Min.X < 96 {
+		t.Fatalf("grip overlaps cutout: %v", grip)
+	}
+}
+
+func TestKeyBarDragPersistsAndDoesNotResizeRemote(t *testing.T) {
+	s, h := retentionHarness(t, 2)
+	// A portrait tablet leaves room to drag along both axes.
+	h.size = image.Pt(1024, 1366).Mul(2)
+	h.frame()
+	h.size.Y = 760 * 2
+	h.frame()
+	canvas := s.screen.canvas
+	initial := h.control(t, "Keyboard extensions", semantic.Unknown)
+	start := initial.Min.Add(image.Pt(32, initial.Dy()/2))
+	send := func(kind pointer.Kind, x, y int) {
+		p := start.Add(image.Pt(x, y))
+		h.router.Queue(pointer.Event{Kind: kind, Source: pointer.Touch, PointerID: 1, Position: f32.Pt(float32(p.X), float32(p.Y))})
+		h.frame()
+	}
+	send(pointer.Press, 0, 0)
+	send(pointer.Move, 100, -60)
+	send(pointer.Move, 200, -200)
+	send(pointer.Release, 200, -200)
+	moved := h.control(t, "Keyboard extensions", semantic.Unknown)
+	if moved.Min != initial.Min.Add(image.Pt(200, -200)) {
+		t.Fatalf("drag drift: %v -> %v", initial, moved)
+	}
+	if q := s.screen.input.(*recordedInput).q; len(q) > 0 {
+		t.Fatalf("drag sent input: %+v", q)
+	}
+	assertRemoteKeyboardOpen(t, s, h)
+	s.a.store = store.OpenAt(s.a.store.Directory())
+	h.frame()
+	if got := h.control(t, "Keyboard extensions", semantic.Unknown); got != moved {
+		t.Fatalf("lost position %v -> %v", moved, got)
+	}
+	tapToolbarControl(t, h, "Keyboard extensions toggle")
+	if got := h.control(t, "Keyboard extensions", semantic.Unknown); got.Max.Y != moved.Max.Y {
+		t.Fatalf("bottom moved on expansion: %v -> %v", moved, got)
+	}
+	if s.screen.dockReserve != 0 || s.screen.canvas != canvas || s.screen.viewSize != h.size {
+		t.Fatal("floating bar changed remote viewport")
+	}
+	for _, size := range []image.Point{{390, 844}, {844, 145}, {1024, 768}} {
+		h.size = size.Mul(2)
+		h.frame()
+		dock := h.control(t, "Keyboard extensions", semantic.Unknown)
+		if !dock.In(image.Rectangle{Max: h.size}) {
+			t.Fatalf("offscreen %v in %v", dock, h.size)
+		}
+	}
+}
+
+func TestFloatingBarAvoidsTerminalCursor(t *testing.T) {
+	a := testApp(t)
+	s, m, _ := sshTabModel(t, a, "Shell", "host")
+	h := &appHarness{root: a.WindowContent(), size: image.Pt(390, 650)}
+	h.frame()
+	rows := s.terminalView.rows
+	m.engine.Write([]byte("\033[999;1H$ "))
+	for _, expanded := range []bool{false, true} {
+		s.showExtra, s.showNumbers = expanded, expanded
+		h.frame()
+		dock := h.control(t, "Keyboard extensions", semantic.Unknown)
+		term := s.terminalView
+		grid := h.control(t, "Terminal grid", semantic.Unknown)
+		y := grid.Min.Y + (term.frame.Cursor.Y+1)*term.cellH
+		if term.rows != rows || term.frame.Cursor.Y != rows-1 || dock.Max.Y != h.size.Y-8 || y > dock.Min.Y {
+			t.Fatalf("rows %d/%d cursor %v at y=%d, dock %v", term.rows, rows, term.frame.Cursor, y, dock)
+		}
+	}
+}
+
+func TestKeyBarAutoHideOnlyAfterIMECloses(t *testing.T) {
+	s, h := retentionHarness(t, 1)
+	prefs := s.a.store.Preferences()
+	prefs.KeyBarMode = "auto"
+	if err := s.a.store.SetPreferences(prefs); err != nil {
+		t.Fatal(err)
+	}
+	h.frame()
+	h.frameAt(time.Now().Add(6 * time.Second))
+	if !s.keyBarVisible() {
+		t.Fatal("hid the active keyboard")
+	}
+	tapToolbarControl(t, h, "Hide keyboard")
+	h.frameAt(time.Now().Add(6 * time.Second))
+	if s.keyBarVisible() || !hasSessionControl(h, "Keyboard") {
+		t.Fatal("did not collapse to launcher")
+	}
+}
+
+func TestThirdKeyRowTracksDiagonalSwipe(t *testing.T) {
+	for _, mode := range []string{"floating", "fixed"} {
+		t.Run(mode, func(t *testing.T) {
+			s, h := retentionHarness(t, 2)
+			if mode == "fixed" {
+				useFixedKeyBar(t, s.a)
+			}
+			s.showExtra, s.showSymbols = true, true
+			h.size = image.Pt(390, 430).Mul(2)
+			h.frame()
+			remote := s.screen.input.(*recordedInput)
+			remote.q = nil
+			key := func() image.Rectangle { return h.control(t, "~", semantic.Button) }
+			before := key()
+			origin := before.Min.Add(before.Size().Div(2))
+			for i, delta := range []image.Point{{}, {1, 5}, {-9, 6}, {-24, 7}, {-56, 9}, {-91, 11}, {-91, 11}} {
+				kind := pointer.Move
+				if i == 0 {
+					kind = pointer.Press
+				} else if i == 6 {
+					kind = pointer.Release
+				}
+				p := origin.Add(delta.Mul(2))
+				h.router.Queue(pointer.Event{Kind: kind, Source: pointer.Touch, PointerID: 3, Time: time.Duration(i*16) * time.Millisecond, Position: f32.Pt(float32(p.X), float32(p.Y))})
+				h.frame()
+				if i >= 3 && i < 6 {
+					got := key()
+					if got.Min.Y != before.Min.Y || before.Min.X-got.Min.X < (-delta.X-12)*2 {
+						t.Fatalf("swipe %v did not track: %v -> %v", delta, before, got)
+					}
+				}
+			}
+			if len(remote.q) != 0 {
+				t.Fatalf("swipe reached remote: %+v", remote.q)
+			}
+			assertRemoteKeyboardOpen(t, s, h)
+		})
 	}
 }

@@ -32,6 +32,13 @@ type Store struct {
 	tunnels      []tunnel.Config             // without their keys; see tunnels.go
 }
 
+// KeyBarPosition stores fractions of the available travel, independent of DPI and orientation.
+type KeyBarPosition struct {
+	Placed bool    `json:"placed"`
+	X      float32 `json:"x"`
+	Y      float32 `json:"y"`
+}
+
 type Preferences struct {
 	WelcomeSeen           bool                `json:"welcome_seen,omitempty"`
 	Appearance            string              `json:"appearance,omitempty"` // "", "light", or "dark"
@@ -41,6 +48,8 @@ type Preferences struct {
 	KeyboardKeys          []string            `json:"keyboard_keys,omitempty"`
 	SSHKeyboardCustom     bool                `json:"ssh_keyboard_custom,omitempty"`
 	SSHKeyboardKeys       []string            `json:"ssh_keyboard_keys,omitempty"`
+	KeyBarMode            string              `json:"key_bar_mode,omitempty"` // floating (default), fixed, auto
+	KeyBarPosition        KeyBarPosition      `json:"key_bar_position,omitzero"`
 	KeyboardBottomOffset  string              `json:"keyboard_bottom_offset,omitempty"` // "", "low", "standard", or "high"
 	TerminalFontSize      int                 `json:"terminal_font_size,omitempty"`
 	TerminalCursorShape   string              `json:"terminal_cursor_shape,omitempty"`

@@ -16,8 +16,7 @@ const (
 )
 
 func (s *sessionView) keyBarVisible() bool {
-	// Closing the system keyboard leaves the function keys visible until the
-	// user explicitly collapses the dock.
+	// The accessory can stay open independently of the system keyboard.
 	return !s.keyboardCollapsed
 }
 
@@ -100,9 +99,20 @@ func (s *sessionView) keyboardDockHeight(cx *el.Context) float32 {
 	}
 	wanted := s.keyBarHeight() / keyRowHeight * rowHeight
 	if !s.a.desktop && compactDockPages(width, height) {
+		if s.singleKeyRow(cx) {
+			return rowHeight
+		}
 		wanted = min(wanted, 2*rowHeight)
 	}
 	return min(wanted, float32(rows)*rowHeight)
+}
+
+// Switch pages instead of stacking rows when the IME would leave less
+// than 80dp of visible content above two rows.
+func (s *sessionView) singleKeyRow(cx *el.Context) bool {
+	w, h := cx.ViewportSize()
+	_, row := s.dockMetrics(w)
+	return compactDockPages(w, h) && h-s.a.safeBottom < 2*row+80 && s.overlayKeys() && !s.specialKeys
 }
 
 // In a short landscape IME viewport the layer picker and its keys share one row.
@@ -213,6 +223,8 @@ func (s *sessionView) syncSSHKeyboard() {
 
 func (s *sessionView) collapseKeyboardDock() {
 	s.cancelDockPress()
+	s.dockIdle = false
+	s.dockMove = floatingFabState{}
 	s.keyboardCollapsed = true
 	s.specialKeys = false
 	s.dockViewport = f32.Point{}

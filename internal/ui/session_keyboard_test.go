@@ -70,9 +70,9 @@ func TestKeyboardRowsStayReachableInShortViewport(t *testing.T) {
 		tapToolbarControl(t, h, "Function keys")
 		h.size = image.Pt(640, 170).Mul(density)
 		h.frame()
-		extra := h.control(t, "Additional keyboard rows", semantic.Unknown)
+		extra := h.control(t, "Keyboard extensions", semantic.Unknown)
 		if extra.Dy() != keyRowHeight*density {
-			t.Fatalf("optional rows did not shrink to one scrollable row: %v", extra)
+			t.Fatalf("compact keys did not fit a single row: %v", extra)
 		}
 		h.click(t, "Choose key group", semantic.Button)
 		if digit := h.control(t, "Numbers", semantic.Button); !digit.In(extra) {
@@ -175,6 +175,7 @@ func TestKeyboardExtensionRowsShareGeometryAndKeepDigitsReachable(t *testing.T) 
 		for _, size := range []image.Point{{1194, 430}, {834, 600}, {600, 280}} {
 			t.Run(fmt.Sprintf("%v@%dx", size, density), func(t *testing.T) {
 				s, h := retentionHarness(t, density)
+				useFixedKeyBar(t, s.a)
 				h.size = size.Mul(density)
 				h.frame()
 				scale := s.screen.scale

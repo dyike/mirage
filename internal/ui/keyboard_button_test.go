@@ -119,9 +119,9 @@ func TestExpandedKeyboardDockKeepsSingleHideControlVisible(t *testing.T) {
 					}
 					hide := h.control(t, "Hide keyboard", semantic.Button)
 					buttonSize, rowHeight := keyboardDockMetrics(float32(size.X))
-					row := image.Rect(0, size.Y-int(rowHeight), size.X, size.Y)
-					row.Min, row.Max = row.Min.Mul(density), row.Max.Mul(density)
-					if !hide.In(row) || hide.Dy() != int(buttonSize)*density || hide.Dx() < 24*density || hide.Max.X < (size.X-12)*density {
+					row := h.control(t, "Keyboard extensions", semantic.Unknown)
+					row.Min.Y = row.Max.Y - int(rowHeight)*density
+					if !hide.In(row) || hide.Dy() != int(buttonSize)*density || hide.Dx() < 24*density || hide.Max.X < row.Max.X-12*density {
 						t.Fatalf("collapse button scrolled off the right edge: hide=%v row=%v", hide, row)
 					}
 					tapToolbarControl(t, h, "Hide keyboard")

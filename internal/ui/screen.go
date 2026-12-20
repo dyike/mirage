@@ -26,13 +26,13 @@ import (
 	"github.com/dyike/keel/gio/unit"
 	"github.com/dyike/keel/ui/core"
 
-	clipcontent "github.com/dyike/mirage/pkg/clip"
-	"github.com/dyike/mirage/pkg/media/frame"
 	"github.com/dyike/mirage/internal/inputtrace"
 	"github.com/dyike/mirage/internal/mobilebackground"
-	"github.com/dyike/mirage/pkg/protocol/rfb"
 	"github.com/dyike/mirage/internal/session"
+	clipcontent "github.com/dyike/mirage/pkg/clip"
+	"github.com/dyike/mirage/pkg/media/frame"
 	"github.com/dyike/mirage/pkg/media/video"
+	"github.com/dyike/mirage/pkg/protocol/rfb"
 )
 
 // screen shows the remote framebuffer and turns local input into RFB events.
@@ -152,17 +152,18 @@ type screen struct {
 
 	// Keep the desktop at its original scale while the software keyboard or
 	// extra key rows cover it; local panning reveals obscured content.
-	unobscuredCanvas     image.Point
-	keyboardPanning      bool
-	keyboardView         image.Point
-	keyboardOffset       float32
-	keyboardAnchor       f32.Point // last primary click in remote coordinates
-	keyboardAnchorSet    bool
-	dockReserve          int // local dock space excluded from the widget, retained in desktop resolution requests
-	keyboardFocusPadding int
-	keyboardLastBottom   float32
-	keyboardScroll       keyboardScrollDrag
-	keyboardTopInset     int // keep the input point below the floating toolbar
+	unobscuredCanvas             image.Point
+	keyboardPanning              bool
+	keyboardView                 image.Point
+	keyboardOffset               float32
+	keyboardAnchor               f32.Point // last primary click in remote coordinates
+	keyboardAnchorSet            bool
+	dockReserve                  int // local dock space excluded from the widget, retained in desktop resolution requests
+	keyboardFocusPadding         int
+	keyboardLastBottom           float32
+	keyboardBar, lastKeyboardBar image.Rectangle
+	keyboardScroll               keyboardScrollDrag
+	keyboardTopInset             int // keep the input point below the floating toolbar
 
 	// Text selection by touch (selection.go).
 	onThreeFingerEdit func(uint32)

@@ -134,9 +134,9 @@ func (s *screen) transform(size image.Point) {
 	s.origin = f32.Pt((float32(canvas.X)-float32(w)*s.scale)/2+s.pan.X, (float32(canvas.Y)-float32(h)*s.scale)/2+s.pan.Y)
 	s.origin = s.origin.Sub(f32.Pt(float32(bounds.Min.X), float32(bounds.Min.Y)).Mul(s.scale))
 	bottom := float32(size.Y)
-	if canvas.Y > size.Y {
-		minimum := min(0, bottom-(s.origin.Y+float32(bounds.Max.Y)*s.scale))
-		if (s.keyboard || canvas.Y > full.Y) && s.keyboardAnchorSet && bottom < s.keyboardLastBottom {
+	if canvas.Y > size.Y || !s.keyboardBar.Empty() {
+		minimum := s.keyboardScrollMinimum(s.origin.Y)
+		if canvas.Y > size.Y && (s.keyboard || canvas.Y > full.Y) && s.keyboardAnchorSet && bottom < s.keyboardLastBottom {
 			// VNC has no caret geometry. Reveal the last clicked point only
 			// when the keyboard or its accessory would otherwise cover it.
 			y := s.origin.Y + s.keyboardAnchor.Y*s.scale + s.keyboardOffset
@@ -150,6 +150,18 @@ func (s *screen) transform(size image.Point) {
 	} else {
 		s.keyboardOffset = 0
 	}
+	// Pan once when the accessory appears or expands. Subsequent manual
+	// scrolling must be free to move the focus point under the bar.
+	if bar := s.keyboardBar; !bar.Empty() && s.keyboardAnchorSet && (bar != s.lastKeyboardBar || bottom < s.keyboardLastBottom) {
+		at := s.localPoint(s.keyboardAnchor)
+		gap := s.keyboardFocusPadding + 24
+		if at.Round().In(bar.Inset(-gap)) {
+			delta := min(0, float32(max(0, bar.Min.Y-gap))-at.Y)
+			s.origin.Y += delta
+			s.keyboardOffset += delta
+		}
+	}
+	s.lastKeyboardBar = s.keyboardBar
 	s.keyboardLastBottom = bottom
 	if s.mode == modeTrackpad && s.touchPointer {
 		s.ensureTouchCursor()
@@ -157,6 +169,14 @@ func (s *screen) transform(size image.Point) {
 			s.pointerIn, s.pointerAt = true, s.localPoint(s.touch.cursor)
 		}
 	}
+}
+
+func (s *screen) keyboardScrollMinimum(baseY float32) float32 {
+	limit := s.viewSize.Y
+	if !s.keyboardBar.Empty() {
+		limit = min(limit, max(0, s.keyboardBar.Min.Y-s.keyboardFocusPadding-24))
+	}
+	return min(0, float32(limit)-(baseY+float32(s.displayBounds().Max.Y)*s.scale))
 }
 
 func (s *screen) keyboardViewportActive() bool {

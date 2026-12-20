@@ -405,8 +405,8 @@ func TestHardwareKeyboardRemoteActionReturnsToCanvas(t *testing.T) {
 	h.click(t, "Keyboard", semantic.Button)
 	panel := h.control(t, "Special keys panel", semantic.Unknown)
 	canvas := h.control(t, "Remote desktop canvas", semantic.Unknown)
-	if canvas.Overlaps(panel) || s.screen.keyboard || s.a.softwareKeyboardActive {
-		t.Fatal("hardware key panel covered content or requested the software keyboard")
+	if !panel.In(canvas) || canvas.Size() != h.size || s.screen.keyboard || s.a.softwareKeyboardActive {
+		t.Fatal("hardware key panel resized content or requested the software keyboard")
 	}
 	s.screen.input.(*recordedInput).q = nil
 	h.click(t, "Switch remote app", semantic.Button)

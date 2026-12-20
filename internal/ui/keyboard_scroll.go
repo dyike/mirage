@@ -36,7 +36,7 @@ func (s *screen) keyboardScrollGeometry(gtx core.C) (track, thumb image.Rectangl
 	}
 	bottom := s.viewSize.Y
 	baseY := s.origin.Y - s.keyboardOffset
-	minimum = min(0, float32(bottom)-(baseY+float32(s.displayBounds().Max.Y)*s.scale))
+	minimum = s.keyboardScrollMinimum(baseY)
 	top := s.keyboardScrollTop(baseY)
 	minimum -= top // signed travel from the top to the bottom
 	if minimum >= 0 {

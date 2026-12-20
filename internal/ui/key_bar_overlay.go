@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"image/color"
 	"runtime"
 	"time"
 
@@ -11,21 +10,7 @@ import (
 	"github.com/dyike/mirage/internal/store"
 )
 
-const (
-	keyGripWidth        = 32
-	overlayPressedAlpha = 232
-)
-
-// Keep contrast local to the labels so the space between keys stays clear.
-// Even the idle state must be legible over an all-white remote desktop.
-func (s *sessionView) keyCapFill(palette uiPalette) color.NRGBA {
-	bg := palette.surface
-	bg.A = 218
-	if s.dockIdle {
-		bg.A = 206
-	}
-	return bg
-}
+const keyGripWidth = 32
 
 func (s *sessionView) overlayKeys() bool {
 	return !s.a.desktop && s.a.store != nil && s.a.store.PreferencesSnapshot().KeyBarMode != "fixed"
@@ -101,10 +86,12 @@ func (s *sessionView) placeKeyBar(cx *el.Context, bar *el.DivEl, prefs store.Pre
 			}
 		})
 	}
+	// One continuous tint keeps labels legible on a white desktop without
+	// drawing separate backgrounds behind each key.
 	bg := palette.surface
-	bg.A = 76
+	bg.A = 224
 	if s.dockIdle {
-		bg.A = 54
+		bg.A = 216
 	}
 	line := palette.ink
 	line.A = 42
@@ -147,7 +134,7 @@ func (s *sessionView) placeKeyBar(cx *el.Context, bar *el.DivEl, prefs store.Pre
 		if err := s.a.store.SetPreferences(prefs); err != nil {
 			s.report("Couldn't save key bar position: " + err.Error())
 		}
-	}).Child(el.Div().Disabled(true).Center().Size(el.Dp(24)).Rounded(8).Bg(s.keyCapFill(palette)).Child(icon(cx, "toolbar", 20, palette.ink)))
+	}).Child(el.Div().Disabled(true).Center().Size(el.Dp(24)).Child(icon(cx, "toolbar", 20, palette.ink)))
 	return width, grip
 }
 

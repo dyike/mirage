@@ -214,6 +214,7 @@ var iconPaths = map[string]string{
 	"key-option":          `<path d="M3 6h6l6 12h6M15 6h6"/>`,
 	"trackpad":            `<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 15h18M12 15v5"/>`,
 	"hand":                `<path d="M9 11V5a1.5 1.5 0 0 1 3 0v5M12 10V8.5a1.5 1.5 0 0 1 3 0V11M15 10.5a1.5 1.5 0 0 1 3 0V15a6 6 0 0 1-6 6h-.5a6 6 0 0 1-4.6-2.2L4.5 16a1.6 1.6 0 0 1 2.4-2L9 15.5"/>`,
+	"waveform":            `<path d="M2 10v4M7 6v12M12 2v20M17 7v10M22 10v4"/>`,
 	"mic":                 `<rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M9 22h6"/>`,
 	"hidekbd":             `<rect x="2.5" y="3" width="19" height="11" rx="2"/><path d="M6 7h.01M10 7h.01M14 7h.01M18 7h.01M8 10.5h8M9 18l3 3 3-3"/>`,
 	"close":               `<path d="M6 6l12 12M18 6L6 18"/>`,

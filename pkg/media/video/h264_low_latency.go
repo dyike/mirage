@@ -1,13 +1,13 @@
 package video
 
-// GStreamer's H.264 DPB bump logic can retain a baseline picture when all
-// reference slots are occupied, even though baseline has no frame reordering.
+// GStreamer's H.264 DPB bump logic can retain a progressive picture when all
+// reference slots are occupied, even with zero advertised reorder depth.
 // Reserve one additional DPB slot in the decoder's copy of the SPS. This only
 // changes the buffering upper bound; reference marking and slice data stay intact.
-// Restrict the workaround to progressive baseline streams with an explicit VUI
+// Restrict the workaround to progressive Baseline and 8-bit 4:2:0 High streams with an explicit VUI
 // bitstream restriction and no reordering. Other profiles remain untouched.
 func h264LowLatencySPS(nal []byte) []byte {
-	if len(nal) < 5 || len(nal) > 4096 || nal[0]&31 != 7 || nal[1] != 66 {
+	if len(nal) < 5 || len(nal) > 4096 || nal[0]&31 != 7 || (nal[1] != 66 && nal[1] != 100) {
 		return nal
 	}
 	b := spsBits{}
@@ -25,7 +25,17 @@ func h264LowLatencySPS(nal []byte) []byte {
 		}
 	}
 	b.read(24)
-	b.ue()
+	b.ue() // seq_parameter_set_id
+	if nal[1] == 100 {
+		// High profile inserts chroma format and bit depths before log2_max_frame_num.
+		if b.ue() != 1 || b.ue() != 0 || b.ue() != 0 {
+			return nal
+		}
+		b.read(1) // qpprime_y_zero_transform_bypass_flag
+		if b.read(1) != 0 {
+			return nal
+		} // custom scaling matrices
+	}
 	b.ue()
 	switch b.ue() {
 	case 0:

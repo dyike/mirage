@@ -1274,6 +1274,11 @@ func (c *Client) sendKeys(keys []Key) error {
 // Coordinates are framebuffer pixels; under AppleScale they are converted
 // to the server's native pixels, aiming at the middle of the pixel.
 func (c *Client) PointerEvent(buttons uint8, x, y int) error {
+	return c.PointerEventMapped(buttons, x, y, nil)
+}
+
+// PointerEventMapped also reports the server coordinates used by this write.
+func (c *Client) PointerEventMapped(buttons uint8, x, y int, mapped *image.Point) error {
 	picturePos := image.Pt(x, y)
 	const wheel = ButtonWheelUp | ButtonWheelDown | ButtonWheelLeft | ButtonWheelRight
 	if ax, ay, ok := c.applePointer(x, y); ok {
@@ -1286,6 +1291,9 @@ func (c *Client) PointerEvent(buttons uint8, x, y int) error {
 		if sy := math.Float64frombits(c.ptrScaleY.Load()); sy > 0 {
 			y = min(int((float64(y)+0.5)*sy), int(native&0xFFFFFFFF)-1)
 		}
+	}
+	if mapped != nil {
+		*mapped = image.Pt(x, y)
 	}
 	if c.apple {
 		// macOS reads mask bits as CGMouseButton numbers: right is 1,

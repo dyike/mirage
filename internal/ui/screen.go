@@ -105,6 +105,7 @@ type screen struct {
 	scale                float32
 	viewportTracePending bool
 	viewMode             displayMode
+	viewLocked           bool
 	upscale              bool // Fit may enlarge a remote desktop to fill the view
 	canvas               image.Point
 	onCanvas             func(image.Point) // adaptive resolution: the desktop follows the view

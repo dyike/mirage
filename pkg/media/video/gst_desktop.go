@@ -8,6 +8,7 @@ package video
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -165,6 +166,30 @@ func NewDecoder(codec Codec, onFrame func(Frame)) (*Decoder, error) {
 	return newGStreamerDecoder(codec, onFrame, false)
 }
 
+// The Strix Halo VA-API driver can return gray frames and crash in
+// vaEndPicture on Mac HEVC. Vulkan Video uses the same HEVC bitstream
+// through RADV, without invoking radeonsi's VA decoder.
+func useVulkanHEVC() bool {
+	if runtime.GOOS != "linux" {
+		return false
+	}
+	switch os.Getenv("MIRAGE_LINUX_HEVC") {
+	case "vulkan":
+		return true
+	case "va":
+		return false
+	}
+	nodes, _ := filepath.Glob("/sys/class/drm/renderD*/device")
+	for _, node := range nodes {
+		vendor, _ := os.ReadFile(filepath.Join(node, "vendor"))
+		device, _ := os.ReadFile(filepath.Join(node, "device"))
+		if strings.TrimSpace(string(vendor)) == "0x1002" && strings.TrimSpace(string(device)) == "0x1586" {
+			return true
+		}
+	}
+	return false
+}
+
 func newGStreamerDecoder(codec Codec, onFrame func(Frame), native bool) (*Decoder, error) {
 	if codec != H264 && codec != HEVC {
 		return nil, ErrUnsupported
@@ -181,7 +206,9 @@ func newGStreamerDecoder(codec Codec, onFrame func(Frame), native bool) (*Decode
 	candidates := []struct{ prefix, backend, post string }{
 		{"va", "VA-API", ""}, {"vaapi", "VA-API", " ! vaapipostproc"}, {"nv", "NVDEC", ""}, {"v4l2sl", "V4L2", ""}, {"v4l2", "V4L2", ""},
 	}
-	if runtime.GOOS == "darwin" {
+	if codec == HEVC && useVulkanHEVC() {
+		candidates = []struct{ prefix, backend, post string }{{"vulkan", "Vulkan Video", " ! vulkandownload ! identity name=stage"}}
+	} else if runtime.GOOS == "darwin" {
 		candidates = []struct{ prefix, backend, post string }{{"vtdec_hw", "VideoToolbox", ""}}
 	}
 	for _, candidate := range candidates {
@@ -200,7 +227,11 @@ func newGStreamerDecoder(codec Codec, onFrame func(Frame), native bool) (*Decode
 		d := &Decoder{native: native, codec: codec, onFrame: onFrame, stop: make(chan struct{}), exited: make(chan struct{}), status: DecoderStatus{Codec: codec.String(), Backend: "GStreamer / " + candidate.backend, Name: factory}}
 		// DecodeTimed supplies a PTS token. appsrc auto-timestamping rewrites it
 		// after startup and disconnects decoded frames from their source timing.
-		pipeline := "appsrc name=input is-live=true format=time do-timestamp=false block=false caps=\"video/x-" + name + ",stream-format=(string)byte-stream,alignment=(string)au\" ! " + parser + " ! " + factory + candidate.post + " ! videoconvert ! video/x-raw,format=BGRA ! appsink name=output sync=false max-buffers=2 drop=true"
+		convert := "videoconvert"
+		if factory == "vulkanh265dec" {
+			convert = "videoconvert n-threads=4"
+		}
+		pipeline := "appsrc name=input is-live=true format=time do-timestamp=false block=false caps=\"video/x-" + name + ",stream-format=(string)byte-stream,alignment=(string)au\" ! " + parser + " ! " + factory + candidate.post + " ! " + convert + " ! video/x-raw,format=BGRA ! appsink name=output sync=false max-buffers=2 drop=true"
 		if native {
 			pipeline = "appsrc name=input is-live=true format=time do-timestamp=false block=false caps=\"video/x-" + name + ",stream-format=(string)byte-stream,alignment=(string)au\" ! " + parser + " ! " + factory + " ! video/x-raw(memory:DMABuf),format=DMA_DRM ! appsink name=output emit-signals=true sync=false max-buffers=2 drop=true"
 		}
@@ -221,6 +252,9 @@ func newGStreamerDecoder(codec Codec, onFrame func(Frame), native bool) (*Decode
 			last = errors.New("video: incomplete GStreamer pipeline")
 			d.release()
 			continue
+		}
+		if factory == "vulkanh265dec" {
+			configureDownload(d.pipeline)
 		}
 		if native {
 			configureNativeSink(d.sink)

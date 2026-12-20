@@ -2,6 +2,7 @@ package session
 
 import (
 	"image"
+	"io"
 	"sync"
 	"testing"
 	"time"
@@ -137,5 +138,60 @@ func TestTextCommitQueueOwnsKeysAndPreservesEventBoundaries(t *testing.T) {
 	s.Keys(keys)
 	if len(s.q) != 7 {
 		t.Fatal("closed input kept accumulating unsendable keys")
+	}
+}
+
+func TestEditRevision(t *testing.T) {
+	s := &Input{}
+	s.cond = sync.NewCond(&s.mu)
+	s.Pointer(0, image.Pt(4, 6), true)
+	s.SyncClipboard()
+	if s.EditRevision() != 0 {
+		t.Fatal("hover or clipboard invalidated edit")
+	}
+	for _, change := range []func(){
+		func() { s.Pointer(1, image.Pt(1, 2), false) },
+		func() { s.Key('x', true) },
+		func() { s.Keys([]rfb.Key{{Keysym: 'x'}}) },
+		func() { s.PasteText(t.Context(), "hello", func(error) {}) },
+		func() { s.Scroll(image.Point{}, 1, 1) },
+	} {
+		before := s.EditRevision()
+		change()
+		if s.EditRevision() == before {
+			t.Fatal("edit revision didn't change")
+		}
+	}
+}
+
+type blockingWriter struct {
+	testRemote
+	release chan struct{}
+	err     error
+}
+
+func (b *blockingWriter) KeyEvent(uint32, bool) error { <-b.release; return b.err }
+
+func TestWrittenWaitsForProtocol(t *testing.T) {
+	for _, err := range []error{nil, io.ErrClosedPipe} {
+		target := &blockingWriter{release: make(chan struct{}), err: err}
+		in := newInput(target)
+		in.Key('a', true)
+		done := in.Written()
+		select {
+		case <-done:
+			t.Fatal("acknowledged before protocol write")
+		default:
+		}
+		close(target.release)
+		select {
+		case ok := <-done:
+			if ok != (err == nil) {
+				t.Fatal(ok, err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("no acknowledgement")
+		}
+		in.Close()
 	}
 }

@@ -40,6 +40,8 @@ type KeyBarPosition struct {
 }
 
 type Preferences struct {
+	SkydiveEndpoint       string              `json:"skydive_endpoint,omitempty"`
+	SkydiveModel          string              `json:"skydive_model,omitempty"`
 	WelcomeSeen           bool                `json:"welcome_seen,omitempty"`
 	Appearance            string              `json:"appearance,omitempty"` // "", "light", or "dark"
 	KeyboardLayers        map[string][]string `json:"keyboard_layers,omitempty"`

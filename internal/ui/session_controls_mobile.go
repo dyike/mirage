@@ -286,8 +286,11 @@ func (s *sessionView) mobileControlActions(cx *el.Context, compact bool) el.Elem
 			el.Text(label).TextSize(12.5).Medium().MaxLines(1),
 		)
 	}
-	shortcuts := el.Div().Row().Gap(6).Child(
-		shortcut("tb-display", "Display settings", "Display", "monitor", func() { s.toggle("display") }),
+	shortcuts := el.Div().Row().Gap(6)
+	if s.skydive == nil {
+		shortcuts.Child(shortcut("tb-display", "Display settings", "Display", "monitor", func() { s.toggle("display") }))
+	}
+	shortcuts.Child(
 		shortcut("session-info-toggle", "Show connection information", "Info", "info", func() { s.showInfo, s.panel, s.showHelp, s.introDismissed = true, "", false, true }),
 	)
 	action := func(id, name, label, glyph string, fn func()) el.Element {
@@ -313,12 +316,14 @@ func (s *sessionView) mobileControlActions(cx *el.Context, compact bool) el.Elem
 			s.a.enterPiP(size.X, size.Y)
 		}))
 	}
-	if compact {
+	if compact && s.skydive == nil {
 		_, percentage := s.screen.zoomControls()
 		actions.Child(action("tb-zoom", "Zoom", fmt.Sprintf("%.0f%%", percentage), "zoom", func() { s.toggle("zoom") }))
 	}
 	body := el.Div().Gap(4)
-	if !compact {
+	if s.skydive != nil {
+		body.Child(el.Div().Row().Center().H(el.Dp(44)).Gap(6).Child(icon(cx, "waveform", 16, colors.muted), el.Text("Skydive · View locked").TextSize(13).TextColor(colors.muted)))
+	} else if !compact {
 		body.Child(s.mobileZoomRow(cx))
 	}
 	body.Child(shortcuts, actions)

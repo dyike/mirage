@@ -26,6 +26,7 @@ func (a *App) trackSession(s *sessionView) {
 	}
 }
 func (a *App) forgetSession(s *sessionView) {
+	s.stopSkydive()
 	s.closeImagePreview()
 	a.sessions = slices.DeleteFunc(a.sessions, func(v *sessionView) bool { return v == s })
 }
@@ -37,6 +38,7 @@ func (a *App) selectSession(s *sessionView) {
 		if a.unifiedNavigation() {
 			s.sidebarCollapsed = old.sidebarCollapsed
 		}
+		old.stopSkydive()
 		old.closeImagePreview()
 		if isSSHSession(old) {
 			a.saveSSHKeyboard(old)

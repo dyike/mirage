@@ -103,6 +103,9 @@ func (v *windowNavigation) Render(cx *el.Context) el.Element {
 				}
 				extent = a.lib.sessionSidebarExtent(cx, width)
 			}
+			if a.sess.canSkydive() {
+				trailing += 68
+			}
 			available := max(0, width-afterToggle-trailing)
 			const switcherW = float32(32)
 			switcherPad := max(0, extent-12-switcherW-afterToggle)
@@ -407,7 +410,7 @@ func (f *desktopWindowFrame) Render(cx *el.Context) el.Element {
 		if sidebar > 0 {
 			header.Child(
 				el.Div().Absolute().Left(0).Top(0).W(el.Dp(sidebar)).H(el.Dp(barHeight)).Bg(colSidebar),
-				el.Div().Name("Titlebar sidebar divider").Absolute().Left(sidebar - 1).Top(0).Bottom(0).W(el.Dp(1)).Bg(line),
+				el.Div().Name("Titlebar sidebar divider").Absolute().Left(sidebar-1).Top(0).Bottom(0).W(el.Dp(1)).Bg(line),
 				el.Div().Absolute().Left(sidebar).Right(0).Bottom(0).H(el.Dp(1)).Bg(colors.divider),
 			)
 		} else {
@@ -726,7 +729,7 @@ func (w *appWindow) keepRemoteKeyboard(gtx core.C) {
 				if gtx.Source.Focused(scr) {
 					gtx.Execute(key.FocusCmd{})
 				}
-			} else if windowFocused && noOverlay && (justActivated || newSession) && !gtx.Source.Focused(scr) {
+			} else if windowFocused && noOverlay && (s.skydive == nil || s.skydive.text == nil) && (justActivated || newSession) && !gtx.Source.Focused(scr) {
 				// Auto-focus the remote desktop when the window activates or a
 				// session connects so the user doesn't drop their first keystrokes.
 				gtx.Execute(key.FocusCmd{Tag: scr})

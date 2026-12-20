@@ -64,6 +64,9 @@ func (s *screen) setDisplayMode(mode displayMode) {
 }
 
 func (s *screen) transform(size image.Point) {
+	if s.viewLocked {
+		s.viewMode, s.zoom, s.pan = displayFit, 1, f32.Point{}
+	}
 	if s.onCanvas != nil {
 		// Adaptation controls the base fit; magnification and panning remain
 		// local and must not change the requested remote resolution.

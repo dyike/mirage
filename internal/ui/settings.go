@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"reflect"
+	"runtime"
 	"slices"
 	"time"
 
@@ -16,10 +17,13 @@ import (
 	"github.com/dyike/mirage"
 	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/internal/mobilebackground"
+	"github.com/dyike/mirage/internal/skydive"
 	"github.com/dyike/mirage/internal/store"
 )
 
 type settings struct {
+	sky              skydive.Config
+	skyError         string
 	a                *App
 	prefs            store.Preferences
 	clip             *kit.SwitchView
@@ -291,6 +295,8 @@ func (settings *settings) Render(cx *el.Context) el.Element {
 		return settings.displaySubpage(cx)
 	case "network":
 		return settings.networkSubpage(cx)
+	case "skydive":
+		return settings.skydiveSubpage(cx)
 	}
 
 	settings.clip.OnChange(func(bool) { settings.persistNow() })
@@ -305,6 +311,9 @@ func (settings *settings) Render(cx *el.Context) el.Element {
 	connectionRows := []el.Element{
 		settingsNavRow(cx, "Display & Quality", "Display & Quality", settings.qualitySummary(), func() { settings.subpage = "display" }),
 		clipboardRow,
+	}
+	if settings.a.desktop && runtime.GOOS == "linux" {
+		connectionRows = append(connectionRows, settingsNavRow(cx, "Skydive", "Skydive", "", settings.openSkydive))
 	}
 	if !settings.a.desktop && settings.a.enterPiP != nil {
 		settings.autoPiP.OnChange(func(bool) { settings.persistNow() })

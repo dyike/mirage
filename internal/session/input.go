@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"sync"
 
+	"github.com/dyike/mirage/internal/inputtrace"
 	"github.com/dyike/mirage/pkg/protocol/rfb"
 	"github.com/dyike/mirage/pkg/systemclipboard"
 )
@@ -23,11 +24,12 @@ type inputTarget interface {
 // network never blocks the UI thread. Consecutive pointer moves collapse
 // into the latest position.
 type Input struct {
-	c    inputTarget
-	mu   sync.Mutex
-	cond *sync.Cond
-	q    []inputEvent
-	done bool
+	c            inputTarget
+	mu           sync.Mutex
+	cond         *sync.Cond
+	q            []inputEvent
+	done         bool
+	editRevision uint64
 
 	clipboardRevision  func() (int, bool)
 	remoteCopyRevision int
@@ -40,6 +42,7 @@ type Input struct {
 }
 
 type inputEvent struct {
+	written        chan bool
 	clip           *clipboardEvent
 	localPaste     bool
 	isScroll       bool
@@ -48,6 +51,7 @@ type inputEvent struct {
 	isText         bool
 	text           string
 	move           bool
+	tracePointer   bool
 	sym            uint32
 	down           bool
 	buttons        uint8
@@ -73,6 +77,9 @@ func (s *Input) push(e inputEvent) {
 		s.mu.Unlock()
 		return
 	}
+	if e.written == nil && !e.move && (e.clip == nil || e.clip.dictation != nil) {
+		s.editRevision++
+	}
 	if n := len(s.q); e.move && n > 0 && s.q[n-1].move {
 		s.q[n-1] = e
 	} else if n > 0 && clipboardReadEvent(e) && clipboardReadEvent(s.q[n-1]) {
@@ -90,8 +97,21 @@ func (s *Input) push(e inputEvent) {
 	s.cond.Signal()
 }
 
+// EditRevision changes whenever queued input may move the caret or focus.
+// Plain pointer motion and background clipboard synchronization don't count.
+func (s *Input) EditRevision() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.editRevision
+}
+
 func (s *Input) Pointer(buttons uint8, pos image.Point, move bool) {
 	s.push(inputEvent{buttons: buttons, pos: pos, move: move})
+}
+
+// ControlPointer preserves the initial move and both click transitions.
+func (s *Input) ControlPointer(buttons uint8, pos image.Point) {
+	s.push(inputEvent{buttons: buttons, pos: pos, tracePointer: true})
 }
 
 func (s *Input) Scroll(pos image.Point, deltaX, deltaY float32) {
@@ -107,6 +127,7 @@ func (s *Input) Key(sym uint32, down bool) {
 func (s *Input) Keys(keys []rfb.Key) {
 	s.mu.Lock()
 	if !s.done {
+		s.editRevision++
 		for _, key := range keys {
 			s.q = append(s.q, inputEvent{isKey: true, sym: key.Keysym, down: key.Down})
 		}
@@ -117,6 +138,14 @@ func (s *Input) Keys(keys []rfb.Key) {
 
 func (s *Input) CutText(text string) {
 	s.push(inputEvent{isText: true, text: text})
+}
+
+// Written reports when all preceding input events have reached the
+// protocol writer. Closing the session also cancels the waiting action.
+func (s *Input) Written() <-chan bool {
+	written := make(chan bool, 1)
+	s.push(inputEvent{written: written})
+	return written
 }
 
 func (s *Input) Close() {
@@ -142,6 +171,7 @@ func (s *Input) run() {
 	s.mu.Unlock()
 	go s.runClipboard()
 	var batch []inputEvent
+	failed := false
 	for {
 		s.mu.Lock()
 		for len(s.q) == 0 && !s.done {
@@ -157,8 +187,19 @@ func (s *Input) run() {
 			e := batch[i]
 			var err error
 			switch {
+			case e.written != nil:
+				e.written <- !failed
+				continue
 			case e.clip != nil:
 				s.queueClipboard(e.clip)
+				if e.clip.dictation != nil {
+					select {
+					case result := <-e.clip.paste:
+						e.clip.complete(result)
+					case <-s.stopped:
+						return
+					}
+				}
 				continue
 			case e.isScroll:
 				err = s.c.Scroll(e.pos.X, e.pos.Y, float64(e.deltaX), float64(e.deltaY))
@@ -211,11 +252,27 @@ func (s *Input) run() {
 						}
 					}
 				}
+			case e.tracePointer:
+				target := e.pos
+				if mapped, ok := s.c.(interface {
+					PointerEventMapped(uint8, int, int, *image.Point) error
+				}); ok {
+					err = mapped.PointerEventMapped(e.buttons, e.pos.X, e.pos.Y, &target)
+				} else {
+					err = s.c.PointerEvent(e.buttons, e.pos.X, e.pos.Y)
+				}
+				inputtrace.Skydive("rfb.pointer frame=%v desktop=%v buttons=%#x write_ok=%t", e.pos, target, e.buttons, err == nil)
 			default:
 				err = s.c.PointerEvent(e.buttons, e.pos.X, e.pos.Y)
 			}
 			if err != nil {
-				// The reader goroutine reports the broken connection.
+				// Fail pending barriers too, including ones in the next batch.
+				failed = true
+				for _, pending := range batch[i+1:] {
+					if pending.written != nil {
+						pending.written <- false
+					}
+				}
 				break
 			}
 		}

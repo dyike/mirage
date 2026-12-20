@@ -88,6 +88,7 @@ See the [Development & Packaging Guide](docs/development.md) for detailed build,
 
 ## Documentation
 
+- [Skydive on Linux](docs/skydive-linux.md) — voice and visual desktop control for Mac screen sharing and VNC, with configurable streaming inference (Chinese)
 - [Architecture & Design](docs/architecture.md) — Package layout, dependency boundaries, threading, video/audio pipelines, and security model
 - [Development & Packaging Guide](docs/development.md) — Running, testing, platform dependencies, installers, and Kerberos setup
 - [RDP Implementation Notes](docs/rdp-implementation.md) — Protocol coverage, real-world Windows 11 measurements, and known limitations

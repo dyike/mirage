@@ -23,6 +23,7 @@ import (
 // session is one open connection: the remote screen, full bleed, with a
 // floating toolbar, its panels and the special-key bar.
 type sessionView struct {
+	skydive                *skydiveSession
 	micPoll                bool
 	sshTitle, sshDirectory string
 	sshMetadataAt          time.Time
@@ -131,6 +132,9 @@ const remoteResizeDelay = 400 * time.Millisecond
 
 // remoteCanvas runs under the frame lock when the view's canvas changes.
 func (s *sessionView) remoteCanvas(size image.Point) {
+	if s.skydive != nil {
+		return
+	}
 	s.resizeTo = size
 	if s.resizeTimer != nil {
 		s.resizeTimer.Stop()
@@ -139,7 +143,7 @@ func (s *sessionView) remoteCanvas(size image.Point) {
 }
 
 func (s *sessionView) resizeRemote() {
-	if s.a.sess != s || s.client == nil {
+	if s.a.sess != s || s.client == nil || s.skydive != nil {
 		return
 	}
 	client, size, scale := s.client, s.resizeTo, s.a.pxPerDp

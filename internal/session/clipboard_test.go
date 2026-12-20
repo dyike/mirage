@@ -2,6 +2,7 @@ package session
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"image"
 	"image/png"
@@ -379,5 +380,79 @@ func TestMacCopyThenPasteUsesRemoteUntilLocalClipboardChanges(t *testing.T) {
 	chord('v')
 	if reads != 1 {
 		t.Fatal("local copy was not offered")
+	}
+}
+
+type dictationRemote struct {
+	clipboardRemote
+	offered chan string
+	accept  chan error
+}
+
+func (r *dictationRemote) SetClipboardConfirmed(c clip.Content) error {
+	r.offered <- string(c.Data)
+	return <-r.accept
+}
+func (r *dictationRemote) KeyEvents(keys []rfb.Key) error {
+	for _, k := range keys {
+		r.KeyEvent(k.Keysym, k.Down)
+	}
+	return nil
+}
+func TestMacDictationOnlyPastesConfirmedText(t *testing.T) {
+	for _, scenario := range []string{"accept", "reject", "cancel"} {
+		t.Run(scenario, func(t *testing.T) {
+			r := &dictationRemote{offered: make(chan string, 1), accept: make(chan error, 1)}
+			r.enabled = true
+			r.events = make(chan inputEvent, 10)
+			s := newInput(r)
+			defer s.Close()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			done := make(chan error, 1)
+			s.PasteText(ctx, "百度", func(err error) { done <- err })
+			select {
+			case text := <-r.offered:
+				if text != "百度" {
+					t.Fatal(text)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("missing offer")
+			}
+			if len(r.events) > 0 {
+				t.Fatal("early paste")
+			}
+			if scenario == "cancel" {
+				cancel()
+			}
+			if scenario == "reject" {
+				r.accept <- clip.ErrUnsupported
+			} else {
+				r.accept <- nil
+			}
+			select {
+			case err := <-done:
+				if (err == nil) != (scenario == "accept") {
+					t.Fatal(err)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("no result")
+			}
+			if scenario == "accept" {
+				for i, sym := range []uint32{rfb.XKSuperL, 'v', 'v', rfb.XKSuperL} {
+					select {
+					case k := <-r.events:
+						if k.sym != sym || k.down != (i < 2) {
+							t.Fatal(k)
+						}
+					default:
+						t.Fatal("missing key")
+					}
+				}
+			}
+			if len(r.events) > 0 {
+				t.Fatal("unwanted input")
+			}
+		})
 	}
 }

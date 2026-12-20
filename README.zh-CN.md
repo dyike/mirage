@@ -88,6 +88,7 @@ go test -race ./...
 
 ## 文档索引
 
+- [Linux 桌面端 Skydive](docs/skydive-linux.md) — Mac 屏幕共享与 VNC 视觉操作和语音问答、本地 Perch 和推理端点设置
 - [架构与设计说明](docs/architecture.md) — 目录组织、依赖边界、渲染线程、音视频管线与安全模型
 - [开发、测试与打包指南](docs/development.md) — 构建测试、平台依赖、安装包签名与 Kerberos 配置
 - [RDP 实现记录](docs/rdp-implementation.md) — 协议覆盖范围、Windows 11 实测结论与已知限制

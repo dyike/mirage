@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/dyike/keel/gio/f32"
 	"github.com/dyike/keel/ui/el"
 	"github.com/dyike/mirage/internal/connection"
 	"github.com/dyike/mirage/pkg/protocol/rfb"
@@ -61,6 +62,19 @@ func (s *sessionView) desktopSession(cx *el.Context) el.Element {
 	root.Child(body)
 	if s.infoPinned && !s.showInfo {
 		root.Child(s.pinnedInfoHUD(cx))
+	}
+	if v := s.skydive; v != nil {
+		if s.screen.uiW != v.size.X || s.screen.uiH != v.size.Y || s.screen.displayBounds() != v.crop {
+			s.stopSkydive()
+			s.setNotice("Skydive stopped because the remote display changed", true)
+		} else {
+			if v.marked {
+				p := s.screen.localPoint(f32.Pt(float32(v.marker.X), float32(v.marker.Y))).Div(cx.PixelScale())
+				body.Child(el.Div().Absolute().Left(p.X-13).Top(p.Y-13).Size(el.Dp(26)).Rounded(13).Border(3, colAccent))
+				cx.AfterEnabled("skydive-click", v.markerRev, 2200*time.Millisecond, func() { v.marked = false })
+			}
+			root.Child(s.skydiveCaption(cx))
+		}
 	}
 	if s.a.unifiedNavigation() {
 		if s.panel != "" || s.showHelp || s.showInfo {

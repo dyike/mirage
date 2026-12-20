@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# User-local runtime only. Mirage never downloads models during a session.
+set -euo pipefail
+root=${XDG_CACHE_HOME:-"$HOME/.cache"}/mirage/skydive
+mkdir -p "$root"
+cd "$root"
+for cmd in uv curl unzip sha256sum parecord pacat; do
+  command -v "$cmd" >/dev/null || { echo "Missing $cmd" >&2; exit 1; }
+done
+[[ -x venv/bin/python ]] || uv venv --python 3.11 venv
+uv pip install --python venv/bin/python vosk==0.3.45 piper-tts==1.2.0 webrtcvad-wheels==2.0.14 numpy==1.26.4 sherpa-onnx==2.0.4
+fetch() {
+  local dest=$1 hash=$2 url=$3
+  if ! echo "$hash  $dest" | sha256sum --check --status 2>/dev/null; then
+    curl -fL --retry 2 -o "$dest.part" "$url"
+    echo "$hash  $dest.part" | sha256sum --check
+    mv "$dest.part" "$dest"
+  fi
+}
+fetch vosk.zip 3af8b0e7e0f835ae9d414ce5df580237a3cfb08d586c9fbbb0f7ff29ad5b14ba https://alphacephei.com/vosk/models/vosk-model-small-cn-0.22.zip
+unzip -qo vosk.zip
+mkdir -p paraformer
+asr=https://huggingface.co/csukuangfj/sherpa-onnx-paraformer-zh-2024-03-09/resolve/main
+fetch paraformer/silero_vad.onnx 9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx
+fetch paraformer/tokens.txt 6c0e3b35cece259829e6cb5b8d90d13db88f61ea3a2953d11898e4b2bfd7a2e2 "$asr/tokens.txt"
+fetch paraformer/model.int8.onnx 90bc03034ae1bef9575f8cc798cd1519c8be8aa9e8b458a033e32017ff4d584c "$asr/model.int8.onnx"
+voices=https://huggingface.co/rhasspy/piper-voices/resolve/main/zh/zh_CN/huayan/medium
+fetch zh_CN-huayan-medium.onnx 9929917bf8cabb26fd528ea44d3a6699c11e87317a14765312420be230be0f3d "$voices/zh_CN-huayan-medium.onnx"
+fetch zh_CN-huayan-medium.onnx.json d521dc45504a8ccc99e325822b35946dd701840bfb07e3dbb31a40929ed6a82b "$voices/zh_CN-huayan-medium.onnx.json"
+fetch chi_sim.traineddata a5fcb6f0db1e1d6d8522f39db4e848f05984669172e584e8d76b6b3141e1f730 https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/chi_sim.traineddata
+if command -v tesseract >/dev/null; then
+  tessdir=$(tesseract --list-langs | head -1 | cut -d'"' -f2)
+  if [[ -f "$tessdir/eng.traineddata" ]]; then
+    ln -sfn "$tessdir/eng.traineddata" eng.traineddata
+  fi
+fi
+echo "Skydive ready in $root"

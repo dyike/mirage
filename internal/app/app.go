@@ -21,6 +21,7 @@ import (
 
 	"github.com/dyike/mirage/internal/mobilebackground"
 	"github.com/dyike/mirage/internal/probe"
+	"github.com/dyike/mirage/internal/skydive"
 	"github.com/dyike/mirage/internal/store"
 	"github.com/dyike/mirage/internal/ui"
 	"github.com/dyike/mirage/pkg/credentials"
@@ -48,6 +49,10 @@ func Run() {
 	locale.Apply(locale.English())
 	if runtime.GOOS == "android" || runtime.GOOS == "ios" {
 		el.SetScrollbarDefault(el.ScrollbarHidden)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "-skydive-commands" {
+		skydive.PrintCommands(os.Stdout, os.Args[2:])
+		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "-rdp-check" {
 		if err := probe.RunRDPSecurity(os.Args[2:], os.Stdout); err != nil {

@@ -100,6 +100,9 @@ func (v *windowSessionTools) Render(cx *el.Context) el.Element {
 	}
 	if a.unifiedNavigation() {
 		if !isSSHSession(s) && !s.connecting {
+			if s.canSkydive() {
+				row.Child(s.skydiveButton(cx, true), s.skydiveButton(cx, false))
+			}
 			open := s.panel != "" || s.showInfo || s.showHelp
 			row.Child(button(cx, "title-more", "Session tools", "more", open, func() {
 				if open {

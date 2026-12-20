@@ -1,12 +1,13 @@
 package session
 
 import (
+	"context"
 	"errors"
 	"runtime"
 	"time"
 
-	"github.com/dyike/mirage/pkg/clip"
 	"github.com/dyike/mirage/internal/inputtrace"
+	"github.com/dyike/mirage/pkg/clip"
 	"github.com/dyike/mirage/pkg/protocol/rfb"
 	"github.com/dyike/mirage/pkg/systemclipboard"
 )
@@ -17,6 +18,8 @@ type richClipboardTarget interface {
 }
 
 type clipboardEvent struct {
+	dictation  context.Context
+	complete   func(error)
 	paste      chan error // explicit paste barrier, ordered after earlier clipboard events
 	content    clip.Content
 	ignore     bool
@@ -91,7 +94,9 @@ func (s *Input) runClipboard() {
 		s.clipboardQueue[0] = nil
 		s.clipboardQueue = s.clipboardQueue[1:]
 		s.mu.Unlock()
-		if event.paste != nil {
+		if event.dictation != nil {
+			event.paste <- s.pasteDictation(event)
+		} else if event.paste != nil {
 			event.paste <- s.syncClipboardForInput(true)
 		} else {
 			s.handleClipboard(event)
@@ -357,4 +362,45 @@ func (s *Input) pasteRemoteCopy(e inputEvent) bool {
 	revision, ok := s.clipboardRevision()
 	s.remoteCopy = ok && revision == s.remoteCopyRevision
 	return s.remoteCopy
+}
+
+// PasteText queues a Mac text commit in input order without reading or
+// modifying the Linux clipboard. A failed offer must never paste old data.
+func (s *Input) PasteText(ctx context.Context, text string, complete func(error)) {
+	s.push(inputEvent{clip: &clipboardEvent{
+		dictation: ctx, complete: complete, paste: make(chan error, 1),
+		content: clip.Content{MIME: clip.Text, Data: []byte(text)},
+	}})
+}
+
+// Both queues are held at this event. A background clipboard sync cannot
+// replace the text between the Mac's confirmation and Command-V.
+func (s *Input) pasteDictation(event *clipboardEvent) error {
+	target, ok := s.c.(interface {
+		SetClipboardConfirmed(clip.Content) error
+		KeyEvents([]rfb.Key) error
+	})
+	if !ok || !s.RichClipboard() {
+		return clip.ErrUnsupported
+	}
+	if err := event.dictation.Err(); err != nil {
+		return err
+	}
+	if err := target.SetClipboardConfirmed(event.content); err != nil {
+		return err
+	}
+	s.clearPendingClipboard()
+	s.clipboard.synchronizedAt = time.Now()
+	s.clipboard.last, s.clipboard.known = event.content.Hash(), true
+	select {
+	case <-s.stopped:
+		return context.Canceled
+	case <-event.dictation.Done():
+		return event.dictation.Err()
+	default:
+	}
+	return target.KeyEvents([]rfb.Key{
+		{Keysym: rfb.XKSuperL, Down: true}, {Keysym: 'v', Down: true},
+		{Keysym: 'v'}, {Keysym: rfb.XKSuperL},
+	})
 }

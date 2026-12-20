@@ -367,6 +367,8 @@ func (t *terminalView) measureGrid(gtx core.C, fontSize int) {
 
 func terminalTypeface(platform string) font.Typeface {
 	switch platform {
+	case "linux":
+		return theme.SystemMonoFace()
 	case "ios":
 		return "Mirage Mono, " + theme.MonoFace
 	case "android":

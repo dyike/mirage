@@ -5,6 +5,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -111,14 +112,28 @@ func testMixedTerminalMetrics(t *testing.T, platform string) {
 }
 
 func TestAndroidTerminalMixedTextPreview(t *testing.T) {
+	terminalMixedTextPreview(t, "android")
+}
+
+func TestLinuxTerminalMixedTextPreview(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux desktop fonts required")
+	}
+	terminalMixedTextPreview(t, "linux")
+}
+
+func terminalMixedTextPreview(t *testing.T, platform string) {
+	t.Helper()
 	dir := os.Getenv("MIRAGE_TEST_SCREENSHOTS")
 	if dir == "" {
 		t.Skip("set MIRAGE_TEST_SCREENSHOTS")
 	}
-	useAndroidTerminalShaper(t)
+	if platform == "android" {
+		useAndroidTerminalShaper(t)
+	}
 	model := newTerminalModel(t)
 	model.engine.Emulator.Resize(90, 24)
-	model.engine.Write([]byte("❯ ➜ ← ↓ ↑ → / 😀 😂 🎉 🚀 👍\r\n，。；：！？“”‘’（）【】—… / ┌──┐\r\nAndroid terminal / English + 中文混排\r\nA中B文C测试D / 0123456789\r\n| ABCD | 中文 | EFGH | 测试 |\r\n\x1b[1m| BOLD | 中文 | 0123 | 粗体 |\x1b[0m\r\n\x1b[3m| text | 中文 | ijkl | 斜体 |\x1b[0m\r\n"))
+	model.engine.Write([]byte("❯ ➜ ← ↓ ↑ → / 😀 😂 🎉 🚀 👍\r\n，。；：！？“”‘’（）【】—… / ┌──┐\r\nTerminal / English + 中文混排\r\nA中B文C测试D / 0123456789\r\n| ABCD | 中文 | EFGH | 测试 |\r\n\x1b[1m| BOLD | 中文 | 0123 | 粗体 |\x1b[0m\r\n\x1b[3m| text | 中文 | ijkl | 斜体 |\x1b[0m\r\n"))
 	var frame session.TerminalFrame
 	model.SyncScreen(0, 90, 24, &frame)
 	h := &appHarness{}
@@ -127,11 +142,11 @@ func TestAndroidTerminalMixedTextPreview(t *testing.T) {
 		paint.Fill(g.Ops, p.background)
 		y := 16
 		for _, size := range []int{16, 20, 28} {
-			cw, ch, baseline := terminalGridMetrics(g, size, terminalTypeface("android"))
+			cw, ch, baseline := terminalGridMetrics(g, size, terminalTypeface(platform))
 			for row := 0; row < 5; row++ {
 				off := op.Offset(image.Pt(16, y+row*ch)).Push(g.Ops)
 				cells := frame.Cells[row*90 : (row+1)*90]
-				paintTerminalRow(g, cells, terminalRowKey{lo: -1, hi: -1, fontSize: size, palette: p, cw: cw, ch: ch, baseline: baseline, typeface: terminalTypeface("android")})
+				paintTerminalRow(g, cells, terminalRowKey{lo: -1, hi: -1, fontSize: size, palette: p, cw: cw, ch: ch, baseline: baseline, typeface: terminalTypeface(platform)})
 				off.Pop()
 			}
 			y += 5*ch + 24
@@ -139,7 +154,7 @@ func TestAndroidTerminalMixedTextPreview(t *testing.T) {
 		return core.D{Size: g.Constraints.Max}
 	})
 	h.frame()
-	f, err := os.Create(filepath.Join(dir, "android-mixed-terminal.png"))
+	f, err := os.Create(filepath.Join(dir, platform+"-mixed-terminal.png"))
 	if err != nil {
 		t.Fatal(err)
 	}

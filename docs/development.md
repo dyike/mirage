@@ -4,7 +4,7 @@
 
 - Go 版本见 [go.mod](../go.mod)。
 - 依赖完全通过 Go Modules 管理，**禁止引入或提交 `vendor/` 目录**。
-- UI 框架使用已发布的 [Keel](https://github.com/dyike/keel)（当前版本见 `go.mod`，例如 `v0.6.6`），正常构建无需本地 `go.work`、`replace` 或相邻源码目录。
+- UI 框架使用已发布的 [Keel](https://github.com/dyike/keel)（当前版本见 `go.mod`，例如 `v0.6.8`），正常构建无需本地 `go.work`、`replace` 或相邻源码目录。
 
 ## 常用开发命令
 
@@ -126,7 +126,7 @@ go test ./pkg/protocol/rdp -run '^TestRealServer(SecurityTransport|MCS|Activatio
 使用与 `go.mod` 一致的 Keel CLI 预览图标产物：
 
 ```sh
-go run github.com/dyike/keel/cmd/keel@v0.6.6 icon -o dist/icons
+go run github.com/dyike/keel/cmd/keel@v0.6.8 icon -o dist/icons
 ```
 
 ### Linux 打包
@@ -134,7 +134,7 @@ go run github.com/dyike/keel/cmd/keel@v0.6.6 icon -o dist/icons
 使用 Keel CLI 构建 Linux 安装包并运行产物中的 `install.sh` 安装 `.desktop` 文件与 hicolor 图标：
 
 ```sh
-go run github.com/dyike/keel/cmd/keel@v0.6.6 build -target linux
+go run github.com/dyike/keel/cmd/keel@v0.6.8 build -target linux
 ```
 
 仅替换二进制不会刷新桌面图标；已运行或固定在 Dock 中的应用可能需要重启或重新固定。

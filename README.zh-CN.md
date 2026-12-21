@@ -4,6 +4,8 @@
 
 **Mirage** 是一个纯 Go 编写的跨平台原生远程桌面与 SSH 客户端，基于 [Keel](https://github.com/dyike/keel) 构建，支持在 macOS、iOS、iPadOS、Windows、Linux 和 Android 上连接 macOS 屏幕共享、VNC、Windows 远程桌面（RDP）与 SSH 终端。
 
+[在 Google Play 下载 Mirage](https://play.google.com/store/apps/details?id=com.dyike.mirage)
+
 ![Mirage 连接库界面](docs/screenshots/library.png)
 
 <details>

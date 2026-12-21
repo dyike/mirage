@@ -4,7 +4,7 @@ English | [简体中文](README.zh-CN.md)
 
 **Mirage** is a native, cross-platform remote desktop and SSH client written in Go and powered by [Keel](https://github.com/dyike/keel). It connects to macOS Screen Sharing, VNC, Windows Remote Desktop (RDP), and SSH terminals from macOS, iOS, iPadOS, Windows, Linux, and Android.
 
-[Get Mirage on Google Play](https://play.google.com/store/apps/details?id=com.dyike.mirage)
+<a href="https://play.google.com/store/apps/details?id=com.dyike.mirage"><img src="docs/badges/google-play-en.png" alt="Get Mirage on Google Play" width="180"></a>
 
 ![Mirage Connections Library](docs/screenshots/library.png)
 

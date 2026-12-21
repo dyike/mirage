@@ -16,7 +16,7 @@ type Config struct {
 	Endpoint, Model string
 	Points          <-chan image.Point
 	Text            <-chan string   // Non-nil selects a keyboard-only Computer Use session.
-	Crop            image.Rectangle // Locked source pixels before JPEG scaling.
+	Crop            image.Rectangle // Locked source pixels before scaling.
 }
 
 // Resolve accepts a service origin, a /v1 base, or an explicit endpoint.

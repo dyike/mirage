@@ -3,6 +3,15 @@
 set -euo pipefail
 root=${XDG_CACHE_HOME:-"$HOME/.cache"}/mirage/skydive
 mkdir -p "$root"
+src="$(dirname "$(realpath "$0")")/../internal/skydive/codec/hevc.c"
+tmp=$(mktemp "$root/.hevc.XXXXXXXX")
+trap 'rm -f "$tmp"' EXIT
+cc -std=c11 -O2 -Wall -Wextra "$src" -o "$tmp" $(pkg-config --cflags --libs libavcodec libavutil libswscale)
+"$tmp" encode 896 576 </dev/null
+"$tmp" decode 896 576 </dev/null
+chmod 755 "$tmp"
+mv -f "$tmp" "$root/skydive-hevc"
+if [[ ${1:-} == --video-only ]]; then exit 0; fi
 cd "$root"
 for cmd in uv curl unzip sha256sum parecord pacat; do
   command -v "$cmd" >/dev/null || { echo "Missing $cmd" >&2; exit 1; }

@@ -13,6 +13,7 @@ import (
 )
 
 type controlStream struct {
+	live     *liveScreen
 	mac      bool
 	typed    chan string
 	capture  func() image.Image
@@ -89,17 +90,26 @@ func (c *controlStream) dispatch(ctx context.Context, data string, state State, 
 			}
 			reply := binary.BigEndian.AppendUint64([]byte{6}, step.ID)
 			if ok {
-				snapshot := c.capture()
-				if frame, e := encodeFrame(snapshot); e == nil && len(frame)+9 <= 4<<20 {
+				var snapshot image.Image
+				var frame []byte
+				if c.live != nil {
+					snapshot = c.live.mark(action, step.ID)
+				} else {
+					snapshot = c.capture()
+					frame, _ = encodeFrame(snapshot)
+					if len(frame) == 0 || len(frame)+9 > 4<<20 {
+						snapshot = nil
+					}
+				}
+				if snapshot != nil {
 					obs := observation{frame: snapshot}
+					var flags byte
 					if c.mac {
 						actual := cmd
 						if rejected {
 							actual = &Command{Kind: "wait"}
 						}
 						obs = prev.inspect(action, snapshot, actual)
-						reply[0] = 8
-						var flags byte
 						if obs.browser {
 							flags |= 1
 						}
@@ -107,18 +117,21 @@ func (c *controlStream) dispatch(ctx context.Context, data string, state State, 
 							obs.blocked = true
 							flags |= 2
 						}
-						reply = append(reply, flags)
 					}
-					reply = append(reply, frame[1:]...)
+					if c.live != nil {
+						reply[0] = 10
+						reply = append(reply, flags)
+					} else {
+						if c.mac {
+							reply[0] = 8
+							reply = append(reply, flags)
+						}
+						reply = append(reply, frame[1:]...)
+					}
 					next <- obs
 				}
 			}
-			jpegLen := len(reply) - 9
-			if reply[0] == 8 {
-				jpegLen--
-			}
-			inputtrace.Skydive("computer.result id=%d ok=%t rejected=%t jpeg_bytes=%d", step.ID, !rejected && jpegLen > 0, rejected, jpegLen)
-
+			inputtrace.Skydive("computer.result id=%d ok=%t rejected=%t live=%t", step.ID, !rejected && len(reply) > 9, rejected, c.live != nil)
 			select {
 			case c.results <- reply:
 			case <-action.Done():

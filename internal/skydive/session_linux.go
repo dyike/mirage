@@ -68,6 +68,7 @@ func Run(ctx context.Context, cfg Config, capture func() image.Image, notify fun
 	request := map[string]any{"model": cfg.Model, "computerUse": local}
 	if local {
 		request["actionSchema"] = 2
+		request["screenStream"] = liveCodec
 		request["os"] = "unknown"
 		if cfg.Mac {
 			request["os"] = "macOS"
@@ -86,11 +87,13 @@ func Run(ctx context.Context, cfg Config, capture func() image.Image, notify fun
 		return err
 	}
 	var hello struct {
-		Kind, Text   string
-		ComputerUse  bool
-		ActionSchema int
-		TextOnly     bool
-		PointerTrace bool
+		Kind, Text                string
+		ComputerUse               bool
+		ActionSchema              int
+		TextOnly                  bool
+		PointerTrace              bool
+		ScreenStream              string
+		ScreenWidth, ScreenHeight int
 	}
 	ws.SetReadDeadline(time.Now().Add(15 * time.Second))
 	if err := ws.ReadJSON(&hello); err != nil {
@@ -120,6 +123,22 @@ func Run(ctx context.Context, cfg Config, capture func() image.Image, notify fun
 	var results <-chan []byte
 	if local && hello.ComputerUse {
 		agent = &controlStream{mac: cfg.Mac, capture: capture, crop: cfg.Crop, results: make(chan []byte, 1)}
+		if hello.ScreenStream != "" {
+			size := image.Pt(hello.ScreenWidth, hello.ScreenHeight)
+			if hello.ScreenStream != liveCodec || size.X < 32 || size.Y < 32 || size.X > 896 || size.Y > 896 || size.X%32 != 0 || size.Y%32 != 0 {
+				return errors.New("无效的实时画面参数")
+			}
+			agent.live = &liveScreen{size: size, markers: make(chan frameMarker)}
+			inputtrace.Skydive("video.start codec=hevc size=%v fps=5", size)
+			finished := make(chan struct{})
+			go func() {
+				defer close(finished)
+				failures <- agent.live.run(ctx, capture, agent.results)
+			}()
+			defer func() { cancel(); <-finished }()
+		} else {
+			inputtrace.Skydive("video.start codec=jpeg mode=legacy_step")
+		}
 		results = agent.results
 		if cfg.Text != nil {
 			agent.typed = make(chan string, 1)

@@ -60,7 +60,7 @@ func (s *sessionView) placeKeyBar(cx *el.Context, bar *el.DivEl, prefs store.Pre
 	} else if !s.dockIdle {
 		cx.After(&s.dockIdle, 2500*time.Millisecond, func() { s.dockIdle = true })
 	}
-	if prefs.KeyBarMode == "auto" && !active && !s.specialKeys && s.functionKeysFloat() && (isSSHSession(s) || !prefs.KeyBarPinned) {
+	if prefs.KeyBarMode == "auto" && !active && !s.specialKeys && s.functionKeysFloat() {
 		cx.After(&s.dockMove, 4*time.Second, func() {
 			if s.keyBarVisible() && s.functionKeysFloat() && s.dockPressedID == "" && !s.dockMove.drag.active && s.a.store.PreferencesSnapshot().KeyBarMode == "auto" {
 				s.collapseKeyboardDock()

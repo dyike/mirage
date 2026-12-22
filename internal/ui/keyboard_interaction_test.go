@@ -417,3 +417,26 @@ func TestHardwareKeyboardRemoteActionReturnsToCanvas(t *testing.T) {
 		t.Fatalf("remote app switch did not complete: keys=%v, panel open=%v", q, s.specialKeys)
 	}
 }
+
+func TestAutoHideStartsCollapsedAfterLastSSHTabCloses(t *testing.T) {
+	a := testApp(t)
+	prefs := a.store.Preferences()
+	prefs.KeyBarMode = "auto"
+	if err := a.store.SetPreferences(prefs); err != nil {
+		t.Fatal(err)
+	}
+	first, _, _ := sshTabModel(t, a, "First", "first")
+	first.openSessionKeyboard()
+	a.closeSSHTab(first)
+
+	next := &sessionView{a: a, conn: connection.Profile{Proto: connection.ProtocolSSH}, screen: newScreen(), keyboardCollapsed: true}
+	a.addSSHTab(next)
+	next.terminalView = &terminalView{session: next, terminal: newTerminalModel(t)}
+	a.applySSHKeyboard(next)
+	h := &appHarness{root: a.WindowContent(), size: image.Pt(390, 844)}
+	h.frame()
+	if next.keyBarVisible() || next.terminalView.keyboard || h.router.TextInputState() == input.TextInputOpen {
+		t.Fatal("new SSH session restored the previous keyboard")
+	}
+	h.control(t, "Keyboard", semantic.Button)
+}

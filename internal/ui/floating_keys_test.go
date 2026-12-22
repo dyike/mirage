@@ -377,3 +377,38 @@ func TestExpandedTabletDockUsesWindowOrientation(t *testing.T) {
 		}
 	}
 }
+
+func TestAutoHideOverridesSavedPin(t *testing.T) {
+	for _, proto := range []string{connection.ProtocolSSH, connection.ProtocolVNC, connection.ProtocolRDP, connection.ProtocolMac} {
+		t.Run(proto, func(t *testing.T) {
+			a := testApp(t)
+			prefs := a.store.Preferences()
+			prefs.KeyBarMode, prefs.KeyBarPinned = "auto", true
+			if err := a.store.SetPreferences(prefs); err != nil {
+				t.Fatal(err)
+			}
+			var s *sessionView
+			if proto == connection.ProtocolSSH {
+				s, _, _ = sshTabModel(t, a, "Shell", "host")
+			} else {
+				s = &sessionView{a: a, conn: connection.Profile{Proto: proto}, screen: touchScreen()}
+				a.sess = s
+			}
+			s.screen.keyBarPinned = true
+			s.openSessionKeyboard()
+			h := &appHarness{root: a.WindowContent(), size: image.Pt(390, 844)}
+			h.frame()
+			tapDockAcrossFrames(t, h, "Hide keyboard")
+			h.frame()
+			now := time.Now()
+			h.frameAt(now.Add(3 * time.Second))
+			if !s.keyBarVisible() {
+				t.Fatal("collapsed before the idle timeout")
+			}
+			h.frameAt(now.Add(5 * time.Second))
+			if s.keyBarVisible() || !hasSessionControl(h, "Keyboard") {
+				t.Fatalf("visible=%v float=%v pressed=%s", s.keyBarVisible(), s.functionKeysFloat(), s.dockPressedID)
+			}
+		})
+	}
+}

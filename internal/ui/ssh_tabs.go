@@ -32,6 +32,10 @@ func (a *App) addSSHTab(s *sessionView) {
 	if a.sess != nil && a.sess.conn.Proto == connection.ProtocolSSH && !slices.Contains(a.sshTabs, a.sess) {
 		a.sshTabs = append(a.sshTabs, a.sess)
 	}
+	// Share the keyboard only across live tabs in auto-hide mode.
+	if len(a.sshTabs) == 0 && !a.desktop && a.store.PreferencesSnapshot().KeyBarMode == "auto" {
+		a.sshKeyboard = sshKeyboardState{}
+	}
 	a.sshTabSequence++
 	s.sshTabID = a.sshTabSequence
 	a.sshTabs = append(a.sshTabs, s)

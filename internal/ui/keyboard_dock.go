@@ -330,6 +330,10 @@ func (s *sessionView) keyboardRowInteractive(cx *el.Context, prefs store.Prefere
 
 	renderKey := func(layer, name, face, glyph string, w float32, on, locked, repeatable bool, fn func()) el.Element {
 		id := "dock-" + layer + "-" + name
+		// Keep the press target stable when the keyboard toggle changes its label.
+		if name == "Hide keyboard" {
+			id = "dock-" + layer + "-Keyboard"
+		}
 		itemID := currentItemID
 		kind := currentKind
 		pressed := s.dockPressedID == id
@@ -627,7 +631,7 @@ func (s *sessionView) keyboardRowInteractive(cx *el.Context, prefs store.Prefere
 				rendered = renderKey(layer, "Paste", "Paste", "paste", keyWidth, false, false, false, s.pasteDock)
 			case item.action == "pin":
 				currentKind = "chrome"
-				if s.terminalView == nil {
+				if s.terminalView == nil && prefs.KeyBarMode != "auto" {
 					rendered = renderKey(layer, "Keep key bar open", "", "pin", keyWidth, s.screen.keyBarPinned, false, false, func() { s.setKeyBarPinned(!s.screen.keyBarPinned) })
 				}
 			case item.action == "extensions":

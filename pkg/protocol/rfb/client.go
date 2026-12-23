@@ -209,8 +209,9 @@ type Client struct {
 	dynamicResolution atomic.Bool                   // server confirmed EncPseudoDynamicResolution
 	resizeMu          sync.Mutex
 	lastResize        [3]uint32
-	appleDesktopReady bool      // resizeMu; initial configuration has run
-	pendingDesktop    [3]uint32 // resizeMu; latest unsent Apple configuration
+	appleDesktopReady bool             // resizeMu; initial configuration has run
+	lastAppleDesktop  appleDesktopMode // resizeMu; latest sent Apple configuration
+	pendingDesktop    appleDesktopMode // resizeMu; latest unsent Apple configuration
 
 	wmu         sync.Mutex
 	wbuf        [20]byte

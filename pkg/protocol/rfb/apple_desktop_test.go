@@ -170,6 +170,33 @@ func TestAppleAdaptiveDesktopInitialViewport(t *testing.T) {
 	checkAppleDesktopPacket(t, conn.Bytes(), image.Pt(2560, 1600), image.Pt(2560, 1600))
 }
 
+func TestAppleAdaptiveDesktopFractionalScale(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		view           image.Point
+		scale          uint32
+		pixels, points image.Point
+	}{
+		{"4K at 160%", image.Pt(3840, 2098), 160, image.Pt(3840, 2098), image.Pt(2400, 1311)},
+		{"narrow window at 160%", image.Pt(960, 1922), 160, image.Pt(960, 1922), image.Pt(600, 1201)},
+		{"4K at 150%", image.Pt(3840, 2160), 150, image.Pt(3840, 2160), image.Pt(2560, 1440)},
+		{"4K at 175%", image.Pt(3840, 2160), 175, image.Pt(3840, 2160), image.Pt(2194, 1234)},
+		{"1080p at 125%", image.Pt(1920, 1080), 125, image.Pt(1920, 1080), image.Pt(1536, 864)},
+		{"odd dimensions at 160% round pixels even", image.Pt(3841, 2099), 160, image.Pt(3840, 2098), image.Pt(2400, 1311)},
+		{"0 defaults to 1x", image.Pt(1600, 1000), 0, image.Pt(1600, 1000), image.Pt(1600, 1000)},
+		{"3x keeps 2x backing pixels", image.Pt(1206, 2622), 300, image.Pt(1206, 2622), image.Pt(603, 1311)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, conn := adaptiveAppleClient()
+			c.cfg.DesktopSize, c.cfg.DesktopScale = tc.view, tc.scale
+			if err := c.startAppleDesktop(); err != nil {
+				t.Fatal(err)
+			}
+			checkAppleDesktopPacket(t, conn.Bytes(), tc.pixels, tc.points)
+		})
+	}
+}
+
 type desktopFailConn struct {
 	*keyWriteConn
 	fail bool

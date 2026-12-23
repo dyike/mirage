@@ -2,24 +2,40 @@ package rfb
 
 import "math"
 
-const msgAppleDisplayConfiguration = 0x1d
+const (
+	msgAppleDisplayConfiguration = 0x1d
+	maxAppleDisplayPixels        = 8192
+)
 
 // UsesAppleVirtualDisplay reports the display mode negotiated in ServerInit.
 func (c *Client) UsesAppleVirtualDisplay() bool {
 	return c.cfg.DynamicResolution && c.apple && c.appleAccepts(msgAppleDisplayConfiguration)
 }
 
-// Apple accepts 1x or 2x modes. Keep the client's pixel dimensions, rounding
-// down to whole Retina points, instead of applying RDP's fractional scaling.
-func appleDesktopSize(w, h int, scale uint32) [3]uint32 {
+type appleDesktopMode struct {
+	pixelW, pixelH uint32
+	pointW, pointH uint32
+}
+
+// Keep the client's backing pixel dimensions so macOS high-performance
+// streaming stays within 4K/60fps, while reporting the client's logical point
+// dimensions for fractional HiDPI scales (101–199%).
+func appleDesktopSize(w, h int, scale uint32) appleDesktopMode {
 	if w < 200 || h < 200 {
-		return [3]uint32{}
+		return appleDesktopMode{}
 	}
-	density := uint32(1)
+	w, h = min(w, maxAppleDisplayPixels), min(h, maxAppleDisplayPixels)
+	if scale <= 100 {
+		return appleDesktopMode{uint32(w), uint32(h), uint32(w), uint32(h)}
+	}
 	if scale >= 200 {
-		density = 2
+		ptsW, ptsH := uint32(w/2), uint32(h/2)
+		return appleDesktopMode{ptsW * 2, ptsH * 2, ptsW, ptsH}
 	}
-	return [3]uint32{uint32(min(w, 8192)) / density, uint32(min(h, 8192)) / density, density}
+	pxW, pxH := uint32(w&^1), uint32(h&^1)
+	ptsW := uint32((uint64(pxW)*100 + uint64(scale)/2) / uint64(scale))
+	ptsH := uint32((uint64(pxH)*100 + uint64(scale)/2) / uint64(scale))
+	return appleDesktopMode{pxW, pxH, max(1, ptsW), max(1, ptsH)}
 }
 
 // Wire layout documented by open-screen-sharing's protocol research:
@@ -27,7 +43,7 @@ func appleDesktopSize(w, h int, scale uint32) [3]uint32 {
 // Message 0x1d contains an 8-byte configuration header, a 156-byte display
 // descriptor and one 28-byte mode. Dimensions in the mode include both
 // backing pixels and logical points; descriptor bit 0 enables dynamic sizing.
-func appleDesktopMessage(size [3]uint32, fps60 bool) []byte {
+func appleDesktopMessage(size appleDesktopMode, fps60 bool) []byte {
 	const header, descriptor, mode = 8, 156, 28
 	b := make([]byte, 4+header+descriptor+mode)
 	b[0] = msgAppleDisplayConfiguration
@@ -38,19 +54,19 @@ func appleDesktopMessage(size [3]uint32, fps60 bool) []byte {
 	be.PutUint16(d, descriptor+mode)
 	be.PutUint32(d[122:], 1) // dynamic resolution
 	be.PutUint32(d[126:], 4) // virtual display
-	be.PutUint32(d[130:], math.Float32bits(float32(size[0])*25.4/132))
-	be.PutUint32(d[134:], math.Float32bits(float32(size[1])*25.4/132))
+	be.PutUint32(d[130:], math.Float32bits(float32(size.pointW)*25.4/132))
+	be.PutUint32(d[134:], math.Float32bits(float32(size.pointH)*25.4/132))
 	// A stable square maximum accommodates rotation without recreating the
 	// display. Bound it to the largest desktop this client requests.
-	be.PutUint32(d[138:], 8192)
-	be.PutUint32(d[142:], 8192)
+	be.PutUint32(d[138:], maxAppleDisplayPixels)
+	be.PutUint32(d[142:], maxAppleDisplayPixels)
 	be.PutUint32(d[150:], 7)
 	be.PutUint16(d[154:], 1) // mode count
 	m := d[descriptor:]
-	be.PutUint32(m, size[0]*size[2])
-	be.PutUint32(m[4:], size[1]*size[2])
-	be.PutUint32(m[8:], size[0])
-	be.PutUint32(m[12:], size[1])
+	be.PutUint32(m, size.pixelW)
+	be.PutUint32(m[4:], size.pixelH)
+	be.PutUint32(m[8:], size.pointW)
+	be.PutUint32(m[12:], size.pointH)
 	fps := 30.0
 	if fps60 {
 		fps = 60
@@ -67,7 +83,7 @@ func (c *Client) startAppleDesktop() error {
 	}
 	c.resizeMu.Lock()
 	defer c.resizeMu.Unlock()
-	if c.pendingDesktop == [3]uint32{} {
+	if c.pendingDesktop == (appleDesktopMode{}) {
 		c.pendingDesktop = appleDesktopSize(c.cfg.DesktopSize.X, c.cfg.DesktopSize.Y, c.cfg.DesktopScale)
 	}
 	c.appleDesktopReady = true
@@ -89,7 +105,7 @@ func (c *Client) flushAppleDesktop() error {
 
 func (c *Client) flushAppleDesktopLocked() error {
 	want := c.pendingDesktop
-	if !c.appleDesktopReady || want == [3]uint32{} || want == c.lastResize || c.closing.Load() {
+	if !c.appleDesktopReady || want == (appleDesktopMode{}) || want == c.lastAppleDesktop || c.closing.Load() {
 		return nil
 	}
 	// Reconfiguring during an outstanding media offer can strand the video
@@ -112,7 +128,7 @@ func (c *Client) flushAppleDesktopLocked() error {
 		}
 		return err
 	}
-	c.lastResize = want
-	c.trace("adaptive Apple desktop %dx%d pixels, %dx%d points", want[0]*want[2], want[1]*want[2], want[0], want[1])
+	c.lastAppleDesktop = want
+	c.trace("adaptive Apple desktop %dx%d pixels, %dx%d points", want.pixelW, want.pixelH, want.pointW, want.pointH)
 	return nil
 }

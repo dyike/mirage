@@ -274,6 +274,11 @@ func (s *sessionView) mobileSessionTabStrip(cx *el.Context) el.Element {
 			chipW = 114
 		}
 		tabChip := el.Div().Row().Items(el.Center).NoShrink().W(el.Dp(chipW)).H(el.Dp(32)).Rounded(16).Bg(pillBg).Border(1, pillBorder)
+		closeTint := colChromeDim
+		if !active {
+			closeTint.A = 140
+		}
+		var closeID, closeName string
 		if isSSH {
 			idx := sshIndex[t]
 			if idx == 0 {
@@ -283,8 +288,10 @@ func (s *sessionView) mobileSessionTabStrip(cx *el.Context) el.Element {
 			if t.conn.SSHKeepSession {
 				label += " · " + t.conn.SSHSession
 			}
+			closeID = fmt.Sprint("ssh-tab-", t.sshTabID, "-close")
+			closeName = "Close SSH tab: " + label
 			mainBtn := control().ID(fmt.Sprint("ssh-tab-", t.sshTabID)).Name("SSH tab: " + label).Selected(active).
-				Row().Items(el.Center).Gap(5).W(el.Dp(0)).Grow().H(el.Dp(32)).Pl(10).Pr(6).CursorPointer().
+				Row().Items(el.Center).Gap(5).W(el.Dp(0)).Grow().H(el.Dp(32)).Pl(10).Pr(4).CursorPointer().
 				OnClick(func() {
 					s.revealDesktopTopBar()
 					if active {
@@ -308,15 +315,11 @@ func (s *sessionView) mobileSessionTabStrip(cx *el.Context) el.Element {
 			}
 			mainBtn.Child(lbl)
 			tabChip.Child(mainBtn)
-			if active && len(sshTabs) > 1 {
-				tabChip.Child(control().ID(fmt.Sprint("ssh-tab-", t.sshTabID, "-close")).Name("Close SSH tab: " + label).
-					Size(el.Dp(24)).NoShrink().Center().CursorPointer().
-					OnClick(func() { s.revealDesktopTopBar(); s.a.closeSSHTab(t) }).
-					Child(icon(cx, "close", 12, colChromeDim)))
-			}
 		} else {
+			closeID = fmt.Sprintf("session-tab-%p-close", t)
+			closeName = "Close Session tab: " + t.conn.Title()
 			mainBtn := control().Name("Session tab: " + t.conn.Title()).Selected(active).
-				Row().Items(el.Center).Gap(5).W(el.Dp(0)).Grow().H(el.Dp(32)).Px(10).CursorPointer().
+				Row().Items(el.Center).Gap(5).W(el.Dp(0)).Grow().H(el.Dp(32)).Pl(10).Pr(4).CursorPointer().
 				OnClick(func() {
 					s.revealDesktopTopBar()
 					if active {
@@ -333,6 +336,10 @@ func (s *sessionView) mobileSessionTabStrip(cx *el.Context) el.Element {
 			mainBtn.Child(el.Text(shortTitle).TextSize(12.5).Medium().TextColor(textCol).MaxLines(1))
 			tabChip.Child(mainBtn)
 		}
+		tabChip.Child(control().ID(closeID).Name(closeName).
+			Size(el.Dp(24)).NoShrink().Center().CursorPointer().
+			OnClick(func() { s.revealDesktopTopBar(); s.a.closeSession(t) }).
+			Child(icon(cx, "close", 12, closeTint)))
 		row.Child(tabChip)
 	}
 	row.Child(

@@ -57,6 +57,22 @@ func iosInstallSurfaceRestorer() {
 			queue(self)
 		}},
 		{Cmd: iosInputSel("keyboardDidShow:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) {
+			keyboard.didShow()
+			queue(self)
+		}},
+		{Cmd: iosInputSel("keyboardFrameChanged:"), Fn: func(self objc.ID, _ objc.SEL, note objc.ID) {
+			if note != 0 {
+				if info := note.Send(iosInputSel("userInfo")); info != 0 {
+					if val := info.Send(iosInputSel("objectForKey:"), iosInputString("UIKeyboardFrameEndUserInfoKey")); val != 0 {
+						rect := objc.Send[iosInputRect](val, iosInputSel("CGRectValue"))
+						screen := objc.ID(objc.GetClass("UIScreen")).Send(iosInputSel("mainScreen"))
+						if screen != 0 {
+							bounds := objc.Send[iosInputRect](screen, iosInputSel("bounds"))
+							keyboard.frameChanged(rect.W > 0 && rect.H > 0 && rect.Y < bounds.Y+bounds.H-1)
+						}
+					}
+				}
+			}
 			queue(self)
 		}},
 		{Cmd: iosInputSel("keyboardWillHide:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) {
@@ -104,6 +120,8 @@ func iosInstallSurfaceRestorer() {
 	for _, notice := range []struct{ name, selector string }{
 		{"UIKeyboardWillShowNotification", "keyboardWillShow:"},
 		{"UIKeyboardDidShowNotification", "keyboardDidShow:"},
+		{"UIKeyboardWillChangeFrameNotification", "keyboardFrameChanged:"},
+		{"UIKeyboardDidChangeFrameNotification", "keyboardFrameChanged:"},
 		{"UIKeyboardWillHideNotification", "keyboardWillHide:"},
 		{"UIKeyboardDidHideNotification", "keyboardDidHide:"},
 		{"UISceneDidActivateNotification", "sceneDidActivate:"},

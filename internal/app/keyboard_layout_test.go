@@ -47,3 +47,42 @@ func TestKeyboardLayoutReopeningInvalidatesOlderHide(t *testing.T) {
 		})
 	}
 }
+
+func TestKeyboardLayoutDidShowAndVisibleFrameClearStaleHide(t *testing.T) {
+	t.Run("did-show clears queued hide", func(t *testing.T) {
+		var state keyboardLayoutState
+		state.willHide()
+		if !state.didHide() {
+			t.Fatal("expected hide to queue restore")
+		}
+		state.didShow()
+		if state.takeHidden() {
+			t.Fatal("did-show did not cancel stale hide reset")
+		}
+	})
+
+	t.Run("visible frame change clears queued hide", func(t *testing.T) {
+		var state keyboardLayoutState
+		state.willHide()
+		if !state.didHide() {
+			t.Fatal("expected hide to queue restore")
+		}
+		state.frameChanged(true)
+		if state.takeHidden() {
+			t.Fatal("visible frame change did not cancel stale hide reset")
+		}
+	})
+
+	t.Run("off-screen frame change preserves genuine hide", func(t *testing.T) {
+		var state keyboardLayoutState
+		state.willShow()
+		state.willHide()
+		state.frameChanged(false)
+		if state.takeHidden() {
+			t.Fatal("off-screen will-change-frame cleared inset before did-hide")
+		}
+		if !state.didHide() || !state.takeHidden() {
+			t.Fatal("off-screen frame change suppressed genuine hide")
+		}
+	})
+}

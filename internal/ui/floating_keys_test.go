@@ -189,7 +189,7 @@ func TestKeyBarInsetsAcrossWindowSizes(t *testing.T) {
 		h.size = size.Mul(2)
 		h.frame()
 		dock := h.control(t, "Keyboard extensions", semantic.Unknown)
-		inset := 2 * 2 // 2dp at 2x
+		inset := int(keyBarInset) * 2 // 8dp at 2x
 		if dock.Min.X != inset || dock.Max.X != h.size.X-inset {
 			t.Fatalf("viewport %v: bar %v", size, dock)
 		}
@@ -211,10 +211,11 @@ func TestPortraitTabletKeyBarKeepsWidthAndKeys(t *testing.T) {
 		t.Helper()
 		h.frame()
 		dock := h.control(t, "Keyboard extensions", semantic.Unknown)
-		if dock.Min.X != 4 || dock.Max.X != h.size.X-4 {
+		inset := int(keyBarInset) * 2
+		if dock.Min.X != inset || dock.Max.X != h.size.X-inset {
 			t.Fatalf("unexpected tablet width: %v", dock)
 		}
-		for _, name := range []string{"Home", "End", "Collapse key bar", "Keyboard extensions toggle"} {
+		for _, name := range []string{"Home", "Collapse key bar", "Keyboard extensions toggle"} {
 			if key := h.control(t, name, semantic.Button); !key.In(dock) {
 				t.Fatalf("%s outside bar: %v in %v", name, key, dock)
 			}

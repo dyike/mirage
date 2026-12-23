@@ -13,6 +13,18 @@ func (s *keyboardLayoutState) willShow() {
 	s.pendingHide = false
 }
 
+func (s *keyboardLayoutState) didShow() {
+	s.showing = true
+	s.pendingHide = false
+}
+
+func (s *keyboardLayoutState) frameChanged(visible bool) {
+	if visible {
+		s.showing = true
+		s.pendingHide = false
+	}
+}
+
 func (s *keyboardLayoutState) willHide() { s.showing = false }
 
 func (s *keyboardLayoutState) didHide() bool {

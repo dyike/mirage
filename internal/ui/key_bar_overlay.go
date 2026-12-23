@@ -12,7 +12,7 @@ import (
 
 const (
 	keyGripWidth = 32
-	keyBarInset  = 2
+	keyBarInset  = 8
 )
 
 func (s *sessionView) overlayKeys() bool {

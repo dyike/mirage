@@ -322,3 +322,46 @@ func TestCustomKeyboardAlwaysHasReachableCollapse(t *testing.T) {
 		}
 	}
 }
+
+func TestMobileSessionTabsAlwaysHaveCloseButtons(t *testing.T) {
+	a := testApp(t)
+	sshSess, _, _ := sshTabModel(t, a, "Build", "build.example.com")
+	vncSess := &sessionView{
+		a:       a,
+		conn:    connection.Profile{Name: "Studio", Host: "studio.local", Proto: connection.ProtocolVNC},
+		screen:  touchScreen(),
+		hideBar: true,
+		barEdge: toolbarRight,
+	}
+	a.trackSession(vncSess)
+	a.selectSession(sshSess)
+
+	h := &appHarness{root: el.Root(a), size: image.Pt(834, 1194)}
+	h.frame()
+
+	// Both the active SSH tab and the inactive VNC tab must expose close buttons.
+	sshClose := h.control(t, "Close SSH tab: 1 · Build", semantic.Button)
+	vncClose := h.control(t, "Close Session tab: Studio", semantic.Button)
+	if sshClose.Empty() || vncClose.Empty() {
+		t.Fatalf("expected non-empty close buttons: ssh=%v vnc=%v", sshClose, vncClose)
+	}
+	if dir := os.Getenv("MIRAGE_TEST_SCREENSHOTS"); dir != "" {
+		if out, err := os.Create(filepath.Join(dir, "mobile-unified-tabs-ipad.png")); err == nil {
+			_ = png.Encode(out, snapshotHarness(t, h))
+			out.Close()
+		}
+	}
+
+	// Closing the inactive VNC tab leaves only the single SSH tab, which still keeps its close button.
+	h.click(t, "Close Session tab: Studio", semantic.Button)
+	if len(a.allSessions()) != 1 || a.sess != sshSess {
+		t.Fatalf("closing VNC tab left unexpected sessions: count=%d active=%v", len(a.allSessions()), a.sess)
+	}
+	h.control(t, "Close SSH tab: 1 · Build", semantic.Button)
+
+	// Closing the last SSH tab exits cleanly to the library.
+	h.click(t, "Close SSH tab: 1 · Build", semantic.Button)
+	if a.sess != nil {
+		t.Fatalf("closing last tab did not clear active session: %v", a.sess)
+	}
+}

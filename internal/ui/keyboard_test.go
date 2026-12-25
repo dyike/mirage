@@ -369,3 +369,30 @@ func TestRemoteInputMethodCaptureScope(t *testing.T) {
 		})
 	}
 }
+
+func TestLinuxDelayedShortcutReleaseDoesNotPressCommandAgain(t *testing.T) {
+	s := touchScreen()
+	s.syncDesktopMods, s.windowsKeyboard = true, false
+	for _, ev := range []key.Event{
+		{Name: key.NameSuper, State: key.Press},
+		{Name: "V", State: key.Press, Modifiers: key.ModSuper},
+		{Name: key.NameSuper, State: key.Release},
+		// Omarchy sends the synthetic V release with the original modifiers.
+		{Name: "V", State: key.Release, Modifiers: key.ModSuper},
+		{Name: key.NameAlt, State: key.Press},
+		{Name: key.NameAlt, State: key.Release},
+	} {
+		s.key(ev)
+	}
+	want := []inputEvent{
+		{isKey: true, sym: rfb.XKSuperL, down: true},
+		{isKey: true, sym: 'v', down: true},
+		{isKey: true, sym: rfb.XKSuperL},
+		{isKey: true, sym: 'v'},
+		{isKey: true, sym: rfb.XKAltL, down: true},
+		{isKey: true, sym: rfb.XKAltL},
+	}
+	if got := s.input.(*recordedInput).q; !reflect.DeepEqual(got, want) || len(s.keys.down) != 0 {
+		t.Fatalf("events = %+v, still held = %v", got, s.keys.down)
+	}
+}

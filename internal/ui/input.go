@@ -69,7 +69,10 @@ func (s *screen) syncWindowsModifiers(ev key.Event) {
 		mapped := s.mapKeyName(name)
 		_, held := s.keys.down[mapped]
 		down := ev.Modifiers&modifier.mods != 0
-		if held == down {
+		// Hyprland can deliver a delayed synthetic key-up with the old
+		// modifier mask after the physical Super key was released. A key-up
+		// can clear a held modifier, but must never synthesize a new press.
+		if held == down || (down && ev.State == key.Release) {
 			continue
 		}
 		state := key.Release

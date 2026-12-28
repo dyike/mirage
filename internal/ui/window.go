@@ -407,7 +407,7 @@ func (f *desktopWindowFrame) Render(cx *el.Context) el.Element {
 		if sidebar > 0 {
 			header.Child(
 				el.Div().Absolute().Left(0).Top(0).W(el.Dp(sidebar)).H(el.Dp(barHeight)).Bg(colSidebar),
-				el.Div().Name("Titlebar sidebar divider").Absolute().Left(sidebar - 1).Top(0).Bottom(0).W(el.Dp(1)).Bg(line),
+				el.Div().Name("Titlebar sidebar divider").Absolute().Left(sidebar-1).Top(0).Bottom(0).W(el.Dp(1)).Bg(line),
 				el.Div().Absolute().Left(sidebar).Right(0).Bottom(0).H(el.Dp(1)).Bg(colors.divider),
 			)
 		} else {
@@ -603,7 +603,7 @@ func (w *appWindow) Layout(gtx core.C) core.D {
 		strip.Pop()
 		if !w.app.splitLibrary(width) {
 			scrimArea := clip.Rect(image.Rect(edge, -extent, extent, extent)).Push(gtx.Ops)
-			paint.Fill(gtx.Ops, color.NRGBA{R: 0, G: 0, B: 0, A: 72})
+			paint.Fill(gtx.Ops, color.NRGBA{R: 0, G: 0, B: 0, A: uint8(72 * sidebar / sidebarWidth)})
 			scrimArea.Pop()
 		}
 	}

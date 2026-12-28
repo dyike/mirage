@@ -1,8 +1,9 @@
 package ui
 
 import (
-	"github.com/dyike/mirage/internal/connection"
 	"time"
+
+	"github.com/dyike/mirage/internal/connection"
 
 	"github.com/dyike/keel/gio/op/clip"
 	"github.com/dyike/keel/ui/core"
@@ -10,14 +11,14 @@ import (
 	"github.com/dyike/keel/ui/motion"
 )
 
-const sidebarMotionDuration = 200 * time.Millisecond
+const sidebarMotionDuration = 260 * time.Millisecond
 
-func sidebarExtent(cx *el.Context, value *motion.Value, target float32, desktop bool) float32 {
-	if !desktop {
+func sidebarExtent(cx *el.Context, value *motion.Value, target float32, animate bool) float32 {
+	if !animate {
 		value.Set(target)
 		return target
 	}
-	return value.To(cx, target, motion.Tween(sidebarMotionDuration, motion.EaseOut))
+	return value.To(cx, target, motion.Tween(sidebarMotionDuration, motion.CubicBezier(0.25, 0.1, 0.25, 1)))
 }
 
 func (l *library) homeSidebarExtent(cx *el.Context, width, height float32) float32 {
@@ -25,7 +26,7 @@ func (l *library) homeSidebarExtent(cx *el.Context, width, height float32) float
 	if l.sidebarVisible(width, height) {
 		target = sidebarWidth
 	}
-	return sidebarExtent(cx, &l.sidebarMotion, target, l.a.desktop)
+	return sidebarExtent(cx, &l.sidebarMotion, target, l.a.desktop || (width >= 700 && !l.a.isPhoneLayout(width, height)))
 }
 
 func (l *library) sessionSidebarExtent(cx *el.Context, width float32) float32 {
@@ -47,4 +48,15 @@ func sidebarViewport(width float32) *el.DivEl {
 		defer area.Pop()
 		draw()
 	})
+}
+
+// The first selection is already visible. Only animate a change of machine.
+func (l *library) selectionProgress(cx *el.Context) float32 {
+	if l.displayedID != l.selectedID {
+		if l.displayedID != "" {
+			l.selectionMotion.Set(0)
+		}
+		l.displayedID = l.selectedID
+	}
+	return l.selectionMotion.To(cx, 1, motion.Tween(190*time.Millisecond, motion.EaseOut))
 }

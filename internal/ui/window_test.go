@@ -27,10 +27,11 @@ func TestWindowBackgroundCoversSafeAreasAndChangesWithPage(t *testing.T) {
 		t.Fatal("window wrapper must keep the root's full-window layout")
 	}
 	h := &appHarness{}
+	now := time.Now()
 	frame := func() *image.RGBA {
 		for range 3 {
 			gtx := gioapp.NewContext(&h.ops, gioapp.FrameEvent{
-				Now: time.Now(), Size: image.Pt(1194, 834),
+				Now: now, Size: image.Pt(1194, 834),
 				Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Source: h.router.Source(),
 				Insets: gioapp.Insets{Top: 32, Bottom: 20, Left: 12, Right: 12},
 			})
@@ -81,6 +82,8 @@ func TestWindowBackgroundCoversSafeAreasAndChangesWithPage(t *testing.T) {
 			pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Position: at, Buttons: pointer.ButtonPrimary},
 			pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: at},
 		)
+		frame()
+		now = now.Add(sidebarMotionDuration)
 		return frame()
 	}
 	open := frame()

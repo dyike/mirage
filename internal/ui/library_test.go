@@ -92,6 +92,7 @@ func TestWeatherLibraryIPadOverlayDrawer(t *testing.T) {
 			if a.lib.selectedID == mac.ID || a.lib.sidebarVisible(float32(width), float32(960)) {
 				t.Fatal("selecting a card did not switch machine and dismiss drawer")
 			}
+			h.frameAt(time.Now().Add(sidebarMotionDuration))
 			// Collapsed state exposes Show sidebar + full-width detail dashboard.
 			h.control(t, "Show sidebar", semantic.Button)
 			h.control(t, "Connect to Build SSH", semantic.Button)

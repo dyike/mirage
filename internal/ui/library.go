@@ -17,8 +17,8 @@ import (
 	"github.com/dyike/keel/ui/theme"
 
 	"github.com/dyike/mirage/internal/connection"
-	"github.com/dyike/mirage/pkg/discovery"
 	"github.com/dyike/mirage/internal/nativefield"
+	"github.com/dyike/mirage/pkg/discovery"
 )
 
 const sidebarWidth = 316
@@ -37,6 +37,9 @@ type library struct {
 	section              string
 	query                string
 	selectedID           string
+	displayedID          string
+	selectionMotion      motion.Value
+	macSidebarFraction   motion.Value
 	detailRoot           core.Widget
 	sidebarGrab          float32
 	menuAnchor           string
@@ -81,15 +84,26 @@ func (l *library) ensureLibraryShell() *kit.AppShellView {
 		})).
 		CollapseBelow(700).
 		Sidebar(el.ViewFunc(func(cx *el.Context) el.Element {
+			if l.macSidebarFraction.Animating() {
+				return el.Div()
+			}
 			return l.libraryShellSidebar(cx, l.a.store.List())
 		})).
 		Footer(el.ViewFunc(func(cx *el.Context) el.Element {
+			if l.macSidebarFraction.Animating() {
+				return el.Div()
+			}
 			return l.libraryFooter(cx)
 		})).
 		Actions(el.ViewFunc(func(cx *el.Context) el.Element {
 			return l.libraryShellActions(cx)
 		})).
-		Content(el.ViewFunc(l.libraryShellContent))
+		Content(el.ViewFunc(func(cx *el.Context) el.Element {
+			if l.macSidebarFraction.Animating() {
+				return el.Div()
+			}
+			return l.libraryDetail()
+		}))
 	l.shell.SetCollapsed(l.a.store.PreferencesSnapshot().SidebarCollapsed)
 	return l.shell
 }
@@ -136,11 +150,8 @@ func (l *library) framedLibrary(cx *el.Context, width float32) el.Element {
 			return true
 		}).Child(el.Div().W(el.Dp(1)).HFull().Bg(colLine)))
 	}
-	if l.detailRoot == nil {
-		l.detailRoot = el.Root(el.ViewFunc(l.libraryShellContent))
-	}
 	// Keep the same controls above the scroll viewport in both states.
-	root.Child(el.Div().Grow().W(el.Dp(0)).Child(el.Widget(l.detailRoot).Grow()),
+	root.Child(el.Div().Grow().W(el.Dp(0)).Child(l.libraryDetail()),
 		l.libraryButtons(cx).Absolute().Top(10).Left(12))
 	return root
 }
@@ -198,6 +209,13 @@ func (l *library) libraryShellSidebar(cx *el.Context, conns []connection.Profile
 	header := el.Div().Row().Items(el.Center).Gap(4).Px(12).Pt(10).Pb(8).NoShrink()
 	header.Child(el.Div().W(el.Dp(0)).Grow().Child(l.search(cx, false)), filter)
 	return el.Div().Grow().TextColor(colInk).Child(header, deck)
+}
+
+func (l *library) libraryDetail() el.Element {
+	if l.detailRoot == nil {
+		l.detailRoot = el.Root(el.ViewFunc(l.libraryShellContent))
+	}
+	return el.Widget(l.detailRoot).Grow()
 }
 
 func (l *library) libraryShellContent(cx *el.Context) el.Element {
@@ -296,7 +314,7 @@ func (l *library) Render(cx *el.Context) el.Element {
 	)
 	if extent > 0 {
 		scrim := control().Name("Dismiss sidebar").Absolute().Top(0).Bottom(0).Left(extent).Right(0).
-			Bg(color.NRGBA{R: 0, G: 0, B: 0, A: 72}).
+			Bg(color.NRGBA{R: 0, G: 0, B: 0, A: uint8(72 * extent / sidebarWidth)}).
 			OnClick(l.collapseSidebar)
 		drawer := sidebarViewport(extent).Absolute().Top(0).Bottom(0).Left(0).Child(
 			l.sidebar(cx, conns, w).Absolute().Left(extent - sidebarWidth).Top(0).Bottom(0),
@@ -356,9 +374,26 @@ func (l *library) macLibraryShell(cx *el.Context) el.Element {
 	p := theme.Current()
 	p.Bg, p.Border = colEditor, color.NRGBA{}
 	defer theme.Scope(p)()
+	// Animate the fraction so dragging the divider still tracks the pointer directly.
+	w, _ := cx.ViewportSize()
+	target := float32(1)
+	if l.shell.Collapsed() || w < 700 {
+		target = 0
+	}
+	fraction := sidebarExtent(cx, &l.macSidebarFraction, target, w >= 700)
 	root := el.Div().Grow().Child(l.shell.Render(cx))
-	if !l.shell.Collapsed() {
-		root.Child(el.Div().Absolute().Left(l.shell.SidebarSize() - 1).Top(0).Bottom(0).W(el.Dp(1)).Bg(colDivider))
+	width := l.shell.SidebarSize()
+	extent := width * fraction
+	if l.macSidebarFraction.Animating() {
+		// AppShell keeps the native header. Move the full-width sidebar and
+		// the same scrollable detail root together until the split settles.
+		pane := el.Div().Absolute().Top(0).Bottom(0).Left(extent-width).W(el.Dp(width)).Child(
+			l.libraryShellSidebar(cx, l.a.store.List()), l.libraryFooter(cx))
+		root.Child(el.Div().Row().Items(el.Stretch).Absolute().Left(0).Right(0).Top(macTitleBarHeight).Bottom(0).Bg(colEditor).Child(
+			sidebarViewport(extent).Child(pane), el.Div().Grow().W(el.Dp(0)).Child(l.libraryDetail())))
+	}
+	if fraction > 0 {
+		root.Child(el.Div().Absolute().Left(extent - 1).Top(0).Bottom(0).W(el.Dp(1)).Bg(colDivider))
 	}
 	return root
 }
@@ -597,7 +632,8 @@ func (l *library) deviceCard(cx *el.Context, c connection.Profile, active, selec
 		OnClick(onTap).OnContextMenu(func() { l.menuAnchor = id })
 	if selected {
 		fill, border, _, _ := nativeSelectionColors(true, false)
-		card.Bg(fill).Border(1.5, border)
+		progress := l.selectionProgress(cx)
+		card.Bg(motion.MixColor(colSurface, fill, progress)).Border(1+0.5*progress, motion.MixColor(colDivider, border, progress))
 	}
 	card.Child(deviceSummary(cx, c.Proto, c.Title(), endpoint, status))
 	if l.menuAnchor == id {
@@ -782,8 +818,8 @@ func (l *library) main(cx *el.Context, conns []connection.Profile, width, height
 	// Desktop split view & iPad wide detail view.
 	if !compact {
 		topPad := 64 + l.a.safeTop
-		if l.a.splitLibrary(width) && sidebarExtent > 0 {
-			topPad = 28 + l.a.safeTop
+		if l.a.splitLibrary(width) {
+			topPad -= 36 * sidebarExtent / sidebarWidth
 		}
 		body := el.Div().ID("library-content").Name("Connection list").H(el.Dp(0)).Grow().ScrollY().Px(32).Pt(topPad).Pb(40 + l.a.safeBottom).Gap(18)
 		if sel := l.resolveSelected(shown); sel != nil {
@@ -797,12 +833,12 @@ func (l *library) main(cx *el.Context, conns []connection.Profile, width, height
 		}
 
 		// When the overlay drawer is closed, show quiet floating glass buttons at top-left and top-right.
-		if sidebarExtent == 0 {
+		if sidebarExtent < sidebarWidth {
 			if !l.a.titleNavigation {
 				topLeft := el.Div().Absolute().Top(12 + l.a.safeTop).Left(16).Row().Items(el.Center).Gap(10).Child(
 					l.circleChromeButton(cx, "toggle-sidebar", "Show sidebar", "sidebar", false, l.toggleSidebarAction),
 				)
-				page.Child(topLeft)
+				page.Child(topLeft.Opacity(1 - sidebarExtent/sidebarWidth))
 			}
 			topRight := el.Div().Absolute().Top(12 + l.a.safeTop).Right(16).Row().Items(el.Center).Gap(10)
 			if sw := l.tunnelSwitch(cx, false); sw != nil {
@@ -812,7 +848,7 @@ func (l *library) main(cx *el.Context, conns []connection.Profile, width, height
 			if !l.sidebarOptions(width, height) {
 				topRight.Child(l.optionsButton(cx, false))
 			}
-			page.Child(topRight)
+			page.Child(topRight.Opacity(1 - sidebarExtent/sidebarWidth))
 		}
 		if sidebarExtent == 0 || l.a.splitLibrary(width) {
 			if pill := l.floatingActiveSessionPill(cx, len(shown) > 0); pill != nil {
@@ -1047,8 +1083,8 @@ func (l *library) machineDashboard(cx *el.Context, c connection.Profile, active 
 	heroID := "card-" + c.ID
 	width, _ := cx.ViewportSize()
 	// AppShell supplies a viewport already narrowed to the detail pane.
-	if !l.a.useLibraryShell() && l.a.splitLibrary(width) && !l.sidebarCollapsed() {
-		width -= sidebarWidth
+	if !l.a.useLibraryShell() && l.a.splitLibrary(width) {
+		width -= l.sidebarMotion.Get()
 	}
 	ctaRow := el.Div().Row().Wrap().Items(el.Center).Gap(10).Pt(8)
 	if c.Proto == connection.ProtocolSSH {
@@ -1213,7 +1249,8 @@ func (l *library) machineDashboard(cx *el.Context, c connection.Profile, active 
 	} else {
 		dash.Child(el.Div().Grid(columns).Gap(16).Child(connTile, prefsTile))
 	}
-	return el.Div().Center().Child(dash)
+	progress := l.selectionProgress(cx)
+	return el.Div().Center().Child(dash.Opacity(0.4+0.6*progress).Translate(0, 10*(1-progress)))
 }
 
 func boolLabel(v bool) string {

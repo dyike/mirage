@@ -261,7 +261,7 @@ func TestMacSidebarMotionKeepsTitlebarAndModalAligned(t *testing.T) {
 		t.Fatalf("animated divider painted above modal: got=%v want=%v", got, colEditor)
 	}
 	a.closeSettings()
-	h.frameAt(now.Add(210 * time.Millisecond))
+	h.frameAt(now.Add(sidebarMotionDuration))
 	if hasSessionControl(h, "Sidebar divider") || hasSessionControl(h, "Titlebar sidebar divider") {
 		t.Fatal("completed animation left a divider behind")
 	}
